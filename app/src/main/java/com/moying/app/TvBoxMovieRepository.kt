@@ -260,7 +260,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         pages[key]?.let { return it }
         if (source.format == "m3u") return playlistPage(source, page, category, query).also { chunk -> cacheIfActive(source) { pages[key] = chunk } }
         if (category != categories.first() && !types.containsKey(source.id)) {
-            rememberTypes(source, SourceImport.cmsDocument(SourceImport.download(requestUrl(source, "list", 0, "", null))))
+            rememberTypes(source, SourceImport.cmsDocument(SourceImport.download(cmsRequestUrl(source.api, "list"))))
         }
         return fetch(source, page, category, query.trim()).also { chunk ->
             cacheIfActive(source) {
@@ -321,7 +321,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         cmsCatalogs[source.id]?.let { return it }
         val observed = observedCatalogs[source.id]
         val document = try {
-            SourceImport.cmsDocument(SourceImport.download(requestUrl(source, "list", 0, "", null)))
+            SourceImport.cmsDocument(SourceImport.download(cmsRequestUrl(source.api, "list")))
         } catch (error: Exception) {
             if (error is CancellationException || error is InterruptedException || Thread.currentThread().isInterrupted ||
                 observed?.categories.isNullOrEmpty()) throw error
@@ -335,28 +335,6 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         return buildCmsSourceCatalog(categories, nativeFacets).also { catalog ->
             cacheIfActive(source) { cmsCatalogs[source.id] = catalog }
         }
-    }
-
-    private fun requestUrl(
-        source: TvBoxSource,
-        action: String,
-        page: Int,
-        query: String,
-        type: String?,
-        filters: Map<String, String> = emptyMap(),
-    ): String {
-        val api = Uri.parse(source.api)
-        val builder = api.buildUpon().clearQuery().fragment(null)
-        for (name in api.queryParameterNames) {
-            if (name !in setOf("ac", "pg", "wd", "t", "ids") && name !in filters) {
-                api.getQueryParameters(name).forEach { builder.appendQueryParameter(name, it) }
-            }
-        }
-        builder.appendQueryParameter("ac", action).appendQueryParameter("pg", (page + 1).toString())
-        if (query.isNotEmpty()) builder.appendQueryParameter("wd", query)
-        if (type != null) builder.appendQueryParameter("t", type)
-        filters.forEach { (key, value) -> builder.appendQueryParameter(key, value) }
-        return builder.build().toString()
     }
 
     private fun rememberTypes(source: TvBoxSource, root: SourceCmsDocument) {
@@ -383,7 +361,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         filters: Map<String, String>,
         category: (JSONObject) -> String,
     ): MoviePage {
-        val root = SourceImport.cmsDocument(SourceImport.download(requestUrl(source, "detail", page, query, type, filters)))
+        val root = SourceImport.cmsDocument(SourceImport.download(cmsRequestUrl(source.api, "detail", page, query, type, filters)))
         rememberTypes(source, root)
         if (type == null && query.isBlank() && page == Catalog.FirstPage) {
             val found = root.categories.ifEmpty { root.observedCategories() }

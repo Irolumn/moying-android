@@ -1,6 +1,5 @@
 package com.moying.app
 
-import android.net.Uri
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -49,10 +48,8 @@ internal object SourceAvailabilityProbe {
         const val BODY_BYTES = SourceImport.MAX_BYTES
         const val BUFFER_BYTES = 8 * 1024
         const val MAX_REDIRECTS = 3
-        const val FIRST_PAGE = 1
         const val ZERO = 0L
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13) Moying/SourceCheck"
-        val PAGE_PARAMETERS = setOf("ac", "pg", "wd", "t", "ids", "h")
         val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     }
 
@@ -111,7 +108,7 @@ internal object SourceAvailabilityProbe {
                         val future = workers.submit {
                             val checked = try {
                                 val playlist = source.format == "m3u"
-                                val address = if (playlist) source.api else cmsUrl(source)
+                                val address = if (playlist) source.api else cmsRequestUrl(source.api, "detail", omitTimeWindow = true)
                                 val userAgent = source.playbackHeaders["User-Agent"].takeIf { playlist } ?: Limits.USER_AGENT
                                 val body = download(request, address, userAgent)
                                 request.check()
@@ -139,16 +136,6 @@ internal object SourceAvailabilityProbe {
             currentCoroutineContext().ensureActive()
             result(source, started, SourceAvailability.FAILED, "检测超时（8秒）")
         }
-    }
-
-    /** 输入：CMS 地址；输出：保留认证参数的首页详情请求，绕过所有业务页缓存。 */
-    private fun cmsUrl(source: TvBoxSource): String {
-        val uri = Uri.parse(source.api)
-        val builder = uri.buildUpon().clearQuery().fragment(null)
-        uri.queryParameterNames.filterNot { it in Limits.PAGE_PARAMETERS }.forEach { name ->
-            uri.getQueryParameters(name).forEach { builder.appendQueryParameter(name, it) }
-        }
-        return builder.appendQueryParameter("ac", "detail").appendQueryParameter("pg", Limits.FIRST_PAGE.toString()).build().toString()
     }
 
     /** 输入：受取消/总时限约束的 HTTP(S) 请求；输出：最多 4MiB 文本，沿用系统 TLS 校验。 */

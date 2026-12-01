@@ -8,6 +8,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
@@ -54,6 +55,7 @@ class SourceDeletionInstrumentation : Instrumentation() {
                 return
             }
             "intro-audio-extractor" -> { runSuite { IntroAudioExtractorRegression.run(targetContext, suiteArguments) }; return }
+            "intro-hls-playlist" -> { runSuite { IntroHlsPlaylistRegression.run() }; return }
             "intro-next-detection" -> { runSuite { introNextDetectionRegression() }; return }
             "native-player" -> { runSuite { NativePlayerRegression.run(this, suiteArguments) }; return }
             "glass-idle" -> { runSuite { GlassIdleRegression.run(this, suiteArguments) }; return }
@@ -297,11 +299,15 @@ class SourceDeletionInstrumentation : Instrumentation() {
                     }
                 }.use { fixture ->
                     val repository = TvBoxMovieRepository(isolated)
-                    val source = importSite(repository, "Catalog fixture", fixture.api)
+                    val address = "${fixture.api}?token=a%2Bb&h=24&token=%E5%BD%B1&AC=custom&year=2020&ac=old&pg=8&wd=old&t=9&ids=7#fragment"
+                    val source = importSite(repository, "Catalog fixture", address)
                     assertThat(repository.getCatalogMovies(source.id, 0, CatalogRecommend, "", emptyMap()).items.size == 1,
                         "recommendation requests can load by source id without selecting it")
-                    assertThat(requests.single().getQueryParameter("ac") == "detail", "recommendation does not wait for directory")
+                    assertThat(requests.single().encodedQuery == "token=a%2Bb&token=%E5%BD%B1&h=24&AC=custom&year=2020&ac=detail&pg=1",
+                        "recommendations request the first detail page, preserve ordered authentication values and case, and replace stale paging fields")
                     val directory = repository.getSourceCatalog(source.id)
+                    assertThat(requests.last().encodedQuery == "token=a%2Bb&token=%E5%BD%B1&h=24&AC=custom&year=2020&ac=list&pg=1",
+                        "directory requests keep the original time window and use the list action")
                     val docChannel = directory.channels.single { it.label == "纪录片" }
                     val drama = directory.channels.single { channel ->
                         directory.facets(channel.id).any { it.key == CatalogSubtype && it.options.any { option -> option.label == "日剧" } }
@@ -314,13 +320,17 @@ class SourceDeletionInstrumentation : Instrumentation() {
                     assertThat(year.options.any { it.label == "2025" }, "advertised year filter is available")
                     val results = repository.getCatalogMovies(source.id, 1, docChannel.id, "样片", mapOf("year" to "2025"))
                     val filtered = requests.last()
-                    assertThat(filtered.getQueryParameter("t") == "6" && filtered.getQueryParameter("year") == "2025" &&
+                    assertThat(filtered.getQueryParameter("t") == "6" && filtered.getQueryParameters("year") == listOf("2025") &&
                         filtered.getQueryParameter("wd") == "样片" && filtered.getQueryParameter("pg") == "2",
-                        "channel, year, search and paging reach the same request")
+                        "channel, search and paging reach the same request and the selected year replaces the address default")
                     assertThat(results.items.single().title == "样片 6 2025" && results.hasMore, "filtered page keeps server pagination")
                     val other = repository.getCatalogMovies(source.id, 1, docChannel.id, "样片", mapOf("year" to "2024"))
                     assertThat(other.items.single().title == "样片 6 2024", "different filters have separate cached pages")
                     assertThat(repository.getSourceCatalog("local").channels.none { it.id == docChannel.id }, "source directory stays isolated")
+                    val probe = runBlocking { repository.checkSource(source) }
+                    assertThat(probe.status == SourceAvailability.AVAILABLE &&
+                        requests.last().encodedQuery == "token=a%2Bb&token=%E5%BD%B1&AC=custom&year=2020&ac=detail&pg=1",
+                        "availability checks fetch a fresh detail page without the source time window")
                 }
             }
 

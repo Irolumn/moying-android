@@ -3,7 +3,6 @@ package com.moying.app
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Context
-import android.net.Uri
 import android.os.Bundle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -154,7 +153,7 @@ object SourceMaintenance {
     private fun retry(source: TvBoxSource): Round {
         if (source.type !in listOf(0, 1) || source.format !in listOf("cms", "m3u") || !SourceImport.validUrl(source.api))
             return Round(SourceAvailability.UNSUPPORTED, "Unsupported source configuration")
-        val body = try { SourceImport.download(if (source.format == "m3u") source.api else cmsUrl(source)) }
+        val body = try { SourceImport.download(if (source.format == "m3u") source.api else cmsRequestUrl(source.api, "detail")) }
         catch (interrupted: InterruptedException) { throw CancellationException("Maintenance cancelled").apply { initCause(interrupted) } }
         catch (error: Exception) {
             val known = error is IOException || (error is IllegalArgumentException &&
@@ -179,14 +178,6 @@ object SourceMaintenance {
         else Round(SourceAvailability.UNSUPPORTED, "Directory samples have no supported direct-media routes")
     }
 
-    private fun cmsUrl(source: TvBoxSource): String {
-        val uri = Uri.parse(source.api)
-        val builder = uri.buildUpon().clearQuery().fragment(null)
-        uri.queryParameterNames.filterNot { it in setOf("ac", "pg", "wd", "t", "ids") }.forEach { name ->
-            uri.getQueryParameters(name).forEach { builder.appendQueryParameter(name, it) }
-        }
-        return builder.appendQueryParameter("ac", "detail").appendQueryParameter("pg", "1").build().toString()
-    }
     private fun historyStrings(context: Context): List<String?> = listOf(
         context.getSharedPreferences("moying_tvbox_v1", Context.MODE_PRIVATE).getString("history", null),
         context.getSharedPreferences("moying_tvbox_v1", Context.MODE_PRIVATE).getString("watchedMovies", null),
