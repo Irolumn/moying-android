@@ -3,6 +3,7 @@ package com.moying.app
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -15,11 +16,15 @@ import androidx.compose.ui.unit.Dp
 
 /** 输入：历史仓库和续播回调；输出：持久化的观看记录、删除和清空操作。 */
 @Composable
-fun HistoryScreen(repository: MovieRepository, onOpenMovie: (Movie, WatchHistory?) -> Unit, bottomPadding: Dp = Theme.Space.Page) {
+fun HistoryScreen(
+    repository: MovieRepository,
+    onOpenMovie: (Movie, WatchHistory?) -> Unit,
+    bottomPadding: Dp = Theme.Space.Page,
+    listState: LazyGridState = rememberLazyGridState(),
+) {
     var editing by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     val history = repository.history
-    val listState = rememberLazyGridState()
     val scrollMotion = rememberScrollGlassMotion()
     val deferNewPosters by remember(listState) { derivedStateOf { listState.isScrollInProgress } }
     LazyVerticalGrid(

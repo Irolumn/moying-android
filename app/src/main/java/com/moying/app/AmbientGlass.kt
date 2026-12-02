@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -147,6 +148,8 @@ internal fun AmbientGlassSurface(
             val outerStroke = Theme.NavGlass.OuterStroke.toPx()
             val rimOutline = shape.createOutline(Size((size.width - outerStroke).coerceAtLeast(0f), (size.height - outerStroke).coerceAtLeast(0f)), layoutDirection, this)
             var alignedRecordingReady = false
+            var recordedOrigin: Offset? = null
+            var recordedScale: Size? = null
             onDrawWithContent {
                 val savedTuning = if (tunable) tuningState.value else GlassTuning.Default
                 // Content inside this lens keeps its sharp edges while its coordinates refract.
@@ -164,7 +167,9 @@ internal fun AmbientGlassSurface(
                         lightDirection = if (tunable && tuning.highlight > 0f) light.value
                             else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY),
                         panelExpansion = panelExpansionProvider?.invoke() ?: 1f)
-                    glassLayer.renderEffect = material.effect
+                    if (glassLayer.renderEffect !== material.effect) {
+                        glassLayer.renderEffect = material.effect
+                    }
                     if (alignedBackdrop && contentLayer == null) {
                         // The poster's layer is stable and shares the lens's local coordinates.
                         // Its own drawing can update without rerecording this reference.
@@ -189,11 +194,19 @@ internal fun AmbientGlassSurface(
                         val scaleX = (endX.x - origin.x) / (sourceCoordinates?.size?.width?.toFloat() ?: backdrop.bounds.width).coerceAtLeast(1f)
                         val scaleY = (endY.y - origin.y) / (sourceCoordinates?.size?.height?.toFloat() ?: backdrop.bounds.height).coerceAtLeast(1f)
                         contentLayer?.record { this@onDrawWithContent.drawContent() }
-                        glassLayer.record(size = dimensions) {
-                            translate(padding + origin.x, padding + origin.y) {
-                                scale(scaleX, scaleY, pivot = Offset.Zero) { drawLayer(backdrop.layer) }
+                        val sampleScale = Size(scaleX, scaleY)
+                        if (contentLayer != null || recordedOrigin != origin || recordedScale != sampleScale) {
+                            glassLayer.record(size = dimensions) {
+                                // Keep the blur/refraction margin and cull wallpaper outside this card.
+                                clipRect(0f, 0f, dimensions.width.toFloat(), dimensions.height.toFloat()) {
+                                    translate(padding + origin.x, padding + origin.y) {
+                                        scale(scaleX, scaleY, pivot = Offset.Zero) { drawLayer(backdrop.layer) }
+                                    }
+                                    if (contentLayer != null) translate(padding, padding) { drawLayer(contentLayer) }
+                                }
                             }
-                            if (contentLayer != null) translate(padding, padding) { drawLayer(contentLayer) }
+                            recordedOrigin = origin
+                            recordedScale = sampleScale
                         }
                     }
                     translate(-padding, -padding) { drawLayer(glassLayer) }

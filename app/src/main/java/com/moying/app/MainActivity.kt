@@ -19,6 +19,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.*
@@ -156,18 +157,20 @@ class MainActivity : ComponentActivity() {
         val background = appearance.background
         val windowColor = if (fullscreen) Theme.Colors.Black else Theme.Colors.Background
         val homeState = rememberHomeState(repository)
+        val historyGridState = rememberLazyGridState()
         val scrollNavigation = rememberScrollNavigationState(!fullscreen, screen)
         val glassLight = rememberGlassLight(
             followTilt = appearance.glassFollowsTilt && !fullscreen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
             fixedAngle = appearance.glassLightAngle,
         ) {
-            scrollNavigation.isMoving || homeState.gridState.isScrollInProgress || pageNavigation.isTransitioning
+            scrollNavigation.isMoving || homeState.gridState.isScrollInProgress ||
+                historyGridState.isScrollInProgress || pageNavigation.isTransitioning
         }
         val navigationGlassEnabled = appearance.navigationGlassEnabled
         val pageBackdrop = rememberPageBackdrop(
             enabled = navigationGlassEnabled && !fullscreen,
             page = screen,
-            shareRenderedPage = pageNavigation.activePage == Theme.PagerMotion.HomePage,
+            shareRenderedPage = pageNavigation.activePage != Theme.PagerMotion.PlayerPage,
         )
         val ambientBackdrop = rememberAmbientBackdrop()
         val interactionHaptics = rememberInteractionHaptics()
@@ -281,7 +284,10 @@ class MainActivity : ComponentActivity() {
                         }
                         Theme.PagerMotion.HistoryPage -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
                             CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.HISTORY)) {
-                                HistoryScreen(repository, ::openMovie, bottomPadding = navigationContentPadding + Theme.Space.Page)
+                                HistoryScreen(repository, ::openMovie,
+                                    bottomPadding = navigationContentPadding + Theme.Space.Page,
+                                    listState = historyGridState,
+                                )
                             }
                         }
                         Theme.PagerMotion.PlayerPage -> movie?.let { selected ->
@@ -325,8 +331,14 @@ class MainActivity : ComponentActivity() {
                         },
                         onPagerDragCancel = pageNavigation::cancelDrag,
                         glassEnabled = navigationGlassEnabled,
-                        homeScrollState = homeState.gridState.takeIf {
-                            pageNavigation.committedPage == Theme.PagerMotion.HomePage && panels.active == null
+                        pageScrollState = if (panels.active == null) {
+                            when (pageNavigation.committedPage) {
+                                Theme.PagerMotion.HomePage -> homeState.gridState
+                                Theme.PagerMotion.HistoryPage -> historyGridState
+                                else -> null
+                            }
+                        } else {
+                            null
                         },
                     )
                 }

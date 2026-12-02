@@ -142,14 +142,14 @@ fun BottomNavigation(
     onPagerDragEnd: (Int, Float) -> Unit = { _, _ -> },
     onPagerDragCancel: () -> Unit = {},
     glassEnabled: Boolean = true,
-    homeScrollState: ScrollableState? = null,
+    pageScrollState: ScrollableState? = null,
 ) {
     val destinations = listOf("首页" to Theme.IconPaths.Home, "播放" to Theme.IconPaths.Play, "历史" to Theme.IconPaths.History)
     // 宽屏下收敛为居中胶囊；手机上仍铺满可用宽度，保持原触控面积。
     val navWidth = if (LocalWindowLayout.current.isWide) Modifier.widthIn(max = Theme.Layout.NavMaxWidth) else Modifier
-    val verticalDrag = if (homeScrollState == null) Modifier else {
-        val dragState = remember(homeScrollState) {
-            object : ScrollableState by homeScrollState {
+    val verticalDrag = if (pageScrollState == null) Modifier else {
+        val dragState = remember(pageScrollState) {
+            object : ScrollableState by pageScrollState {
                 // Keep axis arbitration and tab taps during a grid fling.
                 override val isScrollInProgress: Boolean get() = false
             }
