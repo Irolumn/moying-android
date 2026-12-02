@@ -15,6 +15,8 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -23,8 +25,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -96,6 +98,7 @@ internal fun CapsulePanelHost(
     val panel = state.presented ?: return
     val isActive = state.active == panel
     val lastGeometry = remember(panel) { PanelGeometry() }
+    val contentLayer = key(panel) { rememberGraphicsLayer() }
     val movingShape = remember(state, lastGeometry) { CapsuleMorphShape(state, lastGeometry) }
     val ready by remember(state, panel) { derivedStateOf { state.active == panel && state.progress.value >= Theme.PanelMotion.ContentReady } }
     val bodyVisible by remember(state, panel) { derivedStateOf { state.active == panel || state.progress.value > Theme.PanelMotion.ContentStart } }
@@ -121,19 +124,20 @@ internal fun CapsulePanelHost(
                     style = CatalogGlassStyle.OSHIN_PANEL,
                     panelExpansionProvider = { state.progress.value.coerceIn(0f, 1f) },
                 ) {}
-                if (bodyVisible) key(panel) {
+                if (isActive) key(panel) {
                     val scroll = when (panel) {
                         HomePanel.APPEARANCE, HomePanel.FAVORITES -> Modifier
                         else -> Modifier.verticalScroll(rememberScrollState())
                     }
-                    val closingInput = if (isActive) Modifier else Modifier.pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-                        }
-                    }
-                    Box(closingInput.then(scroll).then(if (ready) Modifier else Modifier.clearAndSetSemantics { })) {
+                    Box(Modifier.drawWithContent {
+                        contentLayer.record { this@drawWithContent.drawContent() }
+                        drawLayer(contentLayer)
+                    }.then(scroll).then(if (ready) Modifier else Modifier.clearAndSetSemantics { })) {
                         content(panel, ready)
                     }
+                } else if (bodyVisible) {
+                    // Keep the shrinking visuals without retaining the panel's hit targets.
+                    Spacer(Modifier.drawBehind { drawLayer(contentLayer) })
                 }
                 Box(Modifier.clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
                     when (panel) {

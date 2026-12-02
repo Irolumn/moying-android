@@ -19,6 +19,7 @@ internal fun OfflineCachePanel(
     onDismiss: () -> Unit,
 ) {
     val state = cache.state
+    LaunchedEffect(cache) { cache.refreshAvailableSpace() }
     var confirmClear by remember { mutableStateOf(false) }
     var confirmMovie by remember { mutableStateOf<OfflineRecordGroup?>(null) }
     val groups = remember(state.records) { groupedRecords(state.records) }
@@ -29,10 +30,12 @@ internal fun OfflineCachePanel(
             IconAction("收起离线缓存面板", Theme.IconPaths.Close, onDismiss)
         }
         AppText(
-            "已用 ${formatSize(state.totalBytes)} / ${formatSize(state.capacityBytes)} · ${state.completedCount} 集可离线播放",
+            "下载占用 ${formatSize(state.totalBytes)} · ${state.completedCount} 集可离线播放",
             style = Theme.Type.Caption, color = Theme.Colors.Secondary,
         )
-        AppText("主动缓存优先保留，不会被播放缓存逐出；总容量与播放缓存共用上限。", style = Theme.Type.Micro, color = Theme.Colors.Muted)
+        val storageHint = state.availableBytes?.let { "手机可用空间 ${formatSize(it)}" }
+            ?: "下载容量取决于手机可用空间"
+        AppText(storageHint, style = Theme.Type.Micro, color = Theme.Colors.Muted)
 
         if (groups.isEmpty()) {
             AppText("还没有主动缓存的剧集。可在播放页选集区点击下载图标，或使用「整剧缓存」。", style = Theme.Type.Body, color = Theme.Colors.Muted)

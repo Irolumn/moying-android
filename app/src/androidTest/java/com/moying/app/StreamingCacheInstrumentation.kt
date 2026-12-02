@@ -250,7 +250,7 @@ object StreamingCacheRegression {
                         val response = get(proxy.proxyUrl(current))
                         checkThat(response.code == 200 && response.bytes.contentEquals(pattern(0L, 4_096)), "foreground read succeeds after restoring a full budget")
                         await("obsolete restored file is evicted", 4_000L) { !oldFile.exists() }
-                        val counterField = StreamingCacheProxy::class.java.getDeclaredField("totalBytes").apply { isAccessible = true }
+                        val counterField = StreamingCacheProxy::class.java.getDeclaredField("playbackBytes").apply { isAccessible = true }
                         val counter = counterField.get(proxy) as AtomicLong
                         await("restored byte counter equals real cache files", 3_000L) {
                             val actual = context.streamDirectory.listFiles().orEmpty().filter { it.extension == "bin" }.sumOf { it.length() }

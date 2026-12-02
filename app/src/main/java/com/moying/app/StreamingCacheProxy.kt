@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
 
-private object StreamCacheTuning {
+internal object StreamCacheTuning {
     const val BudgetBytes = 1_024L * 1_024L * 1_024L
     const val ReserveDiskBytes = 128L * 1_024L * 1_024L
     const val ReadBytes = 64 * 1_024
@@ -83,7 +83,12 @@ internal data class OfflineCacheOwner(val url: String, val contentKey: String, v
  * 平台 MediaPlayer 继续解码；后台持续写磁盘，播放器读取同一份逐渐增长的文件。
  * HLS 的播放列表、相对分片、AES key 和 init map 均经同一代理，不把媒体装进内存。
  */
-internal class StreamingCacheProxy(context: Context, private val offlinePolicyOverride: (() -> Boolean)? = null) : Closeable {
+internal class StreamingCacheProxy(
+    context: Context,
+    private val offlinePolicyOverride: (() -> Boolean)? = null,
+    private val playbackBudgetBytes: Long = StreamCacheTuning.BudgetBytes,
+    private val diskAvailableBytesOverride: (() -> Long)? = null,
+) : Closeable {
     private data class RequestIdentity(val url: String, val fingerprint: String)
 
     private class Entry(val request: RequestIdentity, val id: String, directory: File, headers: Map<String, String>?) {
@@ -178,7 +183,7 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
     private val clients = Executors.newFixedThreadPool(4, threads)
     private val acceptor = Executors.newSingleThreadExecutor(threads)
     private val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
-    private val totalBytes = AtomicLong(0L)
+    private val playbackBytes = AtomicLong(0L)
     @Volatile private var closed = false
     @Volatile private var current: Entry? = null
     @Volatile private var next: Entry? = null
@@ -204,7 +209,10 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
                 legacyCacheDirectory.deleteRecursively()
                 purgeLegacyCache()
                 restorePinnedEntries()
-                totalBytes.set(directory.listFiles()?.filter { it.extension == "bin" }?.sumOf { it.length() } ?: 0L)
+                val playbackFiles = directory.listFiles()?.filter {
+                    it.extension == "bin" && byId[it.nameWithoutExtension]?.pinned != true
+                }
+                playbackBytes.set(playbackFiles?.sumOf { it.length() } ?: 0L)
             } finally { initialized.countDown() }
         }
         acceptor.execute {
@@ -273,8 +281,41 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
     fun stats(url: String, contentKey: String = "", headers: Map<String, String> = emptyMap()): StreamCacheStats =
         findEntry(url, contentKey, headers)?.let { stats(it, 0) } ?: StreamCacheStats()
 
-    /** 输入：无；输出：与播放缓存共用的总容量上限，供管理页展示。 */
-    fun capacityBytes(): Long = StreamCacheTuning.BudgetBytes
+    fun availableDiskBytes(): Long? =
+        diskAvailableBytesOverride?.invoke()
+            ?: (if (directory.isDirectory) directory else appContext.filesDir).usableSpace
+
+    private fun diskHasSpace(bytes: Long = 0L): Boolean =
+        (availableDiskBytes() ?: 0L) >= StreamCacheTuning.ReserveDiskBytes + bytes
+
+    private fun writeHasSpace(offline: Boolean, bytes: Long): Boolean =
+        diskHasSpace(bytes) && (offline || playbackBytes.get() + bytes <= playbackBudgetBytes)
+
+    private inline fun writeWithinPlaybackBudget(bytes: Long, write: () -> Unit): Boolean {
+        if (bytes > 0L) {
+            while (true) {
+                val used = playbackBytes.get()
+                if (bytes > playbackBudgetBytes - used) return false
+                if (playbackBytes.compareAndSet(used, used + bytes)) break
+            }
+        }
+        try {
+            write()
+        } catch (failure: Exception) {
+            if (bytes > 0L) playbackBytes.addAndGet(-bytes)
+            throw failure
+        }
+        if (bytes < 0L) playbackBytes.addAndGet(bytes)
+        return true
+    }
+
+    // 调用方持有条目锁。Range 文件始终属于播放缓存。
+    private fun setPinned(value: Entry, pinned: Boolean) {
+        if (value.pinned == pinned) return
+        val bytes = value.file.length()
+        playbackBytes.addAndGet(if (pinned) -bytes else bytes)
+        value.pinned = pinned
+    }
 
     /** 输入：无；输出：把进程内所有主动缓存条目重新登记，避免冷启动后逐出逻辑误删它们。 */
     private fun restorePinnedEntries() {
@@ -407,7 +448,7 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
 
     /** 输入：待下载条目；输出：该条目的角色字节预算是否已经用尽。 */
     private fun budgetExhausted(value: Entry): Boolean {
-        // 用户主动缓存不参与播放窗口预算，只受总容量与磁盘余量约束。
+        // 用户主动缓存不参与播放窗口预算，只受磁盘余量约束。
         if (offlineDemand(value)) return false
         val role = when {
             value.roles and 1 != 0 -> 1
@@ -562,7 +603,7 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
             if ((value.roles == 2 && value.requests == 0 && !offline && !allowedNext()) ||
                 (value.prefixSuppressed && value.manifest == null && !offline)) return
             if (!offline && value.initialized && value.manifest == null && prefetchBudgetExhausted(value)) return
-            if (value.limited && totalBytes.get() >= StreamCacheTuning.BudgetBytes) return
+            if (value.limited && !writeHasSpace(offline, 1L)) return
             value.limited = false
             value.downloading = true
             value.lastAttempt = now
@@ -592,7 +633,7 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
                 val sourcePath = properties.getProperty("sourcePath").orEmpty()
                 val currentPath = ContentCacheKey.sourcePath(value.url)
                 val pinned = properties.getProperty("pinned") == "true"
-                value.pinned = pinned || value.offlineRun
+                setPinned(value, pinned || value.offlineRun)
                 value.offlineVariantId = properties.getProperty("offlineVariantId")?.takeIf { it.isNotBlank() }
                 value.offlineAudioId = properties.getProperty("offlineAudioId")?.takeIf { it.isNotBlank() }
                 // 主动缓存不设保鲜期：用户点选的离线内容必须跨进程重启和换片周期保留。
@@ -625,7 +666,7 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
             val bytes = value.file.length()
             if (bytes > 0L) {
                 FileOutputStream(value.file, false).use { }
-                totalBytes.addAndGet(-bytes)
+                if (!value.pinned) playbackBytes.addAndGet(-bytes)
             }
             value.available = 0L
         }
@@ -733,6 +774,10 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
                 if (value.epoch != epoch || !needed(value)) return
                 val data = normalized.toByteArray()
                 val manifest = parseManifest(value, normalized, connection.url.toString())
+                val manifestBytes = (data.size - value.available).coerceAtLeast(0L)
+                if (!writeHasSpace(offline, manifestBytes) || !diskHasSpace(data.size.toLong())) {
+                    trim(value, offline, manifestBytes, diskBytes = data.size.toLong())
+                }
                 synchronized(value.signal) {
                     if (value.epoch != epoch || !needed(value)) return
                     if (offline && prefix > 0L && value.requests > 0) {
@@ -740,8 +785,16 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
                         return
                     }
                     val oldLength = value.available
-                    value.file.writeBytes(data)
-                    totalBytes.addAndGet(data.size - oldLength)
+                    if (!writeHasSpace(offline, (data.size - oldLength).coerceAtLeast(0L)) ||
+                        !diskHasSpace(data.size.toLong())) {
+                        value.limited = true
+                        return
+                    }
+                    val growth = if (value.pinned) 0L else data.size - oldLength
+                    if (!writeWithinPlaybackBudget(growth) { replaceCacheFile(value.file) { it.writeBytes(data) } }) {
+                        value.limited = true
+                        return
+                    }
                     value.mime = "application/vnd.apple.mpegurl"
                     value.resolvedBase = connection.url.toString()
                     value.manifest = manifest
@@ -786,9 +839,6 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
                     rangeHeader.substringAfterLast('/', "").toLongOrNull()
                 } else null
                 val length = contentRange ?: contentLength.takeIf { it >= 0L }?.let { start + it } ?: -1L
-                if (offline && length > StreamCacheTuning.BudgetBytes) {
-                    throw OfflineResponseException("视频超过缓存容量上限，请换线路")
-                }
                 response.use { input ->
                     val stream = synchronized(value.signal) {
                         if (value.epoch != epoch || !needed(value)) return
@@ -812,7 +862,7 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
                                 }
                                 // 完整响应已校验，从零重写并扣除旧前缀的占用。
                                 value.available = 0L
-                                totalBytes.addAndGet(-prefix)
+                                if (!value.pinned) playbackBytes.addAndGet(-prefix)
                             }
                             value.length = length
                             value.mime = mime.ifBlank { "application/octet-stream" }
@@ -821,6 +871,7 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
                         }
                     }
                     stream.use { output ->
+                        if (offline) saveInfo(value)
                         val buffer = ByteArray(StreamCacheTuning.ReadBytes)
                         while (needed(value) && value.epoch == epoch && (!value.prefixSuppressed || offlineDemand(value)) && !Thread.currentThread().isInterrupted) {
                             if (value.roles == 2 && value.requests == 0 && !offlineDemand(value) && !allowedNext()) break
@@ -831,11 +882,6 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
                                 }
                                 value.complete = true
                                 break
-                            }
-                            if (totalBytes.get() >= StreamCacheTuning.BudgetBytes || directory.usableSpace < StreamCacheTuning.ReserveDiskBytes) {
-                                // 主动缓存需要空间时只逐出临时缓存，绝不把自己或其它已点选内容删掉。
-                                trim(if (value.pinned) null else value)
-                                if (totalBytes.get() >= StreamCacheTuning.BudgetBytes || directory.usableSpace < StreamCacheTuning.ReserveDiskBytes) { value.limited = true; break }
                             }
                             val count = input.read(buffer)
                             if (count < 0) {
@@ -851,10 +897,32 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
                             if (rangeEnd?.let { count > it - value.available + 1L } == true) {
                                 throw OfflineResponseException("片源返回的分段数据超出声明范围，请换线路")
                             }
-                            output.write(buffer, 0, count)
-                            value.available += count
-                            totalBytes.addAndGet(count.toLong())
-                            synchronized(value.signal) { value.signal.notifyAll() }
+                            val bytes = count.toLong()
+                            val writingOffline = offlineDemand(value)
+                            if (!writeHasSpace(writingOffline, bytes)) trim(value, writingOffline, bytes)
+                            val written = synchronized(value.signal) {
+                                if (value.epoch != epoch || (offline && !needed(value))) return@synchronized false
+                                if (!writeHasSpace(writingOffline, bytes)) {
+                                    value.limited = true
+                                    return@synchronized false
+                                }
+                                val growth = if (value.pinned) 0L else bytes
+                                try {
+                                    if (!writeWithinPlaybackBudget(growth) { output.write(buffer, 0, count) }) {
+                                        value.limited = true
+                                        return@synchronized false
+                                    }
+                                } catch (failure: IOException) {
+                                    // 部分写入时保留已确认的连续前缀，避免下次续传重复追加。
+                                    runCatching { output.channel.truncate(value.available) }
+                                    if (!diskHasSpace(bytes)) value.limited = true
+                                    throw failure
+                                }
+                                value.available += count
+                                value.signal.notifyAll()
+                                true
+                            }
+                            if (!written) break
                         }
                     }
                 }
@@ -873,9 +941,10 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
                 finally { runCatching { retriever.release() } }
             }
             saveInfo(value)
-            trim(value)
+            trim(value, offline)
         } catch (error: Exception) {
             if (offline) {
+                if (error is IOException && !diskHasSpace(1L)) value.limited = true
                 val issue = when (error) {
                     is OfflineResponseException -> OfflineIssue(error.message.orEmpty(), terminal = true)
                     is SocketTimeoutException -> OfflineIssue("片源连接或读取超时，请重试或换线路")
@@ -895,7 +964,17 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
         }
     }
 
-    private fun saveInfo(value: Entry) {
+    private inline fun replaceCacheFile(file: File, write: (File) -> Unit) {
+        val temporary = File(directory, file.name + ".tmp")
+        try {
+            write(temporary)
+            if (!temporary.renameTo(file)) throw IOException("Unable to replace cache file")
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    private fun saveInfo(value: Entry) = synchronized(value.signal) {
         if (!value.initialized || !value.file.exists()) return
         value.savedAt = System.currentTimeMillis()
         Properties().apply {
@@ -913,7 +992,9 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
             setProperty("pinned", value.pinned.toString())
             value.offlineVariantId?.let { setProperty("offlineVariantId", it) }
             value.offlineAudioId?.let { setProperty("offlineAudioId", it) }
-        }.also { properties -> value.info.outputStream().use { properties.store(it, null) } }
+        }.let { properties ->
+            replaceCacheFile(value.info) { file -> file.outputStream().use { properties.store(it, null) } }
+        }
     }
 
     private fun parseManifest(value: Entry, text: String, base: String): Manifest {
@@ -1035,6 +1116,7 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
         networkAllowed: () -> Boolean = ::offlineAllowed,
         headers: Map<String, String> = emptyMap(),
     ): OfflineDownloadResult {
+        initialized.await()
         val root = synchronized(playbackSelection) {
             entry(url, contentKey, headers).also { value ->
                 offlineRoots[contentKey] = value
@@ -1053,7 +1135,7 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
                 }
                 val failure = driveOffline(root)
                 val progress = offlineProgress(root)
-                if (progress.fraction == 1f) {
+                if (progress.fraction == 1f && driveOffline(root) == null && offlineTreeComplete(root)) {
                     root.fetchedAt = System.currentTimeMillis()
                     saveInfo(root)
                     onProgress(progress)
@@ -1105,8 +1187,10 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
             val root = entry(url, key, headers)
             offlineRoots[key] = root
             restoreTree(root).forEach { value ->
-                value.pinned = true
-                value.deleteWhenUnused = false
+                synchronized(value.signal) {
+                    setPinned(value, true)
+                    value.deleteWhenUnused = false
+                }
             }
         }
     }
@@ -1132,12 +1216,14 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
         val candidates = restoreTree(root)
         val retained = offlineRoots.values.distinct().flatMap { restoreTree(it) }.toSet()
         candidates.filter { it !in retained }.forEach { value ->
-            value.pinned = false
-            value.offlineRun = false
-            value.deleteWhenUnused = true
-            if (value.requests == 0) {
-                value.epoch++
-                runCatching { value.connection?.disconnect() }
+            synchronized(value.signal) {
+                setPinned(value, false)
+                value.offlineRun = false
+                value.deleteWhenUnused = true
+                if (value.requests == 0) {
+                    value.epoch++
+                    runCatching { value.connection?.disconnect() }
+                }
             }
             saveInfoSafely(value)
         }
@@ -1168,7 +1254,7 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
                         val size = if (file.extension == "bin") file.length() else 0L
                         if (file.delete()) {
                             freed += size
-                            totalBytes.addAndGet(-size)
+                            playbackBytes.addAndGet(-size)
                             rangeFiles.remove(file.absolutePath)
                         } else if (file.exists()) removedAll = false
                     }
@@ -1210,13 +1296,16 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
         synchronized(value.signal) {
             if (!value.offlineRun) {
                 value.offlineIssue = null
+                value.limited = false
                 value.fullRestartHighWater = 0L
                 value.stalledFullRestarts = 0
                 value.lastAttempt = 0L
             }
-            value.pinned = true
+            val newlyPinned = !value.pinned
+            setPinned(value, true)
             value.deleteWhenUnused = false
             value.offlineRun = true
+            if (newlyPinned && value.complete) saveInfoSafely(value)
         }
     }
 
@@ -1225,8 +1314,8 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
         if (depth > 6) return "片源的播放列表嵌套过深，请换线路"
         markOffline(value)
         if (value.manifest?.live == true) return "直播内容不支持离线缓存"
+        if (value.limited) return "存储空间不足，释放空间后可重试"
         ensure(value)
-        if (value.limited) return "存储空间不足，请先清理缓存"
         val issue = value.offlineIssue
         if (issue?.terminal == true) return issue.message
         val manifest = value.manifest ?: return null
@@ -1251,13 +1340,28 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
         if (manifest.segments.isEmpty()) return "片源的播放列表没有可下载的分片，请换线路"
         var submitted = 0
         for (segment in manifest.segments) {
-            if (segmentReady(segment)) continue
+            if (segmentReady(segment)) {
+                segment.dependencies.forEach(::retainReadyOfflineEntry)
+                retainReadyOfflineEntry(segment.entry)
+                continue
+            }
             if (submitted >= StreamCacheTuning.SegmentsPerTrack) break
             segment.dependencies.forEach { dependency -> driveOffline(dependency, depth + 1)?.let { return it } }
             driveOffline(segment.entry, depth + 1)?.let { return it }
             submitted++
         }
         return null
+    }
+
+    private fun retainReadyOfflineEntry(value: Entry) {
+        if (value.pinned) return
+        synchronized(value.signal) {
+            if (!value.pinned) {
+                setPinned(value, true)
+                value.deleteWhenUnused = false
+                saveInfoSafely(value)
+            }
+        }
     }
 
     private fun offlineVariant(value: Entry, manifest: Manifest): Entry? =
@@ -1708,7 +1812,7 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
                     value.mime = connection.contentType?.substringBefore(';')?.ifBlank { value.mime } ?: value.mime
                     sendHeaders()
                     val oldBytes = span.file.length()
-                    if (span.available == 0L && oldBytes > 0L) { span.file.writeBytes(byteArrayOf()); totalBytes.addAndGet(-oldBytes) }
+                    if (span.available == 0L && oldBytes > 0L) { span.file.writeBytes(byteArrayOf()); playbackBytes.addAndGet(-oldBytes) }
                     sink = FileOutputStream(span.file, span.available > 0)
                     connection.inputStream.use { input ->
                         var left = actualEnd + 1 - position
@@ -1716,10 +1820,14 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
                             val count = input.read(buffer, 0, min(buffer.size.toLong(), left).toInt())
                             if (count < 0) break
                             if (sink != null) {
-                                if (totalBytes.get() + count >= StreamCacheTuning.BudgetBytes || directory.usableSpace < StreamCacheTuning.ReserveDiskBytes) trim(null)
-                                if (totalBytes.get() + count >= StreamCacheTuning.BudgetBytes || directory.usableSpace < StreamCacheTuning.ReserveDiskBytes) {
-                                    sink?.close(); sink = null
-                                } else { sink?.write(buffer, 0, count); span.available += count; totalBytes.addAndGet(count.toLong()) }
+                                if (!writeHasSpace(false, count.toLong())) trim(null, bytes = count.toLong())
+                                if (diskHasSpace(count.toLong()) &&
+                                    writeWithinPlaybackBudget(count.toLong()) { sink?.write(buffer, 0, count) }) {
+                                    span.available += count
+                                } else {
+                                    sink?.close()
+                                    sink = null
+                                }
                             }
                             output.write(buffer, 0, count); position += count; left -= count
                             value.readPosition = position
@@ -1793,8 +1901,14 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
     }
 
     /** 输入：缓存预算；输出：仅逐出未使用/已看过分片，活动文件不边下载边逐出重下。 */
-    @Synchronized private fun trim(writing: Entry?) {
-        fun needsSpace() = totalBytes.get() >= StreamCacheTuning.BudgetBytes - StreamCacheTuning.CurrentAheadBytes || directory.usableSpace < StreamCacheTuning.ReserveDiskBytes
+    @Synchronized private fun trim(
+        writing: Entry?,
+        offline: Boolean = false,
+        bytes: Long = 0L,
+        diskBytes: Long = bytes,
+    ) {
+        val target = playbackBudgetBytes - min(StreamCacheTuning.CurrentAheadBytes, playbackBudgetBytes / 4)
+        fun needsSpace() = !diskHasSpace(diskBytes) || (!offline && playbackBytes.get() + bytes > target)
         if (!needsSpace()) return
         val candidates = entries.values.filter {
             !it.pinned && it !== writing && !it.downloading && it.requests == 0 &&
@@ -1803,22 +1917,28 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
         for (candidate in candidates) {
             if (!needsSpace()) break
             synchronized(candidate.signal) {
-                if (!candidate.downloading && candidate.requests == 0) {
+                if (!candidate.pinned && !candidate.downloading && candidate.requests == 0) {
                     val bytes = candidate.file.length()
                     if (candidate.file.delete()) {
                         candidate.available = 0L; candidate.initialized = false
                         candidate.complete = false; candidate.limited = false
                         candidate.info.delete()
-                        totalBytes.addAndGet(-bytes)
+                        playbackBytes.addAndGet(-bytes)
                     }
                 }
             }
         }
+        if (!needsSpace()) return
         val known = byId.keys
-        val pinnedPrefixes = byId.values.filter { it.pinned }.map { it.id }
         fun pinnedFile(file: File): Boolean {
-            val base = file.nameWithoutExtension.substringBefore("-range-")
-            return pinnedPrefixes.any { base == it || base.startsWith("$it-") }
+            val base = file.nameWithoutExtension
+            if (base.contains("-range-")) return false
+            var prefix = base
+            while (prefix.contains('-')) {
+                if (byId[prefix]?.pinned == true) return true
+                prefix = prefix.substringBeforeLast('-')
+            }
+            return false
         }
         directory.listFiles()?.filter {
             it.extension == "bin" && it.nameWithoutExtension !in known && !pinnedFile(it) &&
@@ -1827,8 +1947,16 @@ internal class StreamingCacheProxy(context: Context, private val offlinePolicyOv
             if (needsSpace()) {
                 activeRangeFiles.compute(it.absolutePath) { _, active ->
                     if ((active?.get() ?: 0L) == 0L) {
-                        val size = it.length()
-                        if (it.delete()) { totalBytes.addAndGet(-size); rangeFiles[it.absolutePath]?.available = 0L; File(directory, it.nameWithoutExtension + ".properties").delete() }
+                        synchronized(registration) {
+                            if (it.nameWithoutExtension !in known && !pinnedFile(it)) {
+                                val size = it.length()
+                                if (it.delete()) {
+                                    playbackBytes.addAndGet(-size)
+                                    rangeFiles[it.absolutePath]?.available = 0L
+                                    File(directory, it.nameWithoutExtension + ".properties").delete()
+                                }
+                            }
+                        }
                     }
                     active
                 }

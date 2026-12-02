@@ -47,7 +47,7 @@ internal data class OfflineRecord(
 
 internal data class OfflineCacheState(
     val records: List<OfflineRecord> = emptyList(),
-    val capacityBytes: Long = 0L,
+    val availableBytes: Long? = null,
 ) {
     /** 已落盘（含下载中的部分字节）总占用。 */
     val totalBytes: Long get() = records.sumOf { it.bytes }
@@ -86,7 +86,7 @@ internal class OfflineCacheManager internal constructor(
     private val pendingDeletes = mutableMapOf<String, OfflineRecord>()
     private val stateFile = File(appContext.filesDir, "offline-cache.json")
 
-    var state by mutableStateOf(OfflineCacheState(capacityBytes = cache.capacityBytes()))
+    var state by mutableStateOf(OfflineCacheState(availableBytes = cache.availableDiskBytes()))
         private set
 
     @Volatile private var running = true
@@ -466,9 +466,13 @@ internal class OfflineCacheManager internal constructor(
     private fun publish(persistNow: Boolean) {
         val snapshot = synchronized(lock) { records.values.toList() }
         main.post {
-            state = OfflineCacheState(snapshot, cache.capacityBytes())
+            state = OfflineCacheState(snapshot, cache.availableDiskBytes())
         }
         if (persistNow) synchronized(lock) { persistLocked() }
+    }
+
+    fun refreshAvailableSpace() {
+        main.post { state = state.copy(availableBytes = cache.availableDiskBytes()) }
     }
 
     private fun wake() = synchronized(lock) { lock.notifyAll() }

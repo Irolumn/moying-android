@@ -34,6 +34,64 @@ internal object OfflineCacheRegression {
         private val failures = mutableListOf<String>()
 
         fun run(only: String?) {
+            case("offline_above_playback_budget", only) { context ->
+                Origin().use { origin ->
+                    val budget = 128L * 1024L
+                    val direct = origin.url("/large.mp4")
+                    val playlist = origin.url("/above-budget.m3u8")
+                    val directKey = ContentCacheKey.root("above-budget-direct", "route", 1)
+                    val playlistKey = ContentCacheKey.root("above-budget-hls", "route", 1)
+
+                    withProxy(context, playbackBudgetBytes = budget) { proxy ->
+                        checkThat(proxy.downloadOffline(direct, directKey).success, "explicit direct download exceeds automatic cache budget")
+                        checkThat(proxy.downloadOffline(playlist, playlistKey).success, "explicit HLS download exceeds automatic cache budget")
+                        checkThat(proxy.offlineReady(direct, directKey), "direct download remains ready after a second download")
+                        checkThat(proxy.offlineReady(playlist, playlistKey), "HLS download is ready")
+                    }
+                    withProxy(context, playbackBudgetBytes = budget) { proxy ->
+                        proxy.restoreOfflineOwners(listOf(direct to directKey, playlist to playlistKey))
+                        origin.online.set(false)
+                        val requestCount = origin.requests.size
+                        checkThat(get(proxy.proxyUrl(direct, directKey)).contentEquals(pattern(0, Origin.LargeSize.toInt())), "restored direct download is byte-exact")
+                        val rewritten = String(get(proxy.proxyUrl(playlist, playlistKey)))
+                        val segment = rewritten.lineSequence().first { it.startsWith("http://127.0.0.1") }
+                        checkThat(get(segment).contentEquals(pattern(0, Origin.SmallSize.toInt())), "restored HLS segment is byte-exact")
+                        checkThat(origin.requests.size == requestCount, "restored manual downloads never contact the origin")
+                    }
+                }
+            }
+            case("disk_reserve_resume", only) { context ->
+                val available = AtomicLong(Long.MAX_VALUE)
+                Origin(slow = true).use { origin ->
+                    withProxy(context, diskAvailableBytesOverride = available::get) { proxy ->
+                        OfflineCacheManager(context, proxy, { true }, { true }).use { queue ->
+                            val movie = movie("disk-reserve")
+                            val source = origin.url("/large.mp4")
+                            val key = ContentCacheKey.root(movie.id, "route", 1)
+                            queue.enqueue(listOf(OfflineRequest(movie, "route", "Route", 1, Episode(1, "One", source), source)))
+                            await("download has written an initial prefix") {
+                                cacheFiles(context).any { it.extension == "bin" && it.length() >= 65_536L }
+                            }
+                            available.set(StreamCacheTuning.ReserveDiskBytes)
+                            await("insufficient space becomes a retryable failure") {
+                                queue.state.recordFor(key)?.status == OfflineStatus.FAILED
+                            }
+                            checkThat(queue.state.recordFor(key)?.message?.contains("空间") == true, "failure explains insufficient space")
+                            checkThat(cacheFiles(context).any { it.extension == "bin" && it.length() in 1L until Origin.LargeSize }, "partial bytes remain on disk")
+                            available.set(Long.MAX_VALUE)
+                            queue.resume(key)
+                            await("retry resumes and finishes after space becomes available", 15_000L) {
+                                queue.state.recordFor(key)?.status == OfflineStatus.COMPLETED
+                            }
+                            checkThat(origin.requests.any { it.path == "/large.mp4" && it.start > 0L }, "retry requests a nonzero range")
+                            origin.online.set(false)
+                            val requestCount = origin.requests.size
+                            checkThat(get(proxy.proxyUrl(source, key)).contentEquals(pattern(0, Origin.LargeSize.toInt())), "resumed result is byte-exact")
+                            checkThat(origin.requests.size == requestCount, "resumed file plays without any request to the origin")
+                        }
+                    }
+                }
+            }
             case("policy", only) { context ->
                 val allowed = AtomicBoolean(true)
                 Origin(slow = true).use { origin ->
@@ -340,8 +398,19 @@ internal object OfflineCacheRegression {
         }
     }
 
-    private inline fun withProxy(context: Context, allowed: AtomicBoolean = AtomicBoolean(true), action: (StreamingCacheProxy) -> Unit) {
-        val proxy = StreamingCacheProxy(context) { allowed.get() }
+    private inline fun withProxy(
+        context: Context,
+        allowed: AtomicBoolean = AtomicBoolean(true),
+        playbackBudgetBytes: Long = StreamCacheTuning.BudgetBytes,
+        noinline diskAvailableBytesOverride: (() -> Long)? = null,
+        action: (StreamingCacheProxy) -> Unit,
+    ) {
+        val proxy = StreamingCacheProxy(
+            context,
+            offlinePolicyOverride = { allowed.get() },
+            playbackBudgetBytes = playbackBudgetBytes,
+            diskAvailableBytesOverride = diskAvailableBytesOverride,
+        )
         try { action(proxy) } finally {
             proxy.close()
             for (name in listOf("downloads", "jobs", "clients", "acceptor", "control")) runCatching {
