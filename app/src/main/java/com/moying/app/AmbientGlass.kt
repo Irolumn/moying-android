@@ -115,8 +115,14 @@ internal fun AmbientGlassSurface(
     // The poster and its lens share local coordinates and move as a unit.
     val posterStyle = style == CatalogGlassStyle.OSHIN_POSTER
     val alignedBackdrop = style == CatalogGlassStyle.PLAYGROUND || (posterStyle && posterMaterial != null)
-    val material = if (alignedBackdrop) posterMaterial else remember(density, Theme.isDark, style) {
-        createNavigationGlassEffect(density, style)
+    val sampleScale = if (style == CatalogGlassStyle.SCROLL && !alignedBackdrop && !refractContent) {
+        val scaleState = remember(tuningState, style) {
+            derivedStateOf { glassSampleScale(catalogBlurRadius(style, 0f, tuningState.value)) }
+        }
+        scaleState.value
+    } else 1f
+    val material = if (alignedBackdrop) posterMaterial else remember(density, Theme.isDark, style, sampleScale) {
+        createNavigationGlassEffect(density * sampleScale, style)
     }
     val glassLayer = rememberGraphicsLayer()
     val contentLayer = if (refractContent) rememberGraphicsLayer() else null
@@ -143,7 +149,14 @@ internal fun AmbientGlassSurface(
                 outline.roundRect.bottomRightCornerRadius.x, outline.roundRect.bottomLeftCornerRadius.x,
             ) else floatArrayOf(0f, 0f, 0f, 0f)
             val padding = ceil(Theme.NavGlass.SamplePadding.toPx())
-            val dimensions = IntSize(ceil(size.width + padding * 2f).toInt(), ceil(size.height + padding * 2f).toInt())
+            // Match the lens geometry to the reduced wallpaper buffer before expanding it for display.
+            val samplePadding = padding * sampleScale
+            val sampleSize = Size(size.width * sampleScale, size.height * sampleScale)
+            val sampleRadii = if (sampleScale == 1f) radii else FloatArray(radii.size) { radii[it] * sampleScale }
+            val dimensions = IntSize(
+                ceil(sampleSize.width + samplePadding * 2f).toInt(),
+                ceil(sampleSize.height + samplePadding * 2f).toInt(),
+            )
             val rim = Brush.verticalGradient(listOf(Theme.NavGlass.TopRim, Theme.NavGlass.QuietRim, Theme.NavGlass.BottomRim))
             val outerStroke = Theme.NavGlass.OuterStroke.toPx()
             val rimOutline = shape.createOutline(Size((size.width - outerStroke).coerceAtLeast(0f), (size.height - outerStroke).coerceAtLeast(0f)), layoutDirection, this)
@@ -161,7 +174,7 @@ internal fun AmbientGlassSurface(
                 val canSample = backdrop?.ready == true && (alignedBackdrop || !bounds.isEmpty)
                 if (material != null && backdrop != null && canSample) {
                     // 直接使用导航同一材质，仅保留卡片自身圆角；卡片不绘制导航选中胶囊。
-                    material.update(size, padding, Rect.Zero, contact, progress, cornerRadii = radii,
+                    material.update(sampleSize, samplePadding, Rect.Zero, contact * sampleScale, progress, cornerRadii = sampleRadii,
                         selectionLens = false, surfaceTint = surfaceTint, releaseProgress = touchInteraction.releaseProgress,
                         tuning = tuning,
                         lightDirection = if (tunable && tuning.highlight > 0f) light.value
@@ -194,22 +207,30 @@ internal fun AmbientGlassSurface(
                         val scaleX = (endX.x - origin.x) / (sourceCoordinates?.size?.width?.toFloat() ?: backdrop.bounds.width).coerceAtLeast(1f)
                         val scaleY = (endY.y - origin.y) / (sourceCoordinates?.size?.height?.toFloat() ?: backdrop.bounds.height).coerceAtLeast(1f)
                         contentLayer?.record { this@onDrawWithContent.drawContent() }
-                        val sampleScale = Size(scaleX, scaleY)
-                        if (contentLayer != null || recordedOrigin != origin || recordedScale != sampleScale) {
+                        val projectionScale = Size(scaleX, scaleY)
+                        if (contentLayer != null || recordedOrigin != origin || recordedScale != projectionScale) {
                             glassLayer.record(size = dimensions) {
                                 // Keep the blur/refraction margin and cull wallpaper outside this card.
                                 clipRect(0f, 0f, dimensions.width.toFloat(), dimensions.height.toFloat()) {
-                                    translate(padding + origin.x, padding + origin.y) {
-                                        scale(scaleX, scaleY, pivot = Offset.Zero) { drawLayer(backdrop.layer) }
+                                    translate(samplePadding + origin.x * sampleScale, samplePadding + origin.y * sampleScale) {
+                                        scale(scaleX * sampleScale, scaleY * sampleScale, pivot = Offset.Zero) {
+                                            drawLayer(backdrop.layer)
+                                        }
                                     }
                                     if (contentLayer != null) translate(padding, padding) { drawLayer(contentLayer) }
                                 }
                             }
                             recordedOrigin = origin
-                            recordedScale = sampleScale
+                            recordedScale = projectionScale
                         }
                     }
-                    translate(-padding, -padding) { drawLayer(glassLayer) }
+                    translate(-padding, -padding) {
+                        if (sampleScale == 1f) {
+                            drawLayer(glassLayer)
+                        } else {
+                            scale(1f / sampleScale, 1f / sampleScale, pivot = Offset.Zero) { drawLayer(glassLayer) }
+                        }
+                    }
                 } else if (tunable && !posterStyle) {
                     val fallbackTint = surfaceTint ?: Theme.Colors.Elevated
                     drawOutline(outline, fallbackTint.copy(alpha = tuning.translucentOpacity))

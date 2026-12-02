@@ -64,7 +64,10 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
     }
     fun navigateTo(page: Int) = settleTo(page, Theme.Size.EmptyFraction)
 
-    private fun settleTo(page: Int, velocity: Float) {
+    // A tap to a list lands before the next gesture can hit the outgoing page.
+    fun showListPage(page: Int) = settleTo(page, Theme.Size.EmptyFraction, animate = false)
+
+    private fun settleTo(page: Int, velocity: Float, animate: Boolean = true) {
         val target = page.coerceIn(Theme.PagerMotion.HomePage, Theme.PagerMotion.HistoryPage)
         val token = ++generation
         navDragging = false
@@ -73,11 +76,15 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
         settling = true
         settleJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val speed = abs(velocity).takeIf { it.isFinite() }?.coerceAtMost(Theme.NavGlass.MaxSwipeVelocity) ?: 0f
-                pager.animateScrollToPage(target, animationSpec = spring(
-                    dampingRatio = Theme.PagerMotion.SettleDamping,
-                    stiffness = Theme.PagerMotion.SettleStiffness + speed * Theme.PagerMotion.VelocityStiffness,
-                ))
+                if (animate) {
+                    val speed = abs(velocity).takeIf { it.isFinite() }?.coerceAtMost(Theme.NavGlass.MaxSwipeVelocity) ?: 0f
+                    pager.animateScrollToPage(target, animationSpec = spring(
+                        dampingRatio = Theme.PagerMotion.SettleDamping,
+                        stiffness = Theme.PagerMotion.SettleStiffness + speed * Theme.PagerMotion.VelocityStiffness,
+                    ))
+                } else {
+                    pager.scrollToPage(target)
+                }
                 if (token == generation) committedPage = target
             } finally {
                 if (token == generation) settling = false

@@ -105,6 +105,9 @@ fun NavLiquidGlass(
     content: @Composable BoxScope.(State<Float>) -> Unit,
 ) {
     val tuningState = LocalGlassTuning.current
+    val samplingScale = remember(tuningState) {
+        derivedStateOf { glassSampleScale(catalogBlurRadius(CatalogGlassStyle.BOTTOM_TABS, 0f, tuningState.value)) }
+    }
     val light = LocalGlassLight.current
     val backdrop = if (glassEnabled) LocalPageBackdrop.current else null
     val ambient = if (glassEnabled) LocalAmbientBackdrop.current else null
@@ -114,6 +117,9 @@ fun NavLiquidGlass(
     // Keep the compiled material and its last uniform snapshot across switch changes.
     val material by remember(density.density) {
         lazy(LazyThreadSafetyMode.NONE) { createNavigationGlassEffect(density.density, CatalogGlassStyle.BOTTOM_TABS) }
+    }
+    val blurredMaterial by remember(density.density) {
+        lazy(LazyThreadSafetyMode.NONE) { createNavigationGlassEffect(density.density * .5f, CatalogGlassStyle.BOTTOM_TABS) }
     }
     val glassLayer = rememberGraphicsLayer()
     val animationScope = rememberCoroutineScope()
@@ -285,8 +291,12 @@ fun NavLiquidGlass(
         navigationWidth = it.size.width.toFloat()
     }) {
       Box(Modifier.matchParentSize().drawWithCache {
+        val sampleRatio = samplingScale.value
         val padding = ceil(Theme.NavGlass.SamplePadding.toPx())
-        val layerSize = IntSize(ceil(size.width + padding * 2f).toInt(), ceil(size.height + padding * 2f).toInt())
+        val layerSize = IntSize(
+            ceil((size.width + padding * 2f) * sampleRatio).toInt(),
+            ceil((size.height + padding * 2f) * sampleRatio).toInt(),
+        )
         val capsuleInset = Theme.NavGlass.CapsuleInset.toPx()
         val capsuleGap = Theme.NavGlass.CapsuleGap.toPx()
         val stroke = Theme.NavGlass.CapsuleStroke.toPx()
@@ -325,7 +335,9 @@ fun NavLiquidGlass(
             // children update without a per-frame observable invalidation loop.
             val inputLayer = if (usePage) backdrop?.pageLayer else ambient?.takeIf { it.ready }?.layer
             val inputBounds = if (usePage) backdrop?.hostBounds else ambient?.bounds
-            val effect = if (inputLayer != null && inputBounds != null && placed != null) material else null
+            val effect = if (inputLayer != null && inputBounds != null && placed != null) {
+                if (sampleRatio == 1f) material else blurredMaterial
+            } else null
             val tuning = tuningState.value
             if (effect == null) {
                 val fill = if (glassEnabled) Theme.NavGlass.FallbackFill.copy(alpha = tuning.translucentOpacity)
@@ -340,15 +352,16 @@ fun NavLiquidGlass(
                 val sy = ((endY.y - origin.y) / size.height.coerceAtLeast(1f)).coerceAtLeast(.01f)
                 // The moving lens is part of the shell's coordinate mapping, so
                 // both read the page through a single blur and shader pass.
-                effect.update(size, padding, capsule, contact, progress,
+                val sampleCapsule = Rect(capsule.topLeft * sampleRatio, capsule.bottomRight * sampleRatio)
+                effect.update(size * sampleRatio, padding * sampleRatio, sampleCapsule, contact * sampleRatio, progress,
                     surfaceTint = Theme.NavGlass.Tint, releaseProgress = touchInteraction.releaseProgress,
                     tuning = tuning,
                     lightDirection = if (tuning.highlight > 0f) light.value else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY))
                 val renderEffect = effect.effect
                 if (glassLayer.renderEffect !== renderEffect) glassLayer.renderEffect = renderEffect
                 val sampleOffset = Offset(padding + (inputBounds.left - origin.x) / sx,
-                    padding + (inputBounds.top - origin.y) / sy)
-                val sampleScale = Size(1f / sx, 1f / sy)
+                    padding + (inputBounds.top - origin.y) / sy) * sampleRatio
+                val sampleScale = Size(sampleRatio / sx, sampleRatio / sy)
                 if (recordedLayer !== inputLayer || recordedOffset != sampleOffset || recordedScale != sampleScale) {
                     glassLayer.record(size = layerSize) {
                         // Cull page draws outside the navigation viewport and its sampling margin.
@@ -362,7 +375,9 @@ fun NavLiquidGlass(
                     recordedOffset = sampleOffset
                     recordedScale = sampleScale
                 }
-                translate(-padding, -padding) { drawLayer(glassLayer) }
+                translate(-padding, -padding) {
+                    scale(1f / sampleRatio, 1f / sampleRatio, pivot = Offset.Zero) { drawLayer(glassLayer) }
+                }
             }
             drawRoundRect(Theme.Colors.Text.copy(alpha = Theme.NavGlass.CapsuleTintAlpha * (1f - progress)),
                 capsule.topLeft, capsule.size, CornerRadius(lensHeight / 2f))

@@ -141,7 +141,13 @@ class MainActivity : ComponentActivity() {
         val pageNavigation = rememberScreenPagerState(pager)
         val screen = Theme.PagerMotion.PageNames[pageNavigation.committedPage]
         val playerActive = pageNavigation.activePage == Theme.PagerMotion.PlayerPage
-        val playerSurfaceVisible = kotlin.math.abs(pageNavigation.position.value - Theme.PagerMotion.PlayerPage) < .5f
+        val playerSurfaceVisible = remember(pageNavigation) {
+            derivedStateOf(structuralEqualityPolicy()) {
+                val playerPage = Theme.PagerMotion.PlayerPage
+                (pageNavigation.committedPage == playerPage || pager.targetPage == playerPage) &&
+                    kotlin.math.abs(pageNavigation.position.value - playerPage) < .5f
+            }
+        }
         val firstMovie = repository.fallbackMovie
         var movieId by rememberSaveable { mutableStateOf(playbackSession.selection?.movieId ?: repository.history.firstOrNull()?.movieId ?: "") }
         var offlineMode by rememberSaveable { mutableStateOf(false) }
@@ -232,8 +238,12 @@ class MainActivity : ComponentActivity() {
         }
         fun navigateToPage(index: Int) {
             if (pageNavigation.activePage == index) return
-            if (index == Theme.PagerMotion.PlayerPage) preparePlayerPage()
-            pageNavigation.navigateTo(index)
+            if (index == Theme.PagerMotion.PlayerPage) {
+                preparePlayerPage()
+                pageNavigation.navigateTo(index)
+            } else {
+                pageNavigation.showListPage(index)
+            }
         }
 
         SideEffect {
@@ -302,7 +312,7 @@ class MainActivity : ComponentActivity() {
                                     playbackSession = playbackSession, playbackOwner = playbackOwner,
                                     onSwitchMovie = { target, history -> openMovie(target, history) },
                                     bottomPadding = navigationContentPadding,
-                                    active = playerActive, surfaceVisible = playerSurfaceVisible,
+                                    active = playerActive, surfaceVisible = playerSurfaceVisible.value,
                                     routesOverride = if (offlineMode) {
                                         offlineCache.routesFor(selected.id).sortedBy { if (it.id == offlineRouteId) 0 else 1 }
                                     } else null,

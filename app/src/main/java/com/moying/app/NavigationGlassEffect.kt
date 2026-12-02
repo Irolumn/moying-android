@@ -305,9 +305,8 @@ float circleMap(float x) {
 
 
 // 输入局部坐标和透镜几何；输出原 APK 的圆弧折射位移，中央不发生位移。
-float2 catalogLens(float2 point, float2 halfSize, float radius, float height, float amount) {
+float2 catalogLens(float2 point, float2 halfSize, float radius, float sd, float height, float amount) {
     if (height <= 0.0 || amount <= 0.0) return float2(0.0);
-    float sd = sdRoundedRect(point, halfSize, radius);
     if (-sd >= height) return float2(0.0);
     sd = min(sd, 0.0);
     float d = circleMap(clamp(1.0 - -sd / height, 0.0, 1.0)) * -amount;
@@ -360,10 +359,11 @@ half4 catalogSample(float2 refractedCoord, float2 dispersedCoord) {
 
 // 输入原 APK 解析法线；输出同一方向高光（45 度、线性 falloff）。
 float3 catalogHighlight(float2 point, float2 halfSize, float radius, float sd, float2 light) {
+    float width = max(highlightWidth, 0.5);
+    if (-sd >= width * 1.5) return float3(0.0);
     float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
     float2 grad = gradSdRoundedRect(point, halfSize, gradRadius);
     float d = dot(grad, light);
-    float width = max(highlightWidth, 0.5);
     float edge = 1.0 - smoothstep(width * 0.5, width * 1.5, max(-sd, 0.0));
     return float3(step(0.0, d), edge * pow(abs(d), highlightFalloff), edge);
 }
@@ -377,6 +377,8 @@ half4 main(float2 coord) {
     float mask = 1.0 - smoothstep(-0.75, 0.75, sd);
     if (mask <= 0.0) return half4(0.0);
     float2 mappedPoint = point;
+    float mappedRadius = radius;
+    float mappedSd = sd;
     float2 dispersedCoord = float2(0.0);
     float3 capsuleLight = float3(0.0);
     float2 light = normalize(lightDirection + (touch / max(size, float2(1.0)) - 0.5) * press);
@@ -386,11 +388,16 @@ half4 main(float2 coord) {
         float csd = sdRoundedRect(capsulePoint, capsuleHalf, capsuleHalf.y);
         float capsuleMask = 1.0 - smoothstep(-0.75, 0.75, csd);
         if (capsuleMask > 0.0) {
-            float2 displacement = catalogLens(capsulePoint, capsuleHalf, capsuleHalf.y,
+            float2 displacement = catalogLens(capsulePoint, capsuleHalf, capsuleHalf.y, csd,
                 capsuleLensHeight, capsuleRefraction * capsuleStrength);
             mappedPoint += displacement;
-            float dispersionIntensity = dispersion * ((capsulePoint.x * capsulePoint.y) / max(capsuleHalf.x * capsuleHalf.y, 1.0));
-            dispersedCoord = displacement * dispersionIntensity;
+            float2 mappedCentered = mappedPoint - halfSize;
+            mappedRadius = min(radiusAt(mappedCentered, cornerRadii), min(halfSize.x, halfSize.y));
+            mappedSd = sdRoundedRect(mappedCentered, halfSize, mappedRadius);
+            if (dispersion != 0.0) {
+                float dispersionIntensity = dispersion * ((capsulePoint.x * capsulePoint.y) / max(capsuleHalf.x * capsuleHalf.y, 1.0));
+                dispersedCoord = displacement * dispersionIntensity;
+            }
             capsuleLight = catalogHighlight(capsulePoint, capsuleHalf, capsuleHalf.y, csd, light);
             capsuleLight.y *= capsuleMask * capsuleStrength;
             capsuleLight.z *= capsuleMask * capsuleStrength;
@@ -398,14 +405,17 @@ half4 main(float2 coord) {
     }
     // 两层仅合成坐标，沿用现有一次 GPU 材质绘制，前景图标与文字不参与采样。
     float2 mappedCentered = mappedPoint - halfSize;
-    float mappedRadius = min(radiusAt(mappedCentered, cornerRadii), min(halfSize.x, halfSize.y));
-    float2 shellDisplacement = catalogLens(mappedCentered, halfSize, mappedRadius, refractionHeight, refractionAmount);
+    float2 shellDisplacement = catalogLens(mappedCentered, halfSize, mappedRadius, mappedSd, refractionHeight, refractionAmount);
     mappedPoint += shellDisplacement;
-    dispersedCoord += shellDisplacement * dispersion * ((mappedCentered.x * mappedCentered.y) / max(halfSize.x * halfSize.y, 1.0));
+    if (dispersion != 0.0) {
+        dispersedCoord += shellDisplacement * dispersion * ((mappedCentered.x * mappedCentered.y) / max(halfSize.x * halfSize.y, 1.0));
+    }
     float2 displacement = mappedPoint - point;
     float2 fromTouch = point - touch;
-    float touchFalloff = exp(-dot(fromTouch, fromTouch) / max(touchRadius * touchRadius, 1.0));
-    displacement -= fromTouch * touchBulge * press * touchFalloff;
+    if (press != 0.0 && touchBulge != 0.0) {
+        float touchFalloff = exp(-dot(fromTouch, fromTouch) / max(touchRadius * touchRadius, 1.0));
+        displacement -= fromTouch * touchBulge * press * touchFalloff;
+    }
     // 释放后仅扰动触点附近的既有采样坐标；边界与时间端点连续归零，不新增纹理采样。
     if (releaseProgress > 0.0 && releaseProgress < 1.0) {
         float distance = length(fromTouch);

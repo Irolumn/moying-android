@@ -13,6 +13,11 @@ internal val CatalogGlassStyle.isTunable: Boolean
         else -> false
     }
 
+// A blurred background can use a smaller sample buffer. Near-clear glass
+// retains the native pixel density so it can still show fine underlying detail.
+internal fun glassSampleScale(blurRadiusDp: Float): Float =
+    if (blurRadiusDp >= 3f) .5f else 1f
+
 // Preserve OShin's resting radius at the global default and keep the upper end
 // within the padded sample layer when stronger blur is selected.
 private fun adjustableBlur(value: Float, base: Float, maximum: Float): Float {
