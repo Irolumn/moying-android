@@ -52,6 +52,15 @@ class HomeState internal constructor(
     internal var catalogRetry by mutableIntStateOf(0)
         private set
     val movies = mutableStateListOf<Movie>()
+    internal val searchSuggestions by derivedStateOf {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) emptyList() else movies
+            .map { it.title.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+            .sortedBy { !it.startsWith(keyword, ignoreCase = true) }
+            .take(4)
+    }
     private val seenMovieIds = hashSetOf<String>()
     private val seenRecommendationTitles = hashSetOf<Pair<String, String>>()
     private val revealedRecommendationIds = hashSetOf<String>()

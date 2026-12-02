@@ -245,7 +245,12 @@ internal fun PlaygroundMovieCard(
                                 .background(Theme.PlaygroundGlass.MediaTint).padding(Theme.PlaygroundGlass.PanelPadding),
                             verticalArrangement = Arrangement.spacedBy(Theme.PlaygroundGlass.PanelRowGap),
                         ) {
-                            AppText(movie.title, style = Theme.Type.Label, color = Theme.Colors.OnMedia, maxLines = Theme.Size.SingleLine)
+                            AppText(
+                                movie.title,
+                                style = Theme.Type.Label,
+                                color = Theme.Colors.OnMedia,
+                                maxLines = 2,
+                            )
                             AppText(movie.status, style = Theme.Type.Micro, color = Theme.Colors.MediaSecondary, maxLines = Theme.Size.SingleLine)
                         }
                     }
