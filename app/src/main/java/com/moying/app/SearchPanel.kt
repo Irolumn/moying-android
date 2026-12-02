@@ -3,8 +3,6 @@ package com.moying.app
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -86,15 +84,16 @@ internal fun SearchPanelContent(state: HomeState, ready: Boolean, onDismiss: () 
             }
         }
         if (state.searchSuggestions.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
             ) {
                 state.searchSuggestions.forEach { title ->
                     val shape = RoundedCornerShape(Theme.Radius.Card)
-                    AmbientGlassSurface(shape = shape, tint = Theme.Glass.FieldFill, style = CatalogGlassStyle.OSHIN_CONTROL) {
+                    AmbientGlassSurface(Modifier.fillMaxWidth(), shape = shape,
+                        tint = Theme.Glass.FieldFill, style = CatalogGlassStyle.OSHIN_CONTROL) {
                         Box(
-                            modifier = Modifier.widthIn(max = Theme.PanelMotion.MaxWidth / 2)
+                            modifier = Modifier.fillMaxWidth()
                                 .clip(shape)
                                 .hapticClickable {
                                     // Losing focus can send a final edit from the IME.
@@ -104,7 +103,7 @@ internal fun SearchPanelContent(state: HomeState, ready: Boolean, onDismiss: () 
                                 }
                                 .sizeIn(minHeight = Theme.Size.Touch)
                                 .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
-                            contentAlignment = Alignment.Center,
+                            contentAlignment = Alignment.CenterStart,
                         ) {
                             AppText(title, maxLines = 1)
                         }
