@@ -33,7 +33,8 @@ class SourceMovieRepository(context: Context) : MovieRepository {
             for (index in 0 until saved.length()) {
                 val row = saved.getJSONObject(index)
                 val id = row.getString("movieId")
-                if (library.containsKey(id)) records += WatchHistory(id, row.getInt("episode"), row.getLong("position"), row.getLong("duration"), row.getLong("watchedAt"))
+                if (library.containsKey(id)) records += WatchHistory(id, row.getInt("episode"), row.getLong("position"),
+                    row.getLong("duration"), row.getLong("watchedAt"), routeId = row.optString("routeId").ifBlank { null })
             }
         }
     }
@@ -125,7 +126,8 @@ class SourceMovieRepository(context: Context) : MovieRepository {
     @Synchronized override fun clearHistory() { Snapshot.withMutableSnapshot { records.clear() }; persistHistory() }
     private fun persistHistory() {
         val json = JSONArray()
-        records.forEach { json.put(JSONObject().put("movieId", it.movieId).put("episode", it.episode).put("position", it.positionMillis).put("duration", it.durationMillis).put("watchedAt", it.watchedAt)) }
+        records.forEach { json.put(JSONObject().put("movieId", it.movieId).put("episode", it.episode)
+            .put("position", it.positionMillis).put("duration", it.durationMillis).put("watchedAt", it.watchedAt).put("routeId", it.routeId)) }
         preferences.edit().putString("history", json.toString()).apply()
     }
 }

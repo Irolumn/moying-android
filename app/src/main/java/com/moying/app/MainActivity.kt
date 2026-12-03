@@ -24,6 +24,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -124,6 +125,7 @@ class MainActivity : ComponentActivity() {
         val themeMinute = if (timeTheme) rememberLocalThemeMinute(this) else 0
         SideEffect { Theme.applyAppearance(dark, stylePack, themeMinute) }
         val panels = rememberCapsulePanelState()
+        val savedPanels = rememberSaveableStateHolder()
         val focusManager = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
         var appearanceMessage by remember { mutableStateOf<String?>(null) }
@@ -139,6 +141,11 @@ class MainActivity : ComponentActivity() {
         }
         val pager = rememberPagerState(pageCount = { Theme.PagerMotion.PageCount })
         val pageNavigation = rememberScreenPagerState(pager)
+        var playerReturnPage by rememberSaveable { mutableIntStateOf(Theme.PagerMotion.HomePage) }
+        var playerReturnPanel by rememberSaveable { mutableStateOf<HomePanel?>(null) }
+        var historyReturnIndex by rememberSaveable { mutableIntStateOf(0) }
+        var historyReturnOffset by rememberSaveable { mutableIntStateOf(0) }
+        var historyReturnOrder by remember { mutableStateOf<List<String>?>(null) }
         val screen = Theme.PagerMotion.PageNames[pageNavigation.committedPage]
         val playerActive = pageNavigation.activePage == Theme.PagerMotion.PlayerPage
         val playerSurfaceVisible = remember(pageNavigation) {
@@ -153,6 +160,7 @@ class MainActivity : ComponentActivity() {
         var offlineMode by rememberSaveable { mutableStateOf(false) }
         var offlineRouteId by rememberSaveable { mutableStateOf("") }
         var initialEpisode by rememberSaveable { mutableIntStateOf(repository.history.find { it.movieId == movieId }?.episode ?: Playback.FirstEpisode) }
+        var initialRouteId by rememberSaveable { mutableStateOf(repository.history.find { it.movieId == movieId }?.routeId) }
         var initialPosition by rememberSaveable { mutableLongStateOf(repository.history.find { it.movieId == movieId }?.positionMillis ?: Playback.Start) }
         var playbackRequestId by rememberSaveable { mutableIntStateOf(0) }
         var immersive by remember { mutableStateOf(false) }
@@ -192,7 +200,19 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(playerActive) { if (!playerActive) immersive = false }
 
+        fun rememberPlayerOrigin() {
+            val origin = pageNavigation.committedPage
+            if (origin == Theme.PagerMotion.PlayerPage) return
+            playerReturnPage = origin
+            playerReturnPanel = panels.active
+            if (origin == Theme.PagerMotion.HistoryPage) {
+                if (historyReturnOrder == null) historyReturnOrder = repository.history.map { it.movieId }
+                historyReturnIndex = historyGridState.firstVisibleItemIndex
+                historyReturnOffset = historyGridState.firstVisibleItemScrollOffset
+            }
+        }
         fun openMovie(selected: Movie, history: WatchHistory?) {
+            rememberPlayerOrigin()
             panels.dismiss()
             focusManager.clearFocus()
             keyboard?.hide()
@@ -200,19 +220,23 @@ class MainActivity : ComponentActivity() {
             offlineMode = false
             movieId = selected.id
             initialEpisode = history?.episode ?: Playback.FirstEpisode
+            initialRouteId = history?.routeId
             initialPosition = history?.positionMillis ?: Playback.Start
             pageNavigation.navigateTo(Theme.PagerMotion.PlayerPage)
         }
 
         /** 输入：缓存管理页点选的单集；输出：不依赖接口清单，直接用本地缓存线路起播。 */
         fun openOfflineEpisode(targetMovieId: String, targetRouteId: String, targetEpisode: Int) {
-            val record = repository.history.find { it.movieId == targetMovieId && it.episode == targetEpisode }
+            rememberPlayerOrigin()
+            val record = repository.history.find { it.movieId == targetMovieId && it.episode == targetEpisode &&
+                (it.routeId == null || it.routeId == targetRouteId) }
             panels.dismiss()
             focusManager.clearFocus()
             keyboard?.hide()
             if (!playerActive || movieId != targetMovieId) playbackRequestId++
             offlineMode = true
             offlineRouteId = targetRouteId
+            initialRouteId = targetRouteId
             movieId = targetMovieId
             initialEpisode = targetEpisode
             initialPosition = record?.positionMillis ?: Playback.Start
@@ -221,8 +245,9 @@ class MainActivity : ComponentActivity() {
 
         /** 输入：底栏的播放目标；输出：只选好续播内容，停稳之前不启动解码。 */
         fun preparePlayerPage() {
+            rememberPlayerOrigin()
             val target = resolvePlaybackPageTarget(
-                PlaybackPageRequest(movieId, offlineMode, offlineRouteId, initialEpisode, initialPosition),
+                PlaybackPageRequest(movieId, offlineMode, offlineRouteId, initialEpisode, initialPosition, initialRouteId),
                 playbackSession.selection, controller.getPosition(), repository.history,
                 repository::getMovie, offlineCache::movieFor, offlineCache::routesFor, repository.fallbackMovie,
             ) ?: return
@@ -234,6 +259,7 @@ class MainActivity : ComponentActivity() {
             offlineRouteId = target.offlineRouteId.orEmpty()
             movieId = target.movie.id
             initialEpisode = target.episode
+            initialRouteId = target.routeId
             initialPosition = target.positionMillis
         }
         fun navigateToPage(index: Int) {
@@ -242,6 +268,7 @@ class MainActivity : ComponentActivity() {
                 preparePlayerPage()
                 pageNavigation.navigateTo(index)
             } else {
+                historyReturnOrder = null
                 pageNavigation.showListPage(index)
             }
         }
@@ -260,11 +287,23 @@ class MainActivity : ComponentActivity() {
             if (fullscreen) {
                 immersive = false
                 rotation.exitFullscreen()
-            } else pageNavigation.navigateTo(Theme.PagerMotion.HomePage)
+            } else if (pageNavigation.committedPage == Theme.PagerMotion.PlayerPage || pager.targetPage == Theme.PagerMotion.PlayerPage) {
+                if (playerReturnPage == Theme.PagerMotion.HistoryPage) {
+                    // Playing a title can move it to the top of history while this list is offscreen.
+                    historyGridState.requestScrollToItem(historyReturnIndex, historyReturnOffset)
+                }
+                pageNavigation.showListPage(playerReturnPage)
+                playerReturnPanel?.let(panels::open)
+                playerReturnPanel = null
+            } else {
+                historyReturnOrder = null
+                pageNavigation.showListPage(Theme.PagerMotion.HomePage)
+            }
         }
 
         CompositionLocalProvider(LocalPageBackdrop provides pageBackdrop,
             LocalAmbientBackdrop provides ambientBackdrop,
+            LocalPhotoWallpaper provides (background == AppBackgroundStyle.CUSTOM || background == AppBackgroundStyle.BUILT_IN),
             LocalGlassTuning provides appearance.glassTuningState,
             LocalGlassLight provides glassLight,
             LocalWindowLayout provides windowLayout,
@@ -297,6 +336,7 @@ class MainActivity : ComponentActivity() {
                                 HistoryScreen(repository, ::openMovie,
                                     bottomPadding = navigationContentPadding + Theme.Space.Page,
                                     listState = historyGridState,
+                                    returnOrder = historyReturnOrder,
                                 )
                             }
                         }
@@ -304,7 +344,7 @@ class MainActivity : ComponentActivity() {
                             key(selected.id, playbackRequestId) {
                               CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PLAYER)) {
                                 PlayerScreen(selected,
-                                    WatchHistory(selected.id, initialEpisode, initialPosition, selected.durationMillis, System.currentTimeMillis()),
+                                    WatchHistory(selected.id, initialEpisode, initialPosition, selected.durationMillis, System.currentTimeMillis(), routeId = initialRouteId),
                                     repository, controller, fullscreen, {
                                         immersive = !immersive
                                         rotation.toggleFullscreen(fullscreen, videoAspect)
@@ -337,6 +377,7 @@ class MainActivity : ComponentActivity() {
                         onPagerDragPosition = pageNavigation::dragTo,
                         onPagerDragEnd = { target, velocity ->
                             if (target == Theme.PagerMotion.PlayerPage) preparePlayerPage()
+                            else if (target != pageNavigation.committedPage) historyReturnOrder = null
                             pageNavigation.finishDrag(target, velocity)
                         },
                         onPagerDragCancel = pageNavigation::cancelDrag,
@@ -356,6 +397,7 @@ class MainActivity : ComponentActivity() {
             if (!fullscreen) {
                 val dismissPanel = {
                     val panel = panels.active
+                    panel?.let { savedPanels.removeState(it.name) }
                     panels.dismiss()
                     if (panel == HomePanel.SEARCH || panel == HomePanel.SOURCES) {
                         focusManager.clearFocus()
@@ -363,7 +405,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
-                  CapsulePanelHost(panels, onDismiss = dismissPanel) { panel, ready ->
+                  CapsulePanelHost(panels, savedPanels, onDismiss = dismissPanel) { panel, ready ->
                     when (panel) {
                         HomePanel.SOURCES -> SourceImportPanel(repository, homeState, appearance, ::openMovie, onDismiss = dismissPanel)
                         HomePanel.SEARCH -> SearchPanelContent(homeState, ready, onDismiss = dismissPanel)

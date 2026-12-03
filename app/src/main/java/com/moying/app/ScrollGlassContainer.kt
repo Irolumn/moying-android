@@ -157,15 +157,15 @@ internal fun PlaybackHistoryGlassContainer(
                 Modifier.weight(Theme.Size.Weight),
                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
             ) {
-                if (label != null) AppText(label, style = Theme.Type.Micro, color = Theme.Colors.Muted)
-                AppText(movie.title, style = Theme.Type.Body, maxLines = Playback.FirstEpisode)
-                AppText(
+                if (label != null) WallpaperText(label, style = Theme.Type.Micro, color = Theme.Colors.Muted)
+                WallpaperText(movie.title, style = Theme.Type.Body, maxLines = Playback.FirstEpisode)
+                WallpaperText(
                     "${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)}",
                     style = Theme.Type.Caption,
                     color = Theme.Colors.Secondary,
                 )
                 ThinProgress(record.positionMillis, record.durationMillis)
-                AppText(
+                WallpaperText(
                     "${movie.year} · ${movie.genres}",
                     style = Theme.Type.Caption,
                     color = Theme.Colors.Muted,

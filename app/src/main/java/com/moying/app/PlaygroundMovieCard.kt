@@ -50,8 +50,16 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.flow.collect
+
+private val PosterLabelGradient = Brush.verticalGradient(
+    0f to Color.Transparent,
+    .32f to Color(0x8A091018),
+    .72f to Color(0xB8091018),
+    1f to Color(0xDB091018),
+)
 
 /**
  * One clear Playground lens covers the complete frame, slightly larger than its
@@ -240,16 +248,23 @@ internal fun PlaygroundMovieCard(
                             )
                         }
                         Column(
-                            Modifier.align(Alignment.BottomCenter).padding(Theme.PlaygroundGlass.PanelInset)
-                                .fillMaxWidth().clip(RoundedCornerShape(Theme.PlaygroundGlass.PanelRadius))
-                                .background(Theme.PlaygroundGlass.MediaTint).padding(Theme.PlaygroundGlass.PanelPadding),
+                            Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                                .background(PosterLabelGradient)
+                                .padding(
+                                    start = Theme.PlaygroundGlass.LabelInset,
+                                    end = Theme.PlaygroundGlass.LabelInset,
+                                    top = Theme.PlaygroundGlass.LabelFade,
+                                    bottom = Theme.PlaygroundGlass.LabelBottom,
+                                ),
                             verticalArrangement = Arrangement.spacedBy(Theme.PlaygroundGlass.PanelRowGap),
                         ) {
                             AppText(
                                 movie.title,
-                                style = Theme.Type.Label,
+                                modifier = Modifier.fillMaxWidth(),
+                                style = Theme.Type.Label.copy(textAlign = TextAlign.Start),
                                 color = Theme.Colors.OnMedia,
                                 maxLines = 2,
+                                minLines = 2,
                             )
                             AppText(movie.status, style = Theme.Type.Micro, color = Theme.Colors.MediaSecondary, maxLines = Theme.Size.SingleLine)
                         }
@@ -257,7 +272,7 @@ internal fun PlaygroundMovieCard(
                 }
             }
         }
-        AppText("${movie.year} · ${movie.genres}", style = Theme.Type.Caption, color = Theme.Colors.Muted, maxLines = Theme.Size.SingleLine)
+        WallpaperText("${movie.year} · ${movie.genres}", color = Theme.Colors.Muted, maxLines = Theme.Size.SingleLine)
     }
 }
 

@@ -17,8 +17,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -32,6 +32,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.CancellationException
@@ -112,16 +115,31 @@ fun PlayerScreen(
     val retained = remember(movie.id, routesOverride) {
         if (routesOverride != null) null else playbackSession.selection?.takeIf { it.movieId == movie.id }
     }
-    var routeId by rememberSaveable(movie.id) { mutableStateOf(retained?.routeId?.takeIf { id -> routes.any { it.id == id } } ?: routes.first().id) }
+    val requestedRouteId = retained?.routeId ?: initialHistory?.routeId
+    val requestedEpisode = retained?.episode ?: initialHistory?.episode ?: Playback.FirstEpisode
+    val initialRoute = routes.firstOrNull { it.id == requestedRouteId } ?: routes.first()
+    val initialTrack = initialRoute.episodes.firstOrNull { it.number == requestedEpisode && it.url.isNotBlank() }
+        ?: initialRoute.episodes.firstOrNull { it.url.isNotBlank() }
+    val canResume = initialTrack?.number == requestedEpisode && (requestedRouteId == null || requestedRouteId == initialRoute.id)
+    var routeId by rememberSaveable(movie.id) { mutableStateOf(initialRoute.id) }
     val route = routes.firstOrNull { it.id == routeId } ?: routes.first()
     val episodes = route.episodes
     var episode by rememberSaveable(movie.id) {
-        mutableIntStateOf((retained?.episode ?: initialHistory?.episode ?: Playback.FirstEpisode).coerceIn(Playback.FirstEpisode, episodes.size.coerceAtLeast(Playback.FirstEpisode)))
+        mutableIntStateOf(initialTrack?.number ?: Playback.FirstEpisode)
     }
-    var position by rememberSaveable(movie.id) { mutableLongStateOf(if (retained != null) controller.getPosition() else initialHistory?.positionMillis ?: Playback.Start) }
+    var position by rememberSaveable(movie.id) {
+        mutableLongStateOf(when {
+            !canResume -> Playback.Start
+            retained != null -> controller.getPosition()
+            else -> initialHistory?.positionMillis ?: Playback.Start
+        })
+    }
     var knownDuration by rememberSaveable(movie.id) {
-        mutableLongStateOf((if (retained != null) controller.getDuration().takeIf { it > Playback.Start } else null)
-            ?: initialHistory?.durationMillis?.takeIf { it > Playback.Start } ?: movie.durationMillis.coerceAtLeast(Playback.Start))
+        val resumeDuration = if (canResume) {
+            (if (retained != null) controller.getDuration() else initialHistory?.durationMillis)
+                ?.takeIf { it > Playback.Start }
+        } else null
+        mutableLongStateOf(resumeDuration ?: movie.durationMillis.coerceAtLeast(Playback.Start))
     }
     var loadedPlaybackKey by remember(movie.id) { mutableStateOf<String?>(null) }
     var showSpeed by remember { mutableStateOf(false) }
@@ -135,16 +153,17 @@ fun PlayerScreen(
     var findingSources by remember { mutableStateOf(false) }
     var searchedSources by remember { mutableStateOf(false) }
     var sourceError by remember { mutableStateOf<String?>(null) }
+    var switchNotice by remember { mutableStateOf<String?>(null) }
     var alternatives by remember(movie.id) { mutableStateOf(emptyList<Movie>()) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val offlineCache = remember(context) { OfflineCacheManager.get(context.applicationContext) }
     val offlineState = offlineCache.state
     var cacheNotice by remember { mutableStateOf<String?>(null) }
-    val currentIndex = episode - Playback.FirstEpisode
+    val currentIndex = episodes.indexOfFirst { it.number == episode }
     val currentEpisode = episodes.getOrNull(currentIndex)
     val currentUrl = currentEpisode?.url.orEmpty()
-    val nextEpisode = episodes.getOrNull(currentIndex + 1)
+    val nextEpisode = episodes.drop(currentIndex + 1).firstOrNull { it.url.isNotBlank() }
     val nextIntroReference = nextEpisode?.takeIf { it.url.isNotBlank() && it.url != currentUrl }
     val introReference = nextIntroReference
         ?: episodes.getOrNull(currentIndex - 1)?.takeIf { it.url.isNotBlank() && it.url != currentUrl }
@@ -227,6 +246,7 @@ fun PlayerScreen(
     fun togglePanel(name: String) {
         if (!activeNow.value) return
         panel = if (panel == name) null else name
+        switchNotice = null
         showSpeed = false
         controlsVisible = true
     }
@@ -256,7 +276,7 @@ fun PlayerScreen(
     }
     fun selectEpisode(number: Int) {
         if (!activeNow.value) return
-        if (number != episode && number in Playback.FirstEpisode..episodes.size) {
+        if (number != episode && episodes.any { it.number == number && it.url.isNotBlank() }) {
             saveProgress()
             loadedPlaybackKey = null
             position = Playback.Start
@@ -268,12 +288,28 @@ fun PlayerScreen(
     fun selectRoute(target: PlaybackRoute) {
         if (!activeNow.value) return
         if (target.id != routeId) {
-            saveProgress(); position = controller.getPosition()
+            val match = currentEpisode?.let { matchRouteEpisode(it, listOf(target)) }
+            if (match == null) {
+                switchNotice = "「${target.name}」未找到当前集「${currentEpisode?.name ?: episode}」"
+                return
+            }
+            saveProgress()
             loadedPlaybackKey = null
-            episode = episode.coerceAtMost(target.episodes.size.coerceAtLeast(Playback.FirstEpisode))
+            episode = match.episode.number
             routeId = target.id
         }
         panel = null; controlsVisible = true
+    }
+    fun selectSource(target: Movie) {
+        if (!activeNow.value || onSwitchMovie == null) return
+        val match = currentEpisode?.let { matchRouteEpisode(it, repository.getPlaybackRoutes(target.id)) }
+        if (match == null) {
+            switchNotice = "该片源未找到当前集「${currentEpisode?.name ?: episode}」"
+            return
+        }
+        saveProgress()
+        onSwitchMovie(target, WatchHistory(target.id, match.episode.number, position, knownDuration,
+            System.currentTimeMillis(), routeId = match.route.id))
     }
     /** 输入：要缓存的集；输出：统一入队并给出明确提示，移动网络下不会静默失败。 */
     fun cacheEpisodes(tracks: List<Episode>) {
@@ -430,7 +466,8 @@ fun PlayerScreen(
             }
             // 控制器结合当前集余量、倍速与缓冲状态决定是否启动/暂停下一集 native 预准备。
             if (!nextIntroRunning) {
-                playbackSession.preload(RetainedPlayback(movie.id, routeId, episode + Playback.FirstEpisode, next?.url.orEmpty(), next?.headers.orEmpty()))
+                playbackSession.preload(RetainedPlayback(movie.id, routeId, nextEpisode?.number ?: episode,
+                    next?.url.orEmpty(), next?.headers.orEmpty()))
             }
             if (System.currentTimeMillis() - lastSave >= Theme.Motion.HistorySaveMillis) {
                 saveProgress(); lastSave = System.currentTimeMillis()
@@ -533,7 +570,7 @@ fun PlayerScreen(
                     ) {
                         IconAction("退出全屏", Theme.IconPaths.Back, onFullscreen,
                             iconOffsetX = if (landscape) PlaybackToggleIconOffset else Theme.Space.None)
-                        AppText("${movie.title} · ${episodes.getOrNull(episode - Playback.FirstEpisode)?.name.orEmpty()}", style = Theme.Type.Label, maxLines = Playback.FirstEpisode, modifier = Modifier.weight(Theme.Size.Weight))
+                        AppText("${movie.title} · ${currentEpisode?.name.orEmpty()}", style = Theme.Type.Label, maxLines = Playback.FirstEpisode, modifier = Modifier.weight(Theme.Size.Weight))
                     }
                 }
             }
@@ -546,11 +583,11 @@ fun PlayerScreen(
                         knownDuration = knownDuration,
                         bufferedPosition = controller.bufferedPosition,
                         playing = controller.playbackRequested,
-                        canNext = episode < episodes.size,
+                        canNext = nextEpisode != null,
                         speed = controller.speed,
                         onSeek = ::seekTo,
                         onPlayPause = { if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry() },
-                        onNext = { selectEpisode(episode + Playback.FirstEpisode) },
+                        onNext = { nextEpisode?.let { selectEpisode(it.number) } },
                         onSpeed = { panel = null; controlsVisible = true; showSpeed = !showSpeed },
                         onPanel = { togglePanel(it) },
                         onToggleFullscreen = onFullscreen,
@@ -686,6 +723,7 @@ fun PlayerScreen(
                                     EpisodeCacheTile(
                                         label = track.name,
                                         selected = track.number == episode,
+                                        available = track.url.isNotBlank(),
                                         record = recordFor(track),
                                         onPlay = { selectEpisode(track.number) },
                                         onAction = {
@@ -704,17 +742,29 @@ fun PlayerScreen(
                                 }
                             }
                         } else {
-                            val routeIndex = routes.indexOf(route)
-                            val listState = rememberLazyListState(
-                                initialFirstVisibleItemIndex = if (routeIndex > 0) routeIndex + 1 else 0,
-                            )
+                            val choices = remember(currentEpisode, routes) {
+                                routes.map { target -> target to (currentEpisode?.let { matchRouteEpisode(it, listOf(target)) } != null) }
+                                    .sortedByDescending { it.second }
+                            }
+                            val otherSources = remember(currentEpisode, alternatives, repository) {
+                                alternatives.map { target -> target to (currentEpisode?.let {
+                                    matchRouteEpisode(it, repository.getPlaybackRoutes(target.id))
+                                } != null) }.sortedByDescending { it.second }
+                            }
+                            val unavailable = "未匹配到${currentEpisode?.name?.ifBlank { null } ?: "当前集"}"
+                            switchNotice?.let {
+                                AppText(it, style = Theme.Type.Caption, color = Theme.Colors.MediaSecondary)
+                            }
                             LazyColumn(
                                 Modifier.weight(Theme.Size.Weight),
-                                state = listState,
                                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                             ) {
                                 item { AppText("播放线路", style = Theme.Type.Caption, color = Theme.Colors.Secondary) }
-                                items(routes, key = { it.id }) { item -> PlayerChip(item.name, { selectRoute(item) }, item.id == route.id) }
+                                items(choices, key = { it.first.id }) { (item, matched) ->
+                                    val selected = item.id == route.id
+                                    PlayerChip(if (matched || selected) item.name else "${item.name} · $unavailable",
+                                        { selectRoute(item) }, selected, enabled = matched || selected)
+                                }
                                 if (onSwitchMovie != null) {
                                     item {
                                         ActionButton(if (findingSources) "正在查找…" else "查找同片其他源", {
@@ -729,11 +779,11 @@ fun PlayerScreen(
                                             }
                                         }, primary = false)
                                     }
-                                    items(alternatives, key = { it.id }) { target ->
-                                        PlayerChip(target.sourceCredit.substringAfter("片源：").substringBefore('·').ifBlank { target.title }, {
-                                            saveProgress()
-                                            onSwitchMovie(target, WatchHistory(target.id, episode.coerceAtMost(target.episodeCount.coerceAtLeast(Playback.FirstEpisode)), position, knownDuration, System.currentTimeMillis()))
-                                        })
+                                    items(otherSources, key = { it.first.id }) { (target, matched) ->
+                                        val name = target.sourceCredit.substringAfter("片源：").substringBefore('·').trim().ifBlank { target.title }
+                                        PlayerChip(if (matched) name else "$name · $unavailable", {
+                                            selectSource(target)
+                                        }, enabled = matched)
                                     }
                                     item {
                                         val message = sourceError ?: if (searchedSources && alternatives.isEmpty() && !findingSources) "暂未找到同名可播放片源" else null
@@ -762,11 +812,11 @@ fun PlayerScreen(
                     knownDuration = knownDuration,
                     bufferedPosition = controller.bufferedPosition,
                     playing = controller.playbackRequested,
-                    canNext = episode < episodes.size,
+                    canNext = nextEpisode != null,
                     speed = controller.speed,
                     onSeek = ::seekTo,
                     onPlayPause = { if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry() },
-                    onNext = { selectEpisode(episode + Playback.FirstEpisode) },
+                    onNext = { nextEpisode?.let { selectEpisode(it.number) } },
                     onSpeed = { controlsVisible = true; showSpeed = !showSpeed },
                     onPanel = { togglePanel(it) },
                     onToggleFullscreen = onFullscreen,
@@ -776,10 +826,10 @@ fun PlayerScreen(
         }
         val details: @Composable (Modifier) -> Unit = { detailsModifier ->
             BoxWithConstraints(detailsModifier) {
-                // 输入：详情区实际宽度；输出：宽屏多排剧集，手机竖屏仍是原来的 5 列。
-                val episodeColumns = (maxWidth.value / Theme.Layout.EpisodeChipWidth.value).toInt()
-                    .coerceIn(Theme.Size.EpisodeColumns, Theme.Layout.EpisodeColumnsMax)
                 val sideInset = if (splitLayout) Theme.Space.Medium else Theme.Space.Page
+                val tileWidth = Theme.Layout.EpisodeChipWidth * LocalDensity.current.fontScale.coerceAtLeast(1f)
+                val episodeColumns = ((maxWidth - sideInset * 2 + Theme.Space.Small) / (tileWidth + Theme.Space.Small))
+                    .toInt().coerceIn(1, Theme.Layout.EpisodeColumnsMax)
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = sideInset, top = Theme.Space.Page, end = sideInset,
                     bottom = if (splitLayout) Theme.Space.Page else bottomPadding + Theme.Space.Page), verticalArrangement = Arrangement.spacedBy(Theme.Space.Page)) {
                     item {
@@ -788,9 +838,10 @@ fun PlayerScreen(
                             if (onToggleFavorite != null) FavoriteButton(isFavorite, onToggleFavorite)
                             PlayerChip("换源", { togglePanel("换源") })
                         }
-                        AppText("${movie.year} / ${movie.region} / ${movie.genres}", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-                        AppText(listOfNotNull(route.name, nextBufferLabel).joinToString(" · "), style = Theme.Type.Micro, color = Theme.Colors.Muted, modifier = Modifier.padding(vertical = Theme.Space.Small))
-                        AppText(movie.synopsis, style = Theme.Type.Body, color = Theme.Colors.Secondary)
+                        PlayerDetailCaption(listOf(movie.year, movie.region, movie.genres).filter { it.isNotBlank() }.joinToString(" / "))
+                        PlayerDetailCaption(listOfNotNull(route.name, nextBufferLabel).joinToString(" · "),
+                            Modifier.padding(vertical = Theme.Space.Small))
+                        PlayerSynopsis(movie.id, movie.synopsis)
                     }
                     item {
                         val cacheable = episodes.filter { it.url.isNotBlank() }
@@ -807,6 +858,7 @@ fun PlayerScreen(
                                 EpisodeCacheTile(
                                     label = track.name,
                                     selected = track.number == episode,
+                                    available = track.url.isNotBlank(),
                                     record = recordFor(track),
                                     onPlay = { selectEpisode(track.number) },
                                     onAction = {
@@ -825,7 +877,7 @@ fun PlayerScreen(
                             repeat(episodeColumns - row.size) { Spacer(Modifier.weight(Theme.Size.Weight)) }
                         }
                     }
-                    if (movie.sourceCredit.isNotBlank()) item { AppText(movie.sourceCredit, style = Theme.Type.Caption, color = Theme.Colors.Muted) }
+                    if (movie.sourceCredit.isNotBlank()) item { PlayerDetailCaption(movie.sourceCredit) }
                 }
             }
         }
@@ -923,24 +975,49 @@ private fun PlaybackControls(
 
 /** 输入：文本、点击回调和选中状态；输出：共用播放器触摸按钮。 */
 @Composable
-private fun PlayerChip(text: String, onClick: () -> Unit, selected: Boolean = false, modifier: Modifier = Modifier) {
-    Box(modifier.heightIn(min = Theme.Size.Touch).clip(RoundedCornerShape(Theme.Radius.Control)).background(if (selected) Theme.Colors.AccentSurface else Theme.Colors.Transparent).hapticClickable(onClick = onClick).padding(horizontal = Theme.Space.Small), contentAlignment = Alignment.Center) {
-        AppText(text, style = Theme.Type.Caption, color = if (selected) Theme.Colors.Accent else Theme.Colors.Secondary, maxLines = Playback.FirstEpisode)
+private fun PlayerChip(text: String, onClick: () -> Unit, selected: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    Box(modifier.heightIn(min = Theme.Size.Touch).clip(RoundedCornerShape(Theme.Radius.Control)).background(if (selected) Theme.Colors.AccentSurface else Theme.Colors.Transparent).hapticClickable(enabled = enabled, onClick = onClick).padding(horizontal = Theme.Space.Small), contentAlignment = Alignment.Center) {
+        AppText(text, style = Theme.Type.Caption, color = if (selected) Theme.Colors.Accent else if (enabled) Theme.Colors.Secondary else Theme.Colors.Muted,
+            maxLines = if (enabled) 1 else 2)
     }
 }
 
-/** 输入：选集格与主动缓存记录；输出：上排选集名称 + 状态按钮，下排一行缓存状态，点击主体仍只负责播放。 */
+@Composable
+private fun PlayerDetailCaption(text: String, modifier: Modifier = Modifier) {
+    if (text.isBlank()) return
+    WallpaperText(text, modifier, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+}
+
+@Composable
+private fun PlayerSynopsis(movieId: String, synopsis: String) {
+    if (synopsis.isBlank()) return
+    var expanded by rememberSaveable(movieId, synopsis) { mutableStateOf(false) }
+    var overflows by remember(synopsis) { mutableStateOf(false) }
+    BasicText(
+        text = synopsis,
+        style = Theme.Type.Body.copy(color = Theme.Colors.Secondary),
+        maxLines = if (expanded) Int.MAX_VALUE else 2,
+        overflow = TextOverflow.Ellipsis,
+        onTextLayout = { layout -> if (!expanded) overflows = layout.didOverflowHeight },
+    )
+    if (expanded || overflows) {
+        AppText(if (expanded) "收起简介" else "展开简介", style = Theme.Type.Caption, color = Theme.Colors.Accent,
+            modifier = Modifier.hapticClickable { expanded = !expanded }.padding(vertical = Theme.Space.XSmall))
+    }
+}
+
 @Composable
 private fun EpisodeCacheTile(
     label: String,
     selected: Boolean,
+    available: Boolean,
     record: OfflineRecord?,
     onPlay: () -> Unit,
     onAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val statusText = when (record?.status) {
-        null -> "未缓存"
+        null -> if (available) null else "无可用地址"
         OfflineStatus.QUEUED -> "排队中"
         OfflineStatus.WAITING -> "等 Wi-Fi"
         OfflineStatus.DOWNLOADING -> record.downloadPercent?.let { "$it%" } ?: "下载中"
@@ -952,6 +1029,12 @@ private fun EpisodeCacheTile(
         record?.status == OfflineStatus.COMPLETED || record?.status == OfflineStatus.DOWNLOADING -> Theme.Colors.Accent
         record?.status == OfflineStatus.FAILED -> Theme.Colors.BatteryLow
         else -> Theme.Colors.Muted
+    }
+    val actionLabel = when (record?.status) {
+        null, OfflineStatus.FAILED -> "下载 $label"
+        OfflineStatus.QUEUED, OfflineStatus.WAITING, OfflineStatus.DOWNLOADING -> "暂停下载 $label"
+        OfflineStatus.PAUSED -> "继续下载 $label"
+        OfflineStatus.COMPLETED -> ""
     }
     val icon = when (record?.status) {
         null, OfflineStatus.FAILED -> Theme.IconPaths.Download
@@ -969,23 +1052,25 @@ private fun EpisodeCacheTile(
         modifier
             .clip(RoundedCornerShape(Theme.Radius.Control))
             .background(if (selected) Theme.Colors.AccentSurface else Theme.Colors.Transparent)
-            .hapticClickable(onClick = onPlay)
+            .hapticClickable(enabled = available, onClick = onPlay)
             .padding(horizontal = Theme.Space.XSmall, vertical = Theme.Space.Tiny),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        AppText(label, style = Theme.Type.Caption, color = if (selected) Theme.Colors.Accent else Theme.Colors.Secondary,
-            maxLines = Playback.FirstEpisode, modifier = Modifier.fillMaxWidth())
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            AppText(statusText, style = Theme.Type.Micro, color = statusColor, maxLines = Playback.FirstEpisode,
-                modifier = Modifier.weight(Theme.Size.Weight))
+            AppText(label, style = Theme.Type.Caption, color = if (selected) Theme.Colors.Accent else Theme.Colors.Secondary,
+                maxLines = Playback.FirstEpisode, modifier = Modifier.weight(Theme.Size.Weight))
             if (record?.status == OfflineStatus.COMPLETED) {
                 AppIcon(icon, Modifier.size(Theme.Size.SmallIcon), tint = iconTint)
-            } else {
-                Box(Modifier.size(Theme.Size.Icon).hapticClickable(onClick = onAction), contentAlignment = Alignment.Center) {
+            } else if (available) {
+                Box(Modifier.size(Theme.Size.Icon).semantics { contentDescription = actionLabel }
+                    .hapticClickable(onClick = onAction), contentAlignment = Alignment.Center) {
                     AppIcon(icon, Modifier.size(Theme.Size.SmallIcon), tint = iconTint, filled = icon == Theme.IconPaths.Play)
                 }
             }
+        }
+        statusText?.let {
+            AppText(it, style = Theme.Type.Micro, color = statusColor, maxLines = Playback.FirstEpisode, modifier = Modifier.fillMaxWidth())
         }
     }
 }

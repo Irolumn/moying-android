@@ -106,7 +106,8 @@ class PlaybackSession private constructor(context: Context) {
         val position = controller.getPosition()
         val duration = controller.getDuration()
         if (current.url.isNotBlank() && duration > Playback.Start) {
-            repository.saveHistory(WatchHistory(current.movieId, current.episode, position, duration, System.currentTimeMillis()))
+            repository.saveHistory(WatchHistory(current.movieId, current.episode, position, duration,
+                System.currentTimeMillis(), routeId = current.routeId))
         }
     }
 

@@ -62,7 +62,8 @@ class CmsMovieRepository(private val context: Context) : MovieRepository {
                     val r = json.getJSONObject(i)
                     WatchHistory(
                         r.getString("movieId"), r.getInt("episode"),
-                        r.getLong("position"), r.getLong("duration"), r.getLong("watchedAt")
+                        r.getLong("position"), r.getLong("duration"), r.getLong("watchedAt"),
+                        routeId = r.optString("routeId").ifBlank { null },
                     )
                 })
             }
@@ -167,6 +168,7 @@ class CmsMovieRepository(private val context: Context) : MovieRepository {
                     .put("position", it.positionMillis)
                     .put("duration", it.durationMillis)
                     .put("watchedAt", it.watchedAt)
+                    .put("routeId", it.routeId)
             )
         }
         preferences.edit().putString("records", array.toString()).apply()

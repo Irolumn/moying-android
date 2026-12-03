@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,8 +31,10 @@ internal fun HomeScreen(
     bottomPadding: Dp = Theme.Space.Section,
 ) {
     val tvBox = repository as? TvBoxMovieRepository
-    val resume = repository.history.firstOrNull()
-    val resumeMovie = resume?.let { repository.getMovie(it.movieId) }
+    val recent = repository.history.asSequence().mapNotNull { record ->
+        repository.getMovie(record.movieId)?.let { it to record }
+    }.take(3).toList()
+    var showRecent by rememberSaveable { mutableStateOf(false) }
     val deferNewPosters by remember(state.gridState) { derivedStateOf { state.gridState.isScrollInProgress } }
 
     val windowLayout = LocalWindowLayout.current
@@ -103,15 +106,46 @@ internal fun HomeScreen(
                     CatalogBrowseHeader(state, Modifier.padding(top = Theme.Space.Large))
                 }
                 val showRecommendations = state.catalogKey.isRecommendation
-                if (resume != null && resumeMovie != null && showRecommendations && panels.active != HomePanel.SEARCH) {
+                if (recent.isNotEmpty() && showRecommendations && panels.active != HomePanel.SEARCH) {
+                    val (resumeMovie, resume) = recent.first()
                     Spacer(Modifier.height(Theme.Space.Page))
+                    if (recent.size > 1) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            WallpaperText("继续观看", Modifier.weight(1f), style = Theme.Type.Label, color = Theme.Colors.Text)
+                            Box(Modifier.heightIn(min = Theme.Size.Touch).hapticClickable { showRecent = !showRecent }
+                                .padding(horizontal = Theme.Space.Small), contentAlignment = Alignment.Center) {
+                                WallpaperText(if (showRecent) "收起" else "最近观看", style = Theme.Type.Label, color = Theme.Colors.Accent)
+                            }
+                        }
+                    }
                     PlaybackHistoryGlassContainer(
                         movie = resumeMovie,
                         record = resume,
                         loadingDeferred = deferNewPosters,
-                        label = "继续观看",
+                        label = if (recent.size == 1) "继续观看" else null,
                         onOpen = { onOpenMovie(resumeMovie, resume) },
                     )
+                    if (showRecent && recent.size > 1) {
+                        Spacer(Modifier.height(Theme.Space.Small))
+                        ScrollGlassContainer {
+                            Column {
+                                recent.drop(1).forEach { (movie, record) ->
+                                    Row(Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
+                                        .hapticClickable { onOpenMovie(movie, record) }
+                                        .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
+                                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            WallpaperText(movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = 1)
+                                            WallpaperText("${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)}",
+                                                style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                                        }
+                                        AppIcon(Theme.IconPaths.Play, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(Theme.Space.Section))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
@@ -122,7 +156,7 @@ internal fun HomeScreen(
                             state.category == CatalogRecommend -> "筛选结果"
                             else -> state.catalog.channels.firstOrNull { it.id == state.category }?.label ?: "片库"
                         },
-                        if (state.query.isNotBlank()) "${state.movies.size} 部" else null,
+                        if (state.query.isNotBlank() && state.crossSourceTotal == 0) "${state.movies.size} 部" else null,
                         Modifier.weight(Theme.Size.Weight),
                     )
                     if (state.canReplaceRecommendations) {
@@ -173,6 +207,23 @@ internal fun HomeScreen(
             }
             }
         }
+        if (tvBox != null && state.crossSourceTotal > 0) {
+            item(key = "cross-source-status", span = { GridItemSpan(maxLineSpan) }) {
+                CrossSourceSearchStatus(state) { state.searchOtherSources(tvBox) }
+            }
+            items(
+                state.crossSourceMatches,
+                key = { "cross-source:${it.source.id}:${it.movie.id}" },
+                span = { GridItemSpan(maxLineSpan) },
+                contentType = { "search-candidate" },
+            ) { (source, movie) ->
+                CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
+                    SearchCandidateRow(movie.title, source.name) {
+                        onOpenMovie(movie, repository.history.find { it.movieId == movie.id })
+                    }
+                }
+            }
+        }
         item(key = "home-footer", contentType = "footer", span = { GridItemSpan(maxLineSpan) }) {
             Box(Modifier.fillMaxWidth().padding(vertical = Theme.Space.Section), contentAlignment = Alignment.Center) {
                 if (state.loadError != null) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
@@ -180,8 +231,13 @@ internal fun HomeScreen(
                     ActionButton("点击重试", state::retryLoad, primary = false)
                 } else if (state.loading || (state.movies.isEmpty() && state.hasMore)) {
                     AppText("加载中…", style = Theme.Type.Caption, color = Theme.Colors.Muted)
-                } else if (state.movies.isEmpty()) {
-                    CatalogEmptyState(state)
+                } else if (state.movies.isEmpty() && state.crossSourceTotal == 0) {
+                    val searchOtherSources = if (tvBox != null && state.query.isNotBlank() &&
+                        tvBox.sources.any { it.id != state.sourceId }
+                    ) {
+                        { state.searchOtherSources(tvBox) }
+                    } else null
+                    CatalogEmptyState(state, searchOtherSources)
                 }
             }
             if (state.hasMore && !state.loading && state.loadError == null) {

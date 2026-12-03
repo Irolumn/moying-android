@@ -17,7 +17,14 @@ data class Movie(
     val sourceCredit: String = "",
 )
 
-data class WatchHistory(val movieId: String, val episode: Int, val positionMillis: Long, val durationMillis: Long, val watchedAt: Long)
+data class WatchHistory(
+    val movieId: String,
+    val episode: Int,
+    val positionMillis: Long,
+    val durationMillis: Long,
+    val watchedAt: Long,
+    val routeId: String? = null,
+)
 
 data class MoviePage(val items: List<Movie>, val hasMore: Boolean)
 

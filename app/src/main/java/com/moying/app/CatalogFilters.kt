@@ -219,24 +219,58 @@ private fun CatalogTextAction(label: String, onClick: () -> Unit, modifier: Modi
 }
 
 @Composable
-internal fun CatalogEmptyState(state: HomeState) {
+internal fun CatalogEmptyState(state: HomeState, onSearchOtherSources: (() -> Unit)?) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
     ) {
         AppText(
             when {
+                state.query.isNotBlank() -> "当前片源未找到《${state.query.trim()}》"
                 state.filters.isNotEmpty() -> "没有符合筛选条件的影片"
-                state.query.isNotBlank() -> "没有找到相关影片"
                 else -> "当前频道暂无影片"
             },
             style = Theme.Type.Caption,
             color = Theme.Colors.Muted,
         )
+        if (onSearchOtherSources != null) {
+            ActionButton("搜索其他片源", onSearchOtherSources)
+        }
         if (state.filters.isNotEmpty()) {
             ActionButton("重置筛选", state::resetFilters, primary = false)
         } else if (state.query.isNotBlank()) {
             ActionButton("清空搜索", { state.setQuery("") }, primary = false)
+        }
+    }
+}
+
+@Composable
+internal fun CrossSourceSearchStatus(state: HomeState, onRetry: () -> Unit) {
+    val resultCount = state.crossSourceMatches.size
+    val failed = state.crossSourceFailed
+    val progress = "${state.crossSourceCompleted}/${state.crossSourceTotal} 个片源"
+    val message = when {
+        state.crossSourceRunning -> "正在搜索其他片源 · $progress"
+        state.crossSourceStopped -> "已停止搜索 · $progress"
+        failed == state.crossSourceTotal -> "其他片源暂时无法搜索"
+        resultCount == 0 && failed == 0 -> "其他片源也没有找到相关影片"
+        resultCount == 0 -> "已完成的片源未找到相关影片"
+        else -> "其他片源找到 $resultCount 部影片"
+    }
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+    ) {
+        Column(Modifier.weight(1f)) {
+            AppText(message, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+            if (failed > 0) {
+                AppText("$failed 个片源搜索失败", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+            }
+        }
+        when {
+            state.crossSourceRunning -> CatalogTextAction("停止搜索", state::cancelCrossSourceSearch)
+            state.crossSourceStopped || failed > 0 || resultCount == 0 -> CatalogTextAction("重新搜索", onRetry)
         }
     }
 }

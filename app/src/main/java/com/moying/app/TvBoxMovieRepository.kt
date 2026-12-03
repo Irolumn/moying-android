@@ -92,7 +92,8 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             for (index in 0 until savedHistory.length()) {
                 val row = savedHistory.getJSONObject(index)
                 val id = row.getString("movieId")
-                if (getMovie(id) != null) records += WatchHistory(id, row.getInt("episode"), row.getLong("position"), row.getLong("duration"), row.getLong("watchedAt"))
+                if (getMovie(id) != null) records += WatchHistory(id, row.getInt("episode"), row.getLong("position"),
+                    row.getLong("duration"), row.getLong("watchedAt"), routeId = row.optString("routeId").ifBlank { null })
             }
         }
         records.addAll(local.history.filter { old -> records.none { it.movieId == old.movieId } })
@@ -470,7 +471,8 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         val history = JSONArray()
         val watched = JSONArray()
         records.forEach { record ->
-            history.put(JSONObject().put("movieId", record.movieId).put("episode", record.episode).put("position", record.positionMillis).put("duration", record.durationMillis).put("watchedAt", record.watchedAt))
+            history.put(JSONObject().put("movieId", record.movieId).put("episode", record.episode).put("position", record.positionMillis)
+                .put("duration", record.durationMillis).put("watchedAt", record.watchedAt).put("routeId", record.routeId))
             library[record.movieId]?.let { watched.put(writeMovie(it)) }
         }
         preferences.edit().putString("history", history.toString()).putString("watchedMovies", watched.toString()).apply()

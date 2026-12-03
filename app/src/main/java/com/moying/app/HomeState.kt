@@ -61,6 +61,20 @@ class HomeState internal constructor(
             .sortedBy { !it.startsWith(keyword, ignoreCase = true) }
             .take(4)
     }
+    internal data class OtherSourceMatch(val source: TvBoxSource, val movie: Movie)
+    private val otherSourceMatches = mutableStateListOf<OtherSourceMatch>()
+    internal val crossSourceMatches: List<OtherSourceMatch> get() = otherSourceMatches
+    internal var crossSourceTotal by mutableIntStateOf(0)
+        private set
+    internal var crossSourceCompleted by mutableIntStateOf(0)
+        private set
+    internal var crossSourceFailed by mutableIntStateOf(0)
+        private set
+    internal var crossSourceRunning by mutableStateOf(false)
+        private set
+    internal var crossSourceStopped by mutableStateOf(false)
+        private set
+    private var crossSourceJob: Job? = null
     private val seenMovieIds = hashSetOf<String>()
     private val seenRecommendationTitles = hashSetOf<Pair<String, String>>()
     private val revealedRecommendationIds = hashSetOf<String>()
@@ -158,6 +172,7 @@ class HomeState internal constructor(
 
     private fun changeCatalog(next: CatalogKey, scrollToTop: Boolean = true) {
         if (next == catalogKey) return
+        resetCrossSourceSearch()
         catalogKey = next
         page = Catalog.FirstPage
         loadedPage = Catalog.FirstPage - 1
@@ -209,6 +224,67 @@ class HomeState internal constructor(
     }
 
     fun retryLoad() { loading = true; retry++ }
+
+    internal fun searchOtherSources(repository: TvBoxMovieRepository) {
+        if (loading || loadError != null || hasMore || movies.isNotEmpty() ||
+            query.isBlank() || crossSourceRunning || repository.sourceRevision != catalogKey.revision
+        ) return
+        val targets = repository.sources.filterNot { it.id == sourceId }
+        if (targets.isEmpty()) return
+        val keyword = query.trim()
+        resetCrossSourceSearch()
+        crossSourceTotal = targets.size
+        crossSourceRunning = true
+        crossSourceJob = scope.launch {
+            val slots = Semaphore(CROSS_SOURCE_CONCURRENCY)
+            coroutineScope {
+                for (source in targets) launch {
+                    slots.withPermit {
+                        val page = try {
+                            SourceRequests.run {
+                                repository.getCatalogMovies(
+                                    source.id, Catalog.FirstPage, CatalogRecommend, keyword, emptyMap(),
+                                )
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null
+                        }
+                        currentCoroutineContext().ensureActive()
+                        if (repository.sourceRevision != catalogKey.revision) return@withPermit
+                        if (page == null) {
+                            crossSourceFailed++
+                        } else {
+                            otherSourceMatches.addAll(page.items.distinctBy { it.id }.map { OtherSourceMatch(source, it) })
+                        }
+                        crossSourceCompleted++
+                    }
+                }
+            }
+            crossSourceRunning = false
+            crossSourceJob = null
+        }
+    }
+
+    internal fun cancelCrossSourceSearch() {
+        if (!crossSourceRunning) return
+        crossSourceJob?.cancel()
+        crossSourceJob = null
+        crossSourceRunning = false
+        crossSourceStopped = true
+    }
+
+    private fun resetCrossSourceSearch() {
+        crossSourceJob?.cancel()
+        crossSourceJob = null
+        otherSourceMatches.clear()
+        crossSourceTotal = 0
+        crossSourceCompleted = 0
+        crossSourceFailed = 0
+        crossSourceRunning = false
+        crossSourceStopped = false
+    }
 
     /** 输入：检测接口和本次片源快照；输出：最多三个并发结果，不切源、不写观看记录。 */
     fun checkSources(repository: SourceAvailabilityRepository, sources: List<TvBoxSource>) {
@@ -316,6 +392,7 @@ class HomeState internal constructor(
     }
 
     private companion object {
+        const val CROSS_SOURCE_CONCURRENCY = 3
         const val SOURCE_CHECK_CONCURRENCY = 3
     }
 }

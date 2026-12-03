@@ -160,7 +160,6 @@ fun SourceImportPanel(repository: MovieRepository, state: HomeState, appearance:
                 val added = repository.addSource(state.sourceTitle, state.sourceUrl)
                 if (added == null) state.importMessage = "请输入有效的 HTTP(S) 视频地址"
                 else {
-                    onDismiss()
                     state.sourceTitle = ""
                     state.sourceUrl = ""
                     onOpenMovie(added, repository.history.find { it.movieId == added.id })

@@ -18,7 +18,8 @@ class MockMovieRepository(context: Context) : MovieRepository {
             val json = JSONArray(stored)
             List(json.length()) { index ->
                 val record = json.getJSONObject(index)
-                WatchHistory(record.getString("movieId"), record.getInt("episode"), record.getLong("position"), record.getLong("duration"), record.getLong("watchedAt"))
+                WatchHistory(record.getString("movieId"), record.getInt("episode"), record.getLong("position"),
+                    record.getLong("duration"), record.getLong("watchedAt"), routeId = record.optString("routeId").ifBlank { null })
             }
         }.getOrElse { emptyList() })
     }
@@ -42,7 +43,8 @@ class MockMovieRepository(context: Context) : MovieRepository {
     /** 输入：当前 records；输出：写入本地 JSON，供下次启动恢复。 */
     private fun persist() {
         val array = JSONArray()
-        records.forEach { record -> array.put(JSONObject().put("movieId", record.movieId).put("episode", record.episode).put("position", record.positionMillis).put("duration", record.durationMillis).put("watchedAt", record.watchedAt)) }
+        records.forEach { record -> array.put(JSONObject().put("movieId", record.movieId).put("episode", record.episode)
+            .put("position", record.positionMillis).put("duration", record.durationMillis).put("watchedAt", record.watchedAt).put("routeId", record.routeId)) }
         preferences.edit().putString("records", array.toString()).apply()
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +84,7 @@ internal fun Modifier.capsuleAnchor(state: CapsulePanelState, panel: HomePanel):
 @Composable
 internal fun CapsulePanelHost(
     state: CapsulePanelState,
+    savedPanels: SaveableStateHolder,
     onDismiss: () -> Unit,
     content: @Composable (HomePanel, Boolean) -> Unit,
 ) {
@@ -124,7 +126,7 @@ internal fun CapsulePanelHost(
                     style = CatalogGlassStyle.OSHIN_PANEL,
                     panelExpansionProvider = { state.progress.value.coerceIn(0f, 1f) },
                 ) {}
-                if (isActive) key(panel) {
+                if (isActive) savedPanels.SaveableStateProvider(panel.name) {
                     val scroll = when (panel) {
                         HomePanel.APPEARANCE, HomePanel.FAVORITES -> Modifier
                         else -> Modifier.verticalScroll(rememberScrollState())

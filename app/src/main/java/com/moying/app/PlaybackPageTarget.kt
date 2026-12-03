@@ -7,6 +7,7 @@ internal data class PlaybackPageRequest(
     val routeId: String,
     val episode: Int,
     val positionMillis: Long,
+    val playbackRouteId: String? = null,
 )
 
 internal data class PlaybackPageTarget(
@@ -14,6 +15,7 @@ internal data class PlaybackPageTarget(
     val offlineRouteId: String?,
     val episode: Int,
     val positionMillis: Long,
+    val routeId: String? = offlineRouteId,
 ) {
     val offline: Boolean get() = offlineRouteId != null
 }
@@ -41,7 +43,7 @@ internal fun resolvePlaybackPageTarget(
         val route = routes.firstOrNull { it.id == session?.routeId }
             ?: routes.firstOrNull { it.id == request.routeId }
             ?: routes.first()
-        val saved = history.firstOrNull { it.movieId == id }
+        val saved = history.firstOrNull { it.movieId == id && (it.routeId == null || it.routeId == route.id) }
         val available = route.episodes.filter { it.url.isNotBlank() }
         val episode = available.firstOrNull { session != null && it.number == session.episode && route.id == session.routeId }
             ?: available.firstOrNull { it.number == saved?.episode }
@@ -63,7 +65,14 @@ internal fun resolvePlaybackPageTarget(
     val selected = movie ?: fallbackMovie ?: return null
     val matching = saved?.takeIf { it.movieId == selected.id }
     val session = retained?.takeIf { it.movieId == selected.id }
-    return PlaybackPageTarget(selected, null,
-        session?.episode ?: matching?.episode ?: Playback.FirstEpisode,
-        (if (session != null) retainedPosition else matching?.positionMillis ?: Playback.Start).coerceAtLeast(Playback.Start))
+    val explicitRoute = request.playbackRouteId?.takeIf { request.movieId == selected.id }
+    val episode = session?.episode ?: matching?.episode ?: if (explicitRoute != null) request.episode else Playback.FirstEpisode
+    val position = when {
+        session != null -> retainedPosition
+        matching != null -> matching.positionMillis
+        explicitRoute != null -> request.positionMillis
+        else -> Playback.Start
+    }
+    return PlaybackPageTarget(selected, null, episode, position.coerceAtLeast(Playback.Start),
+        routeId = session?.routeId ?: if (matching != null) matching.routeId else explicitRoute)
 }

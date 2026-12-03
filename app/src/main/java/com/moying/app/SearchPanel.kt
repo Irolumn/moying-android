@@ -89,24 +89,11 @@ internal fun SearchPanelContent(state: HomeState, ready: Boolean, onDismiss: () 
                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
             ) {
                 state.searchSuggestions.forEach { title ->
-                    val shape = RoundedCornerShape(Theme.Radius.Card)
-                    AmbientGlassSurface(Modifier.fillMaxWidth(), shape = shape,
-                        tint = Theme.Glass.FieldFill, style = CatalogGlassStyle.OSHIN_CONTROL) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth()
-                                .clip(shape)
-                                .hapticClickable {
-                                    // Losing focus can send a final edit from the IME.
-                                    submittedCandidate = true
-                                    state.setQuery(title)
-                                    onDismiss()
-                                }
-                                .sizeIn(minHeight = Theme.Size.Touch)
-                                .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            AppText(title, maxLines = 1)
-                        }
+                    SearchCandidateRow(title) {
+                        // Losing focus can send a final edit from the IME.
+                        submittedCandidate = true
+                        state.setQuery(title)
+                        onDismiss()
                     }
                 }
             }
@@ -117,6 +104,31 @@ internal fun SearchPanelContent(state: HomeState, ready: Boolean, onDismiss: () 
                 state.setQuery("")
             }, Modifier.weight(Theme.Size.Weight), primary = false, enabled = field.text.isNotEmpty())
             ActionButton("查看结果", onDismiss, Modifier.weight(Theme.Size.Weight))
+        }
+    }
+}
+
+@Composable
+internal fun SearchCandidateRow(title: String, sourceName: String? = null, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(Theme.Radius.Card)
+    AmbientGlassSurface(
+        Modifier.fillMaxWidth(), shape = shape,
+        tint = Theme.Glass.FieldFill, style = CatalogGlassStyle.OSHIN_CONTROL,
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clip(shape)
+                .hapticClickable(onClick = onClick)
+                .sizeIn(minHeight = Theme.Size.Touch)
+                .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Column {
+                AppText(title, maxLines = 1)
+                sourceName?.let {
+                    AppText(it, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
+                }
+            }
         }
     }
 }

@@ -376,7 +376,9 @@ object Theme {
         val PosterRadius = 18.dp
         val PanelRadius = 14.dp
         val PanelInset = 5.dp
-        val PanelPadding = 7.dp
+        val LabelInset = 12.dp
+        val LabelFade = 27.dp
+        val LabelBottom = 10.dp
         val PanelRowGap = 3.dp
         val ScoreHorizontal = 6.dp
         val ScoreVertical = 3.dp
@@ -389,7 +391,6 @@ object Theme {
         const val TouchRadius = 1.5f
         const val PressWash = .08f
         const val PressSpotlight = .15f
-        val MediaTint = Color(0x55101824)
         val ScoreTint = Color(0x3D101824)
     }
     object SliderGlass {
@@ -494,7 +495,6 @@ object Theme {
         val Weight = 1f
         const val ImportTextLines = 5
         const val SingleLine = 1
-        const val EpisodeColumns = 5
         const val PlayerEpisodeColumns = 3
         const val NearEndOffset = 6
         const val FullFraction = 1f

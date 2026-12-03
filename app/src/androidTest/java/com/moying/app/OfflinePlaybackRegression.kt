@@ -59,8 +59,45 @@ internal object OfflinePlaybackRegression {
         history = emptyList()
         val onlineTarget = checkNotNull(resolve(PlaybackPageRequest(online.id, false, "", 1, 0L)))
         verify(onlineTarget.movie.id == online.id && !onlineTarget.offline, "ordinary catalogue playback keeps its normal route source")
+        val requestWithRoute = PlaybackPageRequest(online.id, false, "", 2, 10_000L, playbackRouteId = routeB.id)
+        val requested = checkNotNull(resolve(requestWithRoute))
+        verify(requested.routeId == routeB.id && requested.episode == 2 && requested.positionMillis == 10_000L,
+            "an explicit switch preserves the actual route, episode index and position")
+        history = listOf(WatchHistory(online.id, 5, 20_000L, 90_000L, 1L, routeId = routeA.id))
+        val onlineHistory = checkNotNull(resolve(requestWithRoute))
+        verify(onlineHistory.routeId == routeA.id && onlineHistory.episode == 5 && onlineHistory.positionMillis == 20_000L,
+            "an actual saved route stays paired with the episode index stored for it")
+        history = emptyList()
         val implicitOffline = checkNotNull(resolve(request.copy(offline = false)))
         verify(implicitOffline.movie.id == cached.id && implicitOffline.offline, "missing catalogue metadata can still resume an available offline snapshot")
+        cases++
+
+        val current = Episode(3, "第 ０３ 集", "https://example.invalid/a/3.mp4")
+        val shortRoute = PlaybackRoute("short", "short", listOf(
+            Episode(1, "第01集", "https://example.invalid/short/1.mp4"),
+            Episode(2, "第02集", "https://example.invalid/short/2.mp4"),
+            Episode(3, "第04集", "https://example.invalid/short/4.mp4"),
+        ))
+        val reorderedRoute = PlaybackRoute("reordered", "reordered", listOf(
+            Episode(1, "EP. 003: 标题", "https://example.invalid/reordered/3.mp4"),
+            Episode(2, "第01集", "https://example.invalid/reordered/1.mp4"),
+        ))
+        verify(matchRouteEpisode(current, listOf(shortRoute)) == null,
+            "a missing episode must not match the same list position")
+        val sharedUrl = shortRoute.copy(episodes = listOf(Episode(1, "第4集", current.url)))
+        verify(matchRouteEpisode(current, listOf(sharedUrl)) == null, "a reused URL cannot override a conflicting episode label")
+        val match = checkNotNull(matchRouteEpisode(current, listOf(shortRoute, reorderedRoute)))
+        verify(match.route.id == reorderedRoute.id && match.episode.number == 1,
+            "the published episode number must map to its real route and position")
+        val duplicate = reorderedRoute.copy(episodes = reorderedRoute.episodes +
+            Episode(3, "03", "https://example.invalid/reordered/duplicate.mp4"))
+        verify(matchRouteEpisode(current, listOf(duplicate)) == null, "ambiguous episode numbers must not match")
+        val preview = reorderedRoute.copy(episodes = listOf(Episode(1, "第3集-预告", "https://example.invalid/preview.mp4")))
+        verify(matchRouteEpisode(current, listOf(preview)) == null, "a preview must not match the full episode")
+        val named = Episode(5, "归途", "https://example.invalid/a/return.mp4")
+        val namedRoute = shortRoute.copy(episodes = listOf(Episode(2, " 归途 ", "https://example.invalid/return.mp4")))
+        verify(matchRouteEpisode(named, listOf(namedRoute))?.episode?.number == 2, "match a unique episode name across sources")
+        verify(matchRouteEpisode(current.copy(name = "S02E03"), listOf(reorderedRoute)) == null, "do not guess across different season labels")
         cases++
 
         routes = emptyList()

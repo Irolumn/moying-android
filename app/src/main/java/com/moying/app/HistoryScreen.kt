@@ -21,10 +21,17 @@ fun HistoryScreen(
     onOpenMovie: (Movie, WatchHistory?) -> Unit,
     bottomPadding: Dp = Theme.Space.Page,
     listState: LazyGridState = rememberLazyGridState(),
+    returnOrder: List<String>? = null,
 ) {
     var editing by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
-    val history = repository.history
+    // Keep the original cards in place on Back, while displaying their latest progress.
+    val history = if (returnOrder == null) repository.history else remember(repository, returnOrder) {
+        derivedStateOf {
+            val remaining = repository.history.associateByTo(LinkedHashMap()) { it.movieId }
+            returnOrder.mapNotNull { remaining.remove(it) } + remaining.values
+        }
+    }.value
     val scrollMotion = rememberScrollGlassMotion()
     val deferNewPosters by remember(listState) { derivedStateOf { listState.isScrollInProgress } }
     LazyVerticalGrid(
@@ -39,7 +46,7 @@ fun HistoryScreen(
             Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     AppText("观看历史", style = Theme.Type.PageTitle, modifier = Modifier.weight(Theme.Size.Weight))
-                    if (history.isNotEmpty()) AppText("${history.size} 部", style = Theme.Type.Caption, color = Theme.Colors.Muted, modifier = Modifier.padding(end = Theme.Space.Medium))
+                    if (history.isNotEmpty()) WallpaperText("${history.size} 部", color = Theme.Colors.Muted, modifier = Modifier.padding(end = Theme.Space.Medium))
                     AmbientGlassSurface(shape = RoundedCornerShape(Theme.Radius.Pill)) {
                         Box(Modifier.height(Theme.Size.Touch).hapticClickable { editing = !editing; confirmClear = false }.padding(horizontal = Theme.Space.Large), contentAlignment = Alignment.Center) { AppText(if (editing) "完成" else "管理", style = Theme.Type.Label, color = Theme.Colors.Secondary) }
                     }
@@ -50,7 +57,7 @@ fun HistoryScreen(
             item(key = "history-management", contentType = "management", span = { GridItemSpan(maxLineSpan) }) {
                 ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
                     Row(Modifier.fillMaxWidth().padding(Theme.ScrollGlass.ContentPadding), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        AppText(if (confirmClear) "确定清空全部观看记录？" else "管理本地观看记录", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                        WallpaperText(if (confirmClear) "确定清空全部观看记录？" else "管理本地观看记录", color = Theme.Colors.Secondary)
                         Box(Modifier.height(Theme.Size.Touch).hapticClickable { if (confirmClear) { repository.clearHistory(); confirmClear = false; editing = false } else confirmClear = true }, contentAlignment = Alignment.Center) { AppText(if (confirmClear) "确定清空" else "清空全部", style = Theme.Type.Label, color = Theme.Colors.Accent) }
                     }
                 }
@@ -74,7 +81,7 @@ fun HistoryScreen(
                 ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
                     Column(Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight).padding(horizontal = Theme.ScrollGlass.ContentPadding, vertical = Theme.Space.XXLarge), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Theme.Space.Large, Alignment.CenterVertically)) {
                         AppIcon(Theme.IconPaths.History, tint = Theme.Colors.Muted)
-                        AppText("暂无观看记录", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                        WallpaperText("暂无观看记录", style = Theme.Type.Label, color = Theme.Colors.Secondary)
                     }
                 }
             }

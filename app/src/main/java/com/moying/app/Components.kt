@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -28,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.graphicsLayer
@@ -37,27 +39,62 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.PathParser
 import kotlin.math.roundToInt
 
+internal val LocalPhotoWallpaper = staticCompositionLocalOf { false }
+
 @Composable
-fun AppText(text: String, modifier: Modifier = Modifier, style: TextStyle = Theme.Type.Body, color: Color = style.color, maxLines: Int = Int.MAX_VALUE) {
+fun AppText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = Theme.Type.Body,
+    color: Color = style.color,
+    maxLines: Int = Int.MAX_VALUE,
+    minLines: Int = 1,
+) {
     // 视频上的前景保持恒白，浅色主题也不把控制栏文字变成黑色。
     val mediaColor = if (LocalVideoBackdrop.current != null) when (color) {
         Theme.Colors.Text -> Theme.Colors.OnMedia
         Theme.Colors.Secondary, Theme.Colors.Muted -> Theme.Colors.MediaSecondary
         else -> color
     } else color
-    BasicText(text = text, modifier = modifier, style = style.copy(color = mediaColor), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+    BasicText(text = text, modifier = modifier, style = style.copy(color = mediaColor), maxLines = maxLines, minLines = minLines, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+internal fun WallpaperText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = Theme.Type.Caption,
+    color: Color = style.color,
+    maxLines: Int = Int.MAX_VALUE,
+) {
+    if (!LocalPhotoWallpaper.current) {
+        AppText(text, modifier, style, color, maxLines)
+        return
+    }
+    // The shadow follows only the glyphs, leaving the wallpaper and glass sampling untouched.
+    val dark = Theme.isDark
+    val shadowRadius = with(LocalDensity.current) { 2.dp.toPx() }
+    val shadowColor = if (dark) Color.Black else Color.White
+    val contrastStyle = style.copy(
+        fontWeight = style.fontWeight ?: FontWeight.Medium,
+        shadow = Shadow(shadowColor, blurRadius = shadowRadius),
+    )
+    AppText(text, modifier, contrastStyle, if (dark) Theme.Colors.OnMedia else Theme.Colors.Text, maxLines)
 }
 
 @Composable
