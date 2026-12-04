@@ -102,6 +102,7 @@ fun NavLiquidGlass(
     onPagerDragEnd: (Int, Float) -> Unit = { _, _ -> },
     onPagerDragCancel: () -> Unit = {},
     glassEnabled: Boolean = true,
+    usePageBackdrop: Boolean = true,
     content: @Composable BoxScope.(State<Float>) -> Unit,
 ) {
     val tuningState = LocalGlassTuning.current
@@ -109,7 +110,7 @@ fun NavLiquidGlass(
         derivedStateOf { glassSampleScale(catalogBlurRadius(CatalogGlassStyle.BOTTOM_TABS, 0f, tuningState.value)) }
     }
     val light = LocalGlassLight.current
-    val backdrop = if (glassEnabled) LocalPageBackdrop.current else null
+    val backdrop = if (glassEnabled && usePageBackdrop) LocalPageBackdrop.current else null
     val ambient = if (glassEnabled) LocalAmbientBackdrop.current else null
     val feedback = LocalInteractionHaptics.current
     val density = LocalDensity.current

@@ -141,6 +141,7 @@ internal fun PlaybackHistoryGlassContainer(
     compact: Boolean = false,
     editing: Boolean = false,
     heroState: HeroTransitionState? = null,
+    allowSwipeToDelete: Boolean = true,
     onOpen: () -> Unit,
     onDelete: (() -> Unit)? = null,
 ) {
@@ -159,7 +160,7 @@ internal fun PlaybackHistoryGlassContainer(
     val swipeDeletePx = with(density) { 148.dp.toPx() }
     val swipeOffset = remember(movie.id) { Animatable(0f) }
     val latestDelete by rememberUpdatedState(onDelete)
-    val allowSwipe = onDelete != null && !editing
+    val allowSwipe = allowSwipeToDelete && onDelete != null && !editing
 
     val cardRadius = if (compact) Theme.Radius.Card else Theme.ScrollGlass.Radius
     val minHeight = if (compact) Theme.ScrollGlass.CompactHistoryHeight else Theme.ScrollGlass.MinHeight

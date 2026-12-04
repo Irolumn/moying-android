@@ -20,6 +20,7 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
     var navDragging by mutableStateOf(false)
         private set
     private var settling by mutableStateOf(false)
+    private var dragOriginPage = pager.currentPage
     private var generation = 0L
     private var latestDesired = position.value
     private var beginJob: Job? = null
@@ -33,6 +34,7 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
     /** 输入：开始拖动；输出：取消旧吸附，停止自动滚动后接管实际分页位置。 */
     fun beginDrag() {
         generation++
+        dragOriginPage = pager.currentPage
         navDragging = true
         settling = false
         settleJob?.cancel()
@@ -60,7 +62,7 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
     /** 输入：松手目标与速度（页/秒）；输出：连续位置弹性吸附，快速切换取消旧任务。 */
     fun finishDrag(target: Int, velocity: Float) = settleTo(target, velocity)
     fun cancelDrag() {
-        if (navDragging) navigateTo(committedPage)
+        if (navDragging) navigateTo(dragOriginPage)
     }
     fun navigateTo(page: Int) = settleTo(page, Theme.Size.EmptyFraction)
 

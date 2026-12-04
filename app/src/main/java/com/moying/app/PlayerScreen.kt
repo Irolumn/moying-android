@@ -249,9 +249,14 @@ fun PlayerScreen(
     var detectionMessage by remember(playbackKey, currentUrl) { mutableStateOf<String?>(null) }
     val introPanelOpen = panel == IntroSettingsPanel
     val windowFocused = LocalWindowInfo.current.isWindowFocused
+    var allowRevealVideo by remember(playbackKey) { mutableStateOf(!heroOpeningActive) }
+    LaunchedEffect(playbackKey, heroOpeningActive) {
+        allowRevealVideo = !heroOpeningActive
+    }
     val currentMediaReady = loadedPlaybackKey == playbackKey && playbackSession.selection?.key == playbackKey &&
         controller.errorMessage == null && !controller.isBuffering
-    val videoFrameReady = loadedPlaybackKey == playbackKey && playbackSession.selection?.key == playbackKey &&
+    val videoFrameReady = allowRevealVideo && loadedPlaybackKey == playbackKey &&
+        playbackSession.selection?.key == playbackKey &&
         controller.hasRenderedVideoFrame && controller.errorMessage == null && resolutionError == null
     var nextIntroAttempted by rememberSaveable(playbackKey, currentUrl, nextIntroReference) { mutableStateOf(false) }
     var nextIntroRunning by remember(playbackKey, currentEpisode, nextIntroReference) { mutableStateOf(false) }
@@ -811,9 +816,12 @@ fun PlayerScreen(
             if (surfaceVisible && (active || playbackSession.selection?.movieId == movie.id)) {
                 VideoSurface(controller, Modifier.size(videoWidth, videoHeight).align(Alignment.Center), backdrop)
             }
-            // 海报放大落地与视频首帧缓冲期间由同构海报承接，首帧就绪后平滑淡出切换为视频画面。
+            // 海报飞入前目标区域保持黑底，避免出现两张海报重叠；落地瞬间无缝切换为舞台海报并维持至视频首帧渲染完成。
+            if (heroOpeningActive) {
+                Box(Modifier.matchParentSize().background(Theme.Colors.Black))
+            }
             val showPosterCover = surfaceVisible && movie.poster.isNotBlank() &&
-                (!active || heroOpeningActive || !videoFrameReady)
+                !heroOpeningActive && (!active || !videoFrameReady)
             androidx.compose.animation.AnimatedVisibility(
                 visible = showPosterCover,
                 modifier = Modifier.matchParentSize(),
@@ -862,19 +870,21 @@ fun PlayerScreen(
                 } else null,
             )
             val error = resolutionError ?: controller.errorMessage.takeUnless { resolving }
-            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                val message = when {
-                    resolving -> "正在解析播放地址…"
-                    error != null -> error
-                    currentUrl.isBlank() -> "暂无可播放地址"
-                    controller.isBuffering -> "正在缓冲…"
-                    else -> null
-                }
-                if (message != null) AppText(message, style = Theme.Type.Caption, modifier = Modifier.clip(RoundedCornerShape(Theme.Radius.Control)).background(Theme.Colors.Overlay).padding(Theme.Space.Medium))
-                if (active && error != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                        ActionButton("重试", ::playOrRetry)
-                        ActionButton("换源", { togglePanel("换源") }, primary = false)
+            if (!heroOpeningActive) {
+                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                    val message = when {
+                        resolving -> "正在解析播放地址…"
+                        error != null -> error
+                        currentUrl.isBlank() -> "暂无可播放地址"
+                        controller.isBuffering -> "正在缓冲…"
+                        else -> null
+                    }
+                    if (message != null) AppText(message, style = Theme.Type.Caption, modifier = Modifier.clip(RoundedCornerShape(Theme.Radius.Control)).background(Theme.Colors.Overlay).padding(Theme.Space.Medium))
+                    if (active && error != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                            ActionButton("重试", ::playOrRetry)
+                            ActionButton("换源", { togglePanel("换源") }, primary = false)
+                        }
                     }
                 }
             }

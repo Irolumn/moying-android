@@ -3,9 +3,8 @@ package com.moying.app
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -13,26 +12,31 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import java.util.Calendar
+import kotlin.math.roundToInt
 
-internal enum class LibrarySection(val label: String) {
-    HISTORY("观看历史"),
-    FAVORITES("我的收藏"),
-    OFFLINE("离线缓存"),
+internal enum class LibrarySection(val label: String, val shortLabel: String) {
+    HISTORY("观看历史", "历史"),
+    FAVORITES("我的收藏", "收藏"),
+    OFFLINE("离线缓存", "缓存"),
 }
 
 private enum class HistoryDateBucket(val label: String) {
@@ -47,7 +51,7 @@ private fun historyBucketFor(watchedAt: Long, todayStartMillis: Long, weekStartM
     else -> HistoryDateBucket.EARLIER
 }
 
-/** 统一片库中心：整合观看历史（时间分组+紧凑卡片+左滑删除）、我的收藏与离线缓存，单手底栏一键直达。 */
+/** 统一片库中心：顶部采用与底栏同源的液态玻璃导航滑块，并与三页 HorizontalPager 双向连续联动。 */
 @Composable
 internal fun HistoryScreen(
     repository: MovieRepository,
@@ -58,11 +62,25 @@ internal fun HistoryScreen(
     offlineCache: OfflineCacheManager? = null,
     onOpenOfflineEpisode: ((movieId: String, routeId: String, episode: Int) -> Unit)? = null,
     heroState: HeroTransitionState? = null,
+    switcherGlassEnabled: Boolean = true,
+    switcherGlassTuning: State<GlassTuning>? = null,
 ) {
     val tvBox = repository as? TvBoxMovieRepository
-    var section by rememberSaveable { mutableStateOf(LibrarySection.HISTORY) }
+    val scope = rememberCoroutineScope()
+    val sectionPager = rememberPagerState(initialPage = LibrarySection.HISTORY.ordinal) { LibrarySection.entries.size }
+    val sectionNavigation = rememberScreenPagerState(sectionPager)
+    val section = LibrarySection.entries[sectionPager.currentPage.coerceIn(LibrarySection.entries.indices)]
+    val favoritesGridState = rememberLazyGridState()
+    val offlineGridState = rememberLazyGridState()
     var editing by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    LaunchedEffect(section) {
+        if (section != LibrarySection.HISTORY) {
+            editing = false
+            confirmClear = false
+        }
+    }
+
     val history = if (returnOrder == null) repository.history else remember(repository, returnOrder) {
         derivedStateOf {
             val remaining = repository.history.associateByTo(LinkedHashMap()) { it.movieId }
@@ -72,7 +90,8 @@ internal fun HistoryScreen(
     val favorites = tvBox?.favorites.orEmpty()
     val offlineCount = offlineCache?.state?.completedCount ?: 0
     val scrollMotion = rememberScrollGlassMotion()
-    val deferNewPosters by remember(listState) { derivedStateOf { listState.isScrollInProgress } }
+    val deferHistoryPosters by remember(listState) { derivedStateOf { listState.isScrollInProgress } }
+    val deferFavoritePosters by remember(favoritesGridState) { derivedStateOf { favoritesGridState.isScrollInProgress } }
 
     val (todayStartMillis, weekStartMillis) = remember(history.size) {
         val cal = Calendar.getInstance().apply {
@@ -92,29 +111,50 @@ internal fun HistoryScreen(
             if (items.isEmpty()) null else bucket to items
         }
     }
-
     val reducedMotion = LocalReducedMotion.current
-    val collapseThresholdPx = with(LocalDensity.current) { 74.dp.toPx() }
-    val headerCollapsed by remember(listState, collapseThresholdPx) {
-        derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > collapseThresholdPx
+
+    fun selectSection(index: Int) {
+        val target = index.coerceIn(LibrarySection.entries.indices)
+        if (sectionPager.currentPage == target && !sectionNavigation.isTransitioning) {
+            val targetGrid = when (LibrarySection.entries[target]) {
+                LibrarySection.HISTORY -> listState
+                LibrarySection.FAVORITES -> favoritesGridState
+                LibrarySection.OFFLINE -> offlineGridState
+            }
+            if (targetGrid.firstVisibleItemIndex > 0 || targetGrid.firstVisibleItemScrollOffset > 0) {
+                scope.launch { targetGrid.animateScrollToItem(0) }
+            }
+            return
         }
+        if (target != LibrarySection.HISTORY.ordinal) editing = false
+        sectionNavigation.navigateTo(target)
     }
 
-    Box(Modifier.fillMaxSize()) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(Theme.Layout.HistoryCardMinWidth),
-        Modifier.fillMaxSize().nestedScroll(scrollMotion.connection),
-        state = listState,
-        contentPadding = PaddingValues(start = Theme.ScrollGlass.PageInset, end = Theme.ScrollGlass.PageInset, top = Theme.ScrollGlass.PageInset, bottom = bottomPadding),
-        horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
-        verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
-    ) {
-        item(key = "library-heading", contentType = "heading", span = { GridItemSpan(maxLineSpan) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    AppText("片库", style = Theme.Type.PageTitle, modifier = Modifier.weight(Theme.Size.Weight))
-                    if (section == LibrarySection.HISTORY && history.isNotEmpty()) {
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxWidth()
+                .padding(
+                    start = Theme.ScrollGlass.PageInset,
+                    end = Theme.ScrollGlass.PageInset,
+                    top = Theme.ScrollGlass.PageInset,
+                    bottom = Theme.Space.Small,
+                ),
+            verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppText("片库", style = Theme.Type.PageTitle, modifier = Modifier.weight(Theme.Size.Weight))
+                AnimatedVisibility(
+                    visible = section == LibrarySection.HISTORY && history.isNotEmpty(),
+                    enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
+                        scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+                    exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
+                        scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         RollingNumericText(
                             value = history.size,
                             suffix = " 部",
@@ -134,196 +174,223 @@ internal fun HistoryScreen(
                         }
                     }
                 }
-                LibrarySectionSwitcher(
-                    selected = section,
-                    historyCount = history.size,
-                    favoriteCount = favorites.size,
-                    offlineCount = offlineCount,
-                    onSelect = {
-                        section = it
-                        editing = false
-                    },
-                )
+            }
+            val effectiveTuning = switcherGlassTuning ?: LocalGlassTuning.current
+            CompositionLocalProvider(LocalGlassTuning provides effectiveTuning) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    LibrarySectionSwitcher(
+                        selectedIndex = section.ordinal,
+                        historyCount = history.size,
+                        favoriteCount = favorites.size,
+                        offlineCount = offlineCount,
+                        linkedPosition = sectionNavigation.position,
+                        onSelect = ::selectSection,
+                        onPagerDragStart = sectionNavigation::beginDrag,
+                        onPagerDragPosition = sectionNavigation::dragTo,
+                        onPagerDragEnd = { target, velocity ->
+                            if (target != LibrarySection.HISTORY.ordinal) editing = false
+                            sectionNavigation.finishDrag(target, velocity)
+                        },
+                        onPagerDragCancel = sectionNavigation::cancelDrag,
+                        glassEnabled = switcherGlassEnabled,
+                    )
+                }
             }
         }
 
-        when (section) {
-            LibrarySection.HISTORY -> {
-                if (editing && history.isNotEmpty()) {
-                    item(key = "history-management", contentType = "management", span = { GridItemSpan(maxLineSpan) }) {
-                        ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
-                            Row(Modifier.fillMaxWidth().padding(Theme.ScrollGlass.ContentPadding), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                WallpaperText("单条记录可直接左滑删除", color = Theme.Colors.Secondary)
-                                Box(Modifier.height(Theme.Size.Touch).hapticClickable { confirmClear = true }, contentAlignment = Alignment.Center) {
-                                    AppText("清空全部", style = Theme.Type.Label, color = Theme.Colors.BatteryLow)
-                                }
-                            }
-                        }
-                    }
-                }
-                groupedHistory.forEach { (bucket, entries) ->
-                    item(key = "bucket-${bucket.name}", contentType = "bucket-header", span = { GridItemSpan(maxLineSpan) }) {
-                        WallpaperText(
-                            bucket.label,
-                            style = Theme.Type.Label,
-                            color = Theme.Colors.Secondary,
-                            modifier = Modifier.padding(top = Theme.Space.XSmall, start = Theme.Space.XSmall),
-                        )
-                    }
-                    items(entries, key = { it.second.movieId }, contentType = { "watch-history" }) { (movie, record) ->
-                        PlaybackHistoryGlassContainer(
-                            movie = movie,
-                            record = record,
-                            motion = scrollMotion,
-                            loadingDeferred = deferNewPosters,
-                            compact = true,
-                            editing = editing,
-                            heroState = heroState,
-                            onOpen = { onOpenMovie(movie, record) },
-                            onDelete = { repository.deleteHistory(movie.id) },
-                        )
-                    }
-                }
-                if (history.isEmpty()) {
-                    item(key = "history-empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                        ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
-                            Column(
-                                Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight)
-                                    .padding(horizontal = Theme.ScrollGlass.ContentPadding, vertical = Theme.Space.XXLarge),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(Theme.Space.Large, Alignment.CenterVertically),
-                            ) {
-                                AppIcon(Theme.IconPaths.History, tint = Theme.Colors.Muted)
-                                WallpaperText("暂无观看记录", style = Theme.Type.Label, color = Theme.Colors.Secondary)
-                            }
-                        }
-                    }
-                }
-            }
-
-            LibrarySection.FAVORITES -> {
-                if (favorites.isEmpty()) {
-                    item(key = "favorites-empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                        ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
-                            Column(
-                                Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight)
-                                    .padding(horizontal = Theme.ScrollGlass.ContentPadding, vertical = Theme.Space.XXLarge),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium, Alignment.CenterVertically),
-                            ) {
-                                AppIcon(Theme.IconPaths.Bookmark, tint = Theme.Colors.Muted)
-                                WallpaperText("暂无收藏影片", style = Theme.Type.Label, color = Theme.Colors.Secondary)
-                                WallpaperText("长按首页海报或在播放页点书签即可收藏。", style = Theme.Type.Caption, color = Theme.Colors.Muted)
-                            }
-                        }
-                    }
-                } else {
-                    items(favorites, key = { "fav-${it.id}" }, contentType = { "favorite-card" }) { movie ->
-                        AmbientGlassSurface(
-                            Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(Theme.Radius.Card),
-                            style = CatalogGlassStyle.SCROLL,
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(Theme.Space.Medium),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
-                            ) {
-                                Row(
-                                    Modifier.weight(Theme.Size.Weight)
-                                        .clip(RoundedCornerShape(Theme.Radius.Control))
-                                        .hapticClickable { onOpenMovie(movie, repository.history.find { it.movieId == movie.id }) },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
-                                ) {
-                                    AssetImage(
-                                        movie.poster, movie.title,
-                                        Modifier.width(Theme.ScrollGlass.CompactPosterWidth)
-                                            .aspectRatio(Theme.Size.CoverAspect)
-                                            .heroPosterAnchor(heroState, movie.id)
-                                            .clip(RoundedCornerShape(Theme.Radius.Poster)),
-                                        loadingDeferred = deferNewPosters,
-                                    )
-                                    Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
-                                        WallpaperText(movie.title, style = Theme.Type.Label, maxLines = 2)
-                                        val details = listOf(movie.year, movie.region, movie.genres)
-                                            .filter { it.isNotBlank() }.joinToString(" · ")
-                                        if (details.isNotBlank()) {
-                                            WallpaperText(details, style = Theme.Type.Micro, color = Theme.Colors.Muted, maxLines = 1)
-                                        }
-                                        if (movie.status.isNotBlank()) {
-                                            WallpaperText(movie.status, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1)
+        HorizontalPager(
+            state = sectionPager,
+            modifier = Modifier.fillMaxWidth().weight(Theme.Size.Weight),
+            beyondViewportPageCount = 1,
+            userScrollEnabled = true,
+            key = { LibrarySection.entries[it].name },
+        ) { pageIndex ->
+            when (LibrarySection.entries[pageIndex]) {
+                LibrarySection.HISTORY -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(Theme.Layout.HistoryCardMinWidth),
+                        Modifier.fillMaxSize().nestedScroll(scrollMotion.connection),
+                        state = listState,
+                        contentPadding = PaddingValues(
+                            start = Theme.ScrollGlass.PageInset,
+                            end = Theme.ScrollGlass.PageInset,
+                            top = Theme.Space.Small,
+                            bottom = bottomPadding,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
+                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                    ) {
+                        if (editing && history.isNotEmpty()) {
+                            item(key = "history-management", contentType = "management", span = { GridItemSpan(maxLineSpan) }) {
+                                ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(Theme.ScrollGlass.ContentPadding),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        WallpaperText("点击右侧删除图标移除单条记录", color = Theme.Colors.Secondary)
+                                        Box(Modifier.height(Theme.Size.Touch).hapticClickable { confirmClear = true }, contentAlignment = Alignment.Center) {
+                                            AppText("清空全部", style = Theme.Type.Label, color = Theme.Colors.BatteryLow)
                                         }
                                     }
                                 }
-                                FavoriteButton(
-                                    isFavorite = true,
-                                    onClick = { tvBox?.setFavorite(movie, false) },
-                                    title = movie.title,
+                            }
+                        }
+                        groupedHistory.forEach { (bucket, entries) ->
+                            item(key = "bucket-${bucket.name}", contentType = "bucket-header", span = { GridItemSpan(maxLineSpan) }) {
+                                WallpaperText(
+                                    bucket.label,
+                                    style = Theme.Type.Label,
+                                    color = Theme.Colors.Secondary,
+                                    modifier = Modifier.padding(top = Theme.Space.XSmall, start = Theme.Space.XSmall),
+                                )
+                            }
+                            items(entries, key = { it.second.movieId }, contentType = { "watch-history" }) { (movie, record) ->
+                                PlaybackHistoryGlassContainer(
+                                    movie = movie,
+                                    record = record,
+                                    motion = scrollMotion,
+                                    loadingDeferred = deferHistoryPosters,
+                                    compact = true,
+                                    editing = editing,
+                                    heroState = heroState,
+                                    allowSwipeToDelete = false,
+                                    onOpen = { onOpenMovie(movie, record) },
+                                    onDelete = { repository.deleteHistory(movie.id) },
                                 )
                             }
                         }
+                        if (history.isEmpty()) {
+                            item(key = "history-empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                                ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
+                                    Column(
+                                        Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight)
+                                            .padding(horizontal = Theme.ScrollGlass.ContentPadding, vertical = Theme.Space.XXLarge),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Large, Alignment.CenterVertically),
+                                    ) {
+                                        AppIcon(Theme.IconPaths.History, tint = Theme.Colors.Muted)
+                                        WallpaperText("暂无观看记录", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-            }
 
-            LibrarySection.OFFLINE -> {
-                item(key = "library-offline-content", contentType = "offline", span = { GridItemSpan(maxLineSpan) }) {
-                    if (offlineCache != null && onOpenOfflineEpisode != null) {
-                        OfflineCacheContent(offlineCache, onOpenEpisode = onOpenOfflineEpisode)
-                    } else {
-                        ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
-                            Column(
-                                Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight).padding(Theme.Space.XXLarge),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                WallpaperText("暂无离线缓存", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                LibrarySection.FAVORITES -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(Theme.Layout.HistoryCardMinWidth),
+                        Modifier.fillMaxSize().nestedScroll(scrollMotion.connection),
+                        state = favoritesGridState,
+                        contentPadding = PaddingValues(
+                            start = Theme.ScrollGlass.PageInset,
+                            end = Theme.ScrollGlass.PageInset,
+                            top = Theme.Space.Small,
+                            bottom = bottomPadding,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
+                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                    ) {
+                        if (favorites.isEmpty()) {
+                            item(key = "favorites-empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                                ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
+                                    Column(
+                                        Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight)
+                                            .padding(horizontal = Theme.ScrollGlass.ContentPadding, vertical = Theme.Space.XXLarge),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium, Alignment.CenterVertically),
+                                    ) {
+                                        AppIcon(Theme.IconPaths.Bookmark, tint = Theme.Colors.Muted)
+                                        WallpaperText("暂无收藏影片", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                                        WallpaperText("长按首页海报或在播放页点书签即可收藏。", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                                    }
+                                }
+                            }
+                        } else {
+                            items(favorites, key = { "fav-${it.id}" }, contentType = { "favorite-card" }) { movie ->
+                                AmbientGlassSurface(
+                                    Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(Theme.Radius.Card),
+                                    style = CatalogGlassStyle.SCROLL,
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(Theme.Space.Medium),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                                    ) {
+                                        Row(
+                                            Modifier.weight(Theme.Size.Weight)
+                                                .clip(RoundedCornerShape(Theme.Radius.Control))
+                                                .hapticClickable { onOpenMovie(movie, repository.history.find { it.movieId == movie.id }) },
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                                        ) {
+                                            AssetImage(
+                                                movie.poster, movie.title,
+                                                Modifier.width(Theme.ScrollGlass.CompactPosterWidth)
+                                                    .aspectRatio(Theme.Size.CoverAspect)
+                                                    .heroPosterAnchor(heroState, movie.id)
+                                                    .clip(RoundedCornerShape(Theme.Radius.Poster)),
+                                                loadingDeferred = deferFavoritePosters,
+                                            )
+                                            Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
+                                                WallpaperText(movie.title, style = Theme.Type.Label, maxLines = 2)
+                                                val details = listOf(movie.year, movie.region, movie.genres)
+                                                    .filter { it.isNotBlank() }.joinToString(" · ")
+                                                if (details.isNotBlank()) {
+                                                    WallpaperText(details, style = Theme.Type.Micro, color = Theme.Colors.Muted, maxLines = 1)
+                                                }
+                                                if (movie.status.isNotBlank()) {
+                                                    WallpaperText(movie.status, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1)
+                                                }
+                                            }
+                                        }
+                                        FavoriteButton(
+                                            isFavorite = true,
+                                            onClick = { tvBox?.setFavorite(movie, false) },
+                                            title = movie.title,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                LibrarySection.OFFLINE -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(Theme.Layout.HistoryCardMinWidth),
+                        Modifier.fillMaxSize().nestedScroll(scrollMotion.connection),
+                        state = offlineGridState,
+                        contentPadding = PaddingValues(
+                            start = Theme.ScrollGlass.PageInset,
+                            end = Theme.ScrollGlass.PageInset,
+                            top = Theme.Space.Small,
+                            bottom = bottomPadding,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
+                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                    ) {
+                        item(key = "library-offline-content", contentType = "offline", span = { GridItemSpan(maxLineSpan) }) {
+                            if (offlineCache != null && onOpenOfflineEpisode != null) {
+                                OfflineCacheContent(offlineCache, onOpenEpisode = onOpenOfflineEpisode)
+                            } else {
+                                ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
+                                    Column(
+                                        Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight).padding(Theme.Space.XXLarge),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center,
+                                    ) {
+                                        WallpaperText("暂无离线缓存", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    }
-
-    // iOS 风格片库折叠大标题顶栏。
-    AnimatedVisibility(
-        visible = headerCollapsed,
-        modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = Theme.ScrollGlass.PageInset, vertical = Theme.Space.Small),
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-            slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { -it / 2 },
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-            slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { -it / 2 },
-    ) {
-        val pillShape = RoundedCornerShape(Theme.Radius.Pill)
-        AmbientGlassSurface(
-            Modifier.fillMaxWidth().appleFloatingShadow(pillShape, elevation = 14.dp),
-            shape = pillShape,
-            tint = Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .78f else .88f),
-            lightResponse = false,
-            style = CatalogGlassStyle.OSHIN_CONTROL,
-        ) {
-            Box(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = Theme.Space.Large)) {
-                AppText(
-                    section.label,
-                    style = Theme.Type.Title,
-                    maxLines = 1,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-                if (section == LibrarySection.HISTORY && history.isNotEmpty()) {
-                    Box(
-                        Modifier.align(Alignment.CenterEnd).heightIn(min = 36.dp)
-                            .hapticClickable { editing = !editing; confirmClear = false }
-                            .padding(horizontal = Theme.Space.Small),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AppText(if (editing) "完成" else "管理", style = Theme.Type.Label, color = Theme.Colors.Accent)
-                    }
-                }
-            }
-        }
-    }
     }
 
     if (confirmClear) {
@@ -341,48 +408,81 @@ internal fun HistoryScreen(
     }
 }
 
+/** 与底部导航栏同源的液态玻璃三段切换栏：支持点击弹簧联动、跟手横拖折射透镜与图标/文字连续过渡。 */
 @Composable
 private fun LibrarySectionSwitcher(
-    selected: LibrarySection,
+    selectedIndex: Int,
     historyCount: Int,
     favoriteCount: Int,
     offlineCount: Int,
-    onSelect: (LibrarySection) -> Unit,
+    linkedPosition: State<Float>,
+    onSelect: (Int) -> Unit,
+    onPagerDragStart: () -> Unit,
+    onPagerDragPosition: (Float) -> Unit,
+    onPagerDragEnd: (Int, Float) -> Unit,
+    onPagerDragCancel: () -> Unit,
+    glassEnabled: Boolean,
 ) {
-    val feedback = LocalInteractionHaptics.current
-    AmbientGlassSurface(
-        Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(Theme.Radius.Pill),
-        lightResponse = false,
-        style = CatalogGlassStyle.OSHIN_CONTROL,
-    ) {
-        Row(
-            Modifier.fillMaxWidth().selectableGroup().padding(Theme.Space.XSmall),
-            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
-        ) {
-            LibrarySection.entries.forEach { item ->
-                val active = item == selected
+    val barWidth = if (LocalWindowLayout.current.isWide) Modifier.widthIn(max = Theme.Layout.NavMaxWidth) else Modifier
+    NavLiquidGlass(
+        selectedIndex = selectedIndex,
+        itemCount = LibrarySection.entries.size,
+        modifier = barWidth.fillMaxWidth().height(52.dp)
+            .appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), elevation = 16.dp),
+        onSelected = onSelect,
+        linkedPosition = linkedPosition,
+        onPagerDragStart = onPagerDragStart,
+        onPagerDragPosition = onPagerDragPosition,
+        onPagerDragEnd = onPagerDragEnd,
+        onPagerDragCancel = onPagerDragCancel,
+        glassEnabled = glassEnabled,
+        usePageBackdrop = false,
+    ) { selectionPosition ->
+        Row(Modifier.fillMaxSize().padding(Theme.NavGlass.CapsuleInset)) {
+            LibrarySection.entries.forEachIndexed { index, item ->
+                val distance = kotlin.math.abs(selectionPosition.value - index)
+                val proximity = (Theme.Size.FullFraction - distance / Theme.NavGlass.IconInfluenceRadius)
+                    .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+                val color = lerp(Theme.NavGlass.InactiveText, Theme.Colors.Accent, proximity)
+                val iconPath = when (item) {
+                    LibrarySection.HISTORY -> Theme.IconPaths.History
+                    LibrarySection.FAVORITES -> Theme.IconPaths.Bookmark
+                    LibrarySection.OFFLINE -> Theme.IconPaths.Download
+                }
                 val count = when (item) {
                     LibrarySection.HISTORY -> historyCount
                     LibrarySection.FAVORITES -> favoriteCount
                     LibrarySection.OFFLINE -> offlineCount
                 }
-                val text = if (count > 0) "${item.label.removePrefix("观看").removePrefix("我的").removePrefix("离线")} $count"
-                else item.label.removePrefix("观看").removePrefix("我的").removePrefix("离线")
-                Box(
-                    Modifier.weight(1f).heightIn(min = 40.dp)
+                val text = if (count > 0) "${item.shortLabel} $count" else item.shortLabel
+                Row(
+                    Modifier.weight(Theme.Size.Weight).fillMaxHeight()
                         .clip(RoundedCornerShape(Theme.Radius.Pill))
-                        .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
-                        .selectable(active, role = Role.Tab, interactionSource = null, indication = null) {
-                            if (!active) feedback.detent()
-                            onSelect(item)
+                        .hapticClickable { onSelect(index) }
+                        .semantics {
+                            contentDescription = item.label
+                            role = Role.Tab
+                            this.selected = selectionPosition.value.roundToInt() == index
                         },
-                    contentAlignment = Alignment.Center,
+                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    AppIcon(
+                        iconPath,
+                        modifier = Modifier.size(16.dp).graphicsLayer {
+                            val iconDistance = kotlin.math.abs(selectionPosition.value - index)
+                            val iconProximity = (Theme.Size.FullFraction - iconDistance / Theme.NavGlass.IconInfluenceRadius)
+                                .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+                            val iconScale = 1f + 0.16f * iconProximity
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        },
+                        tint = color,
+                    )
                     AppText(
                         text,
-                        style = Theme.Type.Label,
-                        color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
+                        style = Theme.Type.NumericLabel,
+                        color = color,
                         maxLines = 1,
                     )
                 }

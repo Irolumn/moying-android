@@ -509,6 +509,8 @@ class MainActivity : ComponentActivity() {
                                     offlineCache = offlineCache,
                                     onOpenOfflineEpisode = ::openOfflineEpisode,
                                     heroState = heroTransition,
+                                    switcherGlassEnabled = navigationGlassEnabled,
+                                    switcherGlassTuning = appearance.glassTuningState(GlassArea.NAVIGATION),
                                 )
                             }
                         }
