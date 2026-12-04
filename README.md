@@ -8,6 +8,8 @@ Moying is a native Android video player built with Kotlin and Jetpack Compose. I
 
 APK 支持 Android 8.0 及以上。完整的液态玻璃效果需要 Android 13 及以上。[历史版本](https://github.com/Irolumn/moying-android/releases)
 
+维护者可从 [Gemini 项目接手说明](GEMINI.md) 查看源码入口、真机复测场景和发布流程。
+
 ## 播放器功能
 
 | 功能 | 操作与支持范围 |
