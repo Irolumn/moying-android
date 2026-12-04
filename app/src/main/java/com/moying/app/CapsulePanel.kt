@@ -76,6 +76,31 @@ internal fun Modifier.capsuleAnchor(state: CapsulePanelState, panel: HomePanel):
     onGloballyPositioned { state.anchors[panel] = it.boundsInRoot() }
         .graphicsLayer { alpha = if (state.presented == panel) 0f else 1f }
 
+/** 首页顶栏与片源面板开合共用同一套胶囊内容，避免打开或关闭时在「片源」与实际片源名之间闪烁跳跃。 */
+@Composable
+internal fun SourceCapsuleLabel(
+    name: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    Row(
+        modifier.height(Theme.Size.Touch).widthIn(max = 132.dp)
+            .then(if (onClick != null) Modifier.hapticClickable(onClick = onClick) else Modifier)
+            .padding(horizontal = Theme.Space.Medium),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+    ) {
+        AppText(
+            name,
+            style = Theme.Type.Label,
+            color = Theme.Colors.Text,
+            maxLines = 1,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        AppIcon(Theme.IconPaths.ChevronDown, Modifier.size(14.dp), tint = Theme.Colors.Secondary)
+    }
+}
+
 /**
  * A single glass surface changes bounds from the capsule to the measured panel.
  * Text is measured once at the final width and clipped, never stretched. Everything
@@ -86,6 +111,7 @@ internal fun CapsulePanelHost(
     state: CapsulePanelState,
     savedPanels: SaveableStateHolder,
     onDismiss: () -> Unit,
+    sourceLabel: String = "片源",
     content: @Composable (HomePanel, Boolean) -> Unit,
 ) {
     LaunchedEffect(state.active) {
@@ -144,7 +170,7 @@ internal fun CapsulePanelHost(
                 }
                 Box(Modifier.clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
                     when (panel) {
-                        HomePanel.SOURCES -> AppText("片源", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                        HomePanel.SOURCES -> SourceCapsuleLabel(sourceLabel)
                         HomePanel.SEARCH -> AppIcon(Theme.IconPaths.Search)
                         HomePanel.APPEARANCE -> AppIcon(Theme.IconPaths.Appearance)
                         HomePanel.CACHE -> AppIcon(Theme.IconPaths.Download)
@@ -174,11 +200,9 @@ internal fun CapsulePanelHost(
                 panel == HomePanel.APPEARANCE -> (height - bodyHeight).toFloat()
                 else -> 0f
             }
-            if (isActive) {
-                state.anchors[panel]?.translate(-containerOrigin)
-                    ?.takeIf { !it.isEmpty && it.bottom > 0f && it.top < height && it.right > 0f && it.left < width }
-                    ?.let { lastGeometry.anchor = it }
-            }
+            state.anchors[panel]?.translate(-containerOrigin)
+                ?.takeIf { !it.isEmpty && it.bottom > 0f && it.top < height && it.right > 0f && it.left < width }
+                ?.let { lastGeometry.anchor = it }
             val anchor = lastGeometry.anchor
                 ?: Rect(width - Theme.Size.Touch.toPx(), 0f, width.toFloat(), Theme.Size.Touch.toPx())
             val horizontal = state.widthProgress.value.coerceIn(0f, 1.02f)

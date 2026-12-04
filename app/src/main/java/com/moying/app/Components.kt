@@ -92,9 +92,10 @@ internal fun WallpaperText(
     style: TextStyle = Theme.Type.Caption,
     color: Color = style.color,
     maxLines: Int = Int.MAX_VALUE,
+    minLines: Int = 1,
 ) {
     if (!LocalPhotoWallpaper.current) {
-        AppText(text, modifier, style, color, maxLines)
+        AppText(text, modifier, style, color, maxLines, minLines)
         return
     }
     // The shadow follows only the glyphs, leaving the wallpaper and glass sampling untouched.
@@ -105,7 +106,7 @@ internal fun WallpaperText(
         fontWeight = style.fontWeight ?: FontWeight.Medium,
         shadow = Shadow(shadowColor, blurRadius = shadowRadius),
     )
-    AppText(text, modifier, contrastStyle, if (dark) Theme.Colors.OnMedia else Theme.Colors.Text, maxLines)
+    AppText(text, modifier, contrastStyle, if (dark) Theme.Colors.OnMedia else Theme.Colors.Text, maxLines, minLines)
 }
 
 @Composable

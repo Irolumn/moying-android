@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 private val PosterStatusGradient = Brush.verticalGradient(
     0f to Color.Transparent,
@@ -275,7 +276,13 @@ internal fun PlaygroundMovieCard(
                 }
             }
         }
-        WallpaperText(movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = Theme.Size.SingleLine)
+        WallpaperText(
+            movie.title,
+            style = Theme.Type.Label.copy(lineHeight = 17.sp),
+            color = Theme.Colors.Text,
+            maxLines = 2,
+            minLines = 2,
+        )
         val subtitle = listOf(movie.year, movie.genres).filter { it.isNotBlank() }.joinToString(" · ")
         if (subtitle.isNotBlank()) {
             WallpaperText(subtitle, style = Theme.Type.Micro, color = Theme.Colors.Muted, maxLines = Theme.Size.SingleLine)

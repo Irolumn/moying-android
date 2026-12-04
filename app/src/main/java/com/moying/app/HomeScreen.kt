@@ -151,16 +151,7 @@ internal fun HomeScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
                         AmbientGlassSurface(Modifier.capsuleAnchor(panels, HomePanel.SOURCES), shape = RoundedCornerShape(Theme.Radius.Pill),
                             style = CatalogGlassStyle.OSHIN_CONTROL, pressDeformation = true) {
-                            Row(
-                                Modifier.height(Theme.Size.Touch).widthIn(max = 132.dp)
-                                    .hapticClickable { panels.open(HomePanel.SOURCES) }
-                                    .padding(horizontal = Theme.Space.Medium),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
-                            ) {
-                                AppText(currentSourceName, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-                                AppIcon(Theme.IconPaths.ChevronDown, Modifier.size(14.dp), tint = Theme.Colors.Secondary)
-                            }
+                            SourceCapsuleLabel(currentSourceName, onClick = { panels.open(HomePanel.SOURCES) })
                         }
                         AmbientGlassSurface(Modifier.capsuleAnchor(panels, HomePanel.SEARCH), shape = RoundedCornerShape(Theme.Radius.Pill),
                             style = CatalogGlassStyle.OSHIN_CONTROL, pressDeformation = true) {
@@ -219,7 +210,7 @@ internal fun HomeScreen(
                                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                                         verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f)) {
-                                            WallpaperText(movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = 1)
+                                            WallpaperText(movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = 2)
                                             WallpaperText("${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)}",
                                                 style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                                         }
@@ -436,7 +427,7 @@ internal fun HomeScreen(
                             Modifier.width(52.dp).aspectRatio(Theme.Size.CoverAspect).clip(RoundedCornerShape(Theme.Radius.Poster)),
                         )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
-                            AppText(target.title, style = Theme.Type.Section, maxLines = 2)
+                            AppText(target.title, style = Theme.Type.Section, maxLines = 3)
                             val meta = listOf(target.year, target.genres, target.status).filter { it.isNotBlank() }.joinToString(" · ")
                             if (meta.isNotBlank()) AppText(meta, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
                         }

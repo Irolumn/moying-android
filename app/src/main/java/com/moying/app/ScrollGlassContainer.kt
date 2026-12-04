@@ -261,7 +261,7 @@ internal fun PlaybackHistoryGlassContainer(
                         WallpaperText(
                             movie.title,
                             style = if (compact) Theme.Type.Label else Theme.Type.Body,
-                            maxLines = Playback.FirstEpisode,
+                            maxLines = 2,
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         if (watched) {

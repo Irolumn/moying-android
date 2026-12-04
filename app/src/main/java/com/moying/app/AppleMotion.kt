@@ -216,10 +216,16 @@ internal fun PosterSkeletonCard(modifier: Modifier = Modifier) {
                 .background(fill),
         )
         Box(
-            Modifier.fillMaxWidth(.78f)
+            Modifier.fillMaxWidth(.86f)
                 .height(13.dp)
                 .clip(RoundedCornerShape(Theme.Radius.Tag))
                 .background(fill),
+        )
+        Box(
+            Modifier.fillMaxWidth(.62f)
+                .height(13.dp)
+                .clip(RoundedCornerShape(Theme.Radius.Tag))
+                .background(fill.copy(alpha = pulseAlpha * .88f)),
         )
         Box(
             Modifier.fillMaxWidth(.48f)

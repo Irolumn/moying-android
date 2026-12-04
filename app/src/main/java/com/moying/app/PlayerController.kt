@@ -14,6 +14,8 @@ interface PlayerController {
     val isCompleted: Boolean get() = false
     val speed: Float
     val isBuffering: Boolean get() = false
+    /** 当前媒体是否已在画布上渲染出有效视频帧；首帧出现前可用海报平滑承接，避免黑屏闪断。 */
+    val hasRenderedVideoFrame: Boolean get() = isPlaying && !isBuffering
     val errorMessage: String? get() = null
     val videoAspectRatio: Float? get() = null
     /** 系统网络缓冲回调换算出的媒体位置（毫秒），不是磁盘缓存大小。 */

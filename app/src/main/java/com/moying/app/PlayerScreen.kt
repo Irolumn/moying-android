@@ -8,7 +8,9 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -19,6 +21,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -49,6 +52,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -152,6 +156,7 @@ fun PlayerScreen(
     onSelectSleepTimer: ((Int?) -> Unit)? = null,
     onEpisodeCompletedForTimer: (() -> Unit)? = null,
     onVideoStageBounds: ((Rect) -> Unit)? = null,
+    heroOpeningActive: Boolean = false,
 ) {
     val routes = remember(movie.id, routesOverride) {
         routesOverride?.takeIf { it.isNotEmpty() } ?: repository.getPlaybackRoutes(movie.id).ifEmpty {
@@ -246,6 +251,8 @@ fun PlayerScreen(
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val currentMediaReady = loadedPlaybackKey == playbackKey && playbackSession.selection?.key == playbackKey &&
         controller.errorMessage == null && !controller.isBuffering
+    val videoFrameReady = loadedPlaybackKey == playbackKey && playbackSession.selection?.key == playbackKey &&
+        controller.hasRenderedVideoFrame && controller.errorMessage == null && resolutionError == null
     var nextIntroAttempted by rememberSaveable(playbackKey, currentUrl, nextIntroReference) { mutableStateOf(false) }
     var nextIntroRunning by remember(playbackKey, currentEpisode, nextIntroReference) { mutableStateOf(false) }
     var nextIntroMessage by remember(playbackKey, currentEpisode, nextIntroReference) { mutableStateOf<String?>(null) }
@@ -803,8 +810,22 @@ fun PlayerScreen(
                 }
             if (surfaceVisible && (active || playbackSession.selection?.movieId == movie.id)) {
                 VideoSurface(controller, Modifier.size(videoWidth, videoHeight).align(Alignment.Center), backdrop)
-            } else if (surfaceVisible) {
-                AssetImage(movie.poster, movie.title, Modifier.matchParentSize())
+            }
+            // 海报放大落地与视频首帧缓冲期间由同构海报承接，首帧就绪后平滑淡出切换为视频画面。
+            val showPosterCover = surfaceVisible && movie.poster.isNotBlank() &&
+                (!active || heroOpeningActive || !videoFrameReady)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showPosterCover,
+                modifier = Modifier.matchParentSize(),
+                enter = EnterTransition.None,
+                exit = fadeOut(if (reducedMotion) snap() else tween(durationMillis = 280)),
+            ) {
+                AssetImage(
+                    asset = movie.poster,
+                    description = movie.title,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
             }
             if (active) PlayerGestures(
                 controller = controller,
@@ -949,7 +970,13 @@ fun PlayerScreen(
                     ) {
                         IconAction("退出全屏", Theme.IconPaths.Back, onFullscreen,
                             iconOffsetX = if (landscape) PlaybackToggleIconOffset else Theme.Space.None)
-                        AppText("${movie.title} · ${currentEpisode?.name.orEmpty()}", style = Theme.Type.Label, maxLines = Playback.FirstEpisode, modifier = Modifier.weight(Theme.Size.Weight))
+                        val titleMarquee = if (reducedMotion) Modifier else Modifier.basicMarquee(initialDelayMillis = 1_500)
+                        AppText(
+                            "${movie.title} · ${currentEpisode?.name.orEmpty()}",
+                            style = Theme.Type.Label,
+                            maxLines = Playback.FirstEpisode,
+                            modifier = Modifier.weight(Theme.Size.Weight).then(titleMarquee),
+                        )
                     }
                 }
             }

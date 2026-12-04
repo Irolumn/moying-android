@@ -172,11 +172,14 @@ class MainActivity : ComponentActivity() {
         val reducedMotion = rememberReducedMotion()
         val heroTransition = rememberHeroTransitionState()
         val density = LocalDensity.current
-        val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
-        val estimatedVideoStageRect = remember(configuration.screenWidthDp, statusBarTopPx, density) {
+        val stageTopPx = maxOf(
+            WindowInsets.statusBars.getTop(density),
+            WindowInsets.displayCutout.getTop(density),
+        ).toFloat()
+        val estimatedVideoStageRect = remember(configuration.screenWidthDp, stageTopPx, density) {
             val widthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
             val heightPx = widthPx / Theme.Size.VideoAspect
-            Rect(0f, statusBarTopPx, widthPx, statusBarTopPx + heightPx)
+            Rect(0f, stageTopPx, widthPx, stageTopPx + heightPx)
         }
         val systemDark = isSystemInDarkTheme()
         val dark = when (appearance.themeMode) {
@@ -546,6 +549,7 @@ class MainActivity : ComponentActivity() {
                                         sleepTimerRemainingSec = null
                                     },
                                     onVideoStageBounds = heroTransition::updateVideoStageBounds,
+                                    heroOpeningActive = heroTransition.isOpeningMovie(selected.id),
                                 )
                               }
                             }
@@ -596,8 +600,9 @@ class MainActivity : ComponentActivity() {
                         keyboard?.hide()
                     }
                 }
+                val currentSourceLabel = repository.sources.find { it.id == homeState.sourceId }?.name ?: "片源"
                 CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
-                  CapsulePanelHost(panels, savedPanels, onDismiss = dismissPanel) { panel, ready ->
+                  CapsulePanelHost(panels, savedPanels, onDismiss = dismissPanel, sourceLabel = currentSourceLabel) { panel, ready ->
                     when (panel) {
                         HomePanel.SOURCES -> SourceImportPanel(repository, homeState, appearance, ::openMovie, onDismiss = dismissPanel)
                         HomePanel.SEARCH -> SearchPanelContent(

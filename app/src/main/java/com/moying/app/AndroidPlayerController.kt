@@ -73,6 +73,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     private val recoveryHandler = Handler(Looper.getMainLooper())
     private var retryTask: Runnable? = null
     private var watchdogTask: Runnable? = null
+    private var frameReadyFallbackTask: Runnable? = null
     private var sourceGeneration = 0L
     private var automaticRetries = 0
     private var desiredNextSource = ""
@@ -155,6 +156,8 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         private set
     override var isBuffering by mutableStateOf(false)
         private set
+    override var hasRenderedVideoFrame by mutableStateOf(false)
+        private set
     override var errorMessage: String? by mutableStateOf(null)
         private set
     override var videoAspectRatio: Float? by mutableStateOf<Float?>(null)
@@ -201,6 +204,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         if (holder != null && this.holder !== holder) return
         captureConfirmedProgress()
         cancelWatchdog()
+        cancelFrameReadyFallback()
         this.holder = null
         player?.let { current ->
             if (prepared) {
@@ -212,6 +216,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         }
         isPlaying = false
         isBuffering = false
+        hasRenderedVideoFrame = false
         abandonAudioFocus()
         unregisterNoisyReceiver()
     }
@@ -431,8 +436,15 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         }
         current.setOnInfoListener { active, what, _ ->
             if (player === active && prepared) when (what) {
+                MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> {
+                    if (holder != null) {
+                        cancelFrameReadyFallback()
+                        hasRenderedVideoFrame = true
+                    }
+                }
                 MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
                     captureConfirmedProgress()
+                    cancelFrameReadyFallback()
                     nativeBuffering = true
                     isBuffering = playRequested
                     waitingForNetworkRecovery = playRequested
@@ -448,7 +460,10 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
                     waitingForNetworkRecovery = false
                     lastAdvanceAt = SystemClock.elapsedRealtime()
                     syncCacheState()
-                    if (awaitingResumeSeek) armNetworkWatchdog(active) else cancelWatchdog()
+                    if (awaitingResumeSeek) armNetworkWatchdog(active) else {
+                        cancelWatchdog()
+                        if (isPlaying && !hasRenderedVideoFrame && holder != null) scheduleFrameReadyFallback(active)
+                    }
                 }
             }
             false
@@ -562,6 +577,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             registerNoisyReceiver()
             applyPlaybackSpeed(current, playbackSpeed, keepPaused = false)
             if (nativeBuffering) armNetworkWatchdog(current)
+            else if (!hasRenderedVideoFrame) scheduleFrameReadyFallback(current)
         }.onFailure { fail("视频暂时无法播放") }
     }
 
@@ -613,6 +629,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         cancelNetworkRecovery()
         cancelRetry()
         cancelWatchdog()
+        cancelFrameReadyFallback()
         abandonAudioFocus()
         unregisterNoisyReceiver()
         if (prepared && hasStarted && isPlaying) player?.let { runCatching { it.pause() } }
@@ -804,6 +821,10 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         if (resumePosition > lastObservedPosition) {
             lastAdvanceAt = now
             lastObservedPosition = resumePosition
+            if (!hasRenderedVideoFrame) {
+                cancelFrameReadyFallback()
+                hasRenderedVideoFrame = true
+            }
             if (stablePlaybackSince == 0L) stablePlaybackSince = now
             if (now - stablePlaybackSince >= PlaybackRecoveryTuning.StablePlaybackMillis) {
                 automaticRetries = 0
@@ -826,6 +847,31 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         watchdogTask = null
     }
 
+    /** 部分设备/重绑画布后不重复发 MEDIA_INFO_VIDEO_RENDERING_START，实际非缓冲播放 280ms 后兜底揭开海报。 */
+    private fun scheduleFrameReadyFallback(current: MediaPlayer) {
+        cancelFrameReadyFallback()
+        if (hasRenderedVideoFrame || !prepared || !hasStarted || !isPlaying ||
+            nativeBuffering || awaitingResumeSeek || holder == null) return
+        val generation = sourceGeneration
+        val targetHolder = holder
+        lateinit var task: Runnable
+        task = Runnable {
+            if (frameReadyFallbackTask !== task) return@Runnable
+            frameReadyFallbackTask = null
+            if (sourceGeneration == generation && player === current && holder === targetHolder &&
+                prepared && hasStarted && isPlaying && !nativeBuffering && !awaitingResumeSeek) {
+                hasRenderedVideoFrame = true
+            }
+        }
+        frameReadyFallbackTask = task
+        recoveryHandler.postDelayed(task, 280L)
+    }
+
+    private fun cancelFrameReadyFallback() {
+        frameReadyFallbackTask?.let(recoveryHandler::removeCallbacks)
+        frameReadyFallbackTask = null
+    }
+
     /** 输入：待销毁实例；输出：先解除全部回调，再释放系统资源。 */
     private fun dispose(old: MediaPlayer) {
         runCatching {
@@ -844,6 +890,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     private fun releasePlayer() {
         cancelRetry()
         cancelWatchdog()
+        cancelFrameReadyFallback()
         cancelNetworkRecovery()
         val old = player
         player = null
@@ -856,6 +903,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         nativeBuffering = false
         isPlaying = false
         isBuffering = false
+        hasRenderedVideoFrame = false
         videoAspectRatio = null
         bufferedPercent = 0
         bufferedPosition = Playback.Start

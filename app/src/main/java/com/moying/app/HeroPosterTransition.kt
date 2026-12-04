@@ -17,7 +17,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -45,7 +44,8 @@ internal data class HeroPosterFlight(
 @Stable
 internal class HeroTransitionState {
     private val anchors = mutableStateMapOf<String, Rect>()
-    private var videoBounds: Rect? = null
+    var videoBounds by mutableStateOf<Rect?>(null)
+        private set
     private var nextId = 0L
 
     var activeFlight by mutableStateOf<HeroPosterFlight?>(null)
@@ -57,6 +57,8 @@ internal class HeroTransitionState {
         }
     }
 
+    fun anchorFor(movieId: String): Rect? = anchors[movieId]
+
     fun updateVideoStageBounds(rect: Rect) {
         if (!rect.isEmpty && rect.width > 0f && rect.height > 0f) {
             videoBounds = rect
@@ -64,6 +66,9 @@ internal class HeroTransitionState {
     }
 
     fun isHidingAnchor(movieId: String): Boolean = activeFlight?.movieId == movieId
+
+    fun isOpeningMovie(movieId: String): Boolean =
+        activeFlight?.let { it.opening && it.movieId == movieId } == true
 
     fun launchOpen(movie: Movie, fallbackTarget: Rect, reducedMotion: Boolean): Boolean {
         if (reducedMotion || movie.poster.isBlank()) return false
@@ -123,19 +128,24 @@ internal fun HeroPosterOverlay(state: HeroTransitionState, modifier: Modifier = 
         state.finish(flight.id)
     }
     val t = progress.value.coerceIn(0f, 1f)
-    val left = flight.from.left + (flight.to.left - flight.from.left) * t
-    val top = flight.from.top + (flight.to.top - flight.from.top) * t
-    val widthPx = (flight.from.width + (flight.to.width - flight.from.width) * t).coerceAtLeast(1f)
-    val heightPx = (flight.from.height + (flight.to.height - flight.from.height) * t).coerceAtLeast(1f)
+    val liveTarget = if (flight.opening) {
+        state.videoBounds?.takeIf { !it.isEmpty } ?: flight.to
+    } else {
+        state.anchorFor(flight.movieId)?.takeIf { !it.isEmpty } ?: flight.to
+    }
+    val left = flight.from.left + (liveTarget.left - flight.from.left) * t
+    val top = flight.from.top + (liveTarget.top - flight.from.top) * t
+    val widthPx = (flight.from.width + (liveTarget.width - flight.from.width) * t).coerceAtLeast(1f)
+    val heightPx = (flight.from.height + (liveTarget.height - flight.from.height) * t).coerceAtLeast(1f)
     val radius = flight.fromRadius + (flight.toRadius - flight.fromRadius) * t
-    val fade = if (t > 0.72f) ((1f - t) / 0.28f).coerceIn(0f, 1f) else 1f
+    // 展开与回落全程保持不透明，落地瞬间与底层同构海报无接缝交接，避免提前淡出露出黑底。
+    val shadowElevation = ((1f - t) * 24f).coerceAtLeast(0f).dp
     val shape = RoundedCornerShape(radius)
     Box(modifier.fillMaxSize()) {
         Box(
             Modifier.offset { IntOffset(left.roundToInt(), top.roundToInt()) }
                 .size(with(density) { widthPx.toDp() }, with(density) { heightPx.toDp() })
-                .graphicsLayer { alpha = fade }
-                .appleFloatingShadow(shape, elevation = 24.dp)
+                .then(if (shadowElevation > 0.5.dp) Modifier.appleFloatingShadow(shape, elevation = shadowElevation) else Modifier)
                 .clip(shape),
         ) {
             AssetImage(
