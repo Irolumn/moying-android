@@ -946,7 +946,7 @@ fun PlayerScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         AnimatedSymbolIcon(
-                            pathData = if (locked) Theme.IconPaths.Unlock else Theme.IconPaths.Lock,
+                            pathData = if (locked) Theme.IconPaths.Lock else Theme.IconPaths.Unlock,
                             tint = if (locked) Theme.Colors.Accent else Theme.Colors.OnMedia,
                         )
                     }
