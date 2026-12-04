@@ -69,6 +69,23 @@ class PlaybackSession private constructor(context: Context) {
         updateActivity()
     }
 
+    /** 原子交接前台宿主与可见影片（例如主界面 <-> 悬浮小窗），交接瞬间不误触发暂停。 */
+    fun acquireHost(owner: Any, movieId: String) {
+        hostOwner = owner
+        foregroundOwner = owner
+        visibleOwner = owner
+        visibleMovieId = movieId
+        updateActivity()
+    }
+
+    /** 原子释放当前宿主与可见状态（例如关闭悬浮小窗）。 */
+    fun releaseHost(owner: Any) {
+        var changed = false
+        if (hostOwner === owner) { foregroundOwner = null; changed = true }
+        if (visibleOwner === owner) { visibleOwner = null; visibleMovieId = null; changed = true }
+        if (changed) updateActivity()
+    }
+
     /** 输入：销毁的宿主身份；输出：解除旧画布，迟到的旧宿主不能影响新宿主。 */
     fun detachHost(owner: Any) {
         if (hostOwner !== owner) return

@@ -311,6 +311,8 @@ object Theme {
         const val TouchBulge = .035f
         const val ChromaticSplit = .035f
         val RefractedTint = Color(0xFF111722)
+        /** 视频浮层液态玻璃主色调：在暗场与黑边上仍呈现通透立体的液态玻璃体量与边缘折射。 */
+        val VideoGlassTint = Color(0xFF283446)
         const val RefractedTintAlpha = .22f
         const val RefractionHighlight = .42f
         const val RefractionAlpha = 1f
@@ -556,8 +558,8 @@ object Theme {
         val PlayerSeekLowerOffset = 3.dp
         val PlayerControlsRow = 40.dp
         val PlayerControlsHeight = 72.dp
-        val CenterPlayButton = 72.dp
-        val CenterPlayIcon = 34.dp
+        val CenterPlayButton = 54.dp
+        val CenterPlayIcon = 22.dp
         val PlayerStatusHeight = 36.dp
         val StatusBatteryWidth = 24.dp
         val StatusBatteryHeight = 12.dp

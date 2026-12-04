@@ -1,5 +1,6 @@
 package com.moying.app
 
+import android.view.Surface
 import android.view.SurfaceHolder
 
 /**
@@ -31,6 +32,9 @@ interface PlayerController {
     /** 真实播放用：绑定画布（Mock 实现忽略） */
     fun attachSurface(holder: SurfaceHolder) { }
     fun detachSurface(holder: SurfaceHolder? = null) { }
+    /** 悬浮小窗 TextureView 画布绑定：支持与主屏 SurfaceView 无感切换。 */
+    fun attachOutputSurface(surface: Surface) { }
+    fun detachOutputSurface(surface: Surface? = null) { }
     /** 输入：是否同时回收当前解码器；输出：保留地址、进度和可复用磁盘缓存。 */
     fun trimRetainedResources(releaseCurrent: Boolean) { }
     fun release() { }

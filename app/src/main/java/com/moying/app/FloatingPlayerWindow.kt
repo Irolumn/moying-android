@@ -1,0 +1,1120 @@
+package com.moying.app
+
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.SurfaceTexture
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.GestureDetector
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.Surface
+import android.view.TextureView
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewOutlineProvider
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.graphics.PathParser
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+
+private object FloatingWindowSpec {
+    const val PrefFile = "moying-playback"
+    const val WidthDpKey = "floating-window-width-dp"
+    const val CornerRadiusDp = 18f
+    const val MinWidthDp = 176f
+    const val DefaultWidthFraction = 0.64f
+    const val MaxWidthMarginDp = 20f
+    const val MaxHeightFraction = 0.56f
+    const val EdgeInsetDp = 10f
+    const val PollIntervalMillis = 350L
+    const val ControlsAutoHideMillis = 3_500L
+    const val HistorySaveIntervalMillis = 5_000L
+    const val SeekDeltaMillis = 10_000L
+}
+
+/**
+ * 自绘液态玻璃悬浮小窗：
+ * - 基于 TextureView + TYPE_APPLICATION_OVERLAY，圆角裁剪与缩放拖拽零撕裂；
+ * - 支持整窗拖动、双指捏合缩放、右下角拖拽自由调大小（记忆尺寸）；
+ * - 内置液态玻璃浮层控制：播放/暂停、快退/快进 10 秒、可拖动进度滑块、返回应用与关闭。
+ */
+internal object FloatingPlayerWindow {
+    var isShowing by mutableStateOf(false)
+        private set
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var activeSessionView: FloatingWindowController? = null
+
+    fun canDraw(context: Context): Boolean = Settings.canDrawOverlays(context)
+
+    fun show(
+        context: Context,
+        session: PlaybackSession,
+        repository: MovieRepository,
+        movieId: String,
+        title: String,
+        videoAspect: Float,
+        accentColor: Int,
+        onExpand: () -> Unit,
+    ): Boolean {
+        val appContext = context.applicationContext
+        if (!canDraw(appContext)) return false
+        dismiss(keepPlayback = true)
+        val controller = FloatingWindowController(
+            context = appContext,
+            session = session,
+            repository = repository,
+            movieId = movieId,
+            title = title,
+            initialAspect = videoAspect,
+            accentColor = accentColor,
+            onExpand = onExpand,
+            onClosed = {
+                if (activeSessionView === it) {
+                    activeSessionView = null
+                    isShowing = false
+                }
+            },
+        )
+        return if (controller.attach()) {
+            activeSessionView = controller
+            isShowing = true
+            true
+        } else {
+            false
+        }
+    }
+
+    fun dismiss(keepPlayback: Boolean) {
+        val current = activeSessionView ?: run {
+            isShowing = false
+            return
+        }
+        activeSessionView = null
+        isShowing = false
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            current.detach(keepPlayback)
+        } else {
+            handler.post { current.detach(keepPlayback) }
+        }
+    }
+}
+
+private class FloatingWindowController(
+    private val context: Context,
+    private val session: PlaybackSession,
+    private val repository: MovieRepository,
+    private val movieId: String,
+    private val title: String,
+    initialAspect: Float,
+    private val accentColor: Int,
+    private val onExpand: () -> Unit,
+    private val onClosed: (FloatingWindowController) -> Unit,
+) {
+    private val owner = Any()
+    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val handler = Handler(Looper.getMainLooper())
+    private val density = context.resources.displayMetrics.density
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+    private var videoAspect = initialAspect.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.55f, 2.35f) ?: Theme.Size.VideoAspect
+    private var attached = false
+    private var controlsVisible = true
+    private var activeSurface: Surface? = null
+    private var lastSavedAt = SystemClock.elapsedRealtime()
+    private var keepingScreenOn = false
+
+    private lateinit var params: WindowManager.LayoutParams
+    private lateinit var root: FloatingGlassFrame
+    private lateinit var textureView: TextureView
+    private lateinit var controlsOverlay: FrameLayout
+    private lateinit var titleView: TextView
+    private lateinit var playButton: GlassCircleIconButton
+    private lateinit var rewindButton: GlassCircleTextButton
+    private lateinit var forwardButton: GlassCircleTextButton
+    private lateinit var bufferingSpinner: ProgressBar
+    private lateinit var seekSlider: FloatingSeekSlider
+    private lateinit var timeView: TextView
+    private lateinit var sizeBadge: TextView
+
+    private val autoHideTask = Runnable { setControlsVisible(false, animated = true) }
+    private val pollTask = object : Runnable {
+        override fun run() {
+            if (!attached) return
+            syncPlaybackState()
+            handler.postDelayed(this, FloatingWindowSpec.PollIntervalMillis)
+        }
+    }
+
+    private fun dp(value: Float): Int = (value * density).roundToInt()
+    private fun dpF(value: Float): Float = value * density
+
+    private data class SafeScreenBounds(
+        val left: Int,
+        val top: Int,
+        val right: Int,
+        val bottom: Int,
+    ) {
+        val width: Int get() = (right - left).coerceAtLeast(1)
+        val height: Int get() = (bottom - top).coerceAtLeast(1)
+    }
+
+    private fun screenBounds(): SafeScreenBounds {
+        val edge = dp(FloatingWindowSpec.EdgeInsetDp)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val metrics = windowManager.currentWindowMetrics
+            val bounds = metrics.bounds
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+            )
+            SafeScreenBounds(
+                left = bounds.left + insets.left + edge,
+                top = bounds.top + insets.top + edge,
+                right = bounds.right - insets.right - edge,
+                bottom = bounds.bottom - insets.bottom - edge,
+            )
+        } else {
+            val dm = context.resources.displayMetrics
+            SafeScreenBounds(
+                left = edge,
+                top = dp(32f),
+                right = dm.widthPixels - edge,
+                bottom = dm.heightPixels - dp(48f),
+            )
+        }
+    }
+
+    private fun widthLimits(bounds: SafeScreenBounds): Pair<Int, Int> {
+        val minW = dp(FloatingWindowSpec.MinWidthDp).coerceAtMost(bounds.width)
+        val maxByWidth = (bounds.width - dp(FloatingWindowSpec.MaxWidthMarginDp - FloatingWindowSpec.EdgeInsetDp * 2)).coerceAtLeast(minW)
+        val maxByHeight = (bounds.height * FloatingWindowSpec.MaxHeightFraction * videoAspect).roundToInt().coerceAtLeast(minW)
+        val maxW = minOf(maxByWidth, maxByHeight).coerceAtLeast(minW)
+        return minW to maxW
+    }
+
+    private fun readSavedWidthPx(bounds: SafeScreenBounds): Int {
+        val (minW, maxW) = widthLimits(bounds)
+        val savedDp = context.getSharedPreferences(FloatingWindowSpec.PrefFile, Context.MODE_PRIVATE)
+            .getFloat(FloatingWindowSpec.WidthDpKey, -1f)
+        val preferred = if (savedDp > 0f) dp(savedDp) else {
+            val shortEdge = minOf(bounds.width, bounds.height)
+            (shortEdge * FloatingWindowSpec.DefaultWidthFraction).roundToInt()
+        }
+        return preferred.coerceIn(minW, maxW)
+    }
+
+    private fun saveWidthPx(widthPx: Int) {
+        val widthDp = widthPx / density
+        context.getSharedPreferences(FloatingWindowSpec.PrefFile, Context.MODE_PRIVATE)
+            .edit().putFloat(FloatingWindowSpec.WidthDpKey, widthDp).apply()
+    }
+
+    fun attach(): Boolean {
+        val bounds = screenBounds()
+        val initialWidth = readSavedWidthPx(bounds)
+        val initialHeight = (initialWidth / videoAspect).roundToInt().coerceAtLeast(dp(100f))
+
+        params = WindowManager.LayoutParams(
+            initialWidth,
+            initialHeight,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (bounds.right - initialWidth).coerceAtLeast(bounds.left)
+            y = (bounds.top + dp(72f)).coerceIn(bounds.top, (bounds.bottom - initialHeight).coerceAtLeast(bounds.top))
+        }
+
+        buildViewHierarchy()
+        session.acquireHost(owner, movieId)
+
+        val added = runCatching {
+            windowManager.addView(root, params)
+            true
+        }.getOrDefault(false)
+        if (!added) {
+            session.releaseHost(owner)
+            return false
+        }
+        attached = true
+        updateResponsiveControls(initialWidth)
+        syncPlaybackState()
+        scheduleAutoHide()
+        handler.postDelayed(pollTask, FloatingWindowSpec.PollIntervalMillis)
+        return true
+    }
+
+    fun detach(keepPlayback: Boolean) {
+        if (!attached) return
+        attached = false
+        handler.removeCallbacks(pollTask)
+        handler.removeCallbacks(autoHideTask)
+        val surface = activeSurface
+        activeSurface = null
+        if (!keepPlayback) {
+            session.saveProgress(repository)
+            session.controller.pause()
+        }
+        if (surface != null) {
+            session.controller.detachOutputSurface(surface)
+            runCatching { surface.release() }
+        }
+        runCatching { windowManager.removeViewImmediate(root) }
+        if (!keepPlayback) {
+            session.releaseHost(owner)
+        }
+        onClosed(this)
+    }
+
+    private fun buildViewHierarchy() {
+        val cornerPx = dpF(FloatingWindowSpec.CornerRadiusDp)
+        root = FloatingGlassFrame(context, cornerPx) {
+            if (attached) clampAndApplyLayout(params.width, params.height, params.x, params.y)
+        }.apply {
+            setBackgroundColor(Color.BLACK)
+            elevation = dpF(14f)
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, cornerPx)
+                }
+            }
+            clipToOutline = true
+        }
+
+        textureView = TextureView(context).apply {
+            isOpaque = true
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
+                    if (!attached) return
+                    val surface = Surface(surfaceTexture)
+                    activeSurface = surface
+                    session.controller.attachOutputSurface(surface)
+                    syncPlaybackState()
+                }
+
+                override fun onSurfaceTextureSizeChanged(surfaceTexture: SurfaceTexture, width: Int, height: Int) = Unit
+
+                override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
+                    val surface = activeSurface
+                    activeSurface = null
+                    if (surface != null) {
+                        session.controller.detachOutputSurface(surface)
+                        runCatching { surface.release() }
+                    }
+                    return true
+                }
+
+                override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
+            }
+        }
+        root.addView(textureView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            Gravity.CENTER,
+        ))
+
+        controlsOverlay = FrameLayout(context).apply {
+            alpha = 1f
+            visibility = View.VISIBLE
+        }
+        // 顶部柔和护底渐变
+        val topScrim = View(context).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0x99000000.toInt(), 0x00000000),
+            )
+        }
+        controlsOverlay.addView(topScrim, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            dp(48f),
+            Gravity.TOP,
+        ))
+        // 底部柔和护底渐变
+        val bottomScrim = View(context).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(0xB8000000.toInt(), 0x00000000),
+            )
+        }
+        controlsOverlay.addView(bottomScrim, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            dp(64f),
+            Gravity.BOTTOM,
+        ))
+
+        // 顶部栏：标题 + 返回全屏 + 关闭
+        val topBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10f), dp(6f), dp(6f), dp(4f))
+        }
+        titleView = TextView(context).apply {
+            text = title
+            setTextColor(0xFFF5F7FB.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setShadowLayer(dpF(2f), 0f, dpF(1f), 0xAA000000.toInt())
+        }
+        topBar.addView(titleView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dp(6f)
+        })
+        val expandBtn = GlassCircleIconButton(context, Theme.IconPaths.Fullscreen, filled = false, iconSizeDp = 14f).apply {
+            contentDescription = "返回播放页"
+            setOnClickListener {
+                onExpand()
+            }
+        }
+        topBar.addView(expandBtn, LinearLayout.LayoutParams(dp(30f), dp(30f)).apply { marginEnd = dp(6f) })
+        val closeBtn = GlassCircleIconButton(context, Theme.IconPaths.Close, filled = false, iconSizeDp = 14f).apply {
+            contentDescription = "关闭小窗"
+            setOnClickListener { detach(keepPlayback = false) }
+        }
+        topBar.addView(closeBtn, LinearLayout.LayoutParams(dp(30f), dp(30f)))
+        controlsOverlay.addView(topBar, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP,
+        ))
+
+        // 中央液态玻璃控制组：-10s / 播放暂停 / +10s
+        val centerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        rewindButton = GlassCircleTextButton(context, "-10").apply {
+            contentDescription = "快退 10 秒"
+            setOnClickListener {
+                seekByDelta(-FloatingWindowSpec.SeekDeltaMillis)
+                scheduleAutoHide()
+            }
+        }
+        centerRow.addView(rewindButton, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(12f) })
+
+        val playHolder = FrameLayout(context)
+        playButton = GlassCircleIconButton(context, Theme.IconPaths.Pause, filled = false, iconSizeDp = 18f, strokeWidthDp = 1.2f).apply {
+            contentDescription = "暂停或播放"
+            setOnClickListener {
+                val controller = session.controller
+                if (controller.playbackRequested) {
+                    controller.pause()
+                    session.saveProgress(repository)
+                } else {
+                    controller.play()
+                }
+                syncPlaybackState()
+                scheduleAutoHide()
+            }
+        }
+        playHolder.addView(playButton, FrameLayout.LayoutParams(dp(42f), dp(42f), Gravity.CENTER))
+        bufferingSpinner = ProgressBar(context).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(0xFFF5F7FB.toInt())
+        }
+        playHolder.addView(bufferingSpinner, FrameLayout.LayoutParams(dp(24f), dp(24f), Gravity.CENTER))
+        centerRow.addView(playHolder, LinearLayout.LayoutParams(dp(42f), dp(42f)))
+
+        forwardButton = GlassCircleTextButton(context, "+10").apply {
+            contentDescription = "快进 10 秒"
+            setOnClickListener {
+                seekByDelta(FloatingWindowSpec.SeekDeltaMillis)
+                scheduleAutoHide()
+            }
+        }
+        centerRow.addView(forwardButton, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginStart = dp(12f) })
+        controlsOverlay.addView(centerRow, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER,
+        ))
+
+        // 底部交互进度滑块 + 右下角自由缩放手柄
+        val bottomArea = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            setPadding(dp(10f), 0, dp(2f), dp(4f))
+        }
+        val sliderColumn = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        timeView = TextView(context).apply {
+            text = "00:00 / 00:00"
+            setTextColor(0xE6EDF3FF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setShadowLayer(dpF(2f), 0f, dpF(1f), 0xAA000000.toInt())
+        }
+        sliderColumn.addView(timeView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ))
+        seekSlider = FloatingSeekSlider(
+            context = context,
+            accentColor = accentColor,
+            onScrubStart = { handler.removeCallbacks(autoHideTask) },
+            onScrubMove = { fraction ->
+                val duration = session.controller.getDuration()
+                if (duration > 0L) {
+                    val preview = (duration * fraction.toDouble()).roundToLong().coerceIn(0L, duration)
+                    timeView.text = "${formatTime(preview)} / ${formatTime(duration)}"
+                }
+            },
+            onScrubEnd = { fraction ->
+                val duration = session.controller.getDuration()
+                if (duration > 0L) {
+                    val target = (duration * fraction.toDouble()).roundToLong().coerceIn(0L, duration)
+                    session.controller.seek(target)
+                    session.saveProgress(repository)
+                    timeView.text = "${formatTime(target)} / ${formatTime(duration)}"
+                }
+                scheduleAutoHide()
+            },
+        )
+        sliderColumn.addView(seekSlider, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(26f),
+        ))
+        bottomArea.addView(sliderColumn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            bottomMargin = dp(2f)
+        })
+
+        val resizeHandle = ResizeGripView(context)
+        attachResizeTouch(resizeHandle)
+        bottomArea.addView(resizeHandle, LinearLayout.LayoutParams(dp(34f), dp(34f)))
+
+        controlsOverlay.addView(bottomArea, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM,
+        ))
+        root.addView(controlsOverlay, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+        ))
+
+        // 缩放实时百分比胶囊提示
+        sizeBadge = TextView(context).apply {
+            setTextColor(0xFFF5F7FB.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpF(20f)
+                setColor(0xAA1F2A3B.toInt())
+                setStroke(dp(1f).coerceAtLeast(1), 0x55FFFFFF)
+            }
+            visibility = View.GONE
+        }
+        root.addView(sizeBadge, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER_HORIZONTAL or Gravity.TOP,
+        ).apply { topMargin = dp(10f) })
+
+        attachWindowGestures()
+    }
+
+    private fun attachResizeTouch(handle: View) {
+        var startRawX = 0f
+        var startRawY = 0f
+        var startWidth = 0
+        handle.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                    handler.removeCallbacks(autoHideTask)
+                    startRawX = event.rawX
+                    startRawY = event.rawY
+                    startWidth = params.width
+                    showSizeBadge(params.width)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - startRawX
+                    val dy = (event.rawY - startRawY) * videoAspect
+                    val delta = if (abs(dx) >= abs(dy)) dx else dy
+                    val proposedWidth = (startWidth + delta).roundToInt()
+                    applyWidthKeepingAnchor(proposedWidth, keepCenter = false)
+                    showSizeBadge(params.width)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
+                    saveWidthPx(params.width)
+                    sizeBadge.visibility = View.GONE
+                    scheduleAutoHide()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun attachWindowGestures() {
+        var dragging = false
+        var scaling = false
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0
+        var startY = 0
+        var pinchStartWidth = 0
+
+        val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                setControlsVisible(!controlsVisible, animated = true)
+                return true
+            }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                val controller = session.controller
+                if (controller.playbackRequested) {
+                    controller.pause()
+                    session.saveProgress(repository)
+                    setControlsVisible(true, animated = true)
+                } else {
+                    controller.play()
+                }
+                syncPlaybackState()
+                scheduleAutoHide()
+                return true
+            }
+        })
+
+        val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                scaling = true
+                dragging = false
+                pinchStartWidth = params.width
+                handler.removeCallbacks(autoHideTask)
+                showSizeBadge(params.width)
+                return true
+            }
+
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val targetWidth = (pinchStartWidth * detector.scaleFactor).roundToInt()
+                applyWidthKeepingAnchor(targetWidth, keepCenter = true)
+                showSizeBadge(params.width)
+                return true
+            }
+
+            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                scaling = false
+                saveWidthPx(params.width)
+                sizeBadge.visibility = View.GONE
+                scheduleAutoHide()
+            }
+        })
+
+        root.setOnTouchListener { _, event ->
+            scaleDetector.onTouchEvent(event)
+            if (scaling || event.pointerCount > 1) {
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    scaling = false
+                    sizeBadge.visibility = View.GONE
+                }
+                return@setOnTouchListener true
+            }
+            gestureDetector.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragging = false
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startX = params.x
+                    startY = params.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                        dragging = true
+                    }
+                    if (dragging) {
+                        clampAndApplyLayout(
+                            width = params.width,
+                            height = params.height,
+                            targetX = (startX + dx).roundToInt(),
+                            targetY = (startY + dy).roundToInt(),
+                        )
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun applyWidthKeepingAnchor(proposedWidth: Int, keepCenter: Boolean) {
+        if (!attached) return
+        val bounds = screenBounds()
+        val (minW, maxW) = widthLimits(bounds)
+        val newWidth = proposedWidth.coerceIn(minW, maxW)
+        val newHeight = (newWidth / videoAspect).roundToInt().coerceAtLeast(dp(96f))
+        val targetX = if (keepCenter) params.x + (params.width - newWidth) / 2 else params.x
+        val targetY = if (keepCenter) params.y + (params.height - newHeight) / 2 else params.y
+        clampAndApplyLayout(newWidth, newHeight, targetX, targetY)
+    }
+
+    private fun clampAndApplyLayout(width: Int, height: Int, targetX: Int, targetY: Int) {
+        if (!attached) return
+        val bounds = screenBounds()
+        val (minW, maxW) = widthLimits(bounds)
+        val clampedW = width.coerceIn(minW, maxW)
+        val clampedH = (clampedW / videoAspect).roundToInt().coerceAtLeast(dp(96f))
+        val maxX = (bounds.right - clampedW).coerceAtLeast(bounds.left)
+        val maxY = (bounds.bottom - clampedH).coerceAtLeast(bounds.top)
+        params.width = clampedW
+        params.height = clampedH
+        params.x = targetX.coerceIn(bounds.left, maxX)
+        params.y = targetY.coerceIn(bounds.top, maxY)
+        runCatching { windowManager.updateViewLayout(root, params) }
+        updateResponsiveControls(clampedW)
+    }
+
+    private fun updateResponsiveControls(widthPx: Int) {
+        val widthDp = widthPx / density
+        titleView.visibility = if (widthDp >= 198f) View.VISIBLE else View.INVISIBLE
+        val showStepButtons = widthDp >= 216f
+        rewindButton.visibility = if (showStepButtons) View.VISIBLE else View.GONE
+        forwardButton.visibility = if (showStepButtons) View.VISIBLE else View.GONE
+    }
+
+    private fun showSizeBadge(widthPx: Int) {
+        val bounds = screenBounds()
+        val (_, maxW) = widthLimits(bounds)
+        val pct = ((widthPx.toFloat() / maxW.coerceAtLeast(1)) * 100f).roundToInt().coerceIn(20, 100)
+        sizeBadge.text = "$pct%"
+        sizeBadge.visibility = View.VISIBLE
+    }
+
+    private fun setControlsVisible(visible: Boolean, animated: Boolean) {
+        controlsVisible = visible
+        handler.removeCallbacks(autoHideTask)
+        controlsOverlay.animate().cancel()
+        if (visible) {
+            controlsOverlay.visibility = View.VISIBLE
+            if (animated) {
+                controlsOverlay.animate().alpha(1f).setDuration(160L).start()
+            } else {
+                controlsOverlay.alpha = 1f
+            }
+            scheduleAutoHide()
+        } else {
+            if (animated) {
+                controlsOverlay.animate().alpha(0f).setDuration(180L).withEndAction {
+                    if (!controlsVisible) controlsOverlay.visibility = View.GONE
+                }.start()
+            } else {
+                controlsOverlay.alpha = 0f
+                controlsOverlay.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun scheduleAutoHide() {
+        handler.removeCallbacks(autoHideTask)
+        if (!attached || !controlsVisible || seekSlider.isDragging) return
+        if (session.controller.playbackRequested) {
+            handler.postDelayed(autoHideTask, FloatingWindowSpec.ControlsAutoHideMillis)
+        }
+    }
+
+    private fun seekByDelta(deltaMillis: Long) {
+        val controller = session.controller
+        val duration = controller.getDuration()
+        if (duration <= 0L) return
+        val target = (controller.getPosition() + deltaMillis).coerceIn(0L, duration)
+        controller.seek(target)
+        session.saveProgress(repository)
+        syncPlaybackState()
+    }
+
+    private fun syncPlaybackState() {
+        if (!attached) return
+        val controller = session.controller
+        val liveAspect = controller.videoAspectRatio?.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.55f, 2.35f)
+        if (liveAspect != null && abs(liveAspect - videoAspect) > 0.04f) {
+            videoAspect = liveAspect
+            clampAndApplyLayout(params.width, (params.width / videoAspect).roundToInt(), params.x, params.y)
+        }
+        val playing = controller.playbackRequested
+        val buffering = controller.isBuffering
+        val shouldKeepAwake = controller.isPlaying || buffering
+        if (shouldKeepAwake != keepingScreenOn) {
+            keepingScreenOn = shouldKeepAwake
+            if (shouldKeepAwake) params.flags = params.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            else params.flags = params.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+            runCatching { windowManager.updateViewLayout(root, params) }
+        }
+        playButton.setIcon(
+            pathData = if (playing) Theme.IconPaths.Pause else Theme.IconPaths.Play,
+            filled = !playing,
+            offsetXDp = if (playing) 0f else 1.2f,
+        )
+        playButton.visibility = if (buffering) View.INVISIBLE else View.VISIBLE
+        bufferingSpinner.visibility = if (buffering) View.VISIBLE else View.GONE
+        if (!playing && !controlsVisible) {
+            setControlsVisible(true, animated = true)
+        }
+
+        val duration = controller.getDuration().coerceAtLeast(0L)
+        val position = controller.getPosition().coerceIn(0L, if (duration > 0L) duration else Long.MAX_VALUE)
+        val buffered = controller.bufferedPosition.coerceIn(0L, if (duration > 0L) duration else Long.MAX_VALUE)
+        if (!seekSlider.isDragging) {
+            val fraction = if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+            val bufferedFraction = if (duration > 0L) (buffered.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+            seekSlider.setProgress(fraction, bufferedFraction)
+            timeView.text = "${formatTime(position)} / ${formatTime(duration)}"
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSavedAt >= FloatingWindowSpec.HistorySaveIntervalMillis) {
+            lastSavedAt = now
+            session.saveProgress(repository)
+        }
+    }
+}
+
+/** 带液态玻璃镜面边缘高光与配置变更自适应的圆角悬浮容器。 */
+private class FloatingGlassFrame(
+    context: Context,
+    private val cornerRadiusPx: Float,
+    private val onScreenConfigChanged: () -> Unit,
+) : FrameLayout(context) {
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f * context.resources.displayMetrics.density
+    }
+    private val borderRect = RectF()
+    private var shaderWidth = 0
+    private var shaderHeight = 0
+
+    override fun onConfigurationChanged(newConfig: Configuration?) {
+        super.onConfigurationChanged(newConfig)
+        onScreenConfigChanged()
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (width <= 0 || height <= 0) return
+        if (shaderWidth != width || shaderHeight != height) {
+            shaderWidth = width
+            shaderHeight = height
+            borderPaint.shader = LinearGradient(
+                0f, 0f, width.toFloat(), height.toFloat(),
+                intArrayOf(0x6EFFFFFF, 0x22FFFFFF, 0x40000000),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        val inset = borderPaint.strokeWidth * 0.5f
+        borderRect.set(inset, inset, width - inset, height - inset)
+        canvas.drawRoundRect(borderRect, cornerRadiusPx - inset, cornerRadiusPx - inset, borderPaint)
+    }
+}
+
+/** 悬浮小窗内液态玻璃圆形矢量图标按钮。 */
+private class GlassCircleIconButton(
+    context: Context,
+    pathData: String,
+    private var filled: Boolean,
+    private val iconSizeDp: Float,
+    strokeWidthDp: Float = 1f,
+) : View(context) {
+    private val density = context.resources.displayMetrics.density
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x7A222E40.toInt() }
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = strokeWidthDp * density
+    }
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFF7F9FF.toInt()
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private var rawPath: Path = PathParser.createPathFromPathData(pathData) ?: Path()
+    private val drawPath = Path()
+    private val matrix = Matrix()
+    private var currentPathData = pathData
+    private var offsetXDp = 0f
+    private var shaderWidth = 0
+    private var shaderHeight = 0
+
+    init {
+        isClickable = true
+        isFocusable = true
+    }
+
+    fun setIcon(pathData: String, filled: Boolean, offsetXDp: Float = 0f) {
+        if (currentPathData == pathData && this.filled == filled && this.offsetXDp == offsetXDp) return
+        currentPathData = pathData
+        this.filled = filled
+        this.offsetXDp = offsetXDp
+        rawPath = PathParser.createPathFromPathData(pathData) ?: Path()
+        invalidate()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                animate().scaleX(1.08f).scaleY(1.08f).setDuration(90L).start()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val cx = width * 0.5f
+        val cy = height * 0.5f
+        val radius = minOf(width, height) * 0.5f - rimPaint.strokeWidth
+        if (radius <= 0f) return
+        if (shaderWidth != width || shaderHeight != height) {
+            shaderWidth = width
+            shaderHeight = height
+            rimPaint.shader = LinearGradient(
+                0f, 0f, width.toFloat(), height.toFloat(),
+                intArrayOf(0x78FFFFFF, 0x20FFFFFF, 0x35000000),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawCircle(cx, cy, radius, fillPaint)
+        canvas.drawCircle(cx, cy, radius, rimPaint)
+
+        val iconPx = iconSizeDp * density
+        val scale = iconPx / Theme.Size.IconGrid
+        matrix.reset()
+        matrix.postScale(scale, scale)
+        matrix.postTranslate(cx - iconPx * 0.5f + offsetXDp * density, cy - iconPx * 0.5f)
+        drawPath.reset()
+        rawPath.transform(matrix, drawPath)
+        if (filled) {
+            iconPaint.style = Paint.Style.FILL
+        } else {
+            iconPaint.style = Paint.Style.STROKE
+            iconPaint.strokeWidth = Theme.Size.Stroke * scale
+        }
+        canvas.drawPath(drawPath, iconPaint)
+    }
+}
+
+/** 悬浮小窗内液态玻璃圆形文字按钮（如 -10 / +10）。 */
+private class GlassCircleTextButton(
+    context: Context,
+    private val label: String,
+) : View(context) {
+    private val density = context.resources.displayMetrics.density
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x72222E40.toInt() }
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * density
+    }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFF5F7FB.toInt()
+        textAlign = Paint.Align.CENTER
+        textSize = 10f * density
+        typeface = Typeface.DEFAULT_BOLD
+    }
+    private var shaderWidth = 0
+    private var shaderHeight = 0
+
+    init {
+        isClickable = true
+        isFocusable = true
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                animate().scaleX(1.08f).scaleY(1.08f).setDuration(90L).start()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val cx = width * 0.5f
+        val cy = height * 0.5f
+        val radius = minOf(width, height) * 0.5f - rimPaint.strokeWidth
+        if (radius <= 0f) return
+        if (shaderWidth != width || shaderHeight != height) {
+            shaderWidth = width
+            shaderHeight = height
+            rimPaint.shader = LinearGradient(
+                0f, 0f, width.toFloat(), height.toFloat(),
+                intArrayOf(0x6EFFFFFF, 0x20FFFFFF, 0x35000000),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawCircle(cx, cy, radius, fillPaint)
+        canvas.drawCircle(cx, cy, radius, rimPaint)
+        val baseline = cy - (textPaint.descent() + textPaint.ascent()) * 0.5f
+        canvas.drawText(label, cx, baseline, textPaint)
+    }
+}
+
+/** 悬浮小窗内轻量可拖动进度滑块：支持实时预览与防误触整窗拖动拦截。 */
+private class FloatingSeekSlider(
+    context: Context,
+    accentColor: Int,
+    private val onScrubStart: () -> Unit,
+    private val onScrubMove: (Float) -> Unit,
+    private val onScrubEnd: (Float) -> Unit,
+) : View(context) {
+    private val density = context.resources.displayMetrics.density
+    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x52FFFFFF }
+    private val bufferedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x78C8D4E6 }
+    private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
+    private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF7F9FF.toInt() }
+    private val thumbRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * density
+        color = 0x80FFFFFF.toInt()
+    }
+    private val rect = RectF()
+
+    var isDragging: Boolean = false
+        private set
+    private var progress = 0f
+    private var buffered = 0f
+
+    fun setProgress(value: Float, bufferedValue: Float) {
+        progress = value.coerceIn(0f, 1f)
+        buffered = bufferedValue.coerceIn(0f, 1f)
+        invalidate()
+    }
+
+    private fun fractionForX(x: Float): Float {
+        val pad = 7f * density
+        val usable = (width - pad * 2f).coerceAtLeast(1f)
+        return ((x - pad) / usable).coerceIn(0f, 1f)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                isDragging = true
+                progress = fractionForX(event.x)
+                onScrubStart()
+                onScrubMove(progress)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!isDragging) return false
+                progress = fractionForX(event.x)
+                onScrubMove(progress)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!isDragging) return false
+                isDragging = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                progress = fractionForX(event.x)
+                onScrubEnd(progress)
+                invalidate()
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val pad = 7f * density
+        val trackHeight = (if (isDragging) 5f else 3.5f) * density
+        val cy = height * 0.5f
+        val left = pad
+        val right = (width - pad).coerceAtLeast(left + 1f)
+        val radius = trackHeight * 0.5f
+
+        rect.set(left, cy - radius, right, cy + radius)
+        canvas.drawRoundRect(rect, radius, radius, trackPaint)
+
+        if (buffered > 0f) {
+            rect.set(left, cy - radius, left + (right - left) * buffered, cy + radius)
+            canvas.drawRoundRect(rect, radius, radius, bufferedPaint)
+        }
+        val thumbX = left + (right - left) * progress
+        if (progress > 0f) {
+            rect.set(left, cy - radius, thumbX, cy + radius)
+            canvas.drawRoundRect(rect, radius, radius, progressPaint)
+        }
+        val thumbRadius = (if (isDragging) 7.5f else 5.5f) * density
+        canvas.drawCircle(thumbX, cy, thumbRadius, thumbPaint)
+        canvas.drawCircle(thumbX, cy, thumbRadius, thumbRimPaint)
+    }
+}
+
+/** 悬浮小窗右下角弧形拖拽缩放角标。 */
+private class ResizeGripView(context: Context) : View(context) {
+    private val density = context.resources.displayMetrics.density
+    private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 2.2f * density
+        color = 0xCCFFFFFF.toInt()
+    }
+    private val arcRect = RectF()
+
+    init {
+        contentDescription = "拖动调整小窗大小"
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val margin = 7f * density
+        val diameter = 14f * density
+        val right = width - margin
+        val bottom = height - margin
+        arcRect.set(right - diameter, bottom - diameter, right, bottom)
+        canvas.drawArc(arcRect, 8f, 74f, false, arcPaint)
+    }
+}

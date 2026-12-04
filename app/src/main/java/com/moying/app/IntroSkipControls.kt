@@ -1,17 +1,37 @@
 package com.moying.app
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun IntroSkipButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    ActionButton("跳过片头", onClick, modifier = modifier, primary = false)
+    GlassSurface(
+        modifier = modifier.appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 12.dp),
+        shape = RoundedCornerShape(Theme.Radius.Pill),
+        tint = Theme.Glass.VideoGlassTint,
+        style = CatalogGlassStyle.SCROLL,
+        pressDeformation = true,
+    ) {
+        Box(
+            Modifier.heightIn(min = Theme.Size.Touch)
+                .hapticClickable(onClick = onClick)
+                .padding(horizontal = Theme.Space.Large),
+            contentAlignment = Alignment.Center,
+        ) {
+            AppText("跳过片头", style = Theme.Type.Label, color = Theme.Colors.OnMedia)
+        }
+    }
 }
 
 @Composable

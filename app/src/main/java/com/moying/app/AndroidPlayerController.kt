@@ -15,6 +15,7 @@ import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Surface
 import android.view.SurfaceHolder
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -55,6 +56,22 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     private var preloaded: PreloadedMedia? = null
     private var streamCache: StreamingCacheProxy? = null
     private var holder: SurfaceHolder? = null
+    private var outputSurface: Surface? = null
+    private val hasOutputSurface: Boolean get() = holder != null || outputSurface?.isValid == true
+    private fun currentSurfaceToken(): Any? = holder ?: outputSurface
+
+    private fun applyOutputSurface(target: MediaPlayer) {
+        val currentHolder = holder
+        val currentSurface = outputSurface
+        when {
+            currentHolder != null -> target.setDisplay(currentHolder)
+            currentSurface != null && currentSurface.isValid -> target.setSurface(currentSurface)
+            else -> {
+                target.setDisplay(null)
+                target.setSurface(null)
+            }
+        }
+    }
     private var source = ""
     private var sourceCacheKey = ""
     private var sourceHeaders = emptyMap<String, String>()
@@ -145,7 +162,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
                 }
                 if (resumeOnAudioFocusGain) {
                     resumeOnAudioFocusGain = false
-                    if (playRequested && holder != null && prepared) startPrepared()
+                    if (playRequested && hasOutputSurface && prepared) startPrepared()
                 }
             }
         }
@@ -179,6 +196,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
 
     /** 输入：可用的 SurfaceHolder；输出：准备完成后绑定画布并恢复用户要求的播放。 */
     override fun attachSurface(holder: SurfaceHolder) {
+        this.outputSurface = null
         this.holder = holder
         val current = player
         if (current == null && source.isNotBlank() && errorMessage == null) {
@@ -186,7 +204,29 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             openSource()
         }
         else if (current != null && prepared) {
-            runCatching { current.setDisplay(holder) }
+            runCatching { applyOutputSurface(current) }
+                .onFailure { fail("视频画面暂不可用") }
+            if (awaitingResumeSeek || nativeBuffering) {
+                isBuffering = playRequested
+                armNetworkWatchdog(current)
+            }
+            if (playRequested) startPrepared()
+        } else if (current != null && playRequested) {
+            isBuffering = true
+            armNetworkWatchdog(current)
+        }
+    }
+
+    override fun attachOutputSurface(surface: Surface) {
+        if (!surface.isValid) return
+        this.holder = null
+        this.outputSurface = surface
+        val current = player
+        if (current == null && source.isNotBlank() && errorMessage == null) {
+            registerCurrentCache()
+            openSource()
+        } else if (current != null && prepared) {
+            runCatching { applyOutputSurface(current) }
                 .onFailure { fail("视频画面暂不可用") }
             if (awaitingResumeSeek || nativeBuffering) {
                 isBuffering = playRequested
@@ -206,19 +246,43 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         cancelWatchdog()
         cancelFrameReadyFallback()
         this.holder = null
-        player?.let { current ->
-            if (prepared) {
-                // Prepared 状态尚未 start 时不能 pause。
-                if (hasStarted && isPlaying) runCatching { current.pause() }
+        if (holder == null) this.outputSurface = null
+        if (this.outputSurface == null) {
+            player?.let { current ->
+                if (prepared) {
+                    // Prepared 状态尚未 start 时不能 pause。
+                    if (hasStarted && isPlaying) runCatching { current.pause() }
+                }
+                // Preparing 阶段同样解除 display，单例不能持有已销毁 Activity 的画布。
+                runCatching { current.setDisplay(null) }
+                runCatching { current.setSurface(null) }
             }
-            // Preparing 阶段同样解除 display，单例不能持有已销毁 Activity 的画布。
-            runCatching { current.setDisplay(null) }
+            isPlaying = false
+            isBuffering = false
+            hasRenderedVideoFrame = false
+            abandonAudioFocus()
+            unregisterNoisyReceiver()
         }
-        isPlaying = false
-        isBuffering = false
-        hasRenderedVideoFrame = false
-        abandonAudioFocus()
-        unregisterNoisyReceiver()
+    }
+
+    override fun detachOutputSurface(surface: Surface?) {
+        if (surface != null && this.outputSurface !== surface) return
+        captureConfirmedProgress()
+        cancelWatchdog()
+        cancelFrameReadyFallback()
+        this.outputSurface = null
+        if (surface == null) this.holder = null
+        if (this.holder == null) {
+            player?.let { current ->
+                if (prepared && hasStarted && isPlaying) runCatching { current.pause() }
+                runCatching { current.setSurface(null) }
+            }
+            isPlaying = false
+            isBuffering = false
+            hasRenderedVideoFrame = false
+            abandonAudioFocus()
+            unregisterNoisyReceiver()
+        }
     }
 
     /** Legacy callers still prepare real media, using the same fallback identity as the cache. */
@@ -281,7 +345,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             // 正在 Preparing 的实例继续原连接；onPrepared 再绑定 Surface/seek/start。
             if (warm.prepared) finishPreparation(warm.player)
             else armNetworkWatchdog(warm.player)
-        } else if (holder != null) openSource()
+        } else if (hasOutputSurface) openSource()
     }
 
     /** 当前集有足够的实际播放余量才建立下一集 native 连接；磁盘角色独立保留。 */
@@ -306,7 +370,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             desiredNextHeaders = requestHeaders
         }
         syncCacheState()
-        if (!playRequested || !isPlaying || isBuffering || holder == null || streamCache?.canPreload() != true) {
+        if (!playRequested || !isPlaying || isBuffering || !hasOutputSurface || streamCache?.canPreload() != true) {
             releasePreload(clearCache = false)
             // 暂停、缓冲或移动数据时立即停下下一集磁盘预取，恢复播放后由轮询重新建立。
             runCatching { streamCache?.setNext("") }
@@ -414,7 +478,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
                 captureConfirmedProgress()
                 isBuffering = playRequested && nativeBuffering
                 if (nativeBuffering) armNetworkWatchdog(active)
-                if (playRequested && holder != null) startPrepared()
+                if (playRequested && hasOutputSurface) startPrepared()
             }
         }
         current.setOnCompletionListener { finished ->
@@ -437,7 +501,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         current.setOnInfoListener { active, what, _ ->
             if (player === active && prepared) when (what) {
                 MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> {
-                    if (holder != null) {
+                    if (hasOutputSurface) {
                         cancelFrameReadyFallback()
                         hasRenderedVideoFrame = true
                     }
@@ -462,7 +526,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
                     syncCacheState()
                     if (awaitingResumeSeek) armNetworkWatchdog(active) else {
                         cancelWatchdog()
-                        if (isPlaying && !hasRenderedVideoFrame && holder != null) scheduleFrameReadyFallback(active)
+                        if (isPlaying && !hasRenderedVideoFrame && hasOutputSurface) scheduleFrameReadyFallback(active)
                     }
                 }
             }
@@ -489,7 +553,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             cancelWatchdog()
             prepared = true
             ready.setVolume(1f, 1f)
-            ready.setDisplay(holder)
+            applyOutputSurface(ready)
             updateVideoSize(ready.videoWidth, ready.videoHeight)
             ready.duration.toLong().takeIf { it > Playback.Start }?.let { durationHint = it }
             updateBufferedPosition()
@@ -502,7 +566,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             if (awaitingResumeSeek) {
                 seekPrepared(ready, resume)
             }
-            else if (playRequested && holder != null) startPrepared()
+            else if (playRequested && hasOutputSurface) startPrepared()
         }.onFailure { if (player === ready) fail("片源准备失败，请重试或更换地址") }
     }
 
@@ -564,7 +628,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
 
     private fun startPrepared() {
         val current = player ?: return
-        if (!prepared || awaitingResumeSeek || !playRequested || holder == null) return
+        if (!prepared || awaitingResumeSeek || !playRequested || !hasOutputSurface) return
         requestAudioFocus()
         runCatching {
             current.setVolume(if (ducked) 0.25f else 1f, if (ducked) 0.25f else 1f)
@@ -599,8 +663,8 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             captureConfirmedProgress()
             errorMessage = null
             releasePlayer()
-            isBuffering = holder != null
-            if (holder != null) {
+            isBuffering = hasOutputSurface
+            if (hasOutputSurface) {
                 // 闲置回收后代理可能已关闭，重建时先保护当前集并恢复连续缓存角色。
                 registerCurrentCache()
                 openSource()
@@ -613,12 +677,12 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
                 seek(Playback.Start)
             }
             if (awaitingResumeSeek) {
-                isBuffering = holder != null
+                isBuffering = hasOutputSurface
                 player?.let(::armNetworkWatchdog)
             }
             startPrepared()
         } else {
-            isBuffering = holder != null
+            isBuffering = hasOutputSurface
             player?.let(::armNetworkWatchdog)
         }
     }
@@ -736,7 +800,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             retry = Runnable {
                 if (retryTask !== retry) return@Runnable
                 retryTask = null
-                if (sourceGeneration == generation && playRequested && holder != null) openSource()
+                if (sourceGeneration == generation && playRequested && hasOutputSurface) openSource()
             }
             retryTask = retry
             recoveryHandler.postDelayed(retry, PlaybackRecoveryTuning.RetryDelayMillis * automaticRetries)
@@ -747,7 +811,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     /** 输入：当前等待网络的实例；输出：准备/续播/再缓冲超时后有界重连，旧集定时器无效。 */
     private fun armNetworkWatchdog(current: MediaPlayer) {
         cancelWatchdog()
-        if (!playRequested || holder == null) return
+        if (!playRequested || !hasOutputSurface) return
         val generation = sourceGeneration
         lateinit var watchdog: Runnable
         watchdog = Runnable {
@@ -772,13 +836,13 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     private fun scheduleNetworkRecovery() {
         fun needsRecovery() = (waitingForNetworkRecovery || nativeBuffering) &&
             (player == null || !prepared || nativeBuffering || awaitingResumeSeek || errorMessage != null)
-        if (!playRequested || holder == null || !needsRecovery()) return
+        if (!playRequested || !hasOutputSurface || !needsRecovery()) return
         cancelNetworkRecovery()
         val generation = sourceGeneration
         val recovery = Runnable {
             networkRecoveryTask = null
             val now = SystemClock.elapsedRealtime()
-            if (generation != sourceGeneration || !playRequested || holder == null ||
+            if (generation != sourceGeneration || !playRequested || !hasOutputSurface ||
                 !needsRecovery() ||
                 now - lastNetworkRecoveryAt < PlaybackRecoveryTuning.NetworkRecoveryCooldownMillis) return@Runnable
             lastNetworkRecoveryAt = now
@@ -812,7 +876,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     /** 页面采样只读取平台进度；持续正常播放恢复重试额度，静默停滞另有有界兜底。 */
     private fun observePlaybackProgress() {
         val now = SystemClock.elapsedRealtime()
-        if (!prepared || !hasStarted || !playRequested || holder == null || completed || awaitingResumeSeek || nativeBuffering) {
+        if (!prepared || !hasStarted || !playRequested || !hasOutputSurface || completed || awaitingResumeSeek || nativeBuffering) {
             stablePlaybackSince = 0L
             lastAdvanceAt = now
             lastObservedPosition = resumePosition
@@ -851,14 +915,14 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     private fun scheduleFrameReadyFallback(current: MediaPlayer) {
         cancelFrameReadyFallback()
         if (hasRenderedVideoFrame || !prepared || !hasStarted || !isPlaying ||
-            nativeBuffering || awaitingResumeSeek || holder == null) return
+            nativeBuffering || awaitingResumeSeek || !hasOutputSurface) return
         val generation = sourceGeneration
-        val targetHolder = holder
+        val targetSurface = currentSurfaceToken()
         lateinit var task: Runnable
         task = Runnable {
             if (frameReadyFallbackTask !== task) return@Runnable
             frameReadyFallbackTask = null
-            if (sourceGeneration == generation && player === current && holder === targetHolder &&
+            if (sourceGeneration == generation && player === current && currentSurfaceToken() === targetSurface &&
                 prepared && hasStarted && isPlaying && !nativeBuffering && !awaitingResumeSeek) {
                 hasRenderedVideoFrame = true
             }
@@ -966,6 +1030,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         sourceHeaders = emptyMap()
         desiredNextCacheKey = ""
         holder = null
+        outputSurface = null
         resumePosition = Playback.Start
         durationHint = Playback.Start
         errorMessage = null

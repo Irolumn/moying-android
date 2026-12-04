@@ -171,6 +171,13 @@ fun AppearancePanelContent(
                 HoldSpeedSelector(appearance.holdSpeed, appearance::setHoldSpeed)
                 SettingsDivider()
                 MoyingSwitch(
+                    label = "切回桌面自动小窗",
+                    subtitle = "关闭时切回桌面仅暂停播放；开启后播放中切回桌面自动打开小窗",
+                    checked = appearance.autoPipOnLeave,
+                    onCheckedChange = appearance::setAutoPipOnLeave,
+                )
+                SettingsDivider()
+                MoyingSwitch(
                     label = "左右侧双击快退 / 快进 10 秒",
                     subtitle = "开启后画面中间双击仍为暂停/播放",
                     checked = appearance.doubleTapSeekEnabled,

@@ -49,6 +49,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -285,7 +286,10 @@ fun PlayerScreen(
         else -> controller.nextPreloadMessage ?: "下一集等待预缓冲"
     }
     val backdrop = rememberVideoBackdrop(
-        enabled = surfaceVisible && !pipMode && (controlsVisible || panel != null || feedback != null || showSpeed || autoNextCountdown != null || lockButtonVisible),
+        enabled = surfaceVisible && !pipMode && (
+            controlsVisible || panel != null || feedback != null || showSpeed ||
+                autoNextCountdown != null || lockButtonVisible || showIntroSkip || !controller.playbackRequested
+            ),
         ambientEnabled = surfaceVisible && active && !fullscreen && !pipMode && controller.isPlaying,
     )
     var posterGlowSeed by remember(movie.poster) { mutableStateOf(PosterColorExtractor.peek(movie.poster)) }
@@ -895,21 +899,27 @@ fun PlayerScreen(
                 exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) + scaleOut(targetScale = 0.86f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
             ) {
                 GlassSurface(
-                    Modifier.size(Theme.Size.CenterPlayButton).appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 16.dp),
+                    Modifier.size(Theme.Size.CenterPlayButton).appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 14.dp),
                     shape = RoundedCornerShape(Theme.Radius.Pill),
-                    tint = Theme.Colors.PlayerControls,
-                    style = CatalogGlassStyle.OSHIN_CONTROL,
+                    tint = Theme.Glass.VideoGlassTint,
+                    style = CatalogGlassStyle.SCROLL,
+                    pressDeformation = true,
                 ) {
                     Box(
                         Modifier.fillMaxSize().hapticClickable(onClick = ::playOrRetry)
                             .semantics { contentDescription = "继续播放" },
                         contentAlignment = Alignment.Center,
                     ) {
-                        AppIcon(Theme.IconPaths.Play, Modifier.size(Theme.Size.CenterPlayIcon), tint = Theme.Colors.OnMedia, filled = true)
+                        AppIcon(
+                            Theme.IconPaths.Play,
+                            Modifier.offset(x = 1.5.dp).size(Theme.Size.CenterPlayIcon),
+                            tint = Theme.Colors.OnMedia,
+                            filled = true,
+                        )
                     }
                 }
             }
-            // 全屏左侧防误触锁屏/解锁浮钮（带 SF Symbols 图标替换与侧滑进入）。
+            // 全屏左侧防误触锁屏/解锁液态玻璃浮钮（支持实时视频折射、黑边镜面高光与弹性按压形变）。
             val showLockButton = fullscreen && active && ((!locked && playbackControlsVisible && panel == null) || (locked && lockButtonVisible))
             val leftCutoutInset = WindowInsets.displayCutout.asPaddingValues().calculateStartPadding(LocalLayoutDirection.current)
             androidx.compose.animation.AnimatedVisibility(
@@ -922,12 +932,14 @@ fun PlayerScreen(
                     slideOutHorizontally(AppleMotion.offsetSnappy(reducedMotion)) { -it / 3 },
             ) {
                 GlassSurface(
+                    Modifier.size(50.dp).appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 14.dp),
                     shape = RoundedCornerShape(Theme.Radius.Pill),
-                    tint = Theme.Colors.PlayerControls,
-                    style = CatalogGlassStyle.OSHIN_CONTROL,
+                    tint = if (locked) lerp(Theme.Glass.VideoGlassTint, Theme.Colors.Accent, .30f) else Theme.Glass.VideoGlassTint,
+                    style = CatalogGlassStyle.SCROLL,
+                    pressDeformation = true,
                 ) {
                     Box(
-                        Modifier.size(Theme.Size.Touch)
+                        Modifier.fillMaxSize()
                             .clip(RoundedCornerShape(Theme.Radius.Pill))
                             .hapticClickable {
                                 locked = !locked
@@ -1037,9 +1049,10 @@ fun PlayerScreen(
             ) {
                 nextEpisode?.let { upcoming ->
                     GlassSurface(
+                        Modifier.appleFloatingShadow(RoundedCornerShape(Theme.Radius.Card), 12.dp),
                         shape = RoundedCornerShape(Theme.Radius.Card),
-                        tint = Theme.Colors.PlayerControls,
-                        style = CatalogGlassStyle.OSHIN_CONTROL,
+                        tint = Theme.Glass.VideoGlassTint,
+                        style = CatalogGlassStyle.SCROLL,
                     ) {
                         Row(
                             Modifier.padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
@@ -1088,9 +1101,11 @@ fun PlayerScreen(
                 ) {
                     if (showIntroSkip) IntroSkipButton(onClick = ::skipIntro)
                     if (fullscreen && playbackControlsVisible) GlassSurface(
+                        Modifier.appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 12.dp),
                         shape = RoundedCornerShape(Theme.Radius.Pill),
-                        tint = Theme.Colors.PlayerControls,
-                        style = CatalogGlassStyle.OSHIN_CONTROL,
+                        tint = Theme.Glass.VideoGlassTint,
+                        style = CatalogGlassStyle.SCROLL,
+                        pressDeformation = true,
                     ) { PlayerChip(IntroSettingsPanel, { togglePanel(IntroSettingsPanel) }) }
                 }
             }
@@ -1116,7 +1131,12 @@ fun PlayerScreen(
                 exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
                     scaleOut(targetScale = 0.92f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSnappy(reducedMotion)),
             ) {
-                GlassSurface(tint = Theme.Colors.PlayerControls, style = CatalogGlassStyle.OSHIN_CONTROL) {
+                GlassSurface(
+                    Modifier.appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 12.dp),
+                    shape = RoundedCornerShape(Theme.Radius.Pill),
+                    tint = Theme.Glass.VideoGlassTint,
+                    style = CatalogGlassStyle.SCROLL,
+                ) {
                     Row(Modifier.height(Theme.Size.PlayerControlsRow).padding(horizontal = Theme.Space.Small), horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
                         Playback.Speeds.forEach { speed -> PlayerChip("${speed}×", { controller.setSpeed(speed); showSpeed = false }, controller.speed == speed) }
                     }
@@ -1137,8 +1157,9 @@ fun PlayerScreen(
             ) {
                 activeHud?.let { hud ->
                     GlassSurface(
+                        Modifier.appleFloatingShadow(RoundedCornerShape(if (isHoldHud) Theme.Radius.Pill else Theme.Radius.Card), 12.dp),
                         shape = RoundedCornerShape(if (isHoldHud) Theme.Radius.Pill else Theme.Radius.Card),
-                        tint = Theme.Colors.PlayerControls, lightResponse = false, style = CatalogGlassStyle.OSHIN_CONTROL,
+                        tint = Theme.Glass.VideoGlassTint, lightResponse = false, style = CatalogGlassStyle.SCROLL,
                     ) {
                         Column(
                             Modifier.padding(

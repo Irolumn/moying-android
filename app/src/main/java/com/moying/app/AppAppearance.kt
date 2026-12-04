@@ -64,6 +64,7 @@ internal object PlaybackNetworkPreferences {
     private const val AutoPlayNextKey = "auto-play-next"
     private const val HoldSpeedKey = "hold-speed"
     private const val DoubleTapSeekKey = "double-tap-seek"
+    private const val AutoPipOnLeaveKey = "auto-pip-on-leave"
 
     /** 默认仅 Wi-Fi 预缓存，移动数据下只按播放进度缓存当前集。 */
     fun read(context: Context): Boolean =
@@ -102,6 +103,14 @@ internal object PlaybackNetworkPreferences {
 
     fun writeDoubleTapSeek(context: Context, value: Boolean) {
         context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putBoolean(DoubleTapSeekKey, value).apply()
+    }
+
+    /** 切回桌面自动小窗默认关闭，由用户按需在设置中手动开启。 */
+    fun readAutoPipOnLeave(context: Context): Boolean =
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).getBoolean(AutoPipOnLeaveKey, false)
+
+    fun writeAutoPipOnLeave(context: Context, value: Boolean) {
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putBoolean(AutoPipOnLeaveKey, value).apply()
     }
 }
 
@@ -233,6 +242,8 @@ class AppAppearanceState internal constructor(private val context: Context) {
     val holdSpeed: Float get() = selectedHoldSpeed
     private var selectedDoubleTapSeek by mutableStateOf(PlaybackNetworkPreferences.readDoubleTapSeek(context))
     val doubleTapSeekEnabled: Boolean get() = selectedDoubleTapSeek
+    private var selectedAutoPipOnLeave by mutableStateOf(PlaybackNetworkPreferences.readAutoPipOnLeave(context))
+    val autoPipOnLeave: Boolean get() = selectedAutoPipOnLeave
     private var selectedWallpaperSoftness by mutableFloatStateOf(
         preferences.getFloat("wallpaper-softness", 0.25f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.25f,
     )
@@ -272,6 +283,11 @@ class AppAppearanceState internal constructor(private val context: Context) {
     fun setDoubleTapSeekEnabled(enabled: Boolean) {
         selectedDoubleTapSeek = enabled
         PlaybackNetworkPreferences.writeDoubleTapSeek(context, enabled)
+    }
+
+    fun setAutoPipOnLeave(enabled: Boolean) {
+        selectedAutoPipOnLeave = enabled
+        PlaybackNetworkPreferences.writeAutoPipOnLeave(context, enabled)
     }
 
     fun setWallpaperSoftness(value: Float) {

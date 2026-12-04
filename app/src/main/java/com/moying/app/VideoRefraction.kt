@@ -41,7 +41,7 @@ internal interface VideoRefractionRenderer {
     /** 输入：既有视频帧、局部像素几何、触点和底色；输出：是否成功绘制导航同款材质。 */
     fun draw(
         canvas: Canvas,
-        frame: VideoBackdropFrame,
+        frame: VideoBackdropFrame?,
         glassBounds: Rect,
         size: Size,
         cornerRadii: FloatArray,
@@ -88,7 +88,7 @@ private class Api33VideoRefractionRenderer(private val density: Float, private v
 
     override fun draw(
         canvas: Canvas,
-        frame: VideoBackdropFrame,
+        frame: VideoBackdropFrame?,
         glassBounds: Rect,
         size: Size,
         cornerRadii: FloatArray,
@@ -99,14 +99,15 @@ private class Api33VideoRefractionRenderer(private val density: Float, private v
         tuning: GlassTuning,
         lightDirection: Offset,
     ): Boolean {
-        val bitmap = frame.bitmap
-        val videoBounds = frame.videoBounds
-        if (disposed || !canvas.isHardwareAccelerated || bitmap.isRecycled || size.width <= 0f || size.height <= 0f ||
-            glassBounds.width <= 0f || glassBounds.height <= 0f || videoBounds.width <= 0f || videoBounds.height <= 0f ||
-            !glassBounds.overlaps(videoBounds)
+        if (disposed || !canvas.isHardwareAccelerated || size.width <= 0f || size.height <= 0f ||
+            glassBounds.width <= 0f || glassBounds.height <= 0f
         ) return false
+        val activeFrame = frame?.takeIf { !it.bitmap.isRecycled && it.videoBounds.width > 0f && it.videoBounds.height > 0f }
+        val bitmap = activeFrame?.bitmap
+        val frameVersion = activeFrame?.version ?: Long.MIN_VALUE
+        val videoBounds = activeFrame?.videoBounds ?: Rect.Zero
         return try {
-            if (boundBitmap !== bitmap || boundVersion != frame.version || recordedSize != size ||
+            if (boundBitmap !== bitmap || boundVersion != frameVersion || recordedSize != size ||
                 recordedGlassBounds != glassBounds || recordedVideoBounds != videoBounds
             ) {
                 val width = ceil(size.width + padding * 2f).toInt()
@@ -115,19 +116,25 @@ private class Api33VideoRefractionRenderer(private val density: Float, private v
                 val recording = node.beginRecording(width, height)
                 try {
                     recording.drawColor(AndroidColor.BLACK)
-                    // 输入视频 root 坐标；输出带采样边距的局部背景，纹理和帧池仍由 VideoBackdrop 管理。
-                    val scaleX = (glassBounds.width / size.width).coerceAtLeast(.01f)
-                    val scaleY = (glassBounds.height / size.height).coerceAtLeast(.01f)
-                    destination.set(
-                        padding + (videoBounds.left - glassBounds.left) / scaleX,
-                        padding + (videoBounds.top - glassBounds.top) / scaleY,
-                        padding + (videoBounds.right - glassBounds.left) / scaleX,
-                        padding + (videoBounds.bottom - glassBounds.top) / scaleY,
-                    )
-                    recording.drawBitmap(bitmap, null, destination, bitmapPaint)
+                    if (bitmap != null) {
+                        // 输入视频 root 坐标；输出带采样边距的局部背景，位于视频旁黑边的按钮也可折射邻近视频边缘并保留完整玻璃光影。
+                        val scaleX = (glassBounds.width / size.width).coerceAtLeast(.01f)
+                        val scaleY = (glassBounds.height / size.height).coerceAtLeast(.01f)
+                        destination.set(
+                            padding + (videoBounds.left - glassBounds.left) / scaleX,
+                            padding + (videoBounds.top - glassBounds.top) / scaleY,
+                            padding + (videoBounds.right - glassBounds.left) / scaleX,
+                            padding + (videoBounds.bottom - glassBounds.top) / scaleY,
+                        )
+                        if (destination.right > 0f && destination.bottom > 0f &&
+                            destination.left < width.toFloat() && destination.top < height.toFloat()
+                        ) {
+                            recording.drawBitmap(bitmap, null, destination, bitmapPaint)
+                        }
+                    }
                 } finally { node.endRecording() }
                 boundBitmap = bitmap
-                boundVersion = frame.version
+                boundVersion = frameVersion
                 recordedSize = size
                 recordedGlassBounds = glassBounds
                 recordedVideoBounds = videoBounds

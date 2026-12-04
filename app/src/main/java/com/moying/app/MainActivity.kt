@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -59,6 +60,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+private const val ExtraReturnFromFloating = "com.moying.app.RETURN_FROM_FLOATING"
+
 class MainActivity : ComponentActivity() {
     private val playbackSession by lazy { PlaybackSession.get(applicationContext) }
     private val controller: PlayerController get() = playbackSession.controller
@@ -68,8 +71,15 @@ class MainActivity : ComponentActivity() {
     private var playbackKeepsScreenOn = false
     private var windowBackgroundColor: Int? = null
     private var inPipMode by mutableStateOf(false)
+    private var autoPipEnabled = false
     private var pipEligible = false
+    private var suppressNextLeaveHint = false
     private var pipAspectRatio = Theme.Size.VideoAspect
+    private var videoStageRect: Rect? = null
+    private var floatingMovieId = ""
+    private var floatingTitle = ""
+    private var floatingAccentColor = 0xFF7EAEFF.toInt()
+    private var openPlayerOnResume by mutableStateOf(false)
 
     private fun updateWindowBackground(backgroundColor: Int) {
         if (windowBackgroundColor != backgroundColor) {
@@ -82,6 +92,16 @@ class MainActivity : ComponentActivity() {
         val safeAspect = aspect.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.45f, 2.35f) ?: Theme.Size.VideoAspect
         val numerator = (safeAspect * 1000f).roundToInt().coerceAtLeast(450)
         val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(numerator, 1000))
+        videoStageRect?.takeIf { !it.isEmpty }?.let { rect ->
+            builder.setSourceRectHint(
+                android.graphics.Rect(
+                    rect.left.roundToInt(),
+                    rect.top.roundToInt(),
+                    rect.right.roundToInt(),
+                    rect.bottom.roundToInt(),
+                ),
+            )
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(autoEnter)
             builder.setSeamlessResizeEnabled(true)
@@ -99,15 +119,60 @@ class MainActivity : ComponentActivity() {
         }.getOrDefault(false)
     }
 
+    private fun launchFloatingWindow(moveToBack: Boolean): Boolean {
+        val activeMovieId = playbackSession.selection?.movieId?.takeIf { it.isNotBlank() } ?: floatingMovieId
+        if (activeMovieId.isBlank() || !FloatingPlayerWindow.canDraw(this)) return false
+        val shown = FloatingPlayerWindow.show(
+            context = applicationContext,
+            session = playbackSession,
+            repository = repository,
+            movieId = activeMovieId,
+            title = floatingTitle,
+            videoAspect = pipAspectRatio,
+            accentColor = floatingAccentColor,
+            onExpand = {
+                val restoreIntent = Intent(applicationContext, MainActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+                    )
+                    putExtra(ExtraReturnFromFloating, true)
+                }
+                applicationContext.startActivity(restoreIntent)
+            },
+        )
+        if (shown && moveToBack) {
+            suppressNextLeaveHint = true
+            moveTaskToBack(true)
+        }
+        return shown
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.Transparent.toArgb()), navigationBarStyle = SystemBarStyle.dark(Theme.Colors.Surface.toArgb()))
         setContent { MoyingApp() }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(ExtraReturnFromFloating, false)) {
+            openPlayerOnResume = true
+        }
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (pipEligible && canUsePip() && !isInPictureInPictureMode && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        if (suppressNextLeaveHint) {
+            suppressNextLeaveHint = false
+            return
+        }
+        if (!autoPipEnabled || !pipEligible || isInPictureInPictureMode || FloatingPlayerWindow.isShowing) return
+        if (FloatingPlayerWindow.canDraw(this)) {
+            launchFloatingWindow(moveToBack = false)
+        } else if (canUsePip() && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             enterPipNow()
         }
     }
@@ -120,7 +185,19 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         hostStarted = true
-        playbackSession.setForeground(playbackOwner, true)
+        suppressNextLeaveHint = false
+        if (FloatingPlayerWindow.isShowing) {
+            val activeMovieId = playbackSession.selection?.movieId?.takeIf { it.isNotBlank() } ?: floatingMovieId
+            if (activeMovieId.isNotBlank()) {
+                playbackSession.acquireHost(playbackOwner, activeMovieId)
+            } else {
+                playbackSession.setForeground(playbackOwner, true)
+            }
+            FloatingPlayerWindow.dismiss(keepPlayback = true)
+            openPlayerOnResume = true
+        } else {
+            playbackSession.setForeground(playbackOwner, true)
+        }
         updateScreenAwake()
     }
 
@@ -237,7 +314,39 @@ class MainActivity : ComponentActivity() {
         var initialPosition by rememberSaveable { mutableLongStateOf(repository.history.find { it.movieId == movieId }?.positionMillis ?: Playback.Start) }
         var playbackRequestId by rememberSaveable { mutableIntStateOf(0) }
         var immersive by remember { mutableStateOf(false) }
-        val rotation = rememberPlayerRotation(this@MainActivity, playerActive && !inPipMode, windowLayout.isLargeScreen)
+        val floatingActive = FloatingPlayerWindow.isShowing
+        val rotation = rememberPlayerRotation(this@MainActivity, playerActive && !inPipMode && !floatingActive, windowLayout.isLargeScreen)
+        val overlayPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            if (FloatingPlayerWindow.canDraw(this@MainActivity)) {
+                immersive = false
+                rotation.exitFullscreen()
+                if (!launchFloatingWindow(moveToBack = true)) {
+                    toastMessage = "当前暂无可小窗播放的视频"
+                }
+            } else if (canUsePip()) {
+                toastMessage = "未开启悬浮窗权限，已改用系统画中画"
+                enterPipNow()
+            } else {
+                toastMessage = "未开启悬浮窗权限，无法打开小窗"
+            }
+        }
+        fun openSmallWindow() {
+            if (FloatingPlayerWindow.canDraw(this@MainActivity)) {
+                immersive = false
+                rotation.exitFullscreen()
+                if (!launchFloatingWindow(moveToBack = true) && canUsePip()) {
+                    enterPipNow()
+                }
+            } else {
+                suppressNextLeaveHint = true
+                toastMessage = "请开启「显示在其他应用上层」以使用可调大小和滑块的小窗"
+                val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                runCatching { overlayPermissionLauncher.launch(intent) }.onFailure {
+                    suppressNextLeaveHint = false
+                    if (canUsePip()) enterPipNow()
+                }
+            }
+        }
         val videoAspect = controller.videoAspectRatio ?: Theme.Size.VideoAspect
         val fullscreen = playerActive && (immersive || inPipMode)
         val movie = (if (offlineMode) offlineCache.movieFor(movieId) else null) ?: repository.getMovie(movieId) ?: firstMovie
@@ -280,13 +389,20 @@ class MainActivity : ComponentActivity() {
         val playing = controller.isPlaying
         val buffering = controller.isBuffering
         val shouldKeepScreenOn = playerActive && (playing || buffering)
+        val wantAutoPip = appearance.autoPipOnLeave && playerActive && (playing || buffering) && !floatingActive
         SideEffect {
             playbackKeepsScreenOn = shouldKeepScreenOn
             updateScreenAwake()
-            pipEligible = playerActive && (playing || buffering)
+            autoPipEnabled = appearance.autoPipOnLeave
+            pipEligible = wantAutoPip
             pipAspectRatio = videoAspect
+            floatingMovieId = movie?.id.orEmpty()
+            floatingTitle = movie?.title.orEmpty()
+            floatingAccentColor = Theme.Colors.Accent.toArgb()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canUsePip()) {
-                runCatching { setPictureInPictureParams(buildPipParams(videoAspect, autoEnter = pipEligible)) }
+                // 已授权悬浮窗权限时交由 onUserLeaveHint 启动自绘悬浮小窗，关闭系统自动画中画避免双小窗。
+                val systemAutoEnter = wantAutoPip && !FloatingPlayerWindow.canDraw(this@MainActivity)
+                runCatching { setPictureInPictureParams(buildPipParams(videoAspect, autoEnter = systemAutoEnter)) }
             }
         }
         LaunchedEffect(playerActive) { if (!playerActive) immersive = false }
@@ -420,6 +536,16 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        LaunchedEffect(openPlayerOnResume) {
+            if (openPlayerOnResume) {
+                openPlayerOnResume = false
+                if (pageNavigation.committedPage != Theme.PagerMotion.PlayerPage) {
+                    preparePlayerPage()
+                    pageNavigation.showListPage(Theme.PagerMotion.PlayerPage)
+                }
+            }
+        }
+
         SideEffect {
             updateWindowBackground(windowColor.toArgb())
             window.navigationBarColor = windowColor.toArgb()
@@ -533,7 +659,7 @@ class MainActivity : ComponentActivity() {
                                     onSwitchMovie = { target, history -> openMovie(target, history) },
                                     bottomPadding = navigationContentPadding,
                                     active = playerActive,
-                                    surfaceVisible = playerSurfaceVisible.value,
+                                    surfaceVisible = playerSurfaceVisible.value && !floatingActive,
                                     routesOverride = if (offlineMode) {
                                         offlineCache.routesFor(selected.id).sortedBy { if (it.id == offlineRouteId) 0 else 1 }
                                     } else null,
@@ -543,7 +669,7 @@ class MainActivity : ComponentActivity() {
                                     } else null,
                                     appearance = appearance,
                                     pipMode = inPipMode,
-                                    onEnterPip = if (canUsePip()) { { enterPipNow() } } else null,
+                                    onEnterPip = ::openSmallWindow,
                                     sleepTimerMinutes = sleepTimerMinutes,
                                     sleepTimerLabel = sleepTimerLabel,
                                     onSelectSleepTimer = ::selectSleepTimer,
@@ -551,7 +677,10 @@ class MainActivity : ComponentActivity() {
                                         sleepTimerMinutes = null
                                         sleepTimerRemainingSec = null
                                     },
-                                    onVideoStageBounds = heroTransition::updateVideoStageBounds,
+                                    onVideoStageBounds = { bounds ->
+                                        videoStageRect = bounds
+                                        heroTransition.updateVideoStageBounds(bounds)
+                                    },
                                     heroOpeningActive = heroTransition.isOpeningMovie(selected.id),
                                 )
                               }
@@ -621,7 +750,10 @@ class MainActivity : ComponentActivity() {
                             message = appearanceMessage,
                             ready = ready,
                             onDismiss = dismissPanel,
-                            onChooseImage = { imagePicker.launch(arrayOf("image/*")) },
+                            onChooseImage = {
+                                suppressNextLeaveHint = true
+                                imagePicker.launch(arrayOf("image/*"))
+                            },
                             onReset = {
                                 appearance.setThemeMode(AppThemeMode.DARK)
                                 appearance.setStylePack(AppStylePack.ORIGINAL)
