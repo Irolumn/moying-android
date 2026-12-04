@@ -157,19 +157,21 @@ fun NavLiquidGlass(
     }
     LaunchedEffect(linkedPosition) {
         val position = linkedPosition ?: return@LaunchedEffect
+        linkedVelocity = 0f
         var previous = position.value
         var previousAt = SystemClock.uptimeMillis()
-        snapshotFlow { position.value }.drop(1).collectLatest { value ->
+        snapshotFlow { position.value }.drop(1).collectLatest { currentPosition ->
             val now = SystemClock.uptimeMillis()
-            val sample = (value - previous) / (now - previousAt).coerceAtLeast(1L) * NavigationGestureTiming.MillisPerSecond
+            val sample = (currentPosition - previous) / (now - previousAt).coerceAtLeast(1L) * NavigationGestureTiming.MillisPerSecond
             val boundedVelocity = sample.coerceIn(-Theme.NavGlass.MaxSwipeVelocity, Theme.NavGlass.MaxSwipeVelocity)
             linkedVelocity += (boundedVelocity - linkedVelocity) * Theme.NavGlass.TetherFollow
-            previous = value
+            previous = currentPosition
             previousAt = now
             delay(Theme.BottomTabsGlass.VelocityResetMillis)
             Animatable(linkedVelocity).animateTo(
                 0f, spring(Theme.NavGlass.TetherDamping, Theme.NavGlass.TetherStiffness),
-            ) { linkedVelocity = value }
+            ) { linkedVelocity = this.value }
+            linkedVelocity = 0f
         }
     }
     LaunchedEffect(scrollState, feedback) {
