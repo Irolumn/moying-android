@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -64,6 +65,7 @@ internal fun HistoryScreen(
     heroState: HeroTransitionState? = null,
     switcherGlassEnabled: Boolean = true,
     switcherGlassTuning: State<GlassTuning>? = null,
+    cacheGlassTuning: State<GlassTuning>? = null,
 ) {
     val tvBox = repository as? TvBoxMovieRepository
     val scope = rememberCoroutineScope()
@@ -224,12 +226,22 @@ internal fun HistoryScreen(
                             item(key = "history-management", contentType = "management", span = { GridItemSpan(maxLineSpan) }) {
                                 ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
                                     Row(
-                                        Modifier.fillMaxWidth().padding(Theme.ScrollGlass.ContentPadding),
+                                        Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(Theme.Space.Large),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                                     ) {
-                                        WallpaperText("点击右侧删除图标移除单条记录", color = Theme.Colors.Secondary)
-                                        Box(Modifier.height(Theme.Size.Touch).hapticClickable { confirmClear = true }, contentAlignment = Alignment.Center) {
+                                        Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
+                                            WallpaperText("管理观看记录", style = Theme.Type.Label, color = Theme.Colors.Text)
+                                            WallpaperText("点击右侧删除图标移除单条记录", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                                        }
+                                        Box(
+                                            Modifier.heightIn(min = 38.dp)
+                                                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                                .background(Theme.Colors.BatteryLow.copy(alpha = .16f))
+                                                .hapticClickable { confirmClear = true }
+                                                .padding(horizontal = Theme.Space.Large),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
                                             AppText("清空全部", style = Theme.Type.Label, color = Theme.Colors.BatteryLow)
                                         }
                                     }
@@ -309,13 +321,9 @@ internal fun HistoryScreen(
                             }
                         } else {
                             items(favorites, key = { "fav-${it.id}" }, contentType = { "favorite-card" }) { movie ->
-                                AmbientGlassSurface(
-                                    Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(Theme.Radius.Card),
-                                    style = CatalogGlassStyle.SCROLL,
-                                ) {
+                                ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
                                     Row(
-                                        Modifier.fillMaxWidth().padding(Theme.Space.Medium),
+                                        Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.CompactHistoryHeight).padding(Theme.Space.Medium),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                                     ) {
@@ -359,30 +367,32 @@ internal fun HistoryScreen(
                 }
 
                 LibrarySection.OFFLINE -> {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(Theme.Layout.HistoryCardMinWidth),
-                        Modifier.fillMaxSize().nestedScroll(scrollMotion.connection),
-                        state = offlineGridState,
-                        contentPadding = PaddingValues(
-                            start = Theme.ScrollGlass.PageInset,
-                            end = Theme.ScrollGlass.PageInset,
-                            top = Theme.Space.Small,
-                            bottom = bottomPadding,
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
-                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
-                    ) {
-                        item(key = "library-offline-content", contentType = "offline", span = { GridItemSpan(maxLineSpan) }) {
-                            if (offlineCache != null && onOpenOfflineEpisode != null) {
-                                OfflineCacheContent(offlineCache, onOpenEpisode = onOpenOfflineEpisode)
-                            } else {
-                                ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
-                                    Column(
-                                        Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight).padding(Theme.Space.XXLarge),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center,
-                                    ) {
-                                        WallpaperText("暂无离线缓存", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                    CompositionLocalProvider(LocalGlassTuning provides (cacheGlassTuning ?: LocalGlassTuning.current)) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(Theme.Layout.HistoryCardMinWidth),
+                            Modifier.fillMaxSize().nestedScroll(scrollMotion.connection),
+                            state = offlineGridState,
+                            contentPadding = PaddingValues(
+                                start = Theme.ScrollGlass.PageInset,
+                                end = Theme.ScrollGlass.PageInset,
+                                top = Theme.Space.Small,
+                                bottom = bottomPadding,
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
+                            verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                        ) {
+                            item(key = "library-offline-content", contentType = "offline", span = { GridItemSpan(maxLineSpan) }) {
+                                if (offlineCache != null && onOpenOfflineEpisode != null) {
+                                    OfflineCacheContent(offlineCache, motion = scrollMotion, onOpenEpisode = onOpenOfflineEpisode)
+                                } else {
+                                    ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
+                                        Column(
+                                            Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight).padding(Theme.Space.XXLarge),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                        ) {
+                                            WallpaperText("暂无离线缓存", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                                        }
                                     }
                                 }
                             }

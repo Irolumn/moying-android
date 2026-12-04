@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -194,7 +195,7 @@ private fun availabilityLabel(status: SourceAvailability): String = when (status
 private fun ImportField(value: String, onChange: (String) -> Unit, label: String, enabled: Boolean, multiline: Boolean = false) {
     Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
         AppText(label, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(Theme.Radius.Control)).background(Theme.Glass.FieldFill).padding(Theme.Space.Medium)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp)).background(Theme.Glass.FieldFill).padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium), contentAlignment = Alignment.CenterStart) {
             BasicTextField(value, onChange, enabled = enabled, textStyle = Theme.Type.Body, cursorBrush = SolidColor(Theme.Colors.Accent), singleLine = !multiline, maxLines = if (multiline) Theme.Size.ImportTextLines else Theme.Size.SingleLine, modifier = Modifier.fillMaxWidth().semantics { contentDescription = label })
         }
     }

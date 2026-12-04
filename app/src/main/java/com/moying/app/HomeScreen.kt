@@ -350,7 +350,7 @@ internal fun HomeScreen(
                 lightResponse = false,
                 style = CatalogGlassStyle.OSHIN_CONTROL,
             ) {
-                Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = Theme.Space.Medium)) {
+                Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = Theme.Space.Medium)) {
                     Row(
                         Modifier.align(Alignment.CenterStart).hapticClickable { panels.open(HomePanel.SOURCES) },
                         verticalAlignment = Alignment.CenterVertically,

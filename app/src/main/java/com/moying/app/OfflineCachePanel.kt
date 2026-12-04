@@ -1,14 +1,16 @@
 package com.moying.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 
-/** 输入：主动缓存队列；输出：按影片分组的已缓存/下载中列表，支持浮窗与片库内嵌共用。 */
+/** 输入：主动缓存队列；输出：按影片分组的液态玻璃大卡列表，与历史记录同材质并支持独立高级调试。 */
 @Composable
 internal fun OfflineCachePanel(
     cache: OfflineCacheManager,
@@ -29,6 +31,7 @@ internal fun OfflineCachePanel(
 internal fun OfflineCacheContent(
     cache: OfflineCacheManager,
     modifier: Modifier = Modifier,
+    motion: ScrollGlassMotion? = null,
     onOpenEpisode: (movieId: String, routeId: String, episode: Int) -> Unit,
 ) {
     val state = cache.state
@@ -38,20 +41,47 @@ internal fun OfflineCacheContent(
     val groups = remember(state.records) { groupedRecords(state.records) }
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
-        ScrollGlassContainer(Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().padding(Theme.Space.Large), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
-                WallpaperText(
-                    "下载占用 ${formatSize(state.totalBytes)} · ${state.completedCount} 集可离线播放",
-                    style = Theme.Type.Label, color = Theme.Colors.Text,
-                )
+        // 饱满的存储概览玻璃卡：汇总占用、可离线集数与可用空间，并将清空操作内聚为轻量胶囊。
+        ScrollGlassContainer(Modifier.fillMaxWidth(), motion = motion) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = 104.dp).padding(Theme.Space.Large),
+                verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium, Alignment.CenterVertically),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                ) {
+                    Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+                        WallpaperText("本地离线空间", style = Theme.Type.Micro, color = Theme.Colors.Muted)
+                        WallpaperText(
+                            "${formatSize(state.totalBytes)} · ${state.completedCount} 集可离线播放",
+                            style = Theme.Type.Title,
+                            color = Theme.Colors.Text,
+                            maxLines = 2,
+                        )
+                    }
+                    if (state.records.isNotEmpty()) {
+                        Box(
+                            Modifier.heightIn(min = 38.dp)
+                                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                .background(Theme.Colors.BatteryLow.copy(alpha = .16f))
+                                .hapticClickable { confirmClear = true }
+                                .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.XSmall),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AppText("清空", style = Theme.Type.Label, color = Theme.Colors.BatteryLow)
+                        }
+                    }
+                }
                 val storageHint = state.availableBytes?.let { "手机可用空间 ${formatSize(it)}" }
                     ?: "下载容量取决于手机可用空间"
-                WallpaperText(storageHint, style = Theme.Type.Micro, color = Theme.Colors.Muted)
+                WallpaperText(storageHint, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
             }
         }
 
         if (groups.isEmpty()) {
-            ScrollGlassContainer(Modifier.fillMaxWidth()) {
+            ScrollGlassContainer(Modifier.fillMaxWidth(), motion = motion) {
                 Column(
                     Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight)
                         .padding(horizontal = Theme.ScrollGlass.ContentPadding, vertical = Theme.Space.XXLarge),
@@ -65,27 +95,54 @@ internal fun OfflineCacheContent(
             }
         }
 
+        // 每部已缓存影片以一张完整的液态玻璃大卡呈现（附海报封面与圆润剧集子块），避免堆叠扁长条。
         groups.forEach { group ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
-                    WallpaperText(group.movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = Theme.Size.SingleLine)
-                    WallpaperText("${group.records.size} 集 · ${formatSize(group.bytes)}", style = Theme.Type.Micro, color = Theme.Colors.Muted)
-                }
-                Box(
-                    Modifier.heightIn(min = Theme.Size.Touch).hapticClickable { confirmMovie = group }.padding(horizontal = Theme.Space.Medium),
-                    contentAlignment = Alignment.Center,
+            ScrollGlassContainer(Modifier.fillMaxWidth(), motion = motion) {
+                Column(
+                    Modifier.fillMaxWidth().padding(Theme.Space.Large),
+                    verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                 ) {
-                    AppText("删除整剧", style = Theme.Type.Label, color = Theme.Colors.Accent)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                    ) {
+                        if (group.movie.poster.isNotBlank()) {
+                            AssetImage(
+                                group.movie.poster,
+                                group.movie.title,
+                                Modifier.width(Theme.ScrollGlass.CompactPosterWidth)
+                                    .aspectRatio(Theme.Size.CoverAspect)
+                                    .clip(RoundedCornerShape(Theme.Radius.Poster)),
+                            )
+                        }
+                        Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+                            WallpaperText(group.movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = 2)
+                            WallpaperText(
+                                "${group.records.size} 集 · ${formatSize(group.bytes)}",
+                                style = Theme.Type.Caption,
+                                color = Theme.Colors.Secondary,
+                                maxLines = 1,
+                            )
+                        }
+                        Box(
+                            Modifier.heightIn(min = 38.dp)
+                                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                .background(Theme.Colors.AccentSurface.copy(alpha = .76f))
+                                .hapticClickable { confirmMovie = group }
+                                .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AppText("删整剧", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                        group.records.forEach { record ->
+                            OfflineRecordRow(record, cache, onOpenEpisode)
+                        }
+                    }
                 }
             }
-            group.records.forEach { record ->
-                OfflineRecordRow(record, cache, onOpenEpisode)
-            }
-            Spacer(Modifier.height(Theme.Space.XSmall))
-        }
-
-        if (state.records.isNotEmpty()) {
-            ActionButton("清空全部缓存", { confirmClear = true }, Modifier.fillMaxWidth(), primary = false)
         }
     }
 
@@ -118,56 +175,66 @@ internal fun OfflineCacheContent(
 @Composable
 private fun OfflineRecordRow(record: OfflineRecord, cache: OfflineCacheManager, onOpenEpisode: (String, String, Int) -> Unit) {
     val playable = record.status == OfflineStatus.COMPLETED
-    GlassSurface(shape = RoundedCornerShape(Theme.Radius.Control), tint = Theme.Glass.FieldFill) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+    val rowShape = RoundedCornerShape(16.dp)
+    val innerFill = Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .24f else .38f)
+    val innerBorder = if (playable) Theme.Colors.Accent.copy(alpha = .32f) else Theme.Glass.RimLight
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(rowShape)
+            .background(innerFill)
+            .border(Theme.Space.Hairline, innerBorder, rowShape)
+            .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+    ) {
+        Column(
+            Modifier.weight(Theme.Size.Weight)
+                .hapticClickable(enabled = playable) { onOpenEpisode(record.movie.id, record.routeId, record.episode) },
+            verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall, Alignment.CenterVertically),
         ) {
-            Column(
-                Modifier.weight(Theme.Size.Weight).heightIn(min = Theme.Size.Touch)
-                    .hapticClickable(enabled = playable) { onOpenEpisode(record.movie.id, record.routeId, record.episode) },
-                verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny, Alignment.CenterVertically),
-            ) {
-                AppText(
-                    "${record.episodeName.ifBlank { "第${record.episode}集" }} · ${record.routeName}",
-                    style = Theme.Type.Label, maxLines = Theme.Size.SingleLine,
-                )
-                AppText(
-                    offlineStatusLine(record),
-                    style = Theme.Type.Micro,
-                    color = when {
-                        playable -> Theme.Colors.Accent
-                        record.status == OfflineStatus.FAILED -> Theme.Colors.BatteryLow
-                        else -> Theme.Colors.Muted
-                    },
-                    maxLines = Theme.Size.SingleLine,
-                )
-                val progress = record.progress
-                if (record.status == OfflineStatus.DOWNLOADING && progress != null) {
-                    Box(Modifier.fillMaxWidth().height(Theme.Space.Hairline).clip(RoundedCornerShape(Theme.Radius.Pill)).background(Theme.Colors.Border)) {
-                        Box(
-                            Modifier.fillMaxWidth(progress.coerceIn(0f, 0.99f))
-                                .height(Theme.Space.Hairline)
-                                .background(Theme.Colors.Accent),
-                        )
-                    }
+            WallpaperText(
+                "${record.episodeName.ifBlank { "第${record.episode}集" }} · ${record.routeName}",
+                style = Theme.Type.Label,
+                maxLines = Theme.Size.SingleLine,
+            )
+            WallpaperText(
+                offlineStatusLine(record),
+                style = Theme.Type.Micro,
+                color = when {
+                    playable -> Theme.Colors.Accent
+                    record.status == OfflineStatus.FAILED -> Theme.Colors.BatteryLow
+                    else -> Theme.Colors.Muted
+                },
+                maxLines = Theme.Size.SingleLine,
+            )
+            val progress = record.progress
+            if (record.status == OfflineStatus.DOWNLOADING && progress != null) {
+                Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(Theme.Radius.Pill)).background(Theme.Colors.Border)) {
+                    Box(
+                        Modifier.fillMaxWidth(progress.coerceIn(0f, 0.99f))
+                            .height(3.dp)
+                            .background(Theme.Colors.Accent),
+                    )
                 }
             }
-            Box(
-                Modifier.heightIn(min = Theme.Size.Touch).hapticClickable {
+        }
+        Box(
+            Modifier.heightIn(min = 36.dp)
+                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                .background(Theme.Colors.AccentSurface.copy(alpha = if (playable) .84f else .56f))
+                .hapticClickable {
                     when (record.status) {
                         OfflineStatus.QUEUED, OfflineStatus.WAITING, OfflineStatus.DOWNLOADING -> cache.pause(record.cacheKey)
                         OfflineStatus.PAUSED, OfflineStatus.FAILED -> cache.resume(record.cacheKey)
                         OfflineStatus.COMPLETED -> onOpenEpisode(record.movie.id, record.routeId, record.episode)
                     }
-                }.padding(horizontal = Theme.Space.Small),
-                contentAlignment = Alignment.Center,
-            ) {
-                AppText(recordActionLabel(record), style = Theme.Type.Label, color = Theme.Colors.Accent)
-            }
-            IconAction("删除${record.movie.title}第${record.episode}集缓存", Theme.IconPaths.Trash, { cache.cancel(record.cacheKey) }, tint = Theme.Colors.Accent)
+                }.padding(horizontal = Theme.Space.Medium),
+            contentAlignment = Alignment.Center,
+        ) {
+            AppText(recordActionLabel(record), style = Theme.Type.Caption, color = Theme.Colors.Accent)
         }
+        IconAction("删除${record.movie.title}第${record.episode}集缓存", Theme.IconPaths.Trash, { cache.cancel(record.cacheKey) }, tint = Theme.Colors.Secondary)
     }
 }
 

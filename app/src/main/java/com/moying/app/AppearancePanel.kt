@@ -147,9 +147,9 @@ fun AppearancePanelContent(
             }
             AppearanceSection("液态玻璃") {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
+                    Modifier.fillMaxWidth().heightIn(min = 68.dp)
                         .hapticClickable { showGlassSettings = true }
-                        .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+                        .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Large),
                     horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -297,7 +297,7 @@ internal fun AppearanceSection(title: String? = null, content: @Composable Colum
         }
         AmbientGlassSurface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(Theme.Radius.Card),
+            shape = RoundedCornerShape(24.dp),
             lightResponse = false,
             style = CatalogGlassStyle.OSHIN_CONTROL,
         ) {

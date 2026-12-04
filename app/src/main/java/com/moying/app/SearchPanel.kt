@@ -71,7 +71,7 @@ internal fun SearchPanelContent(
             AppText("搜索", style = Theme.Type.PageTitle, modifier = Modifier.weight(Theme.Size.Weight))
             IconAction("关闭搜索", Theme.IconPaths.Close, onDismiss)
         }
-        AmbientGlassSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(Theme.Radius.Card),
+        AmbientGlassSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(Theme.Radius.Pill),
             tint = Theme.Glass.FieldFill, style = CatalogGlassStyle.OSHIN_CONTROL) {
             Row(
                 Modifier.fillMaxWidth()
@@ -190,7 +190,7 @@ internal fun SearchPanelContent(
 
 @Composable
 internal fun SearchCandidateRow(title: String, sourceName: String? = null, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(Theme.Radius.Card)
+    val shape = RoundedCornerShape(18.dp)
     AmbientGlassSurface(
         Modifier.fillMaxWidth(), shape = shape,
         tint = Theme.Glass.FieldFill, style = CatalogGlassStyle.OSHIN_CONTROL,
@@ -199,8 +199,8 @@ internal fun SearchCandidateRow(title: String, sourceName: String? = null, onCli
             modifier = Modifier.fillMaxWidth()
                 .clip(shape)
                 .hapticClickable(onClick = onClick)
-                .sizeIn(minHeight = Theme.Size.Touch)
-                .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
+                .sizeIn(minHeight = 56.dp)
+                .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
             contentAlignment = Alignment.CenterStart,
         ) {
             Column {

@@ -49,9 +49,10 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
         ) {
+            val tabsShape = RoundedCornerShape(if (subtype == null) Theme.Radius.Pill else 24.dp)
             AmbientGlassSurface(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(Theme.Radius.Card),
+                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                shape = tabsShape,
                 lightResponse = false,
                 style = CatalogGlassStyle.OSHIN_CONTROL,
             ) {
@@ -70,42 +71,51 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
             }
             if (refinements.isNotEmpty()) {
                 val active = showFilters || applied.isNotEmpty()
-                Row(
-                    Modifier.heightIn(min = Theme.Size.Touch)
-                        .clip(RoundedCornerShape(Theme.Radius.Pill))
-                        .background(if (active) Theme.Colors.AccentSurface else Theme.Glass.Fill)
-                        .hapticClickable { expanded = !expanded }
-                        .semantics { stateDescription = if (showFilters) "已展开" else "已收起" }
-                        .padding(horizontal = Theme.Space.Small),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                AmbientGlassSurface(
+                    shape = RoundedCornerShape(Theme.Radius.Pill),
+                    tint = if (active) Theme.Colors.AccentSurface else Theme.Glass.Fill,
+                    style = CatalogGlassStyle.OSHIN_CONTROL,
+                    pressDeformation = true,
                 ) {
-                    val color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary
-                    AppText("筛选", style = Theme.Type.Label, color = color)
-                    if (applied.isNotEmpty()) AppText(applied.size.toString(), style = Theme.Type.Micro, color = color)
-                    AppIcon(
-                        Theme.IconPaths.Chevron,
-                        Modifier.size(16.dp).rotate(if (showFilters) -90f else 90f),
-                        tint = color,
-                    )
+                    Row(
+                        Modifier.heightIn(min = 52.dp)
+                            .hapticClickable { expanded = !expanded }
+                            .semantics { stateDescription = if (showFilters) "已展开" else "已收起" }
+                            .padding(horizontal = Theme.Space.Medium),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                    ) {
+                        val color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary
+                        AppText("筛选", style = Theme.Type.Label, color = color)
+                        if (applied.isNotEmpty()) AppText(applied.size.toString(), style = Theme.Type.Micro, color = color)
+                        AppIcon(
+                            Theme.IconPaths.Chevron,
+                            Modifier.size(16.dp).rotate(if (showFilters) -90f else 90f),
+                            tint = color,
+                        )
+                    }
                 }
             }
         }
 
         key(state.sourceId, state.category) {
             if (showFilters) {
-                Column(
-                    Modifier.fillMaxWidth().padding(top = Theme.Space.Small)
-                        .clip(RoundedCornerShape(Theme.Radius.Card))
-                        .background(Theme.Glass.Fill)
-                        .padding(Theme.Space.Small),
-                    verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                AmbientGlassSurface(
+                    Modifier.fillMaxWidth().padding(top = Theme.Space.Small),
+                    shape = RoundedCornerShape(24.dp),
+                    lightResponse = false,
+                    style = CatalogGlassStyle.SCROLL,
                 ) {
-                    for (facet in refinements) key(facet.key) {
-                        CatalogFacetRow(facet, state.filters[facet.key], state::setFilter)
-                    }
-                    if (state.filters.isNotEmpty()) {
-                        CatalogTextAction("重置筛选", state::resetFilters, Modifier.align(Alignment.End))
+                    Column(
+                        Modifier.fillMaxWidth().padding(Theme.Space.Medium),
+                        verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                    ) {
+                        for (facet in refinements) key(facet.key) {
+                            CatalogFacetRow(facet, state.filters[facet.key], state::setFilter)
+                        }
+                        if (state.filters.isNotEmpty()) {
+                            CatalogTextAction("重置筛选", state::resetFilters, Modifier.align(Alignment.End))
+                        }
                     }
                 }
             } else if (applied.isNotEmpty()) {

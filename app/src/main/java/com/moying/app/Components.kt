@@ -131,7 +131,7 @@ fun IconAction(label: String, path: String, onClick: () -> Unit, tint: Color = T
 @Composable
 fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = true, enabled: Boolean = true) {
     val media = LocalVideoBackdrop.current != null
-    Box(modifier.alpha(if (enabled) 1f else .45f).heightIn(min = Theme.Size.Touch).clip(RoundedCornerShape(Theme.Radius.Control)).background(if (primary) Theme.Colors.Accent else if (media) Theme.Glass.RefractedTint else Theme.Colors.Elevated).hapticClickable(enabled = enabled, onClick = onClick).padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small), contentAlignment = Alignment.Center) {
+    Box(modifier.alpha(if (enabled) 1f else .45f).heightIn(min = Theme.Size.Touch).clip(RoundedCornerShape(Theme.Radius.Pill)).background(if (primary) Theme.Colors.Accent else if (media) Theme.Glass.RefractedTint else Theme.Colors.Elevated).hapticClickable(enabled = enabled, onClick = onClick).padding(horizontal = Theme.Space.XLarge, vertical = Theme.Space.Medium), contentAlignment = Alignment.Center) {
         AppText(label, style = Theme.Type.Label, color = if (primary) Theme.Colors.OnAccent else Theme.Colors.Text)
     }
 }

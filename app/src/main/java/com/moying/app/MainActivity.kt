@@ -511,6 +511,7 @@ class MainActivity : ComponentActivity() {
                                     heroState = heroTransition,
                                     switcherGlassEnabled = navigationGlassEnabled,
                                     switcherGlassTuning = appearance.glassTuningState(GlassArea.NAVIGATION),
+                                    cacheGlassTuning = appearance.glassTuningState(GlassArea.CACHE),
                                 )
                             }
                         }
@@ -638,13 +639,15 @@ class MainActivity : ComponentActivity() {
                             onRemoveMovie = { repository.setFavorite(it, false) },
                             onDismiss = dismissPanel,
                         )
-                        HomePanel.CACHE -> OfflineCachePanel(
-                            cache = offlineCache,
-                            onOpenEpisode = { targetMovieId, targetRouteId, targetEpisode ->
-                                openOfflineEpisode(targetMovieId, targetRouteId, targetEpisode)
-                            },
-                            onDismiss = dismissPanel,
-                        )
+                        HomePanel.CACHE -> CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.CACHE)) {
+                            OfflineCachePanel(
+                                cache = offlineCache,
+                                onOpenEpisode = { targetMovieId, targetRouteId, targetEpisode ->
+                                    openOfflineEpisode(targetMovieId, targetRouteId, targetEpisode)
+                                },
+                                onDismiss = dismissPanel,
+                            )
+                        }
                     }
                   }
                 }

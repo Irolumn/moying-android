@@ -48,8 +48,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -779,11 +779,7 @@ fun PlayerScreen(
         } finally { controlsTouched = false }
     }) {
         if (!fullscreen) {
-            AmbientGlassSurface(
-                Modifier.fillMaxWidth().height(topInset),
-                shape = RectangleShape,
-                style = CatalogGlassStyle.OSHIN_CONTROL,
-            ) { }
+            Spacer(Modifier.fillMaxWidth().height(topInset))
         }
         val videoStage: @Composable (Modifier) -> Unit = { stageModifier ->
         BoxWithConstraints(
@@ -1398,9 +1394,10 @@ fun PlayerScreen(
         }
         val controlsBar: @Composable () -> Unit = {
             AmbientGlassSurface(
-                Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(bottomStart = Theme.Radius.Card, bottomEnd = Theme.Radius.Card),
-                style = CatalogGlassStyle.OSHIN_CONTROL,
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
+                shape = RoundedCornerShape(24.dp),
+                style = CatalogGlassStyle.SCROLL,
             ) {
                 PlaybackControls(
                     fullscreen = false,
@@ -1435,43 +1432,33 @@ fun PlayerScreen(
                 val tileWidth = Theme.Layout.EpisodeChipWidth * LocalDensity.current.fontScale.coerceAtLeast(1f)
                 val episodeColumns = ((cardContentWidth + Theme.Space.Small) / (tileWidth + Theme.Space.Small))
                     .toInt().coerceIn(1, Theme.Layout.EpisodeColumnsMax)
-                val photoWallpaper = LocalPhotoWallpaper.current
-                val cardShape = RoundedCornerShape(Theme.Radius.Card)
-                val cardFill = if (photoWallpaper) Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .74f else .82f)
-                else Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .48f else .65f)
-                val cardBorder = Theme.Colors.Border.copy(alpha = if (photoWallpaper) .45f else .28f)
+                val detailsScrollMotion = rememberScrollGlassMotion()
                 LazyColumn(
-                    Modifier.fillMaxSize(),
+                    Modifier.fillMaxSize().nestedScroll(detailsScrollMotion.connection),
                     contentPadding = PaddingValues(
-                        start = sideInset, top = Theme.Space.Large, end = sideInset,
+                        start = sideInset, top = Theme.Space.Small, end = sideInset,
                         bottom = if (splitLayout) Theme.Space.Page else bottomPadding + Theme.Space.Page,
                     ),
                     verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
                 ) {
                     item(key = "player-meta-card") {
-                        AmbientGlassSurface(
-                            Modifier.fillMaxWidth().border(Theme.Space.Hairline, cardBorder, cardShape),
-                            shape = cardShape,
-                            tint = cardFill,
-                            lightResponse = false,
-                            style = CatalogGlassStyle.OSHIN_CONTROL,
-                        ) {
+                        ScrollGlassContainer(Modifier.fillMaxWidth(), motion = detailsScrollMotion) {
                             Column(
                                 Modifier.fillMaxWidth().padding(Theme.Space.Large),
                                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                             ) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    AppText(movie.title, style = Theme.Type.PageTitle, modifier = Modifier.weight(Theme.Size.Weight))
+                                    WallpaperText(movie.title, style = Theme.Type.PageTitle, modifier = Modifier.weight(Theme.Size.Weight))
                                     if (onToggleFavorite != null) FavoriteButton(isFavorite, onToggleFavorite)
                                     PlayerChip("换源", { togglePanel("换源") })
                                 }
                                 val metaLine = listOf(movie.year, movie.region, movie.genres).filter { it.isNotBlank() }.joinToString(" / ")
                                 if (metaLine.isNotBlank()) {
-                                    AppText(metaLine, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                                    WallpaperText(metaLine, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                                 }
                                 val routeLine = listOfNotNull(route.name, nextBufferLabel).joinToString(" · ")
                                 if (routeLine.isNotBlank()) {
-                                    AppText(routeLine, style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                                    WallpaperText(routeLine, style = Theme.Type.Caption, color = Theme.Colors.Muted)
                                 }
                                 PlayerSynopsis(movie.id, movie.synopsis)
                             }
@@ -1480,20 +1467,14 @@ fun PlayerScreen(
                     item(key = "player-episodes-card") {
                         val cacheable = episodes.filter { it.url.isNotBlank() }
                         val allCached = cacheable.isNotEmpty() && cacheable.all { recordFor(it)?.status == OfflineStatus.COMPLETED }
-                        AmbientGlassSurface(
-                            Modifier.fillMaxWidth().border(Theme.Space.Hairline, cardBorder, cardShape),
-                            shape = cardShape,
-                            tint = cardFill,
-                            lightResponse = false,
-                            style = CatalogGlassStyle.OSHIN_CONTROL,
-                        ) {
+                        ScrollGlassContainer(Modifier.fillMaxWidth(), motion = detailsScrollMotion) {
                             Column(
                                 Modifier.fillMaxWidth().padding(Theme.Space.Large),
                                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                             ) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
-                                    AppText("选集", style = Theme.Type.Section)
-                                    AppText("${episodes.size} 集", style = Theme.Type.Caption, color = Theme.Colors.Muted, modifier = Modifier.weight(Theme.Size.Weight).padding(start = Theme.Space.Small))
+                                    WallpaperText("选集", style = Theme.Type.Section)
+                                    WallpaperText("${episodes.size} 集", style = Theme.Type.Caption, color = Theme.Colors.Muted, modifier = Modifier.weight(Theme.Size.Weight).padding(start = Theme.Space.Small))
                                     if (episodes.size > 1) {
                                         PlayerChip(if (reverseEpisodes) "倒序" else "正序", { reverseEpisodes = !reverseEpisodes })
                                     }
@@ -1529,7 +1510,7 @@ fun PlayerScreen(
                                                     downloadMode = downloadMode,
                                                     onPlay = { selectEpisode(track.number) },
                                                     onDownloadAction = { toggleEpisodeDownload(track) },
-                                                    modifier = Modifier.weight(Theme.Size.Weight).heightIn(min = Theme.Size.Touch),
+                                                    modifier = Modifier.weight(Theme.Size.Weight).heightIn(min = 52.dp),
                                                 )
                                             }
                                             repeat(episodeColumns - row.size) { Spacer(Modifier.weight(Theme.Size.Weight)) }
@@ -1681,7 +1662,7 @@ private fun PlaybackControls(
     modifier: Modifier = Modifier,
     onIntroSettings: (() -> Unit)? = null,
 ) {
-    Column(modifier.fillMaxWidth().padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Tiny)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall)) {
         key(playbackKey) {
             SeekBar(
                 position, knownDuration, onSeek,
@@ -1741,7 +1722,7 @@ private fun PlaybackControls(
 
 @Composable
 private fun PlayerChip(text: String, onClick: () -> Unit, selected: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    Box(modifier.heightIn(min = Theme.Size.Touch).clip(RoundedCornerShape(Theme.Radius.Control)).background(if (selected) Theme.Colors.AccentSurface else Theme.Colors.Transparent).hapticClickable(enabled = enabled, onClick = onClick).padding(horizontal = Theme.Space.Small), contentAlignment = Alignment.Center) {
+    Box(modifier.heightIn(min = Theme.Size.Touch).clip(RoundedCornerShape(Theme.Radius.Pill)).background(if (selected) Theme.Colors.AccentSurface else Theme.Colors.Transparent).hapticClickable(enabled = enabled, onClick = onClick).padding(horizontal = Theme.Space.Medium), contentAlignment = Alignment.Center) {
         AppText(text, style = Theme.Type.Caption, color = if (selected) Theme.Colors.Accent else if (enabled) Theme.Colors.Secondary else Theme.Colors.Muted,
             maxLines = if (enabled) 1 else 2)
     }
@@ -1797,16 +1778,16 @@ private fun EpisodeCacheTile(
         record?.status == OfflineStatus.FAILED -> Theme.Colors.BatteryLow
         else -> Theme.Colors.Muted
     }
-    val shape = RoundedCornerShape(Theme.Radius.Control)
+    val shape = RoundedCornerShape(16.dp)
     val tileBackground = when {
-        downloadMode && record?.status == OfflineStatus.COMPLETED -> Theme.Colors.AccentSurface.copy(alpha = .65f)
-        selected && !downloadMode -> Theme.Colors.AccentSurface
-        else -> Theme.Glass.FieldFill.copy(alpha = .58f)
+        downloadMode && record?.status == OfflineStatus.COMPLETED -> Theme.Colors.AccentSurface.copy(alpha = .72f)
+        selected && !downloadMode -> Theme.Colors.AccentSurface.copy(alpha = .82f)
+        else -> Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .24f else .38f)
     }
     val tileBorder = when {
-        selected && !downloadMode -> Theme.Colors.Accent.copy(alpha = .55f)
-        downloadMode && record != null -> Theme.Colors.Accent.copy(alpha = .45f)
-        else -> Theme.Colors.Border.copy(alpha = .38f)
+        selected && !downloadMode -> Theme.Colors.Accent.copy(alpha = .65f)
+        downloadMode && record != null -> Theme.Colors.Accent.copy(alpha = .50f)
+        else -> Theme.Glass.RimLight
     }
     val tileAction = if (downloadMode) onDownloadAction else onPlay
     val badgeIcon = when {

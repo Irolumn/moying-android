@@ -332,7 +332,7 @@ private fun GlassPreview(
     val base = if (dark) listOf(Color(0xFF152744), Color(0xFF204E6C)) else listOf(Color(0xFFB3C6EA), Color(0xFFC7E9E8))
     val bands = if (dark) listOf(Color(0xFF7056A7), Color(0xFF248B9D)) else listOf(Color(0xFF8E9EDD), Color(0xFF77B9CE))
 
-    Box(Modifier.fillMaxWidth().height(124.dp).clip(shape)
+    Box(Modifier.fillMaxWidth().height(140.dp).clip(shape)
         .clearAndSetSemantics { contentDescription = if (original) "玻璃预览原始背景" else "液态玻璃实时预览" }) {
         AmbientBackdropHost(backdrop, Modifier.matchParentSize()) {
             Canvas(Modifier.fillMaxSize()) {
@@ -360,11 +360,12 @@ private fun GlassPreview(
                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
             ) {
                 val tileHeight = when {
-                    tuning.size > 1 -> 45.dp
-                    GlassArea.NAVIGATION in tuning -> 40.dp
-                    else -> 64.dp
+                    tuning.size > 1 -> 52.dp
+                    GlassArea.NAVIGATION in tuning -> 56.dp
+                    else -> 84.dp
                 }
-                for (tiles in tuning.entries.chunked(3)) {
+                val columns = if (tuning.size > 4) 4 else 3
+                for (tiles in tuning.entries.chunked(columns)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                         for ((area, state) in tiles) {
                             GlassPreviewTile(area, state, Modifier.weight(1f).height(tileHeight),
@@ -383,9 +384,9 @@ private fun GlassPreviewTile(area: GlassArea, state: State<GlassTuning>, modifie
     val shape = RoundedCornerShape(if (navigation) Theme.Radius.Pill else Theme.Radius.Card)
     val style = when (area) {
         GlassArea.NAVIGATION -> CatalogGlassStyle.BOTTOM_TABS
-        GlassArea.CONTINUE, GlassArea.HISTORY -> CatalogGlassStyle.SCROLL
+        GlassArea.CONTINUE, GlassArea.HISTORY, GlassArea.CACHE, GlassArea.PLAYER -> CatalogGlassStyle.SCROLL
         GlassArea.POSTER -> CatalogGlassStyle.OSHIN_POSTER
-        GlassArea.PLAYER, GlassArea.PANELS -> CatalogGlassStyle.OSHIN_PANEL
+        GlassArea.PANELS -> CatalogGlassStyle.OSHIN_PANEL
     }
     val tileContent: @Composable () -> Unit = {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

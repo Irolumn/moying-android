@@ -24,6 +24,7 @@ internal data class GlassTuning(
 internal enum class GlassArea(val label: String, val preferenceKey: String) {
     CONTINUE("继续观看", "continue"),
     HISTORY("历史", "history"),
+    CACHE("离线缓存", "cache"),
     NAVIGATION("底栏", "navigation"),
     POSTER("海报", "poster"),
     PLAYER("播放/选集", "player"),
