@@ -12,9 +12,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -45,15 +51,52 @@ internal fun CategoryTabs(
     val lineWidth = with(density) { Theme.Size.SmallIcon.toPx() }
     val target = if (ready) categories.take(index).sumOf { widths[it.id] ?: 0 } + gap * index +
         (widths[selected] ?: 0) / 2f - lineWidth / 2f else 0f
+    val reduced = LocalReducedMotion.current
     LaunchedEffect(target, ready) {
         if (ready) {
-            if (!positioned) { underline.snapTo(target); positioned = true }
-            else underline.animateTo(target, spring(dampingRatio = Theme.PanelMotion.Damping, stiffness = Theme.PanelMotion.Stiffness))
+            if (!positioned || reduced) { underline.snapTo(target); positioned = true }
+            else underline.animateTo(target, AppleMotion.snappy())
         }
     }
+    val scrollState = rememberScrollState()
+    val fadeWidthPx = with(density) { 20.dp.toPx() }
     Row(
-        modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-            .padding(horizontal = Theme.Space.XSmall).selectableGroup().drawBehind {
+        modifier.fillMaxWidth()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val fade = fadeWidthPx.coerceAtMost(size.width * .18f)
+                if (fade > 0f) {
+                    if (scrollState.canScrollBackward) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                0f to Color.Transparent,
+                                1f to Color.Black,
+                                startX = 0f,
+                                endX = fade,
+                            ),
+                            topLeft = Offset.Zero,
+                            size = Size(fade, size.height),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                    if (scrollState.canScrollForward) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                0f to Color.Black,
+                                1f to Color.Transparent,
+                                startX = size.width - fade,
+                                endX = size.width,
+                            ),
+                            topLeft = Offset(size.width - fade, 0f),
+                            size = Size(fade, size.height),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                }
+            }
+            .horizontalScroll(scrollState)
+            .padding(horizontal = Theme.Space.Small).selectableGroup().drawBehind {
             if (ready) {
                 val height = Theme.Size.ProgressHeight.toPx()
                 val x = if (layoutDirection == LayoutDirection.Rtl) size.width - underline.value - lineWidth else underline.value
@@ -63,7 +106,11 @@ internal fun CategoryTabs(
         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
     ) {
         categories.forEach { category ->
-            val emphasis = animateFloatAsState(if (category.id == selected) 1f else 0f, tween(Theme.Motion.FadeMillis), label = "category-emphasis")
+            val emphasis = animateFloatAsState(
+                if (category.id == selected) 1f else 0f,
+                AppleMotion.floatSnappy(reduced),
+                label = "category-emphasis",
+            )
             Box(
                 Modifier.heightIn(min = Theme.Size.Touch).widthIn(min = Theme.Size.Touch, max = 168.dp)
                     .onSizeChanged { widths[category.id] = it.width }

@@ -54,7 +54,6 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
                 shape = RoundedCornerShape(Theme.Radius.Card),
                 lightResponse = false,
                 style = CatalogGlassStyle.OSHIN_CONTROL,
-                refractContent = true,
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     key(state.sourceId) {

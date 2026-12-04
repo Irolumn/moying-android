@@ -75,6 +75,8 @@ fun LiquidSlider(
     contentLabel: String = "播放进度",
     describeValue: ((Long) -> String)? = null,
     onPreviewChange: ((Long?) -> Unit)? = null,
+    detentFractions: List<Float> = emptyList(),
+    markerFractions: List<Float> = emptyList(),
 ) {
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
@@ -91,6 +93,7 @@ fun LiquidSlider(
     val latestSeek by rememberUpdatedState(onSeek)
     val latestPreviewChange by rememberUpdatedState(onPreviewChange)
     val latestFraction by rememberUpdatedState(targetFraction)
+    val latestDetents by rememberUpdatedState(detentFractions)
 
     // 控制器可能下一次轮询才报告新位置；保留松手预览，避免滑块先弹回旧播放位置。
     LaunchedEffect(position, pendingSeek, tracking) {
@@ -251,10 +254,17 @@ fun LiquidSlider(
                             if (dragged) {
                                 change.consume()
                                 val direction = if (isLtr) Theme.Size.FullFraction else -Theme.Size.FullFraction
+                                val previousFraction = previewFraction
                                 previewFraction = if (grabbedThumb) {
                                     (startFraction + direction * delta.x / usableWidth)
                                         .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
                                 } else fractionAt(change.position.x)
+                                // 拖过 10% 刻度、片头结束点或片尾起点时给予轻刻度触感。
+                                val low = minOf(previousFraction, previewFraction)
+                                val high = maxOf(previousFraction, previewFraction)
+                                if (high > low && latestDetents.any { it in low..high }) {
+                                    feedback.detent()
+                                }
                                 latestPreviewChange?.invoke((duration.toDouble() * previewFraction).roundToLong())
                                 dragVelocity = tracker.calculateVelocity().x / usableWidth * direction
                             }
@@ -283,21 +293,34 @@ fun LiquidSlider(
         val trackY = (heightPx * Theme.Size.CenterFraction + with(density) { trackOffset.toPx() })
             .coerceIn(trackStart, (heightPx - trackStart).coerceAtLeast(trackStart))
         val thumbHeightPx = with(density) { Theme.SliderGlass.ThumbHeight.toPx() } * heightScale
+        val restThumbHeightPx = with(density) { Theme.SliderGlass.RestThumbHeight.toPx() } * heightScale
         val maximumScaleX = Theme.SliderGlass.PressedScale /
             (Theme.Size.FullFraction - Theme.SliderGlass.MaxVelocityDistortion)
         val thumbWidthPx = minOf(with(density) { Theme.SliderGlass.ThumbWidth.toPx() } * heightScale,
             widthPx / maximumScaleX)
+        val restThumbWidthPx = minOf(with(density) { Theme.SliderGlass.RestThumbWidth.toPx() } * heightScale, thumbWidthPx)
+        val restRatioX = (restThumbWidthPx / thumbWidthPx.coerceAtLeast(1f)).coerceIn(0.25f, 1f)
+        val restRatioY = (restThumbHeightPx / thumbHeightPx.coerceAtLeast(1f)).coerceIn(0.35f, 1f)
         val trackColor = Theme.SliderGlass.TrackColor
         val playedColor = Theme.SliderGlass.ProgressColor
         val bufferColor = Theme.Colors.Buffered
 
         fun physicalX(fraction: Float): Float = trackStart + trackWidth *
             if (isLtr) fraction else Theme.Size.FullFraction - fraction
-        fun visualScaleX(): Float = sliderScaleX(scaleX.value, velocity.value)
-        fun visualScaleY(): Float = (scaleY.value *
-            (Theme.Size.FullFraction - (velocity.value / Theme.SliderGlass.VelocityDivisor * Theme.SliderGlass.VelocitySquashY)
-                .coerceIn(-Theme.SliderGlass.MaxVelocityDistortion, Theme.SliderGlass.MaxVelocityDistortion)))
-            .coerceIn(Theme.SliderGlass.MinScaleY, Theme.SliderGlass.PressedScale)
+        fun morphProgress(): Float = press.value.coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+        fun visualScaleX(): Float {
+            val p = morphProgress()
+            val baseX = restRatioX + (Theme.Size.FullFraction - restRatioX) * p
+            return sliderScaleX(baseX * scaleX.value, velocity.value)
+        }
+        fun visualScaleY(): Float {
+            val p = morphProgress()
+            val baseY = restRatioY + (Theme.Size.FullFraction - restRatioY) * p
+            return (baseY * scaleY.value *
+                (Theme.Size.FullFraction - (velocity.value / Theme.SliderGlass.VelocityDivisor * Theme.SliderGlass.VelocitySquashY)
+                    .coerceIn(-Theme.SliderGlass.MaxVelocityDistortion, Theme.SliderGlass.MaxVelocityDistortion)))
+                .coerceIn(restRatioY * Theme.SliderGlass.MinScaleY, Theme.SliderGlass.PressedScale)
+        }
         fun centerX(): Float {
             val half = thumbWidthPx * visualScaleX() * Theme.Size.CenterFraction
             return physicalX(animatedFraction.value).coerceIn(half, (widthPx - half).coerceAtLeast(half))
@@ -313,6 +336,15 @@ fun LiquidSlider(
             drawLine(trackColor, Offset(trackStart, trackY), Offset(trackEnd, trackY), trackHeightPx, StrokeCap.Round)
             drawLine(bufferColor, Offset(start, trackY), Offset(physicalX(bufferedFraction.coerceAtLeast(value)), trackY), trackHeightPx, StrokeCap.Round)
             drawLine(playedColor, Offset(start, trackY), Offset(physicalX(value), trackY), trackHeightPx, StrokeCap.Round)
+            if (markerFractions.isNotEmpty()) {
+                val markerColor = Color.White.copy(alpha = .78f)
+                val markerRadius = (trackHeightPx * .55f).coerceAtLeast(2f)
+                markerFractions.forEach { marker ->
+                    if (marker in 0.01f..0.99f) {
+                        drawCircle(markerColor, radius = markerRadius, center = Offset(physicalX(marker), trackY))
+                    }
+                }
+            }
         }
 
         GlassSurface(

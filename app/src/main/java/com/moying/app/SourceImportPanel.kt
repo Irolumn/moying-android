@@ -6,7 +6,6 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -24,7 +23,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -140,18 +138,6 @@ fun SourceImportPanel(repository: MovieRepository, state: HomeState, appearance:
             }
             if (state.importBusy) AppText("正在读取并解析，完成后片源列表会自动更新。", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
             state.importMessage?.let { AppText(it, style = Theme.Type.Caption, color = Theme.Colors.Secondary) }
-            AppText("播放与流量", style = Theme.Type.Label)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                ActionButton("仅 Wi-Fi 预缓存", { appearance.setWifiOnlyPrecache(true) }, Modifier.weight(Theme.Size.Weight), primary = appearance.wifiOnlyPrecache)
-                ActionButton("允许移动数据预缓存", { appearance.setWifiOnlyPrecache(false) }, Modifier.weight(Theme.Size.Weight), primary = !appearance.wifiOnlyPrecache)
-            }
-            AppText("默认仅 Wi-Fi 预缓存；移动数据下只按播放进度缓存当前集。", style = Theme.Type.Caption, color = Theme.Colors.Muted)
-            AppText("下一集预取（默认关闭）", style = Theme.Type.Caption, color = Theme.Colors.Muted)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                ActionButton("开启", { appearance.setNextEpisodePrefetch(true) }, Modifier.weight(Theme.Size.Weight), primary = appearance.nextEpisodePrefetch)
-                ActionButton("关闭", { appearance.setNextEpisodePrefetch(false) }, Modifier.weight(Theme.Size.Weight), primary = !appearance.nextEpisodePrefetch)
-            }
-            AppText("开启后仅在 Wi-Fi 且当前集已有足够余量时预取下一集。", style = Theme.Type.Caption, color = Theme.Colors.Muted)
             Box(Modifier.fillMaxWidth().height(Theme.Space.Hairline).background(Theme.Colors.Border))
             AppText("添加视频直链", style = Theme.Type.Label)
             ImportField(state.sourceTitle, { state.sourceTitle = it }, "片名", enabled = importEnabled)
@@ -165,6 +151,7 @@ fun SourceImportPanel(repository: MovieRepository, state: HomeState, appearance:
                     onOpenMovie(added, repository.history.find { it.movieId == added.id })
                 }
             }, Modifier.fillMaxWidth(), enabled = importEnabled && state.sourceUrl.isNotBlank())
+            AppText("预缓存与流量策略可在右上角「外观与设置 → 播放与习惯」中调节。", style = Theme.Type.Micro, color = Theme.Colors.Muted)
         }
     val source = tvBox?.sources?.firstOrNull { it.id == pendingDeleteId && it.id != "local" }
     if (tvBox != null && (source != null || (confirmClearSources && networkSourceCount > 0))) {
@@ -172,33 +159,25 @@ fun SourceImportPanel(repository: MovieRepository, state: HomeState, appearance:
             pendingDeleteId = null
             confirmClearSources = false
         }
-        Dialog(onDismissRequest = dismissDelete) {
-            // Dialog 与页面不在同一个布局根，不能采样页面的实时玻璃坐标。
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(Theme.Radius.Card)).background(Theme.Colors.Surface)
-                .border(Theme.Space.Hairline, Theme.Colors.Border, RoundedCornerShape(Theme.Radius.Card))) {
-                Column(Modifier.padding(Theme.Space.Page), verticalArrangement = Arrangement.spacedBy(Theme.Space.Large)) {
-                    if (source == null) {
-                        AppText("清空全部网络片源？", style = Theme.Type.Section)
-                        AppText("将删除 $networkSourceCount 个网络片源，包括内置和已导入片源，随后切换到「本地 / 直链」。已添加的直链、观看历史、收藏和离线缓存会保留。需要时可重新导入片源。",
-                            style = Theme.Type.Body, color = Theme.Colors.Secondary)
-                    } else {
-                        AppText("删除片源？", style = Theme.Type.Section)
-                        AppText("确定删除「${source.name}」？观看历史和已添加的直链会保留，需要时可重新导入。", style = Theme.Type.Body, color = Theme.Colors.Secondary)
-                        if (tvBox.selectedSourceId == source.id) {
-                            val fallback = tvBox.sources.first { it.id != source.id }
-                            AppText("删除后将切换到「${fallback.name}」。", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                        ActionButton("取消", dismissDelete, Modifier.weight(Theme.Size.Weight), primary = false)
-                        ActionButton(if (source == null) "确认清空" else "确认删除", {
-                            val deleted = if (source == null) state.clearNetworkSources(tvBox) else state.deleteSource(tvBox, source.id)
-                            if (deleted) dismissDelete()
-                        }, Modifier.weight(Theme.Size.Weight), enabled = importEnabled)
-                    }
-                }
-            }
-        }
+        val fallbackNote = if (source != null && tvBox.selectedSourceId == source.id) {
+            "删除后将切换到「${tvBox.sources.first { it.id != source.id }.name}」。"
+        } else null
+        GlassConfirmDialog(
+            title = if (source == null) "清空全部网络片源？" else "删除片源？",
+            body = if (source == null) {
+                "将删除 $networkSourceCount 个网络片源，包括内置和已导入片源，随后切换到「本地 / 直链」。已添加的直链、观看历史、收藏和离线缓存会保留。"
+            } else {
+                "确定删除「${source.name}」？观看历史和已添加的直链会保留，需要时可重新导入。"
+            },
+            secondaryNote = fallbackNote,
+            confirmLabel = if (source == null) "确认清空" else "确认删除",
+            confirmEnabled = importEnabled,
+            onDismiss = dismissDelete,
+            onConfirm = {
+                val deleted = if (source == null) state.clearNetworkSources(tvBox) else state.deleteSource(tvBox, source.id)
+                if (deleted) dismissDelete()
+            },
+        )
     }
 }
 

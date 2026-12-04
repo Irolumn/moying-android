@@ -1,20 +1,31 @@
 package com.moying.app
 
-import android.content.res.Configuration
+import android.app.PictureInPictureParams
 import android.content.ComponentCallbacks2
 import android.content.Intent
-import android.net.Uri
-import android.os.Bundle
-import android.os.Build
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -22,23 +33,31 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private val playbackSession by lazy { PlaybackSession.get(applicationContext) }
@@ -48,13 +67,36 @@ class MainActivity : ComponentActivity() {
     private var hostStarted = false
     private var playbackKeepsScreenOn = false
     private var windowBackgroundColor: Int? = null
+    private var inPipMode by mutableStateOf(false)
+    private var pipEligible = false
+    private var pipAspectRatio = Theme.Size.VideoAspect
 
-    /** 输入：与当前界面一致的窗口底色；输出：避免重复设置同一张背景。 */
     private fun updateWindowBackground(backgroundColor: Int) {
         if (windowBackgroundColor != backgroundColor) {
             window.setBackgroundDrawable(ColorDrawable(backgroundColor))
             windowBackgroundColor = backgroundColor
         }
+    }
+
+    private fun buildPipParams(aspect: Float, autoEnter: Boolean): PictureInPictureParams {
+        val safeAspect = aspect.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.45f, 2.35f) ?: Theme.Size.VideoAspect
+        val numerator = (safeAspect * 1000f).roundToInt().coerceAtLeast(450)
+        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(numerator, 1000))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    private fun canUsePip(): Boolean =
+        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun enterPipNow(): Boolean {
+        if (!canUsePip() || isInPictureInPictureMode) return false
+        return runCatching {
+            enterPictureInPictureMode(buildPipParams(pipAspectRatio, autoEnter = false))
+        }.getOrDefault(false)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,17 +105,30 @@ class MainActivity : ComponentActivity() {
         setContent { MoyingApp() }
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (pipEligible && canUsePip() && !isInPictureInPictureMode && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            enterPipNow()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPipMode = isInPictureInPictureMode
+    }
+
     override fun onStart() {
         super.onStart()
         hostStarted = true
         playbackSession.setForeground(playbackOwner, true)
         updateScreenAwake()
     }
+
     override fun onPause() {
-        // 输入：锁屏/离开前仍有效的媒体位置；输出：立即落历史，不等待下一次定时采样。
         playbackSession.saveProgress(repository)
         super.onPause()
     }
+
     override fun onStop() {
         hostStarted = false
         updateScreenAwake()
@@ -81,6 +136,7 @@ class MainActivity : ComponentActivity() {
         playbackSession.setForeground(playbackOwner, false)
         super.onStop()
     }
+
     override fun onDestroy() {
         hostStarted = false
         updateScreenAwake()
@@ -88,23 +144,23 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /** 输入：可见播放页的播放/缓冲状态；输出：仅当前前台窗口持续保屏，离页或后台即清理。 */
     private fun updateScreenAwake() {
         if (hostStarted && playbackKeepsScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         PosterLoader.trimMemory(level)
         playbackSession.trimMemory(level)
     }
+
     override fun onLowMemory() {
         super.onLowMemory()
         PosterLoader.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
         playbackSession.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
     }
 
-    /** 输入：仓库与控制器成员；输出：一个简单页面状态，不建立导航图或 DI 容器。 */
     @Composable
     private fun MoyingApp() {
         val configuration = LocalConfiguration.current
@@ -112,8 +168,16 @@ class MainActivity : ComponentActivity() {
             WindowLayout(configuration.screenWidthDp, configuration.screenHeightDp)
         }
         val appearance = rememberAppAppearance(applicationContext)
-        // 主动缓存队列在首页入口和播放页选集区共用；首次创建时恢复上次进程的队列状态。
         val offlineCache = remember { OfflineCacheManager.get(applicationContext) }
+        val reducedMotion = rememberReducedMotion()
+        val heroTransition = rememberHeroTransitionState()
+        val density = LocalDensity.current
+        val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+        val estimatedVideoStageRect = remember(configuration.screenWidthDp, statusBarTopPx, density) {
+            val widthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
+            val heightPx = widthPx / Theme.Size.VideoAspect
+            Rect(0f, statusBarTopPx, widthPx, statusBarTopPx + heightPx)
+        }
         val systemDark = isSystemInDarkTheme()
         val dark = when (appearance.themeMode) {
             AppThemeMode.DARK -> true
@@ -122,13 +186,19 @@ class MainActivity : ComponentActivity() {
         }
         val stylePack = appearance.stylePack
         val timeTheme = stylePack == AppStylePack.TIME
+        val cinemaTheme = stylePack == AppStylePack.CINEMA
         val themeMinute = if (timeTheme) rememberLocalThemeMinute(this) else 0
-        SideEffect { Theme.applyAppearance(dark, stylePack, themeMinute) }
+        val scope = rememberCoroutineScope()
         val panels = rememberCapsulePanelState()
         val savedPanels = rememberSaveableStateHolder()
         val focusManager = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
         var appearanceMessage by remember { mutableStateOf<String?>(null) }
+        var toastMessage by remember { mutableStateOf<String?>(null) }
+        var lastBackPressAt by remember { mutableLongStateOf(0L) }
+        var sleepTimerMinutes by rememberSaveable { mutableStateOf<Int?>(null) }
+        var sleepTimerRemainingSec by rememberSaveable { mutableStateOf<Int?>(null) }
+
         val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 val previous = appearance.customImageUri
@@ -164,17 +234,32 @@ class MainActivity : ComponentActivity() {
         var initialPosition by rememberSaveable { mutableLongStateOf(repository.history.find { it.movieId == movieId }?.positionMillis ?: Playback.Start) }
         var playbackRequestId by rememberSaveable { mutableIntStateOf(0) }
         var immersive by remember { mutableStateOf(false) }
-        val rotation = rememberPlayerRotation(this@MainActivity, playerActive, windowLayout.isLargeScreen)
+        val rotation = rememberPlayerRotation(this@MainActivity, playerActive && !inPipMode, windowLayout.isLargeScreen)
         val videoAspect = controller.videoAspectRatio ?: Theme.Size.VideoAspect
-        // 全屏沉浸由独立状态控制，与方向解耦：竖屏视频全屏仍保持竖屏最大化。
-        val fullscreen = playerActive && immersive
+        val fullscreen = playerActive && (immersive || inPipMode)
+        val movie = (if (offlineMode) offlineCache.movieFor(movieId) else null) ?: repository.getMovie(movieId) ?: firstMovie
+
+        // 动态影院主题：从当前观看（或最近观看）影片海报提取低开销氛围主色。
+        val seedPoster = movie?.poster?.takeIf { it.isNotBlank() }
+            ?: repository.history.firstOrNull()?.let { repository.getMovie(it.movieId)?.poster }.orEmpty()
+        var cinemaSeed by remember(seedPoster) { mutableStateOf(PosterColorExtractor.peek(seedPoster)) }
+        LaunchedEffect(cinemaTheme, seedPoster) {
+            if (cinemaTheme && seedPoster.isNotBlank()) {
+                cinemaSeed = PosterColorExtractor.extract(applicationContext, seedPoster)
+            }
+        }
+        SideEffect { Theme.applyAppearance(dark, stylePack, themeMinute, cinemaSeed) }
+        CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
+            Theme.AnimatePaletteTransitions()
+        }
+
         val background = appearance.background
-        val windowColor = if (fullscreen) Theme.Colors.Black else Theme.Colors.Background
+        val windowColor = if (fullscreen || inPipMode) Theme.Colors.Black else Theme.Colors.Background
         val homeState = rememberHomeState(repository)
         val historyGridState = rememberLazyGridState()
-        val scrollNavigation = rememberScrollNavigationState(!fullscreen, screen)
+        val scrollNavigation = rememberScrollNavigationState(!fullscreen && !inPipMode, screen)
         val glassLight = rememberGlassLight(
-            followTilt = appearance.glassFollowsTilt && !fullscreen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+            followTilt = appearance.glassFollowsTilt && !fullscreen && !inPipMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
             fixedAngle = appearance.glassLightAngle,
         ) {
             scrollNavigation.isMoving || homeState.gridState.isScrollInProgress ||
@@ -182,23 +267,66 @@ class MainActivity : ComponentActivity() {
         }
         val navigationGlassEnabled = appearance.navigationGlassEnabled
         val pageBackdrop = rememberPageBackdrop(
-            enabled = navigationGlassEnabled && !fullscreen,
+            enabled = navigationGlassEnabled && !fullscreen && !inPipMode,
             page = screen,
             shareRenderedPage = pageNavigation.activePage != Theme.PagerMotion.PlayerPage,
         )
         val ambientBackdrop = rememberAmbientBackdrop()
         val interactionHaptics = rememberInteractionHaptics()
         val navigationContentPadding = Theme.Size.NavHeight + Theme.Space.Large + Theme.NavGlass.TetherUp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val movie = (if (offlineMode) offlineCache.movieFor(movieId) else null) ?: repository.getMovie(movieId) ?: firstMovie
-        // 必须在组合阶段订阅状态；只在 SideEffect 中读取不会触发播放开始后的更新。
         val playing = controller.isPlaying
         val buffering = controller.isBuffering
         val shouldKeepScreenOn = playerActive && (playing || buffering)
         SideEffect {
             playbackKeepsScreenOn = shouldKeepScreenOn
             updateScreenAwake()
+            pipEligible = playerActive && (playing || buffering)
+            pipAspectRatio = videoAspect
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canUsePip()) {
+                runCatching { setPictureInPictureParams(buildPipParams(videoAspect, autoEnter = pipEligible)) }
+            }
         }
         LaunchedEffect(playerActive) { if (!playerActive) immersive = false }
+        LaunchedEffect(toastMessage) {
+            if (toastMessage != null) {
+                delay(2_200L)
+                toastMessage = null
+            }
+        }
+        // 定时关闭倒计时：到点后自动暂停并落盘历史进度。
+        LaunchedEffect(sleepTimerRemainingSec) {
+            val remaining = sleepTimerRemainingSec ?: return@LaunchedEffect
+            if (remaining <= 0) {
+                sleepTimerRemainingSec = null
+                sleepTimerMinutes = null
+                controller.pause()
+                playbackSession.saveProgress(repository)
+                toastMessage = "定时关闭已到达，已暂停播放"
+                return@LaunchedEffect
+            }
+            delay(1_000L)
+            if (sleepTimerRemainingSec == remaining) {
+                sleepTimerRemainingSec = remaining - 1
+            }
+        }
+        val sleepTimerLabel = when {
+            sleepTimerMinutes == 0 -> "本集"
+            sleepTimerRemainingSec != null && sleepTimerRemainingSec!! > 0 -> {
+                val mins = ((sleepTimerRemainingSec!! + 59) / 60).coerceAtLeast(1)
+                "${mins}m"
+            }
+            else -> null
+        }
+
+        fun selectSleepTimer(minutes: Int?) {
+            sleepTimerMinutes = minutes
+            sleepTimerRemainingSec = if (minutes != null && minutes > 0) minutes * 60 else null
+            toastMessage = when (minutes) {
+                null -> "已关闭定时停止"
+                0 -> "已设定：播完本集自动暂停"
+                else -> "已设定：${minutes} 分钟后自动暂停"
+            }
+        }
 
         fun rememberPlayerOrigin() {
             val origin = pageNavigation.committedPage
@@ -222,10 +350,11 @@ class MainActivity : ComponentActivity() {
             initialEpisode = history?.episode ?: Playback.FirstEpisode
             initialRouteId = history?.routeId
             initialPosition = history?.positionMillis ?: Playback.Start
-            pageNavigation.navigateTo(Theme.PagerMotion.PlayerPage)
+            val launchedHero = !playerActive && heroTransition.launchOpen(selected, estimatedVideoStageRect, reducedMotion)
+            if (launchedHero) pageNavigation.showListPage(Theme.PagerMotion.PlayerPage)
+            else pageNavigation.navigateTo(Theme.PagerMotion.PlayerPage)
         }
 
-        /** 输入：缓存管理页点选的单集；输出：不依赖接口清单，直接用本地缓存线路起播。 */
         fun openOfflineEpisode(targetMovieId: String, targetRouteId: String, targetEpisode: Int) {
             rememberPlayerOrigin()
             val record = repository.history.find { it.movieId == targetMovieId && it.episode == targetEpisode &&
@@ -243,7 +372,6 @@ class MainActivity : ComponentActivity() {
             pageNavigation.navigateTo(Theme.PagerMotion.PlayerPage)
         }
 
-        /** 输入：底栏的播放目标；输出：只选好续播内容，停稳之前不启动解码。 */
         fun preparePlayerPage() {
             rememberPlayerOrigin()
             val target = resolvePlaybackPageTarget(
@@ -251,8 +379,6 @@ class MainActivity : ComponentActivity() {
                 playbackSession.selection, controller.getPosition(), repository.history,
                 repository::getMovie, offlineCache::movieFor, offlineCache::routesFor, repository.fallbackMovie,
             ) ?: return
-            // A changed offline route needs a fresh page; an unchanged session
-            // keeps its decoder, pause intent and confirmed progress.
             if (playbackSession.selection?.movieId != target.movie.id || offlineMode != target.offline ||
                 (target.offline && offlineRouteId != target.offlineRouteId)) playbackRequestId++
             offlineMode = target.offline
@@ -262,8 +388,26 @@ class MainActivity : ComponentActivity() {
             initialRouteId = target.routeId
             initialPosition = target.positionMillis
         }
+
         fun navigateToPage(index: Int) {
-            if (pageNavigation.activePage == index) return
+            // 再次点击当前底栏页签：平滑滚回顶部；首页已在顶部则直接刷新片单。
+            if (pageNavigation.activePage == index) {
+                when (index) {
+                    Theme.PagerMotion.HomePage -> {
+                        if (homeState.gridState.firstVisibleItemIndex > 0 || homeState.gridState.firstVisibleItemScrollOffset > 0) {
+                            scope.launch { homeState.gridState.animateScrollToItem(0) }
+                        } else {
+                            homeState.refresh()
+                        }
+                    }
+                    Theme.PagerMotion.HistoryPage -> {
+                        if (historyGridState.firstVisibleItemIndex > 0 || historyGridState.firstVisibleItemScrollOffset > 0) {
+                            scope.launch { historyGridState.animateScrollToItem(0) }
+                        }
+                    }
+                }
+                return
+            }
             if (index == Theme.PagerMotion.PlayerPage) {
                 preparePlayerPage()
                 pageNavigation.navigateTo(index)
@@ -275,29 +419,40 @@ class MainActivity : ComponentActivity() {
 
         SideEffect {
             updateWindowBackground(windowColor.toArgb())
-            // 三键导航设备同步底色，浅色模式的深色按键不会落在旧深色底上。
             window.navigationBarColor = windowColor.toArgb()
             val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-            insetsController.isAppearanceLightStatusBars = !dark && !fullscreen
-            insetsController.isAppearanceLightNavigationBars = !dark && !fullscreen
+            insetsController.isAppearanceLightStatusBars = !dark && !fullscreen && !inPipMode
+            insetsController.isAppearanceLightNavigationBars = !dark && !fullscreen && !inPipMode
             insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (fullscreen) insetsController.hide(WindowInsetsCompat.Type.systemBars()) else insetsController.show(WindowInsetsCompat.Type.systemBars())
+            if (fullscreen || inPipMode) insetsController.hide(WindowInsetsCompat.Type.systemBars()) else insetsController.show(WindowInsetsCompat.Type.systemBars())
         }
-        BackHandler(pageNavigation.isTransitioning || screen != "首页") {
+
+        // 首页返回二次确认防误退，其余页面正常返回上一级。
+        BackHandler(enabled = !inPipMode) {
             if (fullscreen) {
                 immersive = false
                 rotation.exitFullscreen()
             } else if (pageNavigation.committedPage == Theme.PagerMotion.PlayerPage || pager.targetPage == Theme.PagerMotion.PlayerPage) {
+                movie?.let { heroTransition.launchClose(it, reducedMotion) }
                 if (playerReturnPage == Theme.PagerMotion.HistoryPage) {
-                    // Playing a title can move it to the top of history while this list is offscreen.
                     historyGridState.requestScrollToItem(historyReturnIndex, historyReturnOffset)
                 }
                 pageNavigation.showListPage(playerReturnPage)
                 playerReturnPanel?.let(panels::open)
                 playerReturnPanel = null
-            } else {
+            } else if (pageNavigation.isTransitioning || screen != "首页") {
                 historyReturnOrder = null
                 pageNavigation.showListPage(Theme.PagerMotion.HomePage)
+            } else if (homeState.query.isNotBlank()) {
+                homeState.setQuery("")
+            } else {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastBackPressAt <= 2_000L) {
+                    finish()
+                } else {
+                    lastBackPressAt = now
+                    toastMessage = "再按一次退出墨映"
+                }
             }
         }
 
@@ -307,13 +462,21 @@ class MainActivity : ComponentActivity() {
             LocalGlassTuning provides appearance.glassTuningState,
             LocalGlassLight provides glassLight,
             LocalWindowLayout provides windowLayout,
-            LocalInteractionHaptics provides interactionHaptics) {
+            LocalInteractionHaptics provides interactionHaptics,
+            LocalReducedMotion provides reducedMotion) {
         Box(Modifier.fillMaxSize().background(windowColor)) {
             PageBackdropHost(pageBackdrop, Modifier.fillMaxSize().nestedScroll(scrollNavigation.connection)
                 .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier)) {
                 AmbientBackdropHost(ambientBackdrop, Modifier.fillMaxSize()) {
-                    AppBackground(background, appearance.customImageUri, Modifier.fillMaxSize(),
-                        appearance.builtInWallpaper, timeGradient = timeTheme)
+                    AppBackground(
+                        style = background,
+                        customImageUri = appearance.customImageUri,
+                        modifier = Modifier.fillMaxSize(),
+                        builtInWallpaper = appearance.builtInWallpaper,
+                        timeGradient = timeTheme,
+                        cinemaGlow = cinemaTheme,
+                        wallpaperSoftness = appearance.wallpaperSoftness,
+                    )
                 }
                 HorizontalPager(
                     state = pager,
@@ -328,31 +491,43 @@ class MainActivity : ComponentActivity() {
                                 HomeScreen(repository, homeState, ::openMovie, panels,
                                     posterGlass = appearance.glassTuningState(GlassArea.POSTER),
                                     panelGlass = appearance.glassTuningState(GlassArea.PANELS),
-                                    bottomPadding = navigationContentPadding + Theme.Space.Section)
+                                    bottomPadding = navigationContentPadding + Theme.Space.Section,
+                                    heroState = heroTransition)
                             }
                         }
                         Theme.PagerMotion.HistoryPage -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
                             CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.HISTORY)) {
-                                HistoryScreen(repository, ::openMovie,
+                                HistoryScreen(
+                                    repository = repository,
+                                    onOpenMovie = ::openMovie,
                                     bottomPadding = navigationContentPadding + Theme.Space.Page,
                                     listState = historyGridState,
                                     returnOrder = historyReturnOrder,
+                                    offlineCache = offlineCache,
+                                    onOpenOfflineEpisode = ::openOfflineEpisode,
+                                    heroState = heroTransition,
                                 )
                             }
                         }
                         Theme.PagerMotion.PlayerPage -> movie?.let { selected ->
                             key(selected.id, playbackRequestId) {
                               CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PLAYER)) {
-                                PlayerScreen(selected,
-                                    WatchHistory(selected.id, initialEpisode, initialPosition, selected.durationMillis, System.currentTimeMillis(), routeId = initialRouteId),
-                                    repository, controller, fullscreen, {
+                                PlayerScreen(
+                                    movie = selected,
+                                    initialHistory = WatchHistory(selected.id, initialEpisode, initialPosition, selected.durationMillis, System.currentTimeMillis(), routeId = initialRouteId),
+                                    repository = repository,
+                                    controller = controller,
+                                    fullscreen = fullscreen,
+                                    onFullscreen = {
                                         immersive = !immersive
                                         rotation.toggleFullscreen(fullscreen, videoAspect)
                                     },
-                                    playbackSession = playbackSession, playbackOwner = playbackOwner,
+                                    playbackSession = playbackSession,
+                                    playbackOwner = playbackOwner,
                                     onSwitchMovie = { target, history -> openMovie(target, history) },
                                     bottomPadding = navigationContentPadding,
-                                    active = playerActive, surfaceVisible = playerSurfaceVisible.value,
+                                    active = playerActive,
+                                    surfaceVisible = playerSurfaceVisible.value,
                                     routesOverride = if (offlineMode) {
                                         offlineCache.routesFor(selected.id).sortedBy { if (it.id == offlineRouteId) 0 else 1 }
                                     } else null,
@@ -360,6 +535,17 @@ class MainActivity : ComponentActivity() {
                                     onToggleFavorite = if (repository.getPlaybackRoutes(selected.id).isNotEmpty()) {
                                         { repository.setFavorite(selected, !repository.isFavorite(selected.id)) }
                                     } else null,
+                                    appearance = appearance,
+                                    pipMode = inPipMode,
+                                    onEnterPip = if (canUsePip()) { { enterPipNow() } } else null,
+                                    sleepTimerMinutes = sleepTimerMinutes,
+                                    sleepTimerLabel = sleepTimerLabel,
+                                    onSelectSleepTimer = ::selectSleepTimer,
+                                    onEpisodeCompletedForTimer = {
+                                        sleepTimerMinutes = null
+                                        sleepTimerRemainingSec = null
+                                    },
+                                    onVideoStageBounds = heroTransition::updateVideoStageBounds,
                                 )
                               }
                             }
@@ -367,7 +553,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            if (!fullscreen) Box(Modifier.align(Alignment.BottomCenter).then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier)) {
+            if (!fullscreen && !inPipMode) {
+                HeroPosterOverlay(heroTransition, Modifier.matchParentSize())
+            }
+            if (!fullscreen && !inPipMode) {
+                BottomNavigationScrim(dark, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+            }
+            if (!fullscreen && !inPipMode) Box(Modifier.align(Alignment.BottomCenter).then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier)) {
                 CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.NAVIGATION)) {
                     BottomNavigation(screen, onNavigate = { destination ->
                         navigateToPage(Theme.PagerMotion.PageNames.indexOf(destination).coerceAtLeast(Theme.PagerMotion.HomePage))
@@ -394,7 +586,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
-            if (!fullscreen) {
+            if (!fullscreen && !inPipMode) {
                 val dismissPanel = {
                     val panel = panels.active
                     panel?.let { savedPanels.removeState(it.name) }
@@ -408,7 +600,14 @@ class MainActivity : ComponentActivity() {
                   CapsulePanelHost(panels, savedPanels, onDismiss = dismissPanel) { panel, ready ->
                     when (panel) {
                         HomePanel.SOURCES -> SourceImportPanel(repository, homeState, appearance, ::openMovie, onDismiss = dismissPanel)
-                        HomePanel.SEARCH -> SearchPanelContent(homeState, ready, onDismiss = dismissPanel)
+                        HomePanel.SEARCH -> SearchPanelContent(
+                            state = homeState,
+                            ready = ready,
+                            onDismiss = dismissPanel,
+                            onSearchOtherSources = if (repository.sources.any { it.id != homeState.sourceId }) {
+                                { homeState.searchOtherSources(repository) }
+                            } else null,
+                        )
                         HomePanel.APPEARANCE -> AppearancePanelContent(
                             appearance = appearance,
                             message = appearanceMessage,
@@ -419,10 +618,11 @@ class MainActivity : ComponentActivity() {
                                 appearance.setThemeMode(AppThemeMode.DARK)
                                 appearance.setStylePack(AppStylePack.ORIGINAL)
                                 appearance.setNavigationGlassEnabled(true)
+                                appearance.setWallpaperSoftness(0.25f)
                                 appearance.resetAllGlassTuning()
                                 appearance.clearCustomImage()
                                 appearance.setBackground(AppBackgroundStyle.SOLID)
-                                appearanceMessage = null
+                                appearanceMessage = "已恢复默认外观设置"
                             },
                         )
                         HomePanel.FAVORITES -> FavoritesPanel(
@@ -442,27 +642,53 @@ class MainActivity : ComponentActivity() {
                   }
                 }
             }
-            if (!fullscreen && (background == AppBackgroundStyle.CUSTOM || background == AppBackgroundStyle.BUILT_IN)) {
-                ImageNavigationBarScrim(dark, Modifier.matchParentSize())
+            var lastToastText by remember { mutableStateOf("") }
+            LaunchedEffect(toastMessage) { toastMessage?.let { lastToastText = it } }
+            AnimatedVisibility(
+                visible = !inPipMode && toastMessage != null,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = if (fullscreen) Theme.Space.XXLarge else navigationContentPadding + Theme.Space.Medium),
+                enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
+                    slideInVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 } +
+                    scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
+                    slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 } +
+                    scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+            ) {
+                val toastShape = RoundedCornerShape(Theme.Radius.Pill)
+                AmbientGlassSurface(
+                    Modifier.appleFloatingShadow(toastShape, elevation = 16.dp),
+                    shape = toastShape,
+                    tint = Theme.Colors.Surface.copy(alpha = if (dark) .88f else .94f),
+                    lightResponse = false,
+                    style = CatalogGlassStyle.OSHIN_CONTROL,
+                ) {
+                    AppText(
+                        lastToastText,
+                        style = Theme.Type.Caption,
+                        color = Theme.Colors.Text,
+                        modifier = Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
+                    )
+                }
             }
         }
         }
     }
 }
 
+/** 柔和底部渐变护底：托起悬浮玻璃底栏，稳定彩色海报与三键导航栏区域的视觉层次。 */
 @Composable
-private fun ImageNavigationBarScrim(dark: Boolean, modifier: Modifier = Modifier) {
-    val insets = WindowInsets.navigationBars
-    val statusBars = WindowInsets.statusBars
-    val shade = if (dark) Color.Black.copy(alpha = .55f) else Color.White.copy(alpha = .55f)
-    Canvas(modifier) {
-        val top = statusBars.getTop(this).toFloat()
-        val bottom = insets.getBottom(this).toFloat()
-        val left = insets.getLeft(this, layoutDirection).toFloat()
-        val right = insets.getRight(this, layoutDirection).toFloat()
-        val remainingHeight = (size.height - top - bottom).coerceAtLeast(0f)
-        if (bottom > 0f) drawRect(shade, Offset(0f, size.height - bottom), Size(size.width, bottom))
-        if (left > 0f) drawRect(shade, Offset(0f, top), Size(left, remainingHeight))
-        if (right > 0f) drawRect(shade, Offset(size.width - right, top), Size(right, remainingHeight))
-    }
+private fun BottomNavigationScrim(dark: Boolean, modifier: Modifier = Modifier) {
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val tint = if (dark) Color.Black else Theme.Colors.Background
+    Box(
+        modifier.height(navBottom + Theme.Size.NavHeight + 28.dp)
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    .52f to tint.copy(alpha = if (dark) .36f else .30f),
+                    1f to tint.copy(alpha = if (dark) .66f else .56f),
+                ),
+            ),
+    )
 }

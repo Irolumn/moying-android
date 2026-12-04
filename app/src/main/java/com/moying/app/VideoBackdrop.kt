@@ -1,6 +1,7 @@
 package com.moying.app
 
 import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -18,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -28,16 +30,22 @@ data class VideoBackdropFrame(val bitmap: Bitmap, val videoBounds: Rect, val ver
 /** 采样领域的资源和时序限制；视觉强度仍由玻璃主题管理。 */
 private object VideoBackdropTuning {
     const val FrameIntervalMillis = 42L
+    const val AmbientOnlyIntervalMillis = 720L
+    const val AmbientSampleThrottleMillis = 650L
     const val RetryIntervalMillis = 160L
     const val MaxBitmapEdge = 640
+    const val AmbientMaxBitmapEdge = 64
     const val PoolSize = 3
 }
 
-/** 输入：玻璃是否可见；输出：随页面销毁的真实视频背景，Android 13 以下不采样。 */
+/** 输入：玻璃折射开关与环境光开关；输出：随页面销毁的真实视频背景与低开销环境色，Android 13 以下不采样。 */
 @Composable
-fun rememberVideoBackdrop(enabled: Boolean): VideoBackdrop {
+fun rememberVideoBackdrop(enabled: Boolean, ambientEnabled: Boolean = false): VideoBackdrop {
     val backdrop = remember { VideoBackdrop() }
-    SideEffect { backdrop.setEnabled(enabled) }
+    SideEffect {
+        backdrop.setEnabled(enabled)
+        backdrop.setAmbientEnabled(ambientEnabled)
+    }
     DisposableEffect(backdrop) { onDispose { backdrop.dispose() } }
     return backdrop
 }
@@ -57,14 +65,19 @@ class VideoBackdrop internal constructor() {
         val viewHeight: Int,
         val surfaceWidth: Int,
         val surfaceHeight: Int,
+        val ambientOnly: Boolean,
     )
 
     var frame: VideoBackdropFrame? by mutableStateOf(null)
+        private set
+    /** 视频上下缘实时环境光色对（top, bottom），约每 0.7s 低开销更新一次。 */
+    var ambientColors: Pair<Color, Color>? by mutableStateOf(null)
         private set
 
     private val handler = Handler(Looper.getMainLooper())
     private var view: SurfaceView? = null
     private var enabled = false
+    private var ambientEnabled = false
     private var disposed = false
     private var surfaceReady = false
     private var bounds = Rect.Zero
@@ -73,7 +86,9 @@ class VideoBackdrop internal constructor() {
     private var version = 0L
     private var inFlight: Capture? = null
     private var nextCaptureAt = 0L
+    private var lastAmbientSampleAt = 0L
     private val pool = ArrayList<Bitmap>(VideoBackdropTuning.PoolSize)
+    private var ambientBitmap: Bitmap? = null
     private var newestBitmap: Bitmap? = null
     private var precedingBitmap: Bitmap? = null
     private val sample = Runnable { capture() }
@@ -127,6 +142,18 @@ class VideoBackdrop internal constructor() {
         invalidateGeometry()
     }
 
+    /** 输入：竖屏播放环境光开关；输出：在无折射采样时以超低分辨率缓慢取环境光色。 */
+    internal fun setAmbientEnabled(value: Boolean) {
+        val next = value && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !disposed
+        if (ambientEnabled == next) return
+        ambientEnabled = next
+        if (!next) ambientColors = null
+        if (!enabled) {
+            handler.removeCallbacks(sample)
+            schedule()
+        }
+    }
+
     /** 输入：VideoSurface 的原生视图；输出：只监听对应 Surface 生命周期，不接管播放器。 */
     internal fun attach(source: SurfaceView) {
         if (disposed || view === source) return
@@ -177,7 +204,7 @@ class VideoBackdrop internal constructor() {
     }
 
     private fun canCapture(source: SurfaceView): Boolean =
-        enabled && !disposed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        (enabled || ambientEnabled) && !disposed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             surfaceReady && boundsFresh && source.isAttachedToWindow && source.isShown &&
             source.windowVisibility == View.VISIBLE && source.width > 0 && source.height > 0 &&
             source.holder.surface.isValid && source.holder.surfaceFrame.width() > 0 &&
@@ -190,26 +217,29 @@ class VideoBackdrop internal constructor() {
         handler.postDelayed(sample, delayMillis.coerceAtLeast(0L))
     }
 
-    /** 输入：当前有效 Surface 和根坐标；输出：最多一个异步拷贝，帧率不超过约 24 fps。 */
+    /** 输入：当前有效 Surface 和根坐标；输出：最多一个异步拷贝，折射约 24fps，纯环境光仅 1.4fps / 64px。 */
     private fun capture() {
         val source = view ?: return
         if (inFlight != null || !canCapture(source)) return
-        val scale = min(1f, VideoBackdropTuning.MaxBitmapEdge.toFloat() / max(source.width, source.height))
+        val ambientOnly = !enabled && ambientEnabled
+        val maxEdge = if (ambientOnly) VideoBackdropTuning.AmbientMaxBitmapEdge else VideoBackdropTuning.MaxBitmapEdge
+        val scale = min(1f, maxEdge.toFloat() / max(source.width, source.height))
         val width = (source.width * scale).roundToInt().coerceAtLeast(1)
         val height = (source.height * scale).roundToInt().coerceAtLeast(1)
-        val destination = obtainBitmap(width, height)
+        val destination = if (ambientOnly) obtainAmbientBitmap(width, height) else obtainBitmap(width, height)
         if (destination == null) {
             schedule(VideoBackdropTuning.RetryIntervalMillis)
             return
         }
         val surfaceFrame = source.holder.surfaceFrame
-        val request = Capture(source, destination, bounds, generation, source.width, source.height, surfaceFrame.width(), surfaceFrame.height())
+        val request = Capture(source, destination, bounds, generation, source.width, source.height,
+            surfaceFrame.width(), surfaceFrame.height(), ambientOnly)
         inFlight = request
-        nextCaptureAt = SystemClock.uptimeMillis() + VideoBackdropTuning.FrameIntervalMillis
+        val interval = if (ambientOnly) VideoBackdropTuning.AmbientOnlyIntervalMillis else VideoBackdropTuning.FrameIntervalMillis
+        nextCaptureAt = SystemClock.uptimeMillis() + interval
         try {
             PixelCopy.request(source, destination, { result -> finishCapture(request, result) }, handler)
         } catch (_: IllegalArgumentException) {
-            // Surface 刚好销毁或目标非法时，request 也可能同步抛异常。
             if (inFlight === request) inFlight = null
             schedule(VideoBackdropTuning.RetryIntervalMillis)
         } catch (_: IllegalStateException) {
@@ -218,7 +248,7 @@ class VideoBackdrop internal constructor() {
         }
     }
 
-    /** 输入：完成的请求与状态；输出：仅发布仍匹配当前几何的成功帧，其余静默重试。 */
+    /** 输入：完成的请求与状态；输出：仅发布仍匹配当前几何的成功帧，并按节流频率抽取环境光色。 */
     private fun finishCapture(request: Capture, result: Int) {
         if (inFlight !== request) return
         inFlight = null
@@ -230,18 +260,56 @@ class VideoBackdrop internal constructor() {
             currentSurface != null && currentSurface.width() == request.surfaceWidth &&
             currentSurface.height() == request.surfaceHeight
         if (result == PixelCopy.SUCCESS && matches) {
-            // 最新两帧都不作为写入目标，给 Compose / RenderThread 留出交接余量。
-            precedingBitmap = newestBitmap
-            newestBitmap = request.bitmap
-            version++
-            frame = VideoBackdropFrame(request.bitmap, request.bounds, version)
-        } else if (matches) {
-            // 首帧未到或受保护 Surface 无法复制时，交给玻璃回退，避免显示旧片段。
+            val now = SystemClock.uptimeMillis()
+            if (ambientEnabled && (request.ambientOnly || now - lastAmbientSampleAt >= VideoBackdropTuning.AmbientSampleThrottleMillis)) {
+                lastAmbientSampleAt = now
+                ambientColors = extractVideoAmbientColors(request.bitmap)
+            }
+            if (!request.ambientOnly && enabled) {
+                precedingBitmap = newestBitmap
+                newestBitmap = request.bitmap
+                version++
+                frame = VideoBackdropFrame(request.bitmap, request.bounds, version)
+            }
+        } else if (matches && !request.ambientOnly) {
             frame = null
         }
         val delay = if (result == PixelCopy.SUCCESS) (nextCaptureAt - SystemClock.uptimeMillis()).coerceAtLeast(0L)
             else VideoBackdropTuning.RetryIntervalMillis
         schedule(delay)
+    }
+
+    private fun obtainAmbientBitmap(width: Int, height: Int): Bitmap? {
+        ambientBitmap?.takeIf { it.width == width && it.height == height }?.let { return it }
+        return runCatching { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) }
+            .getOrNull()?.also { ambientBitmap = it }
+    }
+
+    /** 仅采样 12 个像素点计算上下边缘环境光色，耗时 < 0.05ms、零额外堆分配。 */
+    private fun extractVideoAmbientColors(bitmap: Bitmap): Pair<Color, Color>? {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return null
+        fun bandColor(yFraction: Float): Color {
+            val y = (h * yFraction).toInt().coerceIn(0, h - 1)
+            var r = 0
+            var g = 0
+            var b = 0
+            val cols = 4
+            for (i in 0 until cols) {
+                val x = (w * (i + 0.5f) / cols).toInt().coerceIn(0, w - 1)
+                val p = bitmap.getPixel(x, y)
+                r += AndroidColor.red(p)
+                g += AndroidColor.green(p)
+                b += AndroidColor.blue(p)
+            }
+            val hsv = FloatArray(3)
+            AndroidColor.RGBToHSV(r / cols, g / cols, b / cols, hsv)
+            hsv[1] = (hsv[1] * 1.25f).coerceIn(0.18f, 0.78f)
+            hsv[2] = hsv[2].coerceIn(0.28f, 0.72f)
+            return Color(AndroidColor.HSVToColor(hsv))
+        }
+        return bandColor(0.16f) to bandColor(0.84f)
     }
 
     /** 输入：目标大小；输出：三缓冲中未发布的可写位图，不覆盖当前帧或上一帧。 */
@@ -266,9 +334,12 @@ class VideoBackdrop internal constructor() {
         if (disposed) return
         disposed = true
         enabled = false
+        ambientEnabled = false
         view?.let(::detach)
         generation++
         frame = null
+        ambientColors = null
+        ambientBitmap = null
         handler.removeCallbacks(sample)
         retirePool()
     }

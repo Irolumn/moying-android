@@ -40,6 +40,7 @@ enum class BuiltInWallpaper(val label: String, val asset: String) {
 
 enum class AppStylePack(val label: String, val wallpaper: BuiltInWallpaper?) {
     ORIGINAL("原版", null),
+    CINEMA("影院氛围", null),
     TIME("时间主题", null),
     BUNNY("云朵兔", BuiltInWallpaper.BUNNY),
     SILK("柔缎", BuiltInWallpaper.SILK),
@@ -60,6 +61,9 @@ internal object PlaybackNetworkPreferences {
     private const val FileName = "moying-playback"
     private const val WifiOnlyKey = "wifi-only-precache"
     private const val NextEpisodeKey = "next-episode-prefetch"
+    private const val AutoPlayNextKey = "auto-play-next"
+    private const val HoldSpeedKey = "hold-speed"
+    private const val DoubleTapSeekKey = "double-tap-seek"
 
     /** 默认仅 Wi-Fi 预缓存，移动数据下只按播放进度缓存当前集。 */
     fun read(context: Context): Boolean =
@@ -75,6 +79,29 @@ internal object PlaybackNetworkPreferences {
 
     fun writeNextEpisode(context: Context, value: Boolean) {
         context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putBoolean(NextEpisodeKey, value).apply()
+    }
+
+    fun readAutoPlayNext(context: Context): Boolean =
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).getBoolean(AutoPlayNextKey, true)
+
+    fun writeAutoPlayNext(context: Context, value: Boolean) {
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putBoolean(AutoPlayNextKey, value).apply()
+    }
+
+    fun readHoldSpeed(context: Context): Float =
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).getFloat(HoldSpeedKey, Playback.HoldSpeed)
+            .takeIf { it in Playback.HoldSpeedOptions } ?: Playback.HoldSpeed
+
+    fun writeHoldSpeed(context: Context, value: Float) {
+        val safe = value.takeIf { it in Playback.HoldSpeedOptions } ?: Playback.HoldSpeed
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putFloat(HoldSpeedKey, safe).apply()
+    }
+
+    fun readDoubleTapSeek(context: Context): Boolean =
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).getBoolean(DoubleTapSeekKey, false)
+
+    fun writeDoubleTapSeek(context: Context, value: Boolean) {
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putBoolean(DoubleTapSeekKey, value).apply()
     }
 }
 
@@ -200,6 +227,16 @@ class AppAppearanceState internal constructor(private val context: Context) {
     val wifiOnlyPrecache: Boolean get() = selectedWifiOnlyPrecache
     private var selectedNextEpisodePrefetch by mutableStateOf(PlaybackNetworkPreferences.readNextEpisode(context))
     val nextEpisodePrefetch: Boolean get() = selectedNextEpisodePrefetch
+    private var selectedAutoPlayNext by mutableStateOf(PlaybackNetworkPreferences.readAutoPlayNext(context))
+    val autoPlayNext: Boolean get() = selectedAutoPlayNext
+    private var selectedHoldSpeed by mutableFloatStateOf(PlaybackNetworkPreferences.readHoldSpeed(context))
+    val holdSpeed: Float get() = selectedHoldSpeed
+    private var selectedDoubleTapSeek by mutableStateOf(PlaybackNetworkPreferences.readDoubleTapSeek(context))
+    val doubleTapSeekEnabled: Boolean get() = selectedDoubleTapSeek
+    private var selectedWallpaperSoftness by mutableFloatStateOf(
+        preferences.getFloat("wallpaper-softness", 0.25f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.25f,
+    )
+    val wallpaperSoftness: Float get() = selectedWallpaperSoftness
 
     private fun readBackground(): AppBackgroundStyle {
         val saved = runCatching { preferences.getString("background-style", null) }.getOrNull()
@@ -219,6 +256,30 @@ class AppAppearanceState internal constructor(private val context: Context) {
     fun setNextEpisodePrefetch(enabled: Boolean) {
         selectedNextEpisodePrefetch = enabled
         PlaybackNetworkPreferences.writeNextEpisode(context, enabled)
+    }
+
+    fun setAutoPlayNext(enabled: Boolean) {
+        selectedAutoPlayNext = enabled
+        PlaybackNetworkPreferences.writeAutoPlayNext(context, enabled)
+    }
+
+    fun setHoldSpeed(speed: Float) {
+        val safe = speed.takeIf { it in Playback.HoldSpeedOptions } ?: Playback.HoldSpeed
+        selectedHoldSpeed = safe
+        PlaybackNetworkPreferences.writeHoldSpeed(context, safe)
+    }
+
+    fun setDoubleTapSeekEnabled(enabled: Boolean) {
+        selectedDoubleTapSeek = enabled
+        PlaybackNetworkPreferences.writeDoubleTapSeek(context, enabled)
+    }
+
+    fun setWallpaperSoftness(value: Float) {
+        if (!value.isFinite()) return
+        val bounded = value.coerceIn(0f, 1f)
+        if (selectedWallpaperSoftness == bounded) return
+        selectedWallpaperSoftness = bounded
+        preferences.edit().putFloat("wallpaper-softness", bounded).apply()
     }
 
     /** 输入：深浅/系统选项；输出：立即更新 UI 并异步保存偏好。 */

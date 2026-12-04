@@ -1,5 +1,8 @@
 package com.moying.app
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -18,6 +21,8 @@ object Theme {
         val stylePack: AppStylePack,
         val minute: Int = 0,
         val timePalette: Palette? = null,
+        val cinemaSeed: Color? = null,
+        val cinemaPalette: Palette? = null,
     )
 
     private data class Palette(
@@ -148,11 +153,54 @@ object Theme {
         )
     }
 
+    private fun cinemaPalette(dark: Boolean, seed: Color?): Palette {
+        val baseSeed = seed ?: if (dark) Color(0xFF4F7AC7) else Color(0xFF285EA8)
+        val hsv = FloatArray(3)
+        android.graphics.Color.RGBToHSV(
+            (baseSeed.red * 255f).toInt().coerceIn(0, 255),
+            (baseSeed.green * 255f).toInt().coerceIn(0, 255),
+            (baseSeed.blue * 255f).toInt().coerceIn(0, 255),
+            hsv,
+        )
+        val hue = hsv[0]
+        val sat = hsv[1].coerceIn(0.22f, 0.72f)
+        fun hsvColor(s: Float, v: Float): Color =
+            Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, s.coerceIn(0f, 1f), v.coerceIn(0f, 1f))))
+        return if (dark) {
+            Palette(
+                background = hsvColor(sat * 0.45f, 0.10f),
+                surface = hsvColor(sat * 0.42f, 0.16f),
+                elevated = hsvColor(sat * 0.38f, 0.23f),
+                border = hsvColor(sat * 0.36f, 0.34f),
+                text = hsvColor(sat * 0.08f, 0.97f),
+                secondary = hsvColor(sat * 0.14f, 0.80f),
+                muted = hsvColor(sat * 0.18f, 0.64f),
+                accent = hsvColor(sat.coerceAtLeast(0.42f), 0.94f),
+                accentSurface = hsvColor(sat * 0.68f, 0.34f),
+            )
+        } else {
+            Palette(
+                background = hsvColor(sat * 0.12f, 0.96f),
+                surface = hsvColor(sat * 0.06f, 0.99f),
+                elevated = hsvColor(sat * 0.18f, 0.91f),
+                border = hsvColor(sat * 0.24f, 0.82f),
+                text = hsvColor(sat * 0.55f, 0.17f),
+                secondary = hsvColor(sat * 0.36f, 0.38f),
+                muted = hsvColor(sat * 0.28f, 0.48f),
+                accent = hsvColor((sat * 1.15f).coerceAtMost(0.85f), 0.62f),
+                accentSurface = hsvColor(sat * 0.26f, 0.92f),
+            )
+        }
+    }
+
     private var appearance by mutableStateOf(AppliedAppearance(true, AppStylePack.ORIGINAL))
+    private var animatedPalette by mutableStateOf<Palette?>(null)
     val isDark: Boolean get() = appearance.dark
+    val stylePack: AppStylePack get() = appearance.stylePack
     private val isOriginal: Boolean get() = appearance.stylePack == AppStylePack.ORIGINAL
-    private val palette: Palette get() = when (appearance.stylePack) {
+    private val targetPalette: Palette get() = when (appearance.stylePack) {
         AppStylePack.ORIGINAL -> if (isDark) originalDark else originalLight
+        AppStylePack.CINEMA -> appearance.cinemaPalette ?: cinemaPalette(isDark, appearance.cinemaSeed)
         AppStylePack.TIME -> checkNotNull(appearance.timePalette)
         AppStylePack.BUNNY -> if (isDark) bunnyDark else bunnyLight
         AppStylePack.SILK -> if (isDark) silkDark else silkLight
@@ -164,13 +212,44 @@ object Theme {
         AppStylePack.GOAT_AND_WOLF -> if (isDark) goatAndWolfDark else goatAndWolfLight
         AppStylePack.VALLEY_TRAIN -> if (isDark) valleyTrainDark else valleyTrainLight
     }
+    private val palette: Palette get() = animatedPalette ?: targetPalette
+
+    /** 深浅、主题套装或动态海报取色变化时，在约 300ms 内平滑插值整套语义色板（尊重减弱动画）。 */
+    @Composable
+    fun AnimatePaletteTransitions() {
+        val target = targetPalette
+        val reduced = LocalReducedMotion.current
+        val spec = AppleMotion.colorSmooth(reduced)
+        val bg by animateColorAsState(target.background, spec, label = "theme-bg")
+        val sf by animateColorAsState(target.surface, spec, label = "theme-surface")
+        val el by animateColorAsState(target.elevated, spec, label = "theme-elevated")
+        val bd by animateColorAsState(target.border, spec, label = "theme-border")
+        val tx by animateColorAsState(target.text, spec, label = "theme-text")
+        val sc by animateColorAsState(target.secondary, spec, label = "theme-secondary")
+        val mt by animateColorAsState(target.muted, spec, label = "theme-muted")
+        val ac by animateColorAsState(target.accent, spec, label = "theme-accent")
+        val asu by animateColorAsState(target.accentSurface, spec, label = "theme-accent-surface")
+        val current = Palette(bg, sf, el, bd, tx, sc, mt, ac, asu)
+        SideEffect {
+            animatedPalette = if (current == target) null else current
+        }
+    }
 
     /** 深浅与配色一起更新，应用内各区域读取同一套颜色。 */
-    fun applyAppearance(dark: Boolean, stylePack: AppStylePack = AppStylePack.ORIGINAL, minuteOfDay: Int = 0) {
+    fun applyAppearance(
+        dark: Boolean,
+        stylePack: AppStylePack = AppStylePack.ORIGINAL,
+        minuteOfDay: Int = 0,
+        cinemaSeed: Color? = null,
+    ) {
         val minute = if (stylePack == AppStylePack.TIME) Math.floorMod(minuteOfDay, 24 * 60) else 0
-        if (appearance.dark == dark && appearance.stylePack == stylePack && appearance.minute == minute) return
+        val seed = if (stylePack == AppStylePack.CINEMA) cinemaSeed else null
+        if (appearance.dark == dark && appearance.stylePack == stylePack &&
+            appearance.minute == minute && appearance.cinemaSeed == seed
+        ) return
         val timePalette = if (stylePack == AppStylePack.TIME) paletteAtTime(dark, minute) else null
-        appearance = AppliedAppearance(dark, stylePack, minute, timePalette)
+        val dynamic = if (stylePack == AppStylePack.CINEMA) cinemaPalette(dark, seed) else null
+        appearance = AppliedAppearance(dark, stylePack, minute, timePalette, seed, dynamic)
     }
 
     object Colors {
@@ -311,7 +390,7 @@ object Theme {
         const val MaxSwipeVelocity = 10f
     }
     object PagerMotion {
-        val PageNames = listOf("首页", "播放", "历史")
+        val PageNames = listOf("首页", "播放", "片库")
         const val PageCount = 3
         const val HomePage = 0
         const val PlayerPage = 1
@@ -361,10 +440,12 @@ object Theme {
     object ScrollGlass {
         val Radius = 32.dp
         val MinHeight = 160.dp
+        val CompactHistoryHeight = 104.dp
         val PageInset = 16.dp
         val ItemSpacing = 16.dp
         val ContentPadding = 16.dp
         val PosterWidth = 80.dp
+        val CompactPosterWidth = 58.dp
         val MaxEdgePull = 8.dp
         const val EdgePullGain = .16f
         const val EdgeReturnDamping = .76f
@@ -391,9 +472,11 @@ object Theme {
         const val TouchRadius = 1.5f
         const val PressWash = .08f
         const val PressSpotlight = .15f
-        val ScoreTint = Color(0x3D101824)
+        val ScoreTint = Color(0xB30D131D)
     }
     object SliderGlass {
+        val RestThumbWidth = 14.dp
+        val RestThumbHeight = 14.dp
         val ThumbWidth = 40.dp
         val ThumbHeight = 24.dp
         val TrackHeight = 6.dp
@@ -529,16 +612,19 @@ object Theme {
     }
     object Type {
         private val Base get() = TextStyle(fontFamily = FontFamily.SansSerif, color = Colors.Text)
-        val Brand get() = Base.copy(fontSize = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-        val PageTitle get() = Base.copy(fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        val Title get() = Base.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        val Section get() = Base.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        val Brand get() = Base.copy(fontSize = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+        val PageTitle get() = Base.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.35).sp)
+        val Title get() = Base.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
+        val Section get() = Base.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.15).sp)
         val Body get() = Base.copy(fontSize = 14.sp, lineHeight = 22.sp)
         val Label get() = Base.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        val PlayerStatus get() = Base.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        val NumericLabel get() = Label.copy(fontFeatureSettings = "tnum")
+        val PlayerStatus get() = Base.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
         val Caption get() = Base.copy(fontSize = 11.sp, lineHeight = 17.sp)
+        val NumericCaption get() = Caption.copy(fontFeatureSettings = "tnum")
         val Micro get() = Base.copy(fontSize = 10.sp)
-        val Hero get() = Base.copy(fontSize = 32.sp, fontWeight = FontWeight.Bold)
+        val NumericMicro get() = Micro.copy(fontFeatureSettings = "tnum")
+        val Hero get() = Base.copy(fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
     }
     object PanelMotion {
         val MaxWidth = 640.dp
@@ -597,7 +683,7 @@ object Theme {
         const val FadeMillis = 180
         const val PlayerPollMillis = 500L
         const val HistorySaveMillis = 5_000L
-        const val ControlsHideMillis = 2_000L
+        const val ControlsHideMillis = 4_000L
         const val SearchDebounceMillis = 300L
         const val GestureFeedbackMillis = 1_000L
     }
@@ -605,6 +691,7 @@ object Theme {
         val Appearance = "M12 3 A9 9 0 1 0 12 21 A3 3 0 0 0 15 18 C15 16 13 17 13 15 C13 13 18 15 20 12 C23 7 17 3 12 3 Z M7 9 L7 9.1 M11 6 L11 6.1 M16 7 L16 7.1 M6 14 L6 14.1"
         val Home = "M3 11 L12 3 L21 11 M5 9 L5 21 L10 21 L10 15 L14 15 L14 21 L19 21 L19 9"
         val History = "M3 5 L3 10 L8 10 M3 10 A9 9 0 1 1 4 17 M12 7 L12 12 L16 14"
+        val Library = "M4 6 L10 6 L12 8 L20 8 L20 19 L4 19 Z"
         val Bookmark = "M6 4 L18 4 L18 21 L12 17 L6 21 Z"
         val Back = "M15 5 L8 12 L15 19"
         val Play = "M8 5 L19 12 L8 19 Z"
@@ -616,7 +703,17 @@ object Theme {
         val Fullscreen = "M3 9 L3 3 L9 3 M15 3 L21 3 L21 9 M21 15 L21 21 L15 21 M9 21 L3 21 L3 15"
         val Trash = "M3 6 L21 6 M9 6 L9 3 L15 3 L15 6 M6 6 L7 21 L17 21 L18 6 M10 10 L10 17 M14 10 L14 17"
         val Chevron = "M9 5 L16 12 L9 19"
+        val ChevronDown = "M6 9 L12 15 L18 9"
         val Download = "M12 3 L12 15 M7 10 L12 15 L17 10 M4 20 L20 20"
         val Check = "M4 12 L9 17 L20 6"
+        val Lock = "M7 11 L7 7 A5 5 0 0 1 17 7 L17 11 M5 11 L19 11 L19 21 L5 21 Z M12 15 L12 17"
+        val Unlock = "M7 11 L7 7 A5 5 0 0 1 16.5 5 M5 11 L19 11 L19 21 L5 21 Z M12 15 L12 17"
+        val Pip = "M3 5 L21 5 L21 19 L3 19 Z M12 11 L19 11 L19 17 L12 17 Z"
+        val Timer = "M12 5 A8 8 0 1 0 12 21 A8 8 0 1 0 12 5 M12 9 L12 13 L15 15 M9 2 L15 2"
+        val Sort = "M8 4 L8 20 M4 8 L8 4 L12 8 M16 20 L16 4 M12 16 L16 20 L20 16"
+        val AspectRatio = "M3 6 L21 6 L21 18 L3 18 Z M7 10 L7 14 L11 14 M17 14 L17 10 L13 10"
+        val Refresh = "M20 12 A8 8 0 1 1 17.5 6.2 M20 4 L20 9 L15 9"
+        val Volume = "M4 9 L8 9 L13 5 L13 19 L8 15 L4 15 Z M16.5 8.5 A5 5 0 0 1 16.5 15.5 M19 6 A8.5 8.5 0 0 1 19 18"
+        val Brightness = "M12 8 A4 4 0 1 0 12 16 A4 4 0 1 0 12 8 M12 3 L12 5 M12 19 L12 21 M3 12 L5 12 M19 12 L21 12 M5.6 5.6 L7.1 7.1 M16.9 16.9 L18.4 18.4 M18.4 5.6 L16.9 7.1 M7.1 16.9 L5.6 18.4"
     }
 }

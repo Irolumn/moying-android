@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -27,6 +28,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -47,6 +49,8 @@ fun AppBackground(
     modifier: Modifier = Modifier,
     builtInWallpaper: BuiltInWallpaper? = null,
     timeGradient: Boolean = false,
+    cinemaGlow: Boolean = false,
+    wallpaperSoftness: Float = 0f,
 ) {
     val context = LocalContext.current.applicationContext
     val source = if (style == AppBackgroundStyle.CUSTOM) customImageUri else ""
@@ -83,6 +87,16 @@ fun AppBackground(
                 drawRect(Brush.verticalGradient(listOf(base, horizon, base)))
             }
         }
+        if (cinemaGlow && style == AppBackgroundStyle.SOLID) {
+            val glow = Theme.Colors.Accent.copy(alpha = if (Theme.isDark) .22f else .18f)
+            val secondary = Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) .46f else .36f)
+            Canvas(Modifier.fillMaxSize()) {
+                val topCenter = Offset(size.width * .68f, size.height * .14f)
+                drawCircle(Brush.radialGradient(listOf(glow, Theme.Colors.Transparent), topCenter, size.maxDimension * .95f), size.maxDimension * .95f, topCenter)
+                val bottomLeft = Offset(size.width * .18f, size.height * .82f)
+                drawCircle(Brush.radialGradient(listOf(secondary, Theme.Colors.Transparent), bottomLeft, size.maxDimension * .85f), size.maxDimension * .85f, bottomLeft)
+            }
+        }
         if (style == AppBackgroundStyle.BLUE || style == AppBackgroundStyle.SAND) {
             val light = if (style == AppBackgroundStyle.BLUE) Theme.Background.BlueLight else Theme.Background.SandLight
             val shade = if (style == AppBackgroundStyle.BLUE) Theme.Background.BlueShade else Theme.Background.SandShade
@@ -97,9 +111,11 @@ fun AppBackground(
             }
         }
         image?.let { loaded ->
-            Image(loaded.bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            val blurRadius = (wallpaperSoftness.coerceIn(0f, 1f) * 14f).dp
+            val imageModifier = if (blurRadius > 0.5.dp) Modifier.fillMaxSize().blur(blurRadius) else Modifier.fillMaxSize()
+            Image(loaded.bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = imageModifier)
             BackgroundReadabilityScrim(loaded.brightness.bright, loaded.brightness.dark,
-                loaded.brightness.topBright, loaded.brightness.topDark, wallpaper)
+                loaded.brightness.topBright, loaded.brightness.topDark, wallpaper, wallpaperSoftness)
         }
     }
 }
@@ -111,6 +127,7 @@ private fun BackgroundReadabilityScrim(
     topBright: Float,
     topDark: Float,
     wallpaper: BuiltInWallpaper?,
+    wallpaperSoftness: Float = 0f,
 ) {
     val darkTheme = Theme.isDark
     val tone = if (darkTheme) bright else dark
@@ -130,12 +147,15 @@ private fun BackgroundReadabilityScrim(
         builtIn -> if (darkTheme) .34f else .78f
         else -> Theme.Background.ImageHeaderTargetTone
     }
-    val baseAlpha = backgroundScrimAlpha(tone,
-        bodyTarget,
-        scrimTone, 0f, if (builtIn) .72f else Theme.Background.ImageMaxScrimAlpha)
-    val headerAlpha = backgroundScrimAlpha(topTone,
-        headerTarget,
-        scrimTone, baseAlpha, if (builtIn) .80f else Theme.Background.ImageHeaderMaxAlpha)
+    val softnessFloor = wallpaperSoftness.coerceIn(0f, 1f) * if (darkTheme) .28f else .22f
+    val baseAlpha = maxOf(
+        softnessFloor,
+        backgroundScrimAlpha(tone, bodyTarget, scrimTone, 0f, if (builtIn) .72f else Theme.Background.ImageMaxScrimAlpha),
+    )
+    val headerAlpha = maxOf(
+        baseAlpha,
+        backgroundScrimAlpha(topTone, headerTarget, scrimTone, baseAlpha, if (builtIn) .80f else Theme.Background.ImageHeaderMaxAlpha),
+    )
     if (headerAlpha == 0f) return
 
     // One cached gradient carries the total opacity, including its small floor.

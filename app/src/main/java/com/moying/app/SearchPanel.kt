@@ -1,8 +1,11 @@
 package com.moying.app
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -10,21 +13,27 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun SearchPanelContent(state: HomeState, ready: Boolean, onDismiss: () -> Unit) {
+internal fun SearchPanelContent(
+    state: HomeState,
+    ready: Boolean,
+    onDismiss: () -> Unit,
+    onSearchOtherSources: (() -> Unit)? = null,
+) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var field by remember(state) { mutableStateOf(state.query.asSearchFieldValue()) }
@@ -36,6 +45,15 @@ internal fun SearchPanelContent(state: HomeState, ready: Boolean, onDismiss: () 
             keyboard?.show()
             Unit
         }
+    }
+    fun commitAndDismiss(searchAll: Boolean = false) {
+        val keyword = field.text.trim()
+        if (keyword.isNotEmpty()) {
+            state.recordSearchHistory(keyword)
+            if (state.query != keyword) state.setQuery(keyword)
+        }
+        onDismiss()
+        if (searchAll && keyword.isNotEmpty()) onSearchOtherSources?.invoke()
     }
     LaunchedEffect(state.query) {
         val query = state.query
@@ -64,7 +82,7 @@ internal fun SearchPanelContent(state: HomeState, ready: Boolean, onDismiss: () 
             ) {
                 AppIcon(Theme.IconPaths.Search, tint = Theme.Colors.Secondary)
                 Box(Modifier.weight(Theme.Size.Weight)) {
-                    if (field.text.isEmpty()) AppText("输入片名", color = Theme.Colors.Muted)
+                    if (field.text.isEmpty()) AppText("输入片名或关键词", color = Theme.Colors.Muted)
                     BasicTextField(
                         value = field,
                         onValueChange = { edited ->
@@ -77,9 +95,66 @@ internal fun SearchPanelContent(state: HomeState, ready: Boolean, onDismiss: () 
                         textStyle = Theme.Type.Body, singleLine = true,
                         cursorBrush = SolidColor(Theme.Colors.Accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { onDismiss() }),
+                        keyboardActions = KeyboardActions(onSearch = { commitAndDismiss() }),
                         modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "搜索片名" },
                     )
+                }
+                if (field.text.isNotEmpty()) {
+                    Box(
+                        Modifier.size(28.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
+                            .hapticClickable {
+                                field = "".asSearchFieldValue()
+                                state.setQuery("")
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppIcon(Theme.IconPaths.Close, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Secondary)
+                    }
+                }
+            }
+        }
+        if (state.searchHistory.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    AppText("最近搜索", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                    Box(
+                        Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
+                            .hapticClickable { state.clearSearchHistory() }
+                            .padding(horizontal = Theme.Space.Small),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppText("清空历史", style = Theme.Type.Micro, color = Theme.Colors.Muted)
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                ) {
+                    state.searchHistory.forEach { term ->
+                        Row(
+                            Modifier.heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                .background(Theme.Glass.FieldFill)
+                                .hapticClickable {
+                                    submittedCandidate = true
+                                    state.recordSearchHistory(term)
+                                    state.setQuery(term)
+                                    onDismiss()
+                                }
+                                .padding(start = Theme.Space.Medium, end = Theme.Space.Small),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                        ) {
+                            AppText(term, style = Theme.Type.Caption, color = Theme.Colors.Text, maxLines = 1)
+                            Box(
+                                Modifier.size(22.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
+                                    .hapticClickable { state.removeSearchHistory(term) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AppIcon(Theme.IconPaths.Close, Modifier.size(11.dp), tint = Theme.Colors.Muted)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -88,10 +163,11 @@ internal fun SearchPanelContent(state: HomeState, ready: Boolean, onDismiss: () 
                 Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
             ) {
+                AppText("当前片源匹配", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                 state.searchSuggestions.forEach { title ->
                     SearchCandidateRow(title) {
-                        // Losing focus can send a final edit from the IME.
                         submittedCandidate = true
+                        state.recordSearchHistory(title)
                         state.setQuery(title)
                         onDismiss()
                     }
@@ -99,11 +175,15 @@ internal fun SearchPanelContent(state: HomeState, ready: Boolean, onDismiss: () 
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-            ActionButton("清空", {
-                field = "".asSearchFieldValue()
-                state.setQuery("")
-            }, Modifier.weight(Theme.Size.Weight), primary = false, enabled = field.text.isNotEmpty())
-            ActionButton("查看结果", onDismiss, Modifier.weight(Theme.Size.Weight))
+            if (onSearchOtherSources != null && field.text.isNotBlank()) {
+                ActionButton("搜其他源", { commitAndDismiss(searchAll = true) }, Modifier.weight(Theme.Size.Weight), primary = false)
+            } else {
+                ActionButton("清空", {
+                    field = "".asSearchFieldValue()
+                    state.setQuery("")
+                }, Modifier.weight(Theme.Size.Weight), primary = false, enabled = field.text.isNotEmpty())
+            }
+            ActionButton("查看结果", { commitAndDismiss() }, Modifier.weight(Theme.Size.Weight))
         }
     }
 }
@@ -135,7 +215,6 @@ internal fun SearchCandidateRow(title: String, sourceName: String? = null, onCli
 
 private fun String.asSearchFieldValue() = TextFieldValue(this, selection = TextRange(length))
 
-// Observe taps after the text field has placed its cursor. Leave drag and long-press selection to Compose.
 private fun Modifier.onSearchFieldTap(onTap: () -> Unit) = pointerInput(onTap) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)

@@ -36,6 +36,8 @@ object Playback {
     const val SecondsPerMinute = 60L
     const val DefaultSpeed = 1f
     const val HoldSpeed = 3f
+    val HoldSpeedOptions = listOf(2f, 3f)
+    const val DoubleTapSeekMillis = 10_000L
     val Speeds = listOf(.75f, 1f, 1.25f, 1.5f, 2f)
     val AllowedSpeeds = Speeds + HoldSpeed
 }

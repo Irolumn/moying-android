@@ -1,7 +1,12 @@
 package com.moying.app
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.ConnectivityManager
@@ -16,6 +21,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import java.io.IOException
 
 private object PlaybackRecoveryTuning {
@@ -92,7 +98,60 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         override fun onLost(network: Network) { if (usableNetwork == network) usableNetwork = null }
     }
     private var playbackSpeed by mutableFloatStateOf(Playback.DefaultSpeed)
+    private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val audioAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+        .build()
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus = false
+    private var resumeOnAudioFocusGain = false
+    private var ducked = false
+    private var noisyReceiverRegistered = false
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && (isPlaying || playRequested)) {
+                pause()
+            }
+        }
+    }
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                resumeOnAudioFocusGain = false
+                hasAudioFocus = false
+                ducked = false
+                pause()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (isPlaying || playRequested) {
+                    resumeOnAudioFocusGain = true
+                    hasAudioFocus = false
+                    player?.let { if (prepared && hasStarted && isPlaying) runCatching { it.pause() } }
+                    isPlaying = false
+                    unregisterNoisyReceiver()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                ducked = true
+                player?.let { if (prepared) runCatching { it.setVolume(0.25f, 0.25f) } }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                if (ducked) {
+                    ducked = false
+                    player?.let { if (prepared) runCatching { it.setVolume(1f, 1f) } }
+                }
+                if (resumeOnAudioFocusGain) {
+                    resumeOnAudioFocusGain = false
+                    if (playRequested && holder != null && prepared) startPrepared()
+                }
+            }
+        }
+    }
     override var isPlaying by mutableStateOf(false)
+        private set
+    override var isCompleted by mutableStateOf(false)
         private set
     override var isBuffering by mutableStateOf(false)
         private set
@@ -153,6 +212,8 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         }
         isPlaying = false
         isBuffering = false
+        abandonAudioFocus()
+        unregisterNoisyReceiver()
     }
 
     /** Legacy callers still prepare real media, using the same fallback identity as the cache. */
@@ -357,12 +418,15 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
                 if (durationHint > Playback.Start) resumePosition = maxOf(resumePosition, durationHint)
                 cancelWatchdog()
                 completed = true
+                isCompleted = true
                 queuedSeekPosition = null
                 nativeBuffering = false
                 awaitingResumeSeek = false
                 isPlaying = false
                 playRequested = false
                 isBuffering = false
+                abandonAudioFocus()
+                unregisterNoisyReceiver()
             }
         }
         current.setOnInfoListener { active, what, _ ->
@@ -440,15 +504,62 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         if (width > 0 && height > 0) videoAspectRatio = width.toFloat() / height
     }
 
+    private fun requestAudioFocus() {
+        val manager = audioManager ?: return
+        if (hasAudioFocus) return
+        val request = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(audioAttributes)
+            .setWillPauseWhenDucked(false)
+            .setOnAudioFocusChangeListener(audioFocusListener, recoveryHandler)
+            .build()
+            .also { audioFocusRequest = it }
+        hasAudioFocus = runCatching {
+            manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }.getOrDefault(false)
+    }
+
+    private fun abandonAudioFocus() {
+        resumeOnAudioFocusGain = false
+        ducked = false
+        if (!hasAudioFocus && audioFocusRequest == null) return
+        hasAudioFocus = false
+        audioFocusRequest?.let { req ->
+            runCatching { audioManager?.abandonAudioFocusRequest(req) }
+        }
+    }
+
+    private fun registerNoisyReceiver() {
+        if (noisyReceiverRegistered) return
+        runCatching {
+            ContextCompat.registerReceiver(
+                context.applicationContext,
+                noisyReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            noisyReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterNoisyReceiver() {
+        if (!noisyReceiverRegistered) return
+        noisyReceiverRegistered = false
+        runCatching { context.applicationContext.unregisterReceiver(noisyReceiver) }
+    }
+
     private fun startPrepared() {
         val current = player ?: return
         if (!prepared || awaitingResumeSeek || !playRequested || holder == null) return
+        requestAudioFocus()
         runCatching {
+            current.setVolume(if (ducked) 0.25f else 1f, if (ducked) 0.25f else 1f)
             current.start()
             hasStarted = true
             completed = false
+            isCompleted = false
             isPlaying = true
             isBuffering = nativeBuffering
+            registerNoisyReceiver()
             applyPlaybackSpeed(current, playbackSpeed, keepPaused = false)
             if (nativeBuffering) armNetworkWatchdog(current)
         }.onFailure { fail("视频暂时无法播放") }
@@ -464,7 +575,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         lastAdvanceAt = SystemClock.elapsedRealtime()
         lastObservedPosition = resumePosition
         stablePlaybackSince = 0L
-        if (player == null && completed) { resumePosition = Playback.Start; completed = false }
+        if (player == null && completed) { resumePosition = Playback.Start; completed = false; isCompleted = false }
         playRequested = true
         automaticRetries = 0
         cancelRetry()
@@ -482,6 +593,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             if (completed) {
                 // 播完后只响应显式播放；恢复画布或调整倍速不会重播。
                 completed = false
+                isCompleted = false
                 seek(Playback.Start)
             }
             if (awaitingResumeSeek) {
@@ -501,6 +613,8 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         cancelNetworkRecovery()
         cancelRetry()
         cancelWatchdog()
+        abandonAudioFocus()
+        unregisterNoisyReceiver()
         if (prepared && hasStarted && isPlaying) player?.let { runCatching { it.pause() } }
         isPlaying = false
         isBuffering = false
@@ -519,6 +633,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         lastAdvanceAt = SystemClock.elapsedRealtime()
         lastObservedPosition = target
         completed = false
+        isCompleted = false
         if (prepared) player?.let { current ->
             if (awaitingResumeSeek) queuedSeekPosition = target
             else seekPrepared(current, target)
@@ -735,6 +850,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         prepared = false
         hasStarted = false
         completed = false
+        isCompleted = false
         awaitingResumeSeek = false
         queuedSeekPosition = null
         nativeBuffering = false
@@ -743,6 +859,8 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         videoAspectRatio = null
         bufferedPercent = 0
         bufferedPosition = Playback.Start
+        abandonAudioFocus()
+        unregisterNoisyReceiver()
         old?.let(::dispose)
     }
 
@@ -776,6 +894,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         playRequested = false
         releasePlayer()
         completed = wasCompleted
+        isCompleted = wasCompleted
         // 代理是进程级单例，主动缓存队列仍在用它；这里只释放播放角色。
         streamCache?.releasePlayback()
         streamCache = null

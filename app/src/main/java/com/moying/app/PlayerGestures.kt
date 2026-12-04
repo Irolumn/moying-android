@@ -23,10 +23,12 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlin.math.abs
@@ -37,32 +39,53 @@ private object GestureTuning {
     const val SeekWindowMillis = 120_000L
     const val FullRange = 1f
     const val HalfWidth = .5f
+    const val SideDoubleTapZone = .35f
     const val MinimumBrightness = .02f
     const val SystemBrightnessMaximum = 255f
     const val DefaultSystemBrightness = 128
     const val Percent = 100
 }
 
+enum class GestureFeedbackKind { TEXT, SEEK, BRIGHTNESS, VOLUME, HOLD_SPEED }
+
+data class GestureFeedback(
+    val text: String,
+    val kind: GestureFeedbackKind = GestureFeedbackKind.TEXT,
+    val progress: Float? = null,
+    val cancelled: Boolean = false,
+)
+
 private class PendingGestureTap(val position: Offset, val upTime: Long) {
     var dispatch: Runnable? = null
 }
 
-/** 输入：播放接口及回调；输出：延迟单击、双击、临时长按倍速，以及原有亮度/音量/定位手势。 */
+private fun formatSpeedLabel(speed: Float): String =
+    if (speed % 1f == 0f) speed.toInt().toString() else speed.toString()
+
+/** 输入：播放接口及回调；输出：延迟单击、双击（支持可选左右快退快进）、可配长按倍速、亮度/音量/进度上滑取消与双指捏合铺满。 */
 @Composable
 fun PlayerGestures(
     controller: PlayerController,
     onTap: () -> Unit,
     onSeek: (Long) -> Unit,
     onActive: (Boolean) -> Unit,
-    onFeedback: (String?) -> Unit,
+    onFeedback: (GestureFeedback?) -> Unit,
     modifier: Modifier = Modifier,
     onDoubleTap: (() -> Unit)? = null,
+    onDoubleTapSeek: ((Long) -> Unit)? = null,
+    doubleTapSeekEnabled: Boolean = false,
+    holdSpeed: Float = Playback.HoldSpeed,
+    locked: Boolean = false,
+    onPinchZoom: ((Boolean) -> Unit)? = null,
     onHoldSpeedChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val hostView = LocalView.current
     val haptics = LocalInteractionHaptics.current
     val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
+    val cancelSeekDragPx = with(density) { 64.dp.toPx() }
+    val pinchThresholdPx = with(density) { 32.dp.toPx() }
     val windowFocus = remember(hostView) { GestureWindowFocus(hostView.hasWindowFocus()) }
     val window = remember(context) { context.activity()?.window }
     val audio = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -71,6 +94,11 @@ fun PlayerGestures(
     var layerBoundsInWindow by remember { mutableStateOf(Rect.Zero) }
     val latestTap by rememberUpdatedState(onTap)
     val latestDoubleTap by rememberUpdatedState(onDoubleTap)
+    val latestDoubleTapSeek by rememberUpdatedState(onDoubleTapSeek)
+    val latestDoubleTapSeekEnabled by rememberUpdatedState(doubleTapSeekEnabled)
+    val latestHoldSpeedValue by rememberUpdatedState(holdSpeed)
+    val latestLocked by rememberUpdatedState(locked)
+    val latestPinchZoom by rememberUpdatedState(onPinchZoom)
     val latestSeek by rememberUpdatedState(onSeek)
     val latestActive by rememberUpdatedState(onActive)
     val latestFeedback by rememberUpdatedState(onFeedback)
@@ -93,7 +121,7 @@ fun PlayerGestures(
         }
     }
     Box(modifier.semantics {
-        contentDescription = "播放画面，单击显示或隐藏控制栏，双击暂停或播放，长按临时3倍速，左侧调亮度，右侧调音量，横滑调进度"
+        contentDescription = "播放画面，单击显示或隐藏控制栏，双击暂停或快进快退，长按临时倍速，左侧调亮度，右侧调音量，横滑调进度上滑取消，双指缩放画面"
     }.onGloballyPositioned { layerBoundsInWindow = it.boundsInWindow() }
     .onSizeChanged { gestureSize = it }.pointerInput(
         controller, window, audio, doubleTapSlop, gestureSize, hostView, windowFocus.hasFocus, windowFocus.revision,
@@ -137,6 +165,23 @@ fun PlayerGestures(
                     currentEvent.changes.any { it.id != down.id && (it.pressed || it.previousPressed) } ||
                     isSystemGestureStart(hostView, layerBoundsInWindow, start)
                 ) return@awaitEachGesture
+
+                // 锁屏状态下只响应单击唤出解锁按钮，彻底屏蔽拖拽、双击与长按误触。
+                if (latestLocked) {
+                    previousTaps.clear()
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if ((change.position - start).getDistance() <= viewConfiguration.touchSlop) {
+                                latestTap()
+                            }
+                            break
+                        }
+                    }
+                    return@awaitEachGesture
+                }
+
                 val startPosition = controller.getPosition()
                 val duration = controller.getDuration()
                 val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
@@ -145,20 +190,22 @@ fun PlayerGestures(
                     ?: (Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, GestureTuning.DefaultSystemBrightness) / GestureTuning.SystemBrightnessMaximum)
                 var direction: String? = null
                 var targetPosition = startPosition
+                var seekCancelled = false
                 var released = false
                 var cancelled = false
                 var upTime = down.uptimeMillis
                 var longPressLocked = false
                 var speedBeforeHold: Float? = null
                 var holdConfirmed = false
+                var pinchStartSpan: Float? = null
+                var pinchTriggered = false
                 val longPressDeadline = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
                 latestActive(true)
                 try {
                     while (true) {
                         if (!windowFocus.hasFocus || !hostView.hasWindowFocus()) { cancelled = true; break }
-                        val event = if (direction == null && !longPressLocked) {
+                        val event = if (direction == null && !longPressLocked && pinchStartSpan == null) {
                             val remaining = longPressDeadline - SystemClock.uptimeMillis()
-                            // AwaitPointerEventScope 的超时会在无 MOVE 时到期，静止按住也能触发。
                             if (remaining <= 0L) null else withTimeoutOrNull(remaining) { awaitPointerEvent() }
                         } else awaitPointerEvent()
                         if (!windowFocus.hasFocus || !hostView.hasWindowFocus()) { cancelled = true; break }
@@ -166,20 +213,49 @@ fun PlayerGestures(
                             longPressLocked = true
                             previousTaps.clear()
                             if (controller.isPlaying) {
+                                val targetHold = latestHoldSpeedValue.takeIf { it in Playback.HoldSpeedOptions } ?: Playback.HoldSpeed
+                                val label = formatSpeedLabel(targetHold)
                                 speedBeforeHold = controller.speed
-                                controller.setSpeed(Playback.HoldSpeed)
-                                holdConfirmed = controller.speed == Playback.HoldSpeed
+                                controller.setSpeed(targetHold)
+                                holdConfirmed = controller.speed == targetHold
                                 latestHoldSpeed(holdConfirmed)
                                 if (holdConfirmed) haptics.hold()
-                                latestFeedback(if (holdConfirmed) "3倍速播放中" else "当前片源暂不支持3倍速")
+                                latestFeedback(
+                                    GestureFeedback(
+                                        text = if (holdConfirmed) "${label}× 倍速播放中" else "当前片源暂不支持 ${label}× 倍速",
+                                        kind = if (holdConfirmed) GestureFeedbackKind.HOLD_SPEED else GestureFeedbackKind.TEXT,
+                                    ),
+                                )
                             }
                             continue
                         }
+                        val pressedChanges = event.changes.filter { it.pressed }
+                        val pinchHandler = latestPinchZoom
+                        if (pressedChanges.size >= 2 && !longPressLocked && direction == null && pinchHandler != null) {
+                            previousTaps.clear()
+                            val span = (pressedChanges[0].position - pressedChanges[1].position).getDistance()
+                            if (pinchStartSpan == null) {
+                                pinchStartSpan = span
+                            } else if (!pinchTriggered) {
+                                val diff = span - pinchStartSpan
+                                if (abs(diff) >= pinchThresholdPx) {
+                                    pinchTriggered = true
+                                    haptics.detent()
+                                    pinchHandler(diff > 0f)
+                                }
+                            }
+                            event.changes.forEach { it.consume() }
+                            continue
+                        }
+                        if (pinchStartSpan != null) {
+                            if (pressedChanges.isEmpty()) { cancelled = true; break }
+                            continue
+                        }
+
                         val change = event.changes.firstOrNull { it.id == down.id }
                         val anotherPointer = event.changes.any { it.id != down.id && (it.pressed || it.previousPressed) }
                         if (change == null || change.isConsumed || anotherPointer) { cancelled = true; break }
                         if (!change.pressed) {
-                            // 某些快速滑动只有 DOWN/UP；终点越过阈值也不能误判为单击或双击。
                             if (!longPressLocked && direction == null && (change.position - start).getDistance() > viewConfiguration.touchSlop) {
                                 cancelled = true
                                 previousTaps.clear()
@@ -191,7 +267,6 @@ fun PlayerGestures(
                             break
                         }
                         if (longPressLocked) {
-                            // 长按已锁定；离开画面取消，画面内移动不会变成音量、亮度或定位。
                             change.consume()
                             if (change.position.x < 0f || change.position.y < 0f || change.position.x > size.width || change.position.y > size.height) {
                                 cancelled = true
@@ -207,22 +282,32 @@ fun PlayerGestures(
                         when (direction) {
                             "seek" -> {
                                 if (duration > Playback.Start && size.width > 0) {
+                                    if (!seekCancelled && delta.y < -cancelSeekDragPx) {
+                                        seekCancelled = true
+                                        haptics.detent()
+                                    } else if (seekCancelled && delta.y > -cancelSeekDragPx * 0.6f) {
+                                        seekCancelled = false
+                                    }
                                     val windowMillis = minOf(duration, GestureTuning.SeekWindowMillis)
                                     targetPosition = (startPosition + (delta.x / size.width * windowMillis).toLong()).coerceIn(Playback.Start, duration)
                                     val offset = targetPosition - startPosition
-                                    latestFeedback("${if (offset >= Playback.Start) "+" else "−"}${formatTime(abs(offset))}  ·  ${formatTime(targetPosition)} / ${formatTime(duration)}")
-                                } else latestFeedback("直播暂不支持定位")
+                                    val fraction = (targetPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                                    val label = if (seekCancelled) "松手取消跳转"
+                                    else "${if (offset >= Playback.Start) "+" else "−"}${formatTime(abs(offset))}  ·  ${formatTime(targetPosition)} / ${formatTime(duration)}"
+                                    latestFeedback(GestureFeedback(label, GestureFeedbackKind.SEEK, progress = fraction, cancelled = seekCancelled))
+                                } else latestFeedback(GestureFeedback("直播暂不支持定位"))
                             }
                             "brightness" -> {
                                 val level = (startBrightness - delta.y / size.height.coerceAtLeast(1)).coerceIn(GestureTuning.MinimumBrightness, GestureTuning.FullRange)
                                 window?.let { target -> target.attributes = target.attributes.apply { screenBrightness = level } }
-                                latestFeedback("亮度  ${(level * GestureTuning.Percent).roundToInt()}%")
+                                latestFeedback(GestureFeedback("亮度  ${(level * GestureTuning.Percent).roundToInt()}%", GestureFeedbackKind.BRIGHTNESS, progress = level))
                             }
                             "volume" -> {
                                 val level = (startVolume - delta.y / size.height.coerceAtLeast(1)).coerceIn(0f, GestureTuning.FullRange)
                                 val volume = (level * maxVolume).roundToInt().coerceIn(0, maxVolume)
                                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
-                                latestFeedback("音量  ${(volume.toFloat() / maxVolume * GestureTuning.Percent).roundToInt()}%")
+                                val fraction = volume.toFloat() / maxVolume.toFloat()
+                                latestFeedback(GestureFeedback("音量  ${(fraction * GestureTuning.Percent).roundToInt()}%", GestureFeedbackKind.VOLUME, progress = fraction))
                             }
                         }
                         if (direction != null) change.consume()
@@ -235,19 +320,35 @@ fun PlayerGestures(
                                     (start - it.position).getDistance() <= doubleTapSlop
                             }
                             previousTaps.filterNot { it === matched }.forEach(::queueTap)
-                            if (matched != null && doubleTap != null) doubleTap()
-                            else queueTap(PendingGestureTap(start, upTime))
-                        } else if (direction == "seek" && duration > Playback.Start) latestSeek(targetPosition)
+                            if (matched != null && doubleTap != null) {
+                                val seekHandler = latestDoubleTapSeek
+                                if (latestDoubleTapSeekEnabled && seekHandler != null && size.width > 0) {
+                                    when {
+                                        start.x < size.width * GestureTuning.SideDoubleTapZone -> {
+                                            haptics.detent()
+                                            seekHandler(-Playback.DoubleTapSeekMillis)
+                                        }
+                                        start.x > size.width * (1f - GestureTuning.SideDoubleTapZone) -> {
+                                            haptics.detent()
+                                            seekHandler(Playback.DoubleTapSeekMillis)
+                                        }
+                                        else -> doubleTap()
+                                    }
+                                } else {
+                                    doubleTap()
+                                }
+                            } else queueTap(PendingGestureTap(start, upTime))
+                        } else if (direction == "seek" && duration > Playback.Start) {
+                            if (!seekCancelled) latestSeek(targetPosition)
+                        }
                     }
                 } finally {
                     try {
-                        // 抬手、取消、多指、旋转和离开页面都走恢复；这里只还原倍速，不调用 play。
                         speedBeforeHold?.let(controller::setSpeed)
                     } finally {
-                        // 输入：抬手或取消；输出：清除顶部提示，生效的长按只在结束时轻反馈一次。
                         latestHoldSpeed(false)
                         if (holdConfirmed) haptics.detent()
-                        if (longPressLocked || cancelled || !windowFocus.hasFocus || !hostView.hasWindowFocus()) latestFeedback(null)
+                        if (longPressLocked || cancelled || seekCancelled || !windowFocus.hasFocus || !hostView.hasWindowFocus()) latestFeedback(null)
                         latestActive(false)
                     }
                 }

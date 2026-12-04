@@ -35,15 +35,26 @@ fun rememberInteractionHaptics(): InteractionHaptics {
     return remember(view) { InteractionHaptics(view) }
 }
 
-/** 输入：按键是否可用及动作；输出：保留原生点击/无障碍，并在有效点击时给出一次触感。 */
+/** 输入：按键是否可用及动作；输出：苹果两段式按压反馈（按下极快无回弹、松开弹簧回弹），并遵守减弱动画设置。 */
 @Composable
 fun Modifier.hapticClickable(enabled: Boolean = true, onClick: () -> Unit): Modifier {
     val feedback = LocalInteractionHaptics.current
+    val reduced = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val targetScale = when {
+        !enabled -> 1f
+        !pressed -> 1f
+        reduced -> .985f
+        else -> Theme.Motion.ButtonPressedScale
+    }
     val scale = animateFloatAsState(
-        if (enabled && pressed) Theme.Motion.ButtonPressedScale else 1f,
-        spring(Theme.Motion.ButtonSpringDamping, Theme.Motion.ButtonSpringStiffness),
+        targetValue = targetScale,
+        animationSpec = when {
+            reduced -> AppleMotion.floatSmooth(reduced = true)
+            pressed -> AppleMotion.pressDown()
+            else -> AppleMotion.bouncy()
+        },
         label = "button-press-rebound",
     )
     // 只缩放当前控件前景，外层玻璃/背景不变；同一 source 同步点击与回弹，禁用不形变。

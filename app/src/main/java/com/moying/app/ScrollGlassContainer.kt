@@ -2,11 +2,15 @@ package com.moying.app
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -19,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,8 +32,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -49,14 +56,12 @@ internal class ScrollGlassMotion(
             if (source == NestedScrollSource.UserInput && abs(available.y) > Theme.ScrollGlass.MinimumPull) {
                 returnJob?.cancel()
                 returnJob = null
-                // Saturating resistance keeps the tether bounded even during a long edge drag.
                 val resistance = (1f - abs(edgePull) / maxPull).coerceIn(0f, 1f)
                 edgePull = (edgePull + available.y * Theme.ScrollGlass.EdgePullGain * resistance)
                     .coerceIn(-maxPull, maxPull)
             } else if (abs(consumed.y) > Theme.ScrollGlass.MinimumPull) {
                 release()
             }
-            // Never consume movement needed by the lazy list or its fling.
             return Offset.Zero
         }
 
@@ -104,11 +109,6 @@ internal fun rememberScrollGlassMotion(): ScrollGlassMotion {
     return motion
 }
 
-/**
- * Catalog Scroll Container: 32dp rounded lens, vibrancy, 16dp / 32dp refraction,
- * and no blur. AmbientGlassSurface samples only the independent wallpaper layer.
- * Layer-only edge motion leaves lazy item composition and image loading untouched.
- */
 @Composable
 internal fun ScrollGlassContainer(
     modifier: Modifier = Modifier,
@@ -123,7 +123,13 @@ internal fun ScrollGlassContainer(
     )
 }
 
-/** Shared playback information keeps history actions and the home resume entry in sync. */
+internal fun isHistoryWatched(record: WatchHistory): Boolean =
+    record.durationMillis > 0L && (
+        record.durationMillis - record.positionMillis <= 30_000L ||
+            record.positionMillis.toFloat() / record.durationMillis.toFloat() >= 0.96f
+        )
+
+/** 共享播放进度卡片：首页续播使用舒适高度，历史列表使用紧凑高度并支持左滑快速删除与已看完/剩余时长提示。 */
 @Composable
 internal fun PlaybackHistoryGlassContainer(
     movie: Movie,
@@ -132,50 +138,164 @@ internal fun PlaybackHistoryGlassContainer(
     motion: ScrollGlassMotion? = null,
     loadingDeferred: Boolean = false,
     label: String? = null,
+    compact: Boolean = false,
     editing: Boolean = false,
+    heroState: HeroTransitionState? = null,
     onOpen: () -> Unit,
     onDelete: (() -> Unit)? = null,
 ) {
-    ScrollGlassContainer(modifier.fillMaxWidth(), motion) {
-        Row(
-            Modifier.fillMaxWidth()
-                .heightIn(min = Theme.ScrollGlass.MinHeight)
-                .hapticClickable(enabled = !editing, onClick = onOpen)
-                .padding(Theme.ScrollGlass.ContentPadding),
-            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Large),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AssetImage(
-                movie.poster,
-                movie.title,
-                Modifier.width(Theme.ScrollGlass.PosterWidth)
-                    .aspectRatio(Theme.Size.CoverAspect)
-                    .clip(RoundedCornerShape(Theme.Radius.Poster)),
-                loadingDeferred = loadingDeferred,
-            )
-            Column(
-                Modifier.weight(Theme.Size.Weight),
-                verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+    val watched = isHistoryWatched(record)
+    val remainingMillis = (record.durationMillis - record.positionMillis).coerceAtLeast(0L)
+    val progressText = when {
+        watched -> "${episodeLabel(movie, record.episode)} · 已看完"
+        record.durationMillis > record.positionMillis && remainingMillis > 0L ->
+            "${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)} · 剩 ${formatTime(remainingMillis)}"
+        else -> "${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)}"
+    }
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val feedback = LocalInteractionHaptics.current
+    val revealWidthPx = with(density) { 84.dp.toPx() }
+    val swipeDeletePx = with(density) { 148.dp.toPx() }
+    val swipeOffset = remember(movie.id) { Animatable(0f) }
+    val latestDelete by rememberUpdatedState(onDelete)
+    val allowSwipe = onDelete != null && !editing
+
+    val cardRadius = if (compact) Theme.Radius.Card else Theme.ScrollGlass.Radius
+    val minHeight = if (compact) Theme.ScrollGlass.CompactHistoryHeight else Theme.ScrollGlass.MinHeight
+    val posterWidth = if (compact) Theme.ScrollGlass.CompactPosterWidth else Theme.ScrollGlass.PosterWidth
+    val contentPadding = if (compact) Theme.Space.Medium else Theme.ScrollGlass.ContentPadding
+
+    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(cardRadius))) {
+        if (allowSwipe && swipeOffset.value < -4f) {
+            Box(
+                Modifier.matchParentSize()
+                    .background(Theme.Colors.BatteryLow.copy(alpha = .85f))
+                    .padding(end = Theme.Space.Large),
+                contentAlignment = Alignment.CenterEnd,
             ) {
-                if (label != null) WallpaperText(label, style = Theme.Type.Micro, color = Theme.Colors.Muted)
-                WallpaperText(movie.title, style = Theme.Type.Body, maxLines = Playback.FirstEpisode)
-                WallpaperText(
-                    "${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)}",
-                    style = Theme.Type.Caption,
-                    color = Theme.Colors.Secondary,
-                )
-                ThinProgress(record.positionMillis, record.durationMillis)
-                WallpaperText(
-                    "${movie.year} · ${movie.genres}",
-                    style = Theme.Type.Caption,
-                    color = Theme.Colors.Muted,
-                    maxLines = Playback.FirstEpisode,
+                Box(
+                    Modifier.heightIn(min = Theme.Size.Touch)
+                        .hapticClickable {
+                            scope.launch { swipeOffset.snapTo(0f) }
+                            latestDelete?.invoke()
+                        }
+                        .padding(horizontal = Theme.Space.Small),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText("删除", style = Theme.Type.Label, color = Theme.Colors.OnMedia)
+                }
+            }
+        }
+        val dragModifier = if (allowSwipe) {
+            Modifier.pointerInput(movie.id, allowSwipe) {
+                detectHorizontalDragGestures(
+                    onHorizontalDrag = { change, dragAmount ->
+                        val next = (swipeOffset.value + dragAmount).coerceIn(-swipeDeletePx * 1.15f, 0f)
+                        if (next != swipeOffset.value) {
+                            change.consume()
+                            scope.launch { swipeOffset.snapTo(next) }
+                        }
+                    },
+                    onDragEnd = {
+                        val current = swipeOffset.value
+                        scope.launch {
+                            when {
+                                current <= -swipeDeletePx -> {
+                                    feedback.confirm()
+                                    swipeOffset.snapTo(0f)
+                                    latestDelete?.invoke()
+                                }
+                                current <= -revealWidthPx * .5f -> {
+                                    feedback.detent()
+                                    swipeOffset.animateTo(-revealWidthPx, spring(dampingRatio = .82f, stiffness = 420f))
+                                }
+                                else -> swipeOffset.animateTo(0f, spring(dampingRatio = .82f, stiffness = 420f))
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch { swipeOffset.animateTo(0f, spring(dampingRatio = .82f, stiffness = 420f)) }
+                    },
                 )
             }
-            if (editing && onDelete != null) {
-                IconAction("删除${movie.title}记录", Theme.IconPaths.Trash, onDelete, tint = Theme.Colors.Accent)
-            } else if (!editing) {
-                IconAction("继续观看${movie.title}", Theme.IconPaths.Play, onOpen)
+        } else Modifier
+
+        AmbientGlassSurface(
+            modifier = Modifier.fillMaxWidth()
+                .graphicsLayer {
+                    translationY = motion?.edgePull ?: 0f
+                    translationX = swipeOffset.value
+                }
+                .then(dragModifier),
+            shape = RoundedCornerShape(cardRadius),
+            style = CatalogGlassStyle.SCROLL,
+        ) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = minHeight)
+                    .hapticClickable(enabled = !editing) {
+                        if (swipeOffset.value < -8f) {
+                            scope.launch { swipeOffset.animateTo(0f, spring(dampingRatio = .82f, stiffness = 420f)) }
+                        } else onOpen()
+                    }
+                    .padding(contentPadding),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) Theme.Space.Medium else Theme.Space.Large),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AssetImage(
+                    movie.poster,
+                    movie.title,
+                    Modifier.width(posterWidth)
+                        .aspectRatio(Theme.Size.CoverAspect)
+                        .heroPosterAnchor(heroState, movie.id)
+                        .clip(RoundedCornerShape(Theme.Radius.Poster)),
+                    loadingDeferred = loadingDeferred,
+                )
+                Column(
+                    Modifier.weight(Theme.Size.Weight),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) Theme.Space.XSmall else Theme.Space.Small),
+                ) {
+                    if (label != null) WallpaperText(label, style = Theme.Type.Micro, color = Theme.Colors.Muted)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                        WallpaperText(
+                            movie.title,
+                            style = if (compact) Theme.Type.Label else Theme.Type.Body,
+                            maxLines = Playback.FirstEpisode,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (watched) {
+                            Box(
+                                Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                                    .background(Theme.Colors.AccentSurface)
+                                    .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.Tiny),
+                            ) {
+                                AppText("已看完", style = Theme.Type.Micro, color = Theme.Colors.Accent)
+                            }
+                        }
+                    }
+                    WallpaperText(
+                        progressText,
+                        style = if (compact) Theme.Type.Micro else Theme.Type.Caption,
+                        color = Theme.Colors.Secondary,
+                        maxLines = Playback.FirstEpisode,
+                    )
+                    ThinProgress(record.positionMillis, record.durationMillis)
+                    val meta = listOf(movie.year, movie.genres).filter { it.isNotBlank() }.joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        WallpaperText(
+                            meta,
+                            style = Theme.Type.Micro,
+                            color = Theme.Colors.Muted,
+                            maxLines = Playback.FirstEpisode,
+                        )
+                    }
+                }
+                if (editing && onDelete != null) {
+                    IconAction("删除${movie.title}记录", Theme.IconPaths.Trash, onDelete, tint = Theme.Colors.Accent)
+                } else if (!editing) {
+                    IconAction("继续观看${movie.title}", Theme.IconPaths.Play, onOpen)
+                }
             }
         }
     }

@@ -57,10 +57,10 @@ internal fun FavoriteButton(
                 Modifier.size(30.dp).clip(shape).background(Color(0xA6101824)),
                 contentAlignment = Alignment.Center,
             ) {
-                AppIcon(Theme.IconPaths.Bookmark, Modifier.size(18.dp), tint, filled = isFavorite)
+                AnimatedSymbolIcon(Theme.IconPaths.Bookmark, tint = tint, filled = isFavorite, iconSize = 18.dp)
             }
         } else {
-            AppIcon(Theme.IconPaths.Bookmark, tint = tint, filled = isFavorite)
+            AnimatedSymbolIcon(Theme.IconPaths.Bookmark, tint = tint, filled = isFavorite)
         }
     }
 }

@@ -1,18 +1,29 @@
 package com.moying.app
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -139,9 +150,11 @@ fun AssetImage(asset: String, description: String, modifier: Modifier = Modifier
     }
     // Cache hits appear immediately. A newly arrived image fades in once;
     // later size upgrades reuse the visible image without replaying the fade.
+    val reduced = LocalReducedMotion.current
     LaunchedEffect(asset, bitmap != null) {
         if (bitmap != null && !revealComplete) {
-            imageAlpha.animateTo(Theme.Size.FullFraction, tween(Theme.Motion.FadeMillis, easing = LinearOutSlowInEasing))
+            if (reduced) imageAlpha.snapTo(Theme.Size.FullFraction)
+            else imageAlpha.animateTo(Theme.Size.FullFraction, AppleMotion.smooth())
             revealComplete = true
         }
     }
@@ -181,7 +194,7 @@ fun BottomNavigation(
     glassEnabled: Boolean = true,
     pageScrollState: ScrollableState? = null,
 ) {
-    val destinations = listOf("首页" to Theme.IconPaths.Home, "播放" to Theme.IconPaths.Play, "历史" to Theme.IconPaths.History)
+    val destinations = listOf("首页" to Theme.IconPaths.Home, "播放" to Theme.IconPaths.Play, "片库" to Theme.IconPaths.Library)
     // 宽屏下收敛为居中胶囊；手机上仍铺满可用宽度，保持原触控面积。
     val navWidth = if (LocalWindowLayout.current.isWide) Modifier.widthIn(max = Theme.Layout.NavMaxWidth) else Modifier
     val verticalDrag = if (pageScrollState == null) Modifier else {
@@ -196,7 +209,9 @@ fun BottomNavigation(
     }
     NavLiquidGlass(destinations.indexOfFirst { it.first == selected }.coerceAtLeast(0), destinations.size,
         navWidth.fillMaxWidth().padding(horizontal = Theme.BottomTabsGlass.SideInset).navigationBarsPadding()
-            .padding(bottom = Theme.Space.Small).height(Theme.Size.NavHeight).then(verticalDrag),
+            .padding(bottom = Theme.Space.Small).height(Theme.Size.NavHeight)
+            .appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), elevation = 20.dp)
+            .then(verticalDrag),
         scrollState = scrollState,
         onSelected = { index -> destinations.getOrNull(index)?.let { onNavigate(it.first) } },
         linkedPosition = linkedPosition,
@@ -237,10 +252,20 @@ fun BottomNavigation(
     }
 }
 
-/** 输入：播放器进度；输出：Catalog 胶囊滑块，点击或松手时提交定位。 */
+/** 输入：播放器进度；输出：Catalog 胶囊滑块，支持片头/片尾刻度触感与视觉标记。 */
 @Composable
-fun SeekBar(position: Long, duration: Long, onSeek: (Long) -> Unit, modifier: Modifier = Modifier, bufferedPosition: Long = Playback.Start, trackOffset: Dp = Theme.Space.None) {
-    LiquidSlider(position, duration, onSeek, modifier, bufferedPosition, trackOffset)
+fun SeekBar(
+    position: Long,
+    duration: Long,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    bufferedPosition: Long = Playback.Start,
+    trackOffset: Dp = Theme.Space.None,
+    detentFractions: List<Float> = emptyList(),
+    markerFractions: List<Float> = emptyList(),
+) {
+    LiquidSlider(position, duration, onSeek, modifier, bufferedPosition, trackOffset,
+        detentFractions = detentFractions, markerFractions = markerFractions)
 }
 
 @Composable
@@ -251,10 +276,141 @@ fun ThinProgress(position: Long, duration: Long, modifier: Modifier = Modifier) 
     }
 }
 
-/** 输入：毫秒；输出：MM:SS（长片可超过60分钟）。 */
+/** 输入：毫秒；输出：不足 1 小时为 MM:SS，满 1 小时为 H:MM:SS。 */
 fun formatTime(millis: Long): String {
-    val seconds = millis.coerceAtLeast(Playback.Start) / Playback.MillisPerSecond
-    return "%02d:%02d".format(seconds / Playback.SecondsPerMinute, seconds % Playback.SecondsPerMinute)
+    val totalSeconds = millis.coerceAtLeast(Playback.Start) / Playback.MillisPerSecond
+    val hours = totalSeconds / 3_600L
+    val minutes = (totalSeconds % 3_600L) / Playback.SecondsPerMinute
+    val seconds = totalSeconds % Playback.SecondsPerMinute
+    return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds)
+    else "%02d:%02d".format(minutes, seconds)
 }
 
 fun episodeLabel(movie: Movie, episode: Int): String = if (movie.episodeCount == Playback.FirstEpisode) "完整版" else "第${episode}集"
+
+/** 全应用统一的液态玻璃弹簧开关（替代不同页面风格分裂的手绘开关）。 */
+@Composable
+internal fun MoyingSwitch(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    enabled: Boolean = true,
+    horizontalPadding: Dp = Theme.Space.Large,
+    verticalPadding: Dp = Theme.Space.Medium,
+) {
+    val feedback = LocalInteractionHaptics.current
+    val reduced = LocalReducedMotion.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val railColor by animateColorAsState(
+        when {
+            !enabled -> Theme.Colors.Elevated.copy(alpha = .5f)
+            checked -> Theme.Colors.Accent
+            else -> Theme.Colors.Elevated
+        },
+        animationSpec = AppleMotion.colorSmooth(reduced),
+        label = "moying-switch-track",
+    )
+    val thumbOffset = animateDpAsState(
+        if (checked) 24.dp else 0.dp,
+        if (reduced) AppleMotion.smooth() else AppleMotion.snappy(),
+        label = "moying-switch-thumb",
+    )
+    val thumbPressure = animateFloatAsState(
+        if (enabled && pressed && !reduced) 1f else 0f,
+        if (pressed) AppleMotion.pressDown() else AppleMotion.bouncy(),
+        label = "moying-switch-press",
+    )
+    val shape = RoundedCornerShape(Theme.Radius.Pill)
+    Row(
+        modifier.fillMaxWidth()
+            .alpha(if (enabled) 1f else Theme.Opacity.DisabledControl)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Switch,
+                onValueChange = {
+                    feedback.tap()
+                    onCheckedChange(it)
+                },
+            )
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            AppText(label, style = Theme.Type.Body, color = if (enabled) Theme.Colors.Text else Theme.Colors.Muted)
+            if (!subtitle.isNullOrBlank()) {
+                AppText(subtitle, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+            }
+        }
+        Box(
+            Modifier.size(54.dp, 30.dp).clip(shape).background(railColor).padding(3.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            AmbientGlassSurface(
+                modifier = Modifier.offset { IntOffset(thumbOffset.value.roundToPx(), 0) }
+                    .size(24.dp, 24.dp)
+                    .graphicsLayer {
+                        scaleX = 1f + .18f * thumbPressure.value
+                        scaleY = 1f - .08f * thumbPressure.value
+                    },
+                shape = shape, lightResponse = false, style = CatalogGlassStyle.SLIDER_THUMB,
+                materialProgressProvider = { thumbPressure.value },
+            ) {
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(listOf(Color.White.copy(alpha = .96f), Color(0xD9E4EDFA))),
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/** 统一半透明磨砂确认弹窗，带有轻质高光边，消除原生死板实色 Dialog 的视觉割裂。 */
+@Composable
+internal fun GlassConfirmDialog(
+    title: String,
+    body: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+    secondaryNote: String? = null,
+    confirmEnabled: Boolean = true,
+) {
+    val shape = RoundedCornerShape(Theme.Appearance.PanelRadius)
+    val rim = Brush.verticalGradient(listOf(Theme.Glass.RimLight, Theme.Colors.Border.copy(alpha = .5f), Theme.Glass.RimBottom))
+    Dialog(onDismissRequest = onDismiss) {
+        Box(
+            Modifier.fillMaxWidth()
+                .appleFloatingShadow(shape, elevation = 24.dp)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .93f else .96f),
+                            Theme.Colors.Background.copy(alpha = if (Theme.isDark) .96f else .98f),
+                        ),
+                    ),
+                )
+                .border(Theme.Space.Hairline, rim, shape),
+        ) {
+            Column(Modifier.padding(Theme.Space.XLarge), verticalArrangement = Arrangement.spacedBy(Theme.Space.Large)) {
+                AppText(title, style = Theme.Type.Section)
+                AppText(body, style = Theme.Type.Body, color = Theme.Colors.Secondary)
+                if (!secondaryNote.isNullOrBlank()) {
+                    AppText(secondaryNote, style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                    ActionButton("取消", onDismiss, Modifier.weight(Theme.Size.Weight), primary = false)
+                    ActionButton(confirmLabel, onConfirm, Modifier.weight(Theme.Size.Weight), enabled = confirmEnabled)
+                }
+            }
+        }
+    }
+}

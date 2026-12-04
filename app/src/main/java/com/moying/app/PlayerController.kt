@@ -10,6 +10,8 @@ interface PlayerController {
     val isPlaying: Boolean
     /** 用户的播放意愿；临时丢失画布或缓冲不会被误当作显式暂停。 */
     val playbackRequested: Boolean get() = isPlaying || isBuffering
+    /** 当前媒体是否自然播放结束（用于自动连播下一集和定时播完停止）。 */
+    val isCompleted: Boolean get() = false
     val speed: Float
     val isBuffering: Boolean get() = false
     val errorMessage: String? get() = null

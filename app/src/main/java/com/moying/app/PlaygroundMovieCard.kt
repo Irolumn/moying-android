@@ -1,7 +1,7 @@
 /*
  * Copyright 2025 Kyant
  * Licensed under the Apache License, Version 2.0.
- * http://www.apache.org/licenses/LICENSE-2.0
+ * http://www.apache.org/licenses/LICENSE-2.0.
  * Full license: assets/licenses/Kyant-Backdrop-Apache-2.0.txt.
  *
  * Modified 2026-11-03 for Moying. Glass Playground's clear depth lens and
@@ -11,12 +11,9 @@
 package com.moying.app
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.gestures.detectTapGestures
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +21,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -32,6 +30,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,42 +41,47 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
-import kotlinx.coroutines.flow.collect
+import androidx.compose.ui.unit.dp
 
-private val PosterLabelGradient = Brush.verticalGradient(
+private val PosterStatusGradient = Brush.verticalGradient(
     0f to Color.Transparent,
-    .32f to Color(0x8A091018),
-    .72f to Color(0xB8091018),
-    1f to Color(0xDB091018),
+    .45f to Color(0x78091018),
+    1f to Color(0xCC091018),
 )
 
 /**
- * One clear Playground lens covers the complete frame, slightly larger than its
- * inset poster. Only wallpaper and poster enter the exported GPU display list;
- * the lens, labels and press light are always separate foreground.
+ * 纯净影院画框海报：画框内只留极简评分与状态，片名与年份类型置外减少遮挡；
+ * 去掉右上角常驻收藏圈（已收藏仅留极克制强调色小角标），长按弹快捷菜单。
  */
 @Composable
 internal fun PlaygroundMovieCard(
     movie: Movie,
     loadingDeferred: Boolean,
     animateEntrance: Boolean,
+    staggerIndex: Int = 0,
+    heroState: HeroTransitionState? = null,
     isFavorite: Boolean = false,
-    onToggleFavorite: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val parentBackdrop = LocalAmbientBackdrop.current
     val posterBackdrop = rememberAmbientBackdrop()
     val density = LocalDensity.current.density
+    val reducedMotion = LocalReducedMotion.current
     val posterMaterial = remember(density) {
         createNavigationGlassEffect(density, CatalogGlassStyle.OSHIN_POSTER)
     }
@@ -86,49 +90,53 @@ internal fun PlaygroundMovieCard(
         if (!loadingDeferred) marginSample.refresh(parentBackdrop)
     }
     val interaction = rememberGlassTouchInteraction(enabled = !loadingDeferred)
-    val clickSource = remember { MutableInteractionSource() }
-    LaunchedEffect(clickSource, interaction) {
-        // Scrollable clickable defers its press feedback until it can distinguish a drag.
-        var activePress: PressInteraction.Press? = null
-        clickSource.interactions.collect { event ->
-            when (event) {
-                is PressInteraction.Press -> {
-                    activePress = event
-                    interaction.contact(event.pressPosition)
-                }
-                is PressInteraction.Release -> if (activePress == event.press) {
-                    activePress = null
-                    interaction.end(ripple = true)
-                }
-                is PressInteraction.Cancel -> if (activePress == event.press) {
-                    activePress = null
-                    interaction.reset()
-                }
-            }
-        }
-    }
     val feedback = LocalInteractionHaptics.current
+    val latestOnClick by rememberUpdatedState(onClick)
+    val latestOnLongClick by rememberUpdatedState(onLongClick)
     val entrance = remember(movie.id) {
-        Animatable(if (animateEntrance) Theme.Size.EmptyFraction else Theme.Size.FullFraction)
+        Animatable(if (animateEntrance && !reducedMotion) Theme.Size.EmptyFraction else Theme.Size.FullFraction)
     }
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
 
-    // A finite, one-shot appearance. Home owns the ID set so scrolling back to a
-    // disposed Lazy cell does not replay the same movie's entrance.
-    LaunchedEffect(movie.id) {
-        if (entrance.value < Theme.Size.FullFraction) entrance.animateTo(
-            Theme.Size.FullFraction,
-            tween(Theme.PlaygroundGlass.EnterMillis, easing = FastOutSlowInEasing),
-        )
+    LaunchedEffect(movie.id, reducedMotion) {
+        if (entrance.value < Theme.Size.FullFraction) {
+            if (reducedMotion) {
+                entrance.snapTo(Theme.Size.FullFraction)
+            } else {
+                val staggerMillis = minOf(staggerIndex.coerceAtLeast(0), 8) * 24L
+                if (staggerMillis > 0L) delay(staggerMillis)
+                entrance.animateTo(Theme.Size.FullFraction, AppleMotion.smooth())
+            }
+        }
     }
+    val hiddenByHero = heroState?.isHidingAnchor(movie.id) == true
 
     Column(
         Modifier
             .fillMaxWidth()
             .onSizeChanged { cardSize = it }
-            .clickable(interactionSource = clickSource, indication = null) {
-                feedback.tap()
-                onClick()
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick { latestOnClick(); true }
+            }
+            .pointerInput(movie.id) {
+                detectTapGestures(
+                    onPress = { offset ->
+                        interaction.contact(offset)
+                        val released = tryAwaitRelease()
+                        if (released) interaction.end(ripple = true) else interaction.reset()
+                    },
+                    onTap = {
+                        feedback.tap()
+                        latestOnClick()
+                    },
+                    onLongPress = {
+                        latestOnLongClick?.let { action ->
+                            feedback.hold()
+                            action()
+                        }
+                    },
+                )
             }
             .graphicsLayer {
                 val pressure = interaction.pressProgress.coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
@@ -151,16 +159,15 @@ internal fun PlaygroundMovieCard(
                 rotationY = normalizedX * Theme.PlaygroundGlass.TiltDegrees * pressure
                 translationY = (Theme.Size.FullFraction - entry) * Theme.PlaygroundGlass.EnterLift.toPx()
                 cameraDistance = Theme.PlaygroundGlass.CameraDistance * density
-                alpha = entry
+                alpha = if (hiddenByHero) 0f else entry
             },
-        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
     ) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(Theme.Size.CoverAspect)
+                .heroPosterAnchor(heroState, movie.id)
                 .clip(RoundedCornerShape(Theme.PlaygroundGlass.PosterRadius)),
         ) {
-            // Keep the poster and its glass together during scrolling. The
-            // narrow margin reuses its last wallpaper projection until idle.
             AmbientBackdropHost(
                 posterBackdrop,
                 Modifier.matchParentSize().onGloballyPositioned { coordinates ->
@@ -168,8 +175,6 @@ internal fun PlaygroundMovieCard(
                     if (!loadingDeferred || marginSample.projection == null) marginSample.refresh(parentBackdrop)
                 },
                 trackPosition = false,
-                // The lens draws the whole card, so it can be the only on-screen
-                // poster draw. If the shader is unavailable, draw the source here.
                 captureOnly = posterMaterial != null,
             ) {
                 Box(Modifier.fillMaxSize().drawWithContent {
@@ -226,53 +231,55 @@ internal fun PlaygroundMovieCard(
                                 }
                             }
                         })
-                        if (onToggleFavorite != null) {
-                            FavoriteButton(
-                                isFavorite,
-                                onToggleFavorite,
-                                modifier = Modifier.align(Alignment.TopEnd),
-                                title = movie.title,
-                                onPoster = true,
-                            )
-                        }
                         if (movie.score.isNotBlank()) {
-                            val scoreAlignment = if (onToggleFavorite != null) Alignment.TopStart else Alignment.TopEnd
                             AppText(
                                 movie.score,
-                                modifier = Modifier.align(scoreAlignment).padding(Theme.PlaygroundGlass.PanelInset)
+                                modifier = Modifier.align(Alignment.TopStart).padding(Theme.Space.Small)
                                     .clip(RoundedCornerShape(Theme.Radius.Pill)).background(Theme.PlaygroundGlass.ScoreTint)
                                     .padding(horizontal = Theme.PlaygroundGlass.ScoreHorizontal, vertical = Theme.PlaygroundGlass.ScoreVertical),
-                                style = Theme.Type.Caption,
+                                style = Theme.Type.Micro,
                                 color = Theme.Colors.OnMedia,
                                 maxLines = Theme.Size.SingleLine,
                             )
                         }
-                        Column(
-                            Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                                .background(PosterLabelGradient)
-                                .padding(
-                                    start = Theme.PlaygroundGlass.LabelInset,
-                                    end = Theme.PlaygroundGlass.LabelInset,
-                                    top = Theme.PlaygroundGlass.LabelFade,
-                                    bottom = Theme.PlaygroundGlass.LabelBottom,
-                                ),
-                            verticalArrangement = Arrangement.spacedBy(Theme.PlaygroundGlass.PanelRowGap),
-                        ) {
-                            AppText(
-                                movie.title,
-                                modifier = Modifier.fillMaxWidth(),
-                                style = Theme.Type.Label.copy(textAlign = TextAlign.Start),
-                                color = Theme.Colors.OnMedia,
-                                maxLines = 2,
-                                minLines = 2,
-                            )
-                            AppText(movie.status, style = Theme.Type.Micro, color = Theme.Colors.MediaSecondary, maxLines = Theme.Size.SingleLine)
+                        if (isFavorite) {
+                            Box(
+                                Modifier.align(Alignment.TopEnd).padding(Theme.Space.Small)
+                                    .size(22.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
+                                    .background(Theme.PlaygroundGlass.ScoreTint),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AppIcon(Theme.IconPaths.Bookmark, Modifier.size(12.dp), tint = Theme.Colors.Accent, filled = true)
+                            }
+                        }
+                        if (movie.status.isNotBlank()) {
+                            Box(
+                                Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                                    .background(PosterStatusGradient)
+                                    .padding(
+                                        start = Theme.Space.Small,
+                                        end = Theme.Space.Small,
+                                        top = Theme.Space.Large,
+                                        bottom = Theme.Space.Small,
+                                    ),
+                            ) {
+                                AppText(
+                                    movie.status,
+                                    style = Theme.Type.Micro,
+                                    color = Theme.Colors.OnMedia,
+                                    maxLines = Theme.Size.SingleLine,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-        WallpaperText("${movie.year} · ${movie.genres}", color = Theme.Colors.Muted, maxLines = Theme.Size.SingleLine)
+        WallpaperText(movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = Theme.Size.SingleLine)
+        val subtitle = listOf(movie.year, movie.genres).filter { it.isNotBlank() }.joinToString(" · ")
+        if (subtitle.isNotBlank()) {
+            WallpaperText(subtitle, style = Theme.Type.Micro, color = Theme.Colors.Muted, maxLines = Theme.Size.SingleLine)
+        }
     }
 }
 

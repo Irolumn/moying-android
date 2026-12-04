@@ -1,0 +1,149 @@
+package com.moying.app
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+internal data class HeroPosterFlight(
+    val id: Long,
+    val movieId: String,
+    val poster: String,
+    val from: Rect,
+    val to: Rect,
+    val fromRadius: Dp,
+    val toRadius: Dp,
+    val opening: Boolean,
+)
+
+/**
+ * 不依赖实验性 SharedElement API 的苹果 TV 式海报放大/回落过渡控制器：
+ * 记录网格海报与播放舞台的根坐标，在切页瞬间叠放一张跟手弹簧缩放的飞行封面。
+ */
+@Stable
+internal class HeroTransitionState {
+    private val anchors = mutableStateMapOf<String, Rect>()
+    private var videoBounds: Rect? = null
+    private var nextId = 0L
+
+    var activeFlight by mutableStateOf<HeroPosterFlight?>(null)
+        private set
+
+    fun recordAnchor(movieId: String, rect: Rect) {
+        if (!rect.isEmpty && rect.width > 0f && rect.height > 0f) {
+            anchors[movieId] = rect
+        }
+    }
+
+    fun updateVideoStageBounds(rect: Rect) {
+        if (!rect.isEmpty && rect.width > 0f && rect.height > 0f) {
+            videoBounds = rect
+        }
+    }
+
+    fun isHidingAnchor(movieId: String): Boolean = activeFlight?.movieId == movieId
+
+    fun launchOpen(movie: Movie, fallbackTarget: Rect, reducedMotion: Boolean): Boolean {
+        if (reducedMotion || movie.poster.isBlank()) return false
+        val origin = anchors[movie.id]?.takeIf { !it.isEmpty } ?: return false
+        val target = videoBounds?.takeIf { !it.isEmpty } ?: fallbackTarget
+        if (target.isEmpty) return false
+        activeFlight = HeroPosterFlight(
+            id = ++nextId,
+            movieId = movie.id,
+            poster = movie.poster,
+            from = origin,
+            to = target,
+            fromRadius = Theme.PlaygroundGlass.PosterRadius,
+            toRadius = 0.dp,
+            opening = true,
+        )
+        return true
+    }
+
+    fun launchClose(movie: Movie, reducedMotion: Boolean): Boolean {
+        if (reducedMotion || movie.poster.isBlank()) return false
+        val origin = videoBounds?.takeIf { !it.isEmpty } ?: return false
+        val target = anchors[movie.id]?.takeIf { !it.isEmpty } ?: return false
+        activeFlight = HeroPosterFlight(
+            id = ++nextId,
+            movieId = movie.id,
+            poster = movie.poster,
+            from = origin,
+            to = target,
+            fromRadius = 0.dp,
+            toRadius = Theme.PlaygroundGlass.PosterRadius,
+            opening = false,
+        )
+        return true
+    }
+
+    fun finish(id: Long) {
+        if (activeFlight?.id == id) activeFlight = null
+    }
+}
+
+@Composable
+internal fun rememberHeroTransitionState(): HeroTransitionState = remember { HeroTransitionState() }
+
+internal fun Modifier.heroPosterAnchor(state: HeroTransitionState?, movieId: String): Modifier =
+    if (state == null) this else onGloballyPositioned { coordinates ->
+        state.recordAnchor(movieId, coordinates.boundsInRoot())
+    }
+
+@Composable
+internal fun HeroPosterOverlay(state: HeroTransitionState, modifier: Modifier = Modifier) {
+    val flight = state.activeFlight ?: return
+    val progress = remember(flight.id) { Animatable(0f) }
+    val density = LocalDensity.current
+    LaunchedEffect(flight.id) {
+        progress.animateTo(1f, AppleMotion.smooth())
+        state.finish(flight.id)
+    }
+    val t = progress.value.coerceIn(0f, 1f)
+    val left = flight.from.left + (flight.to.left - flight.from.left) * t
+    val top = flight.from.top + (flight.to.top - flight.from.top) * t
+    val widthPx = (flight.from.width + (flight.to.width - flight.from.width) * t).coerceAtLeast(1f)
+    val heightPx = (flight.from.height + (flight.to.height - flight.from.height) * t).coerceAtLeast(1f)
+    val radius = flight.fromRadius + (flight.toRadius - flight.fromRadius) * t
+    val fade = if (t > 0.72f) ((1f - t) / 0.28f).coerceIn(0f, 1f) else 1f
+    val shape = RoundedCornerShape(radius)
+    Box(modifier.fillMaxSize()) {
+        Box(
+            Modifier.offset { IntOffset(left.roundToInt(), top.roundToInt()) }
+                .size(with(density) { widthPx.toDp() }, with(density) { heightPx.toDp() })
+                .graphicsLayer { alpha = fade }
+                .appleFloatingShadow(shape, elevation = 24.dp)
+                .clip(shape),
+        ) {
+            AssetImage(
+                asset = flight.poster,
+                description = "",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
+    }
+}

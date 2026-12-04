@@ -6,8 +6,12 @@ internal data class IntroSkipRule(
     val endMillis: Long = 0L,
     val automatic: Boolean = false,
     val autoDetectNext: Boolean = false,
+    val outroSkipMillis: Long = 0L,
 ) {
     fun canSkip(position: Long, duration: Long): Boolean = position < endMillis && endMillis in 1L until duration
+
+    fun shouldSkipOutro(position: Long, duration: Long): Boolean =
+        outroSkipMillis > 0L && duration > outroSkipMillis + 10_000L && position >= duration - outroSkipMillis
 }
 
 internal data class DetectedIntro(val startMillis: Long, val endMillis: Long) {
@@ -22,11 +26,13 @@ internal class IntroSkipPreferences(context: Context, movieId: String, routeId: 
     private val endKey = "$key:end"
     private val autoKey = "$key:auto"
     private val autoDetectNextKey = "$key:auto-detect-next"
+    private val outroKey = "$key:outro"
 
     fun read(): IntroSkipRule = IntroSkipRule(
         endMillis = preferences.getLong(endKey, 0L),
         automatic = preferences.getBoolean(autoKey, false),
         autoDetectNext = preferences.getBoolean(autoDetectNextKey, false),
+        outroSkipMillis = preferences.getLong(outroKey, 0L).coerceAtLeast(0L),
     )
 
     fun write(rule: IntroSkipRule) {
@@ -34,6 +40,7 @@ internal class IntroSkipPreferences(context: Context, movieId: String, routeId: 
         if (rule.endMillis > 0L) editor.putLong(endKey, rule.endMillis) else editor.remove(endKey)
         if (rule.automatic) editor.putBoolean(autoKey, true) else editor.remove(autoKey)
         if (rule.autoDetectNext) editor.putBoolean(autoDetectNextKey, true) else editor.remove(autoDetectNextKey)
+        if (rule.outroSkipMillis > 0L) editor.putLong(outroKey, rule.outroSkipMillis) else editor.remove(outroKey)
         editor.apply()
     }
 

@@ -31,8 +31,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToLong
 
-/** Appearance preferences share the capsule's backdrop and the app's persisted state. */
+private data class StylePackGroup(val title: String, val packs: List<AppStylePack>)
+
+private val StylePackGroups = listOf(
+    StylePackGroup("光影氛围", listOf(AppStylePack.ORIGINAL, AppStylePack.CINEMA, AppStylePack.TIME)),
+    StylePackGroup("柔和质感", listOf(AppStylePack.BUNNY, AppStylePack.SILK, AppStylePack.MOON)),
+    StylePackGroup(
+        "插画与实景",
+        listOf(
+            AppStylePack.CITRUS, AppStylePack.MINT, AppStylePack.BERRY,
+            AppStylePack.ARCADE, AppStylePack.GOAT_AND_WOLF, AppStylePack.VALLEY_TRAIN,
+        ),
+    ),
+)
+
+/** 统一的外观与播放体验设置面板：分组主题套装、壁纸柔化、液态玻璃、播放习惯与防误触恢复默认。 */
 @Composable
 fun AppearancePanelContent(
     appearance: AppAppearanceState,
@@ -44,6 +59,7 @@ fun AppearancePanelContent(
 ) {
     var showGlassSettings by rememberSaveable { mutableStateOf(false) }
     var showBuiltInWallpapers by rememberSaveable { mutableStateOf(false) }
+    var confirmReset by remember { mutableStateOf(false) }
     val appearanceScroll = rememberScrollState()
     BackHandler(enabled = ready && showGlassSettings) { showGlassSettings = false }
 
@@ -53,14 +69,14 @@ fun AppearancePanelContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (showGlassSettings) {
-                IconAction("返回外观设置", Theme.IconPaths.Back, { showGlassSettings = false })
+                IconAction("返回设置", Theme.IconPaths.Back, { showGlassSettings = false })
             }
             AppText(
-                if (showGlassSettings) "液态玻璃设置" else "外观设置",
+                if (showGlassSettings) "液态玻璃设置" else "外观与设置",
                 style = Theme.Type.PageTitle, modifier = Modifier.weight(1f),
             )
             AmbientGlassSurface(shape = RoundedCornerShape(Theme.Radius.Pill), style = CatalogGlassStyle.OSHIN_CONTROL) {
-                IconAction("关闭外观设置", Theme.IconPaths.Close, onDismiss)
+                IconAction("关闭设置", Theme.IconPaths.Close, onDismiss)
             }
         }
         if (showGlassSettings) {
@@ -73,7 +89,17 @@ fun AppearancePanelContent(
             verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
         ) {
             AppearanceSection("主题套装") {
-                StylePackChoices(appearance.stylePack, appearance::setStylePack)
+                Column(
+                    Modifier.fillMaxWidth().padding(Theme.Space.Medium),
+                    verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+                ) {
+                    StylePackGroups.forEach { group ->
+                        Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                            AppText(group.title, style = Theme.Type.Micro, color = Theme.Colors.Muted, modifier = Modifier.padding(start = Theme.Space.XSmall))
+                            StylePackChoices(group.packs, appearance.stylePack, appearance::setStylePack)
+                        }
+                    }
+                }
             }
             AppearanceSection("显示模式") {
                 ThemeSelector(appearance.themeMode, appearance::setThemeMode)
@@ -83,6 +109,10 @@ fun AppearancePanelContent(
                     if (style == AppBackgroundStyle.CUSTOM && appearance.customImageUri.isBlank()) onChooseImage()
                     else appearance.setBackground(style)
                 })
+                if (appearance.background == AppBackgroundStyle.BUILT_IN || appearance.background == AppBackgroundStyle.CUSTOM) {
+                    SettingsDivider()
+                    WallpaperSoftnessSlider(appearance)
+                }
                 SettingsDivider()
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
@@ -115,7 +145,7 @@ fun AppearancePanelContent(
                     AppIcon(Theme.IconPaths.Chevron, Modifier.size(16.dp), tint = Theme.Colors.Secondary)
                 }
             }
-            AppearanceSection {
+            AppearanceSection("液态玻璃") {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
                         .hapticClickable { showGlassSettings = true }
@@ -124,11 +154,42 @@ fun AppearancePanelContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        AppText("液态玻璃", style = Theme.Type.Body)
-                        AppText("全局材质与分区微调", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                        AppText("材质预设与光学微调", style = Theme.Type.Body)
+                        AppText("场景预设、底栏折射与分区参数", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                     }
                     AppIcon(Theme.IconPaths.Chevron, Modifier.size(16.dp), tint = Theme.Colors.Secondary)
                 }
+            }
+            AppearanceSection("播放与习惯") {
+                MoyingSwitch(
+                    label = "播完自动连播下一集",
+                    subtitle = "剧集播完或跳过片尾时倒计时切至下一集",
+                    checked = appearance.autoPlayNext,
+                    onCheckedChange = appearance::setAutoPlayNext,
+                )
+                SettingsDivider()
+                HoldSpeedSelector(appearance.holdSpeed, appearance::setHoldSpeed)
+                SettingsDivider()
+                MoyingSwitch(
+                    label = "左右侧双击快退 / 快进 10 秒",
+                    subtitle = "开启后画面中间双击仍为暂停/播放",
+                    checked = appearance.doubleTapSeekEnabled,
+                    onCheckedChange = appearance::setDoubleTapSeekEnabled,
+                )
+                SettingsDivider()
+                MoyingSwitch(
+                    label = "仅 Wi-Fi 预缓存",
+                    subtitle = "移动数据下仅按当前播放进度缓存",
+                    checked = appearance.wifiOnlyPrecache,
+                    onCheckedChange = appearance::setWifiOnlyPrecache,
+                )
+                SettingsDivider()
+                MoyingSwitch(
+                    label = "下一集预取",
+                    subtitle = "Wi-Fi 且当前集缓冲充足时预加载下一集",
+                    checked = appearance.nextEpisodePrefetch,
+                    onCheckedChange = appearance::setNextEpisodePrefetch,
+                )
             }
             message?.let { AppText(it, style = Theme.Type.Caption, color = Theme.Colors.Accent) }
             AmbientGlassSurface(
@@ -136,11 +197,89 @@ fun AppearancePanelContent(
                 style = CatalogGlassStyle.OSHIN_CONTROL,
             ) {
                 Box(
-                    Modifier.heightIn(min = Theme.Size.Touch).hapticClickable(onClick = onReset)
+                    Modifier.heightIn(min = Theme.Size.Touch).hapticClickable { confirmReset = true }
                         .padding(horizontal = Theme.Space.Large),
                     contentAlignment = Alignment.Center,
                 ) {
-                    AppText("恢复默认", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                    AppText("恢复默认外观", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                }
+            }
+        }
+    }
+
+    if (confirmReset) {
+        GlassConfirmDialog(
+            title = "恢复默认外观？",
+            body = "将重置深浅模式、主题套装、自选壁纸及所有液态玻璃微调参数为默认状态。观看历史、收藏、片源与播放习惯不受影响。",
+            confirmLabel = "确认恢复",
+            onDismiss = { confirmReset = false },
+            onConfirm = {
+                confirmReset = false
+                onReset()
+            },
+        )
+    }
+}
+
+@Composable
+private fun WallpaperSoftnessSlider(appearance: AppAppearanceState) {
+    var previewPercent by remember { mutableStateOf<Long?>(null) }
+    val savedPercent = (appearance.wallpaperSoftness * 100f).roundToLong()
+    val shown = previewPercent ?: savedPercent
+    Column(Modifier.fillMaxWidth().padding(start = Theme.Space.Large, top = Theme.Space.Small, end = Theme.Space.Large, bottom = Theme.Space.XSmall)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                AppText("壁纸柔化与暗角", style = Theme.Type.Body)
+                AppText("适当柔化可大幅提升文字与海报辨识度", style = Theme.Type.Micro, color = Theme.Colors.Muted)
+            }
+            AppText("$shown%", style = Theme.Type.Label, color = Theme.Colors.Accent)
+        }
+        LiquidSlider(
+            position = savedPercent,
+            duration = 100L,
+            onSeek = { value ->
+                appearance.setWallpaperSoftness(value / 100f)
+                previewPercent = null
+            },
+            contentLabel = "壁纸柔化",
+            describeValue = { "$it%" },
+            onPreviewChange = { previewPercent = it },
+        )
+    }
+}
+
+@Composable
+private fun HoldSpeedSelector(selected: Float, onSelect: (Float) -> Unit) {
+    val feedback = LocalInteractionHaptics.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+    ) {
+        Column(Modifier.weight(1f)) {
+            AppText("长按画面临时倍速", style = Theme.Type.Body)
+            AppText("部分设备 2× 音频兼容性更稳", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+        }
+        Row(
+            Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                .background(Theme.Colors.Elevated.copy(alpha = .7f))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Playback.HoldSpeedOptions.forEach { speed ->
+                val active = selected == speed
+                Box(
+                    Modifier.heightIn(min = 34.dp).widthIn(min = 48.dp)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
+                        .hapticClickable {
+                            if (!active) feedback.detent()
+                            onSelect(speed)
+                        }
+                        .padding(horizontal = Theme.Space.Medium),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText("${speed.toInt()}×", style = Theme.Type.Label, color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary)
                 }
             }
         }
@@ -168,10 +307,17 @@ internal fun AppearanceSection(title: String? = null, content: @Composable Colum
 }
 
 @Composable
-private fun StylePackChoices(selected: AppStylePack, onSelect: (AppStylePack) -> Unit) {
-    AppearancePreviewGrid(AppStylePack.entries, Modifier.padding(Theme.Space.Medium)) { pack, previewHeight, modifier ->
-        AppearancePreview(pack.label, pack.wallpaperAsset, selected == pack, previewHeight, modifier,
-            timePreview = pack == AppStylePack.TIME) { onSelect(pack) }
+private fun StylePackChoices(packs: List<AppStylePack>, selected: AppStylePack, onSelect: (AppStylePack) -> Unit) {
+    AppearancePreviewGrid(packs, Modifier) { pack, previewHeight, modifier ->
+        AppearancePreview(
+            label = pack.label,
+            asset = pack.wallpaperAsset,
+            selected = selected == pack,
+            previewHeight = previewHeight,
+            modifier = modifier,
+            timePreview = pack == AppStylePack.TIME,
+            cinemaPreview = pack == AppStylePack.CINEMA,
+        ) { onSelect(pack) }
     }
 }
 
@@ -179,8 +325,7 @@ private fun StylePackChoices(selected: AppStylePack, onSelect: (AppStylePack) ->
 private fun BuiltInWallpaperChoices(selected: BuiltInWallpaper?, onSelect: (BuiltInWallpaper) -> Unit) {
     AppearancePreviewGrid(
         BuiltInWallpaper.entries,
-        Modifier.padding(start = Theme.Space.Medium, end = Theme.Space.Medium,
-            bottom = Theme.Space.Medium),
+        Modifier.padding(start = Theme.Space.Medium, end = Theme.Space.Medium, bottom = Theme.Space.Medium),
     ) { wallpaper, previewHeight, modifier ->
         AppearancePreview(wallpaper.label, wallpaper.asset, selected == wallpaper, previewHeight, modifier) {
             onSelect(wallpaper)
@@ -203,7 +348,7 @@ private fun <T> AppearancePreviewGrid(
         }
         val spacing = Theme.Space.Small
         val previewWidth = (maxWidth - spacing * (columns - 1)) / columns
-        val previewHeight = (previewWidth * 1.2f).coerceIn(80.dp, 112.dp)
+        val previewHeight = (previewWidth * 1.12f).coerceIn(76.dp, 108.dp)
         Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
             for (row in choices.chunked(columns)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing)) {
@@ -223,6 +368,7 @@ private fun AppearancePreview(
     previewHeight: Dp,
     modifier: Modifier,
     timePreview: Boolean = false,
+    cinemaPreview: Boolean = false,
     onSelect: () -> Unit,
 ) {
     val feedback = LocalInteractionHaptics.current
@@ -239,13 +385,18 @@ private fun AppearancePreview(
             Modifier.fillMaxWidth().height(previewHeight).clip(shape),
             contentAlignment = Alignment.Center,
         ) {
-            if (timePreview) {
+            if (cinemaPreview) {
+                Box(Modifier.matchParentSize().background(Brush.linearGradient(
+                    listOf(Color(0xFF1A1426), Color(0xFF3E294D), Color(0xFFC27C5E), Color(0xFF16202C)),
+                )))
+                AppIcon(Theme.IconPaths.Play, Modifier.size(22.dp), tint = Color(0xFFF6E7D8), filled = true)
+            } else if (timePreview) {
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                     listOf(Color(0xFF242449), Color(0xFF926986), Color(0xFFF3B896), Color(0xFFC4E2EE)),
                 )))
             } else if (asset == null) {
                 Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(Color(0xFF252D3A), Color(0xFF0D1016)))))
-                BrandIcon(Modifier.size(30.dp))
+                BrandIcon(Modifier.size(30.dp), forceOriginal = true)
             } else {
                 AssetImage(asset, label, Modifier.matchParentSize().clearAndSetSemantics { })
             }

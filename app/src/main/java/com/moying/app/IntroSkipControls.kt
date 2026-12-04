@@ -1,24 +1,13 @@
 package com.moying.app
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun IntroSkipButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -28,12 +17,15 @@ internal fun IntroSkipButton(onClick: () -> Unit, modifier: Modifier = Modifier)
 @Composable
 internal fun IntroSkipSettings(
     manualEndMillis: Long?,
+    outroSkipMillis: Long,
     detected: DetectedIntro?,
     autoSkip: Boolean,
     autoDetectNext: Boolean,
     canAutoDetectNext: Boolean,
     currentMillis: Long,
+    remainingMillis: Long,
     canSetEnd: Boolean,
+    canSetOutro: Boolean,
     canDetect: Boolean,
     detecting: Boolean,
     playing: Boolean,
@@ -41,6 +33,8 @@ internal fun IntroSkipSettings(
     nextDetectionMessage: String?,
     onDetect: () -> Unit,
     onSetEnd: () -> Unit,
+    onSetOutro: () -> Unit,
+    onClearOutro: () -> Unit,
     onAutoSkipChange: (Boolean) -> Unit,
     onAutoDetectNextChange: (Boolean) -> Unit,
     onClear: () -> Unit,
@@ -55,7 +49,7 @@ internal fun IntroSkipSettings(
             when {
                 manualEndMillis != null -> "当前线路的手动片头结束点为 ${formatTime(manualEndMillis)}"
                 detected != null -> "本集识别到片头 ${formatTime(detected.startMillis)}–${formatTime(detected.endMillis)}"
-                canDetect -> "识别片头会比较同一线路的相邻两集。也可以手动设置结束点。"
+                canDetect -> "识别片头会比较同一线路的相邻两集，也可以手动设置结束点。"
                 else -> "当前线路没有可比对的相邻集，可以手动设置片头结束点。"
             },
             style = Theme.Type.Caption,
@@ -87,9 +81,23 @@ internal fun IntroSkipSettings(
             primary = false,
             enabled = canSetEnd && !detecting,
         )
-        IntroSkipToggle("自动跳过片头", hasIntro && autoSkip, hasIntro, onAutoSkipChange)
-        IntroSkipToggle("临近看完时识别下一集", autoDetectNext, canAutoDetectNext, onAutoDetectNextChange)
-        AppText("仅在非计费网络播放时识别。", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+        MoyingSwitch(
+            label = "自动跳过片头",
+            checked = hasIntro && autoSkip,
+            onCheckedChange = onAutoSkipChange,
+            enabled = hasIntro,
+            horizontalPadding = Theme.Space.XSmall,
+            verticalPadding = Theme.Space.XSmall,
+        )
+        MoyingSwitch(
+            label = "临近看完时识别下一集",
+            subtitle = "仅在非计费网络播放时运行",
+            checked = autoDetectNext,
+            onCheckedChange = onAutoDetectNextChange,
+            enabled = canAutoDetectNext,
+            horizontalPadding = Theme.Space.XSmall,
+            verticalPadding = Theme.Space.XSmall,
+        )
         if (nextDetectionMessage != null) {
             AppText(
                 nextDetectionMessage,
@@ -106,46 +114,27 @@ internal fun IntroSkipSettings(
                 enabled = !detecting,
             )
         }
-    }
-}
-
-@Composable
-private fun IntroSkipToggle(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    val feedback = LocalInteractionHaptics.current
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
-            .clip(RoundedCornerShape(Theme.Radius.Control))
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = {
-                    feedback.tap()
-                    onChange(it)
-                },
-            )
-            .padding(horizontal = Theme.Space.Small),
-        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+        SettingsDivider()
         AppText(
-            label,
-            modifier = Modifier.weight(1f),
-            style = Theme.Type.Label,
-            color = if (enabled) Theme.Colors.Text else Theme.Colors.Muted,
+            if (outroSkipMillis > 0L) "当前线路将在片尾剩余 ${formatTime(outroSkipMillis)} 时自动切下一集"
+            else "可设定片尾跳过时长，播到片尾自动倒计时连播下一集。",
+            style = Theme.Type.Caption,
+            color = Theme.Colors.Secondary,
         )
-        Box(
-            Modifier.size(width = 44.dp, height = 26.dp)
-                .background(
-                    if (checked) Theme.Colors.Accent else Theme.Colors.Border,
-                    RoundedCornerShape(Theme.Radius.Pill),
-                )
-                .padding(3.dp),
-            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
-        ) {
-            Box(
-                Modifier.size(20.dp)
-                    .background(Theme.Colors.OnMedia, RoundedCornerShape(Theme.Radius.Pill)),
+        ActionButton(
+            if (canSetOutro) "将剩余 ${formatTime(remainingMillis)} 设为片尾跳过" else "播放到片尾附近可设跳过点",
+            onSetOutro,
+            modifier = Modifier.fillMaxWidth(),
+            primary = false,
+            enabled = canSetOutro && !detecting,
+        )
+        if (outroSkipMillis > 0L) {
+            ActionButton(
+                "清除片尾跳过",
+                onClearOutro,
+                modifier = Modifier.fillMaxWidth(),
+                primary = false,
+                enabled = !detecting,
             )
         }
     }

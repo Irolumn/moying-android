@@ -1,8 +1,10 @@
 package com.moying.app
 
+import android.content.Context
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +26,7 @@ class HomeState internal constructor(
     private val initialCatalog: SourceCatalog,
     val gridState: LazyGridState,
     private val scope: CoroutineScope,
+    private val appContext: Context? = null,
 ) {
     internal data class CatalogKey(
         val sourceId: String,
@@ -52,6 +55,37 @@ class HomeState internal constructor(
     internal var catalogRetry by mutableIntStateOf(0)
         private set
     val movies = mutableStateListOf<Movie>()
+    private val searchHistoryStore = mutableStateListOf<String>().apply {
+        val raw = appContext?.getSharedPreferences(SEARCH_HISTORY_PREFS, Context.MODE_PRIVATE)
+            ?.getString(SEARCH_HISTORY_KEY, null).orEmpty()
+        raw.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_SEARCH_HISTORY).forEach(::add)
+    }
+    internal val searchHistory: List<String> get() = searchHistoryStore
+
+    internal fun recordSearchHistory(term: String) {
+        val cleaned = term.trim()
+        if (cleaned.isEmpty()) return
+        searchHistoryStore.removeAll { it.equals(cleaned, ignoreCase = true) }
+        searchHistoryStore.add(0, cleaned)
+        while (searchHistoryStore.size > MAX_SEARCH_HISTORY) searchHistoryStore.removeAt(searchHistoryStore.lastIndex)
+        persistSearchHistory()
+    }
+
+    internal fun removeSearchHistory(term: String) {
+        if (searchHistoryStore.removeAll { it.equals(term, ignoreCase = true) }) persistSearchHistory()
+    }
+
+    internal fun clearSearchHistory() {
+        if (searchHistoryStore.isEmpty()) return
+        searchHistoryStore.clear()
+        persistSearchHistory()
+    }
+
+    private fun persistSearchHistory() {
+        appContext?.getSharedPreferences(SEARCH_HISTORY_PREFS, Context.MODE_PRIVATE)
+            ?.edit()?.putString(SEARCH_HISTORY_KEY, searchHistoryStore.joinToString("\n"))?.apply()
+    }
+
     internal val searchSuggestions by derivedStateOf {
         val keyword = query.trim()
         if (keyword.isEmpty()) emptyList() else movies
@@ -225,10 +259,23 @@ class HomeState internal constructor(
 
     fun retryLoad() { loading = true; retry++ }
 
+    /** 手动下拉或重按首页底栏触发当前列表刷新。 */
+    fun refresh() {
+        if (loading) return
+        resetCrossSourceSearch()
+        page = Catalog.FirstPage
+        loadedPage = Catalog.FirstPage - 1
+        hasMore = false
+        replacingRecommendations = false
+        clearMovies()
+        loading = true
+        loadError = null
+        retry++
+    }
+
+    /** 只要有搜索词即可一键聚合检索其他片源，不再要求当前源必须 0 结果。 */
     internal fun searchOtherSources(repository: TvBoxMovieRepository) {
-        if (loading || loadError != null || hasMore || movies.isNotEmpty() ||
-            query.isBlank() || crossSourceRunning || repository.sourceRevision != catalogKey.revision
-        ) return
+        if (query.isBlank() || crossSourceRunning || repository.sourceRevision != catalogKey.revision) return
         val targets = repository.sources.filterNot { it.id == sourceId }
         if (targets.isEmpty()) return
         val keyword = query.trim()
@@ -394,6 +441,9 @@ class HomeState internal constructor(
     private companion object {
         const val CROSS_SOURCE_CONCURRENCY = 3
         const val SOURCE_CHECK_CONCURRENCY = 3
+        const val SEARCH_HISTORY_PREFS = "moying-search-history"
+        const val SEARCH_HISTORY_KEY = "queries"
+        const val MAX_SEARCH_HISTORY = 12
     }
 }
 
@@ -402,12 +452,13 @@ class HomeState internal constructor(
 fun rememberHomeState(repository: MovieRepository): HomeState {
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
+    val appContext = LocalContext.current.applicationContext
     val tvBox = repository as? TvBoxMovieRepository
-    val state = remember(repository, gridState, scope) {
+    val state = remember(repository, gridState, scope, appContext) {
         val directory = if (tvBox == null) {
             SourceCatalog(repository.categories.map { CatalogChannel(it, it) })
         } else SourceCatalog.Recommendation
-        HomeState(tvBox?.selectedSourceId.orEmpty(), directory.channels.first().id, directory, gridState, scope)
+        HomeState(tvBox?.selectedSourceId.orEmpty(), directory.channels.first().id, directory, gridState, scope, appContext)
     }
     val sourceRevision = tvBox?.sourceRevision ?: 0
     LaunchedEffect(sourceRevision) { state.sourceChanged(sourceRevision, tvBox?.selectedSourceId.orEmpty()) }

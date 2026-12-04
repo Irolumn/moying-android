@@ -1,0 +1,231 @@
+package com.moying.app
+
+import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+
+/** 遵守系统“减弱动画”设置（Settings.Global.ANIMATOR_DURATION_SCALE == 0）。 */
+internal val LocalReducedMotion = staticCompositionLocalOf { false }
+
+@Composable
+internal fun rememberReducedMotion(): Boolean {
+    val context = LocalContext.current.applicationContext
+    var reduced by remember(context) { mutableStateOf(readReducedMotion(context)) }
+    DisposableEffect(context) {
+        val resolver = context.contentResolver
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                reduced = readReducedMotion(context)
+            }
+        }
+        val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
+        val registered = runCatching { resolver.registerContentObserver(uri, false, observer); true }.getOrDefault(false)
+        onDispose { if (registered) runCatching { resolver.unregisterContentObserver(observer) } }
+    }
+    return reduced
+}
+
+private fun readReducedMotion(context: Context): Boolean = runCatching {
+    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+}.getOrDefault(false)
+
+/**
+ * 全应用统一的苹果式物理弹簧体系：
+ * - Smooth：无回弹（damping 0.94），用于大面积位移、页面与浮层进出、顶栏折叠。
+ * - Snappy：干脆微弹（damping 0.80），用于控件切换、胶囊胶囊、HUD 缩放。
+ * - Bouncy：灵动回弹（damping 0.62），用于按压松手回弹、收藏/播放图标弹性切换。
+ * - PressDown：极快无过冲（damping 1.0, stiffness 1400），用于两段式按压的第一段。
+ */
+internal object AppleMotion {
+    fun <T> smooth(visibilityThreshold: T? = null): SpringSpec<T> =
+        spring(dampingRatio = 0.94f, stiffness = 360f, visibilityThreshold = visibilityThreshold)
+
+    fun <T> snappy(visibilityThreshold: T? = null): SpringSpec<T> =
+        spring(dampingRatio = 0.80f, stiffness = 480f, visibilityThreshold = visibilityThreshold)
+
+    fun <T> bouncy(visibilityThreshold: T? = null): SpringSpec<T> =
+        spring(dampingRatio = 0.62f, stiffness = 420f, visibilityThreshold = visibilityThreshold)
+
+    fun <T> pressDown(visibilityThreshold: T? = null): SpringSpec<T> =
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1400f, visibilityThreshold = visibilityThreshold)
+
+    fun floatSmooth(reduced: Boolean = false) = if (reduced) snap<Float>() else smooth<Float>()
+    fun floatSnappy(reduced: Boolean = false) = if (reduced) snap<Float>() else snappy<Float>()
+    fun floatBouncy(reduced: Boolean = false) = if (reduced) snap<Float>() else bouncy<Float>()
+    fun offsetSmooth(reduced: Boolean = false) = if (reduced) snap<IntOffset>() else smooth<IntOffset>()
+    fun offsetSnappy(reduced: Boolean = false) = if (reduced) snap<IntOffset>() else snappy<IntOffset>()
+    fun colorSmooth(reduced: Boolean = false) = if (reduced) snap<Color>() else tween<Color>(durationMillis = 300)
+}
+
+/** 广域柔和悬浮阴影：深浅色自适应，拉开悬浮玻璃与内容平面的空间层次。 */
+internal fun Modifier.appleFloatingShadow(
+    shape: Shape,
+    elevation: Dp = 18.dp,
+): Modifier {
+    val ambientAlpha = if (Theme.isDark) 0.42f else 0.14f
+    val spotAlpha = if (Theme.isDark) 0.52f else 0.18f
+    return shadow(
+        elevation = elevation,
+        shape = shape,
+        clip = false,
+        ambientColor = Color.Black.copy(alpha = ambientAlpha),
+        spotColor = Color.Black.copy(alpha = spotAlpha),
+    )
+}
+
+/** 仿苹果 SF Symbols Replace 动效：旧图标缩小淡出，新图标带微弹放大进入。 */
+@Composable
+internal fun AnimatedSymbolIcon(
+    pathData: String,
+    modifier: Modifier = Modifier,
+    tint: Color = Theme.Colors.Text,
+    filled: Boolean = false,
+    iconSize: Dp = Theme.Size.Icon,
+) {
+    val reduced = LocalReducedMotion.current
+    AnimatedContent(
+        targetState = pathData to filled,
+        transitionSpec = {
+            if (reduced) {
+                fadeIn(tween(90)) togetherWith fadeOut(tween(90))
+            } else {
+                (fadeIn(AppleMotion.snappy()) + scaleIn(initialScale = 0.64f, animationSpec = AppleMotion.bouncy()))
+                    .togetherWith(
+                        fadeOut(AppleMotion.pressDown()) + scaleOut(targetScale = 0.64f, animationSpec = AppleMotion.pressDown()),
+                    )
+            }
+        },
+        label = "sf-symbol-replace",
+        contentAlignment = Alignment.Center,
+    ) { (path, isFilled) ->
+        AppIcon(pathData = path, modifier = modifier.size(iconSize), tint = tint, filled = isFilled)
+    }
+}
+
+/** 仿 SwiftUI `.contentTransition(.numericText())`：等宽数字 + 上下平滑滚动切换，倒计时与计数不抖动。 */
+@Composable
+internal fun RollingNumericText(
+    value: Int,
+    modifier: Modifier = Modifier,
+    prefix: String = "",
+    suffix: String = "",
+    style: TextStyle = Theme.Type.NumericLabel,
+    color: Color = style.color,
+) {
+    val reduced = LocalReducedMotion.current
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (prefix.isNotEmpty()) AppText(prefix, style = style, color = color, maxLines = 1)
+        AnimatedContent(
+            targetState = value,
+            transitionSpec = {
+                if (reduced) {
+                    fadeIn(tween(80)) togetherWith fadeOut(tween(80))
+                } else {
+                    val ascending = targetState > initialState
+                    ContentTransform(
+                        targetContentEnter = slideInVertically(AppleMotion.snappy()) { h -> if (ascending) h else -h } + fadeIn(AppleMotion.snappy()),
+                        initialContentExit = slideOutVertically(AppleMotion.snappy()) { h -> if (ascending) -h else h } + fadeOut(AppleMotion.pressDown()),
+                        sizeTransform = SizeTransform(clip = false),
+                    )
+                }
+            },
+            label = "rolling-numeric",
+        ) { target ->
+            AppText(target.toString(), style = style.copy(fontFeatureSettings = "tnum"), color = color, maxLines = 1)
+        }
+        if (suffix.isNotEmpty()) AppText(suffix, style = style, color = color, maxLines = 1)
+    }
+}
+
+/** 与三列海报等比例的柔和脉冲骨架占位块（尊重减弱动画设置）。 */
+@Composable
+internal fun PosterSkeletonCard(modifier: Modifier = Modifier) {
+    val reduced = LocalReducedMotion.current
+    val pulseAlpha = if (reduced) {
+        0.46f
+    } else {
+        val transition = rememberInfiniteTransition(label = "poster-skeleton")
+        transition.animateFloat(
+            initialValue = 0.32f,
+            targetValue = 0.62f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "poster-skeleton-alpha",
+        ).value
+    }
+    val fill = Theme.Colors.Elevated.copy(alpha = pulseAlpha)
+    Column(
+        modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+    ) {
+        Box(
+            Modifier.fillMaxWidth()
+                .aspectRatio(Theme.Size.CoverAspect)
+                .clip(RoundedCornerShape(Theme.PlaygroundGlass.PosterRadius))
+                .background(fill),
+        )
+        Box(
+            Modifier.fillMaxWidth(.78f)
+                .height(13.dp)
+                .clip(RoundedCornerShape(Theme.Radius.Tag))
+                .background(fill),
+        )
+        Box(
+            Modifier.fillMaxWidth(.48f)
+                .height(10.dp)
+                .clip(RoundedCornerShape(Theme.Radius.Tag))
+                .background(fill.copy(alpha = pulseAlpha * .72f)),
+        )
+    }
+}

@@ -121,6 +121,7 @@ internal fun CapsulePanelHost(
                 .onGloballyPositioned { containerOrigin = it.localToRoot(Offset.Zero) },
             content = {
                 AmbientGlassSurface(
+                    modifier = Modifier.appleFloatingShadow(movingShape, elevation = 24.dp),
                     shape = movingShape,
                     lightResponse = false,
                     style = CatalogGlassStyle.OSHIN_PANEL,
