@@ -79,15 +79,15 @@ private fun readReducedMotion(context: Context): Boolean = runCatching {
 }.getOrDefault(false)
 
 /**
- * 全应用统一的苹果式物理弹簧体系：
- * - Smooth：无回弹（damping 0.94），用于大面积位移、页面与浮层进出、顶栏折叠。
- * - Snappy：干脆微弹（damping 0.80），用于控件切换、胶囊胶囊、HUD 缩放。
+ * 全应用统一的苹果式物理弹簧体系（遵循 WWDC Designing Fluid Interfaces 阻尼分级）：
+ * - Smooth：临界阻尼零过冲（damping 1.0），用于大面积位移、菜单/浮层/面板进出、顶栏折叠。
+ * - Snappy：轻弹性（damping 0.80），仅用于带物理动量的拖拽松手、滑块切页与控件切换。
  * - Bouncy：灵动回弹（damping 0.62），用于按压松手回弹、收藏/播放图标弹性切换。
  * - PressDown：极快无过冲（damping 1.0, stiffness 1400），用于两段式按压的第一段。
  */
 internal object AppleMotion {
     fun <T> smooth(visibilityThreshold: T? = null): SpringSpec<T> =
-        spring(dampingRatio = 0.94f, stiffness = 360f, visibilityThreshold = visibilityThreshold)
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f, visibilityThreshold = visibilityThreshold)
 
     fun <T> snappy(visibilityThreshold: T? = null): SpringSpec<T> =
         spring(dampingRatio = 0.80f, stiffness = 480f, visibilityThreshold = visibilityThreshold)
@@ -97,6 +97,16 @@ internal object AppleMotion {
 
     fun <T> pressDown(visibilityThreshold: T? = null): SpringSpec<T> =
         spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1400f, visibilityThreshold = visibilityThreshold)
+
+    /** 苹果指数衰减动量投射：根据松手瞬时速度（px/s）预测惯性停驻位移。 */
+    fun projectMomentum(velocityPxPerSec: Float, decelerationRate: Float = 0.996f): Float =
+        (velocityPxPerSec / 1000f) * decelerationRate / (1f - decelerationRate)
+
+    /** 苹果渐进橡皮筋公式：拖出边界时提供柔和递增阻力。 */
+    fun rubberBand(overshoot: Float, dimension: Float, constant: Float = 0.55f): Float {
+        if (overshoot == 0f || dimension <= 0f) return 0f
+        return (overshoot * dimension * constant) / (dimension + constant * kotlin.math.abs(overshoot))
+    }
 
     fun floatSmooth(reduced: Boolean = false) = if (reduced) snap<Float>() else smooth<Float>()
     fun floatSnappy(reduced: Boolean = false) = if (reduced) snap<Float>() else snappy<Float>()

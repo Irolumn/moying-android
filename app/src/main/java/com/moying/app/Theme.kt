@@ -621,10 +621,10 @@ object Theme {
         val Body get() = Base.copy(fontSize = 14.sp, lineHeight = 22.sp)
         val Label get() = Base.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium)
         val NumericLabel get() = Label.copy(fontFeatureSettings = "tnum")
-        val PlayerStatus get() = Base.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
-        val Caption get() = Base.copy(fontSize = 12.sp, lineHeight = 17.sp)
+        val PlayerStatus get() = Base.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp, fontFeatureSettings = "tnum")
+        val Caption get() = Base.copy(fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.15.sp)
         val NumericCaption get() = Caption.copy(fontFeatureSettings = "tnum")
-        val Micro get() = Base.copy(fontSize = 11.sp, lineHeight = 15.sp)
+        val Micro get() = Base.copy(fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = 0.2.sp)
         val NumericMicro get() = Micro.copy(fontFeatureSettings = "tnum")
         val Hero get() = Base.copy(fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
     }

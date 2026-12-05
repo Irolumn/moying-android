@@ -940,11 +940,11 @@ fun PlayerScreen(
             androidx.compose.animation.AnimatedVisibility(
                 visible = showLockButton,
                 modifier = Modifier.align(Alignment.CenterStart).padding(start = maxOf(Theme.Space.Large, leftCutoutInset)),
-                enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
-                    slideInHorizontally(AppleMotion.offsetSnappy(reducedMotion)) { -it / 3 } +
-                    scaleIn(initialScale = 0.90f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-                    slideOutHorizontally(AppleMotion.offsetSnappy(reducedMotion)) { -it / 3 },
+                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
+                    slideInHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { -it / 3 } +
+                    scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
+                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
+                    slideOutHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { -it / 3 },
             ) {
                 GlassSurface(
                     Modifier.size(50.dp).appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 14.dp),
@@ -1079,11 +1079,11 @@ fun PlayerScreen(
                     end = Theme.Space.Medium,
                     bottom = if (fullscreen && playbackControlsVisible) Theme.Size.PlayerControlsHeight + Theme.Space.Large else Theme.Space.Medium,
                 ),
-                enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
-                    slideInVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 } +
-                    scaleIn(initialScale = 0.94f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-                    slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 },
+                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
+                    slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { it / 2 } +
+                    scaleIn(initialScale = 0.94f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
+                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
+                    slideOutVertically(AppleMotion.offsetSmooth(reducedMotion)) { it / 2 },
             ) {
                 nextEpisode?.let { upcoming ->
                     GlassSurface(
@@ -1128,10 +1128,10 @@ fun PlayerScreen(
                     bottom = if (fullscreen && playbackControlsVisible)
                         Theme.Size.PlayerControlsHeight + Theme.Space.Large else Theme.Space.Small,
                 ),
-                enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
-                    slideInHorizontally(AppleMotion.offsetSnappy(reducedMotion)) { it / 3 },
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-                    slideOutHorizontally(AppleMotion.offsetSnappy(reducedMotion)) { it / 3 },
+                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
+                    slideInHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { it / 3 },
+                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
+                    slideOutHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { it / 3 },
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1174,10 +1174,10 @@ fun PlayerScreen(
                     end = Theme.Space.Small,
                     bottom = if (fullscreen) Theme.Size.PlayerControlsHeight + Theme.Space.Large else Theme.Space.Small,
                 ),
-                enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
-                    scaleIn(initialScale = 0.90f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-                    scaleOut(targetScale = 0.92f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
+                    scaleIn(initialScale = 0.92f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)),
+                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
+                    scaleOut(targetScale = 0.94f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)),
             ) {
                 GlassSurface(
                     Modifier.appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 12.dp),
@@ -1198,10 +1198,10 @@ fun PlayerScreen(
             androidx.compose.animation.AnimatedVisibility(
                 visible = active && feedback != null && activeHud != null,
                 modifier = Modifier.align(if (isHoldHud) Alignment.TopCenter else Alignment.Center).then(feedbackPlacement),
-                enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
-                    scaleIn(initialScale = 0.90f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-                    scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
+                    scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
+                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
+                    scaleOut(targetScale = 0.95f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
             ) {
                 activeHud?.let { hud ->
                     GlassSurface(
@@ -1265,10 +1265,10 @@ fun PlayerScreen(
                 visible = active && !locked && panel != null,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = Theme.Space.Small, bottom = panelControlsClearance),
                 enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-                    scaleIn(initialScale = 0.93f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSnappy(reducedMotion)) +
-                    slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { 18 },
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-                    scaleOut(targetScale = 0.94f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+                    scaleIn(initialScale = 0.94f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)) +
+                    slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { 16 },
+                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
+                    scaleOut(targetScale = 0.95f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)),
             ) {
                 val activePanelName = panel ?: displayedPanel
                 val topClearance = if (fullscreen) cutoutTop + Theme.Size.PlayerStatusHeight + Theme.Space.Small
@@ -1758,13 +1758,34 @@ private fun PlaybackControls(
             }
             IconAction("下一集", Theme.IconPaths.Next, onNext, enabled = canNext,
                 iconOffsetX = -Theme.Size.PlayerIconInset - Theme.Size.PlayerRowShift)
-            AppText(
-                "${formatTime(position)} / ${formatTime(knownDuration)}",
-                style = Theme.Type.NumericCaption,
-                color = Theme.Colors.Secondary,
-                modifier = Modifier.weight(Theme.Size.Weight),
-                maxLines = 1,
-            )
+            var showRemainingTime by rememberSaveable { mutableStateOf(false) }
+            val remainingMillis = (knownDuration - position).coerceAtLeast(0L)
+            val totalOrRemaining = if (showRemainingTime && knownDuration > Playback.Start) {
+                "-${formatTime(remainingMillis)}"
+            } else {
+                formatTime(knownDuration)
+            }
+            Box(
+                Modifier.weight(Theme.Size.Weight)
+                    .heightIn(min = Theme.Size.Touch)
+                    .clip(RoundedCornerShape(Theme.Radius.Control))
+                    .hapticClickable { showRemainingTime = !showRemainingTime }
+                    .semantics {
+                        contentDescription = if (showRemainingTime) {
+                            "已播放 ${formatTime(position)}，剩余 ${formatTime(remainingMillis)}，点按切换总时长"
+                        } else {
+                            "已播放 ${formatTime(position)}，总时长 ${formatTime(knownDuration)}，点按切换剩余时长"
+                        }
+                    },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                AppText(
+                    "${formatTime(position)} / $totalOrRemaining",
+                    style = Theme.Type.NumericCaption,
+                    color = Theme.Colors.Secondary,
+                    maxLines = 1,
+                )
+            }
             PlayerChip("${speed}×", onSpeed)
             onIntroSettings?.let { PlayerChip("片头", it) }
             if (fullscreen) {

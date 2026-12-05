@@ -1,6 +1,5 @@
 package com.moying.app
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
@@ -23,18 +22,19 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.TypedValue
+import android.view.Choreographer
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.TextureView
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -43,7 +43,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.graphics.PathParser
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -151,7 +153,8 @@ private class FloatingWindowController(
     private var attached = false
     private var controlsVisible = true
     private var activeSurface: Surface? = null
-    private var snapAnimator: ValueAnimator? = null
+    private var springFrameCallback: Choreographer.FrameCallback? = null
+    private var velocityTracker: VelocityTracker? = null
     private var lastSavedAt = SystemClock.elapsedRealtime()
     private var keepingScreenOn = false
 
@@ -279,8 +282,8 @@ private class FloatingWindowController(
     fun detach(keepPlayback: Boolean) {
         if (!attached) return
         attached = false
-        snapAnimator?.cancel()
-        snapAnimator = null
+        cancelSpringMotion()
+        recycleVelocityTracker()
         handler.removeCallbacks(pollTask)
         handler.removeCallbacks(autoHideTask)
         val surface = activeSurface
@@ -619,6 +622,8 @@ private class FloatingWindowController(
 
         val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                cancelSpringMotion()
+                recycleVelocityTracker()
                 scaling = true
                 dragging = false
                 pinchStartWidth = params.width
@@ -654,8 +659,10 @@ private class FloatingWindowController(
             gestureDetector.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    snapAnimator?.cancel()
-                    snapAnimator = null
+                    cancelSpringMotion()
+                    recycleVelocityTracker()
+                    velocityTracker = VelocityTracker.obtain()
+                    addScreenEventToTracker(event)
                     dragging = false
                     downRawX = event.rawX
                     downRawY = event.rawY
@@ -664,29 +671,83 @@ private class FloatingWindowController(
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    addScreenEventToTracker(event)
                     val dx = event.rawX - downRawX
                     val dy = event.rawY - downRawY
                     if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                         dragging = true
                     }
                     if (dragging) {
-                        clampAndApplyLayout(
-                            width = params.width,
-                            height = params.height,
-                            targetX = (startX + dx).roundToInt(),
-                            targetY = (startY + dy).roundToInt(),
+                        applyRubberBandedDrag(
+                            targetX = startX + dx,
+                            targetY = startY + dy,
                         )
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (dragging) snapToNearestHorizontalEdge()
+                    addScreenEventToTracker(event)
+                    val (vx, vy) = computeReleaseVelocity()
+                    recycleVelocityTracker()
+                    if (dragging) launchMomentumSnap(vx, vy)
                     dragging = false
                     true
                 }
                 else -> false
             }
         }
+    }
+
+    private fun addScreenEventToTracker(event: MotionEvent) {
+        val tracker = velocityTracker ?: return
+        // WindowManager 移动会改变 View 局部坐标，必须喂给屏幕绝对坐标才能获得真实手速。
+        val screenEvent = MotionEvent.obtain(event)
+        try {
+            screenEvent.setLocation(event.rawX, event.rawY)
+            tracker.addMovement(screenEvent)
+        } finally {
+            screenEvent.recycle()
+        }
+    }
+
+    private fun computeReleaseVelocity(): Pair<Float, Float> {
+        val tracker = velocityTracker ?: return 0f to 0f
+        tracker.computeCurrentVelocity(1000, 6_000f)
+        return tracker.xVelocity to tracker.yVelocity
+    }
+
+    private fun recycleVelocityTracker() {
+        velocityTracker?.recycle()
+        velocityTracker = null
+    }
+
+    private fun cancelSpringMotion() {
+        springFrameCallback?.let { Choreographer.getInstance().removeFrameCallback(it) }
+        springFrameCallback = null
+    }
+
+    /** 苹果橡皮筋软边界公式：拖出安全边距时渐进增加阻力，避免生硬撞墙感。 */
+    private fun rubberBand(overshoot: Float, dimension: Float, constant: Float = 0.55f): Float {
+        if (overshoot == 0f || dimension <= 0f) return 0f
+        return (overshoot * dimension * constant) / (dimension + constant * abs(overshoot))
+    }
+
+    /** 苹果指数衰减动量投射：由松手瞬时速度预测惯性落点，轻甩即可跨屏贴边。 */
+    private fun projectMomentum(velocityPxPerSec: Float, decelerationRate: Float = 0.996f): Float =
+        (velocityPxPerSec / 1000f) * decelerationRate / (1f - decelerationRate)
+
+    private fun applyRubberBandedDrag(targetX: Float, targetY: Float) {
+        if (!attached) return
+        val bounds = screenBounds()
+        val maxX = (bounds.right - params.width).coerceAtLeast(bounds.left)
+        val maxY = (bounds.bottom - params.height).coerceAtLeast(bounds.top)
+        val clampedX = targetX.coerceIn(bounds.left.toFloat(), maxX.toFloat())
+        val clampedY = targetY.coerceIn(bounds.top.toFloat(), maxY.toFloat())
+        val effectiveX = clampedX + rubberBand(targetX - clampedX, bounds.width * 0.22f)
+        val effectiveY = clampedY + rubberBand(targetY - clampedY, bounds.height * 0.16f)
+        params.x = effectiveX.roundToInt()
+        params.y = effectiveY.roundToInt()
+        runCatching { windowManager.updateViewLayout(root, params) }
     }
 
     private fun applyWidthKeepingAnchor(proposedWidth: Int, keepCenter: Boolean) {
@@ -716,28 +777,55 @@ private class FloatingWindowController(
         updateResponsiveControls(clampedW)
     }
 
-    /** 拖动松手后柔和贴附到较近的屏幕左右边缘，避免悬浮窗滞留画面正中遮挡其他应用。 */
-    private fun snapToNearestHorizontalEdge() {
+    /** 依据松手速度投射落点，并以独立 X/Y 临界阻尼弹簧承接真实初速度（飞行中途随时可一把抓停打断）。 */
+    private fun launchMomentumSnap(vx: Float, vy: Float) {
         if (!attached) return
         val bounds = screenBounds()
         val maxX = (bounds.right - params.width).coerceAtLeast(bounds.left)
-        val centerX = params.x + params.width / 2
-        val targetX = if (centerX < (bounds.left + bounds.right) / 2) bounds.left else maxX
-        if (targetX == params.x) return
-        snapAnimator?.cancel()
-        snapAnimator = ValueAnimator.ofInt(params.x, targetX).apply {
-            duration = 190L
-            interpolator = DecelerateInterpolator()
-            addUpdateListener { anim ->
-                if (!attached) {
-                    anim.cancel()
-                    return@addUpdateListener
-                }
-                params.x = anim.animatedValue as Int
-                runCatching { windowManager.updateViewLayout(root, params) }
-            }
-            start()
+        val maxY = (bounds.bottom - params.height).coerceAtLeast(bounds.top)
+        val projectedCenterX = params.x + params.width * 0.5f + projectMomentum(vx)
+        val targetX = if (projectedCenterX < (bounds.left + bounds.right) * 0.5f) bounds.left else maxX
+        val targetY = (params.y + projectMomentum(vy)).roundToInt().coerceIn(bounds.top, maxY)
+
+        val d0x = (params.x - targetX).toFloat()
+        val d0y = (params.y - targetY).toFloat()
+        if (abs(d0x) < 1f && abs(d0y) < 1f && abs(vx) < 20f && abs(vy) < 20f) {
+            params.x = targetX
+            params.y = targetY
+            runCatching { windowManager.updateViewLayout(root, params) }
+            return
         }
+
+        // 临界阻尼弹簧（damping = 1.0, response = 0.38s），解析解无帧率误差、零过冲、精确继承手速。
+        val omega = (2.0 * PI / 0.38).toFloat()
+        val startNanos = System.nanoTime()
+        cancelSpringMotion()
+        val choreographer = Choreographer.getInstance()
+        val callback = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (!attached || springFrameCallback !== this) return
+                val t = ((frameTimeNanos - startNanos).coerceAtLeast(0L) / 1_000_000_000.0).toFloat()
+                val decay = exp((-omega * t).toDouble()).toFloat()
+                val dx = (d0x + (vx + omega * d0x) * t) * decay
+                val dy = (d0y + (vy + omega * d0y) * t) * decay
+                val curVx = (vx - omega * (vx + omega * d0x) * t) * decay
+                val curVy = (vy - omega * (vy + omega * d0y) * t) * decay
+                val settled = t >= 1.4f || (abs(dx) < 0.5f && abs(dy) < 0.5f && abs(curVx) < 8f && abs(curVy) < 8f)
+                if (settled) {
+                    params.x = targetX
+                    params.y = targetY
+                    springFrameCallback = null
+                    runCatching { windowManager.updateViewLayout(root, params) }
+                } else {
+                    params.x = (targetX + dx).roundToInt()
+                    params.y = (targetY + dy).roundToInt()
+                    runCatching { windowManager.updateViewLayout(root, params) }
+                    choreographer.postFrameCallback(this)
+                }
+            }
+        }
+        springFrameCallback = callback
+        choreographer.postFrameCallback(callback)
     }
 
     private fun updateResponsiveControls(widthPx: Int) {
