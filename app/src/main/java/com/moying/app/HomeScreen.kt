@@ -7,8 +7,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -22,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -33,7 +30,6 @@ import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
 
 /** 首页只呈现 Main 持有的状态；支持顶部片源名直切、下拉刷新、始终可用的跨源搜和海报长按快捷菜单。 */
@@ -47,6 +43,7 @@ internal fun HomeScreen(
     panelGlass: State<GlassTuning>,
     bottomPadding: Dp = Theme.Space.Section,
     heroState: HeroTransitionState? = null,
+    onQuickActionMovie: ((Movie) -> Unit)? = null,
 ) {
     val tvBox = repository as? TvBoxMovieRepository
     val feedback = LocalInteractionHaptics.current
@@ -54,7 +51,6 @@ internal fun HomeScreen(
         repository.getMovie(record.movieId)?.let { it to record }
     }.take(3).toList()
     var showRecent by rememberSaveable { mutableStateOf(false) }
-    var quickActionMovie by remember { mutableStateOf<Movie?>(null) }
     val deferNewPosters by remember(state.gridState) { derivedStateOf { state.gridState.isScrollInProgress } }
 
     // 轻量下拉刷新：仅在列表处于顶部且继续下拉时激活。
@@ -284,7 +280,7 @@ internal fun HomeScreen(
                         staggerIndex = index,
                         heroState = heroState,
                         isFavorite = tvBox?.isFavorite(movie.id) == true,
-                        onLongClick = { quickActionMovie = movie },
+                        onLongClick = onQuickActionMovie?.let { action -> { action(movie) } },
                     ) {
                         onOpenMovie(movie, repository.history.find { it.movieId == movie.id })
                     }
@@ -403,58 +399,6 @@ internal fun HomeScreen(
                         style = Theme.Type.Caption,
                         color = if (pullArmed) Theme.Colors.Accent else Theme.Colors.Secondary,
                     )
-                }
-            }
-        }
-    }
-
-    quickActionMovie?.let { target ->
-        val fav = tvBox?.isFavorite(target.id) == true
-        val shape = RoundedCornerShape(Theme.Appearance.PanelRadius)
-        val rim = Brush.verticalGradient(listOf(Theme.Glass.RimLight, Theme.Colors.Border.copy(alpha = .5f), Theme.Glass.RimBottom))
-        Dialog(onDismissRequest = { quickActionMovie = null }) {
-            CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
-                AmbientGlassSurface(
-                    Modifier.fillMaxWidth()
-                        .appleFloatingShadow(shape, elevation = 24.dp)
-                        .border(Theme.Space.Hairline, rim, shape),
-                    shape = shape,
-                    tint = Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .82f else .90f),
-                    lightResponse = false,
-                    style = CatalogGlassStyle.SCROLL,
-                ) {
-                    Column(Modifier.padding(Theme.Space.XLarge), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
-                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
-                            AssetImage(
-                                target.poster, target.title,
-                                Modifier.width(52.dp).aspectRatio(Theme.Size.CoverAspect).clip(RoundedCornerShape(Theme.Radius.Poster)),
-                            )
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
-                                AppText(target.title, style = Theme.Type.Section, maxLines = 3)
-                                val meta = listOf(target.year, target.genres, target.status).filter { it.isNotBlank() }.joinToString(" · ")
-                                if (meta.isNotBlank()) AppText(meta, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
-                            }
-                            IconAction("关闭菜单", Theme.IconPaths.Close, { quickActionMovie = null })
-                        }
-                        ActionButton("立即播放", {
-                            quickActionMovie = null
-                            onOpenMovie(target, repository.history.find { it.movieId == target.id })
-                        }, Modifier.fillMaxWidth())
-                        if (tvBox != null) {
-                            ActionButton(if (fav) "取消收藏" else "加入收藏", {
-                                tvBox.setFavorite(target, !fav)
-                                quickActionMovie = null
-                            }, Modifier.fillMaxWidth(), primary = false)
-                            if (tvBox.sources.any { it.id != state.sourceId }) {
-                                ActionButton("在其他片源搜索《${target.title}》", {
-                                    quickActionMovie = null
-                                    state.recordSearchHistory(target.title)
-                                    state.setQuery(target.title)
-                                    state.searchOtherSources(tvBox)
-                                }, Modifier.fillMaxWidth(), primary = false)
-                            }
-                        }
-                    }
                 }
             }
         }

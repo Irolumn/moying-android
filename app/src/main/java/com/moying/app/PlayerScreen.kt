@@ -291,6 +291,8 @@ fun PlayerScreen(
                 autoNextCountdown != null || lockButtonVisible || showIntroSkip || !controller.playbackRequested
             ),
         ambientEnabled = surfaceVisible && active && !fullscreen && !pipMode && controller.isPlaying,
+        livePlayback = controller.isPlaying || controller.isBuffering,
+        refreshToken = position,
     )
     var posterGlowSeed by remember(movie.poster) { mutableStateOf(PosterColorExtractor.peek(movie.poster)) }
     LaunchedEffect(movie.poster) {

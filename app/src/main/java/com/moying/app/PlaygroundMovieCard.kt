@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -301,6 +302,7 @@ private class PosterMarginSample {
         val target = coordinates?.takeIf { it.isAttached } ?: return
         val source = backdrop?.coordinates?.takeIf { it.isAttached } ?: return
         if (source.size.width <= 0 || source.size.height <= 0) return
+        if (target.findRootCoordinates() !== source.findRootCoordinates()) return
         val origin = target.localPositionOf(source, Offset.Zero)
         val x = target.localPositionOf(source, Offset(source.size.width.toFloat(), 0f))
         val y = target.localPositionOf(source, Offset(0f, source.size.height.toFloat()))

@@ -38,13 +38,19 @@ private object VideoBackdropTuning {
     const val PoolSize = 3
 }
 
-/** 输入：玻璃折射开关与环境光开关；输出：随页面销毁的真实视频背景与低开销环境色，Android 13 以下不采样。 */
+/** 输入：玻璃折射开关、环境光开关与是否正在动态播放；输出：随页面销毁的真实视频背景，暂停时仅采样单帧静帧后停止轮询省电。 */
 @Composable
-fun rememberVideoBackdrop(enabled: Boolean, ambientEnabled: Boolean = false): VideoBackdrop {
+fun rememberVideoBackdrop(
+    enabled: Boolean,
+    ambientEnabled: Boolean = false,
+    livePlayback: Boolean = true,
+    refreshToken: Long = 0L,
+): VideoBackdrop {
     val backdrop = remember { VideoBackdrop() }
     SideEffect {
         backdrop.setEnabled(enabled)
         backdrop.setAmbientEnabled(ambientEnabled)
+        backdrop.setLivePlayback(livePlayback, refreshToken)
     }
     DisposableEffect(backdrop) { onDispose { backdrop.dispose() } }
     return backdrop
@@ -78,6 +84,8 @@ class VideoBackdrop internal constructor() {
     private var view: SurfaceView? = null
     private var enabled = false
     private var ambientEnabled = false
+    private var livePlayback = true
+    private var lastRefreshToken = 0L
     private var disposed = false
     private var surfaceReady = false
     private var bounds = Rect.Zero
@@ -149,6 +157,19 @@ class VideoBackdrop internal constructor() {
         ambientEnabled = next
         if (!next) ambientColors = null
         if (!enabled) {
+            handler.removeCallbacks(sample)
+            schedule()
+        }
+    }
+
+    /** 暂停时拿到首帧静帧即停表省电；恢复播放或拖动进度时自动重新采样。 */
+    internal fun setLivePlayback(live: Boolean, refreshToken: Long) {
+        val tokenChanged = refreshToken != lastRefreshToken
+        lastRefreshToken = refreshToken
+        val resumed = live && !livePlayback
+        livePlayback = live
+        if (disposed) return
+        if (resumed || (tokenChanged && !live && enabled)) {
             handler.removeCallbacks(sample)
             schedule()
         }
@@ -274,9 +295,12 @@ class VideoBackdrop internal constructor() {
         } else if (matches && !request.ambientOnly) {
             frame = null
         }
-        val delay = if (result == PixelCopy.SUCCESS) (nextCaptureAt - SystemClock.uptimeMillis()).coerceAtLeast(0L)
-            else VideoBackdropTuning.RetryIntervalMillis
-        schedule(delay)
+        val shouldContinue = livePlayback || (enabled && frame == null)
+        if (shouldContinue) {
+            val delay = if (result == PixelCopy.SUCCESS) (nextCaptureAt - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+                else VideoBackdropTuning.RetryIntervalMillis
+            schedule(delay)
+        }
     }
 
     private fun obtainAmbientBitmap(width: Int, height: Int): Bitmap? {

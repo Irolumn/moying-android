@@ -30,6 +30,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -41,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -310,6 +314,7 @@ class MainActivity : ComponentActivity() {
         val keyboard = LocalSoftwareKeyboardController.current
         var appearanceMessage by remember { mutableStateOf<String?>(null) }
         var toastMessage by remember { mutableStateOf<String?>(null) }
+        var quickActionMovie by remember { mutableStateOf<Movie?>(null) }
         var lastBackPressAt by remember { mutableLongStateOf(0L) }
         var sleepTimerMinutes by rememberSaveable { mutableStateOf<Int?>(null) }
         var sleepTimerRemainingSec by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -657,7 +662,8 @@ class MainActivity : ComponentActivity() {
                                     posterGlass = appearance.glassTuningState(GlassArea.POSTER),
                                     panelGlass = appearance.glassTuningState(GlassArea.PANELS),
                                     bottomPadding = navigationContentPadding + Theme.Space.Section,
-                                    heroState = heroTransition)
+                                    heroState = heroTransition,
+                                    onQuickActionMovie = { quickActionMovie = it })
                             }
                         }
                         Theme.PagerMotion.HistoryPage -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -818,6 +824,80 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                   }
+                }
+            }
+            // 同窗口海报长按液态玻璃快捷菜单（位于主窗口内，直接折射壁纸背景，避免独立 Dialog 跨窗口异常与闪屏）。
+            LaunchedEffect(panels.active, pageNavigation.committedPage) {
+                if (panels.active != null || pageNavigation.committedPage != Theme.PagerMotion.HomePage) {
+                    quickActionMovie = null
+                }
+            }
+            var displayedQuickMovie by remember { mutableStateOf<Movie?>(null) }
+            LaunchedEffect(quickActionMovie) { quickActionMovie?.let { displayedQuickMovie = it } }
+            BackHandler(enabled = !inPipMode && quickActionMovie != null) { quickActionMovie = null }
+            val quickMenuVisible = !fullscreen && !inPipMode && quickActionMovie != null && displayedQuickMovie != null
+            AnimatedVisibility(
+                visible = quickMenuVisible,
+                modifier = Modifier.matchParentSize(),
+                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
+                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)),
+            ) {
+                val scrimInteraction = remember { MutableInteractionSource() }
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(Theme.Appearance.PanelScrim)
+                        .clickable(interactionSource = scrimInteraction, indication = null) { quickActionMovie = null }
+                        .padding(horizontal = Theme.Space.XLarge),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    displayedQuickMovie?.let { target ->
+                        val fav = repository.isFavorite(target.id)
+                        val shape = RoundedCornerShape(Theme.Appearance.PanelRadius)
+                        val rim = Brush.verticalGradient(listOf(Theme.Glass.RimLight, Theme.Colors.Border.copy(alpha = .5f), Theme.Glass.RimBottom))
+                        val cardInteraction = remember { MutableInteractionSource() }
+                        CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
+                            AmbientGlassSurface(
+                                Modifier.widthIn(max = 420.dp).fillMaxWidth()
+                                    .appleFloatingShadow(shape, elevation = 24.dp)
+                                    .border(Theme.Space.Hairline, rim, shape)
+                                    .clickable(interactionSource = cardInteraction, indication = null) {},
+                                shape = shape,
+                                lightResponse = false,
+                                style = CatalogGlassStyle.SCROLL,
+                            ) {
+                                Column(Modifier.padding(Theme.Space.XLarge), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
+                                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
+                                        AssetImage(
+                                            target.poster, target.title,
+                                            Modifier.width(52.dp).aspectRatio(Theme.Size.CoverAspect).clip(RoundedCornerShape(Theme.Radius.Poster)),
+                                        )
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
+                                            AppText(target.title, style = Theme.Type.Section, maxLines = 3)
+                                            val meta = listOf(target.year, target.genres, target.status).filter { it.isNotBlank() }.joinToString(" · ")
+                                            if (meta.isNotBlank()) AppText(meta, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
+                                        }
+                                        IconAction("关闭菜单", Theme.IconPaths.Close, { quickActionMovie = null })
+                                    }
+                                    ActionButton("立即播放", {
+                                        quickActionMovie = null
+                                        openMovie(target, repository.history.find { it.movieId == target.id })
+                                    }, Modifier.fillMaxWidth())
+                                    ActionButton(if (fav) "取消收藏" else "加入收藏", {
+                                        repository.setFavorite(target, !fav)
+                                        quickActionMovie = null
+                                    }, Modifier.fillMaxWidth(), primary = false)
+                                    if (repository.sources.any { it.id != homeState.sourceId }) {
+                                        ActionButton("在其他片源搜索《${target.title}》", {
+                                            quickActionMovie = null
+                                            homeState.recordSearchHistory(target.title)
+                                            homeState.setQuery(target.title)
+                                            homeState.searchOtherSources(repository)
+                                        }, Modifier.fillMaxWidth(), primary = false)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             var lastToastText by remember { mutableStateOf("") }

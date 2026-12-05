@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalDensity
@@ -171,7 +172,14 @@ internal fun AmbientGlassSurface(
                 // 输入按压动画；输出仅draw失效，海报采样源不会因逐帧压力而反复重组。
                 val progress = (materialProgressProvider?.invoke() ?: materialProgress ?: touchInteraction.pressProgress).coerceIn(0f, Theme.NavGlass.MaxPress)
                 val contact = touchInteraction.touch ?: Offset(size.width / 2f, size.height / 2f)
-                val canSample = backdrop?.ready == true && (alignedBackdrop || !bounds.isEmpty)
+                val sourceCoordinates = backdrop?.coordinates?.takeIf { it.isAttached }
+                val targetCoordinates = coordinates?.takeIf { it.isAttached }
+                // 仅在同一 Android 窗口的坐标系内投影背景；若误用于独立 Dialog/Popup 窗口，优雅回退不闪退。
+                val sameHierarchy = alignedBackdrop || (
+                    sourceCoordinates != null && targetCoordinates != null &&
+                        sourceCoordinates.findRootCoordinates() === targetCoordinates.findRootCoordinates()
+                    )
+                val canSample = backdrop?.ready == true && sameHierarchy && (alignedBackdrop || !bounds.isEmpty)
                 if (material != null && backdrop != null && canSample) {
                     // 直接使用导航同一材质，仅保留卡片自身圆角；卡片不绘制导航选中胶囊。
                     material.update(sampleSize, samplePadding, Rect.Zero, contact * sampleScale, progress, cornerRadii = sampleRadii,
@@ -193,8 +201,6 @@ internal fun AmbientGlassSurface(
                             alignedRecordingReady = true
                         }
                     } else {
-                        val sourceCoordinates = backdrop.coordinates?.takeIf { it.isAttached }
-                        val targetCoordinates = coordinates?.takeIf { it.isAttached }
                         val origin = if (sourceCoordinates != null && targetCoordinates != null)
                             targetCoordinates.localPositionOf(sourceCoordinates, Offset.Zero)
                         else Offset(backdrop.bounds.left - bounds.left, backdrop.bounds.top - bounds.top)
