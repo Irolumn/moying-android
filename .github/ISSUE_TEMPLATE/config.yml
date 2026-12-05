@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: GitHub Discussions 交流区
+    url: https://github.com/Irolumn/moying-android/discussions
+    about: 使用疑问、片源格式探讨、外观配色分享或轻度想法交流
+  - name: 下载最新正式版 APK
+    url: https://github.com/Irolumn/moying-android/releases/latest
+    about: 反馈问题前可先确认最新版是否已经修复

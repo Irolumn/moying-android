@@ -1,0 +1,44 @@
+name: Bug 反馈 / Bug Report
+description: 反馈闪退、播放异常、界面错位或液态玻璃渲染问题 / Report a crash, playback bug, or visual glitch
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量补充版本与复现步骤，方便快速定位与修复。
+        Thanks for reporting! Please include your app/Android version and reproduction steps.
+
+  - type: input
+    id: app_version
+    attributes:
+      label: 应用版本 / App Version
+      description: 可在 GitHub Release 文件名或系统应用信息中查看
+      placeholder: "例如 v1.9.67"
+    validations:
+      required: true
+
+  - type: input
+    id: device_info
+    attributes:
+      label: 设备与系统版本 / Device & Android Version
+      placeholder: "例如 小米 14 / Android 15 (HyperOS 2)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: 问题描述与复现步骤 / Description & Steps to Reproduce
+      placeholder: |
+        1. 打开首页 / 播放某部影片
+        2. 点击或长按 ...
+        3. 实际发生了 ...（预期应该 ...）
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图、录屏或补充信息（可选） / Screenshots or Logs (Optional)
+      description: 涉及液态玻璃或排版问题时，附上截图会大幅加快修复速度

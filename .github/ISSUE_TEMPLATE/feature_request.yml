@@ -1,0 +1,27 @@
+name: 功能建议 / Feature Request
+description: 提出新功能、播放体验改进或视觉动效想法 / Suggest a new feature or UX improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景 / Use Case
+      description: 你在什么场景下希望有这个能力？
+      placeholder: "例如：横屏追剧时希望支持..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的实现方式 / Proposed Solution
+      placeholder: "简述你期待的交互方式或效果"
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 参考案例或截图（可选） / References (Optional)
+      placeholder: "如有其他应用或设计参考可贴在这里"
