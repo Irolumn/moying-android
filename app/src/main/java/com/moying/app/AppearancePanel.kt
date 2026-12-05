@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -167,6 +168,12 @@ fun AppearancePanelContent(
                 }
             }
             AppearanceSection("播放与习惯") {
+                val appContext = LocalContext.current
+                PlaybackEngineSelector(appearance.playbackEngine) { engine ->
+                    appearance.setPlaybackEngine(engine)
+                    PlaybackSession.get(appContext).controller.switchEngine(engine, persist = true)
+                }
+                SettingsDivider()
                 MoyingSwitch(
                     label = "播完自动连播下一集",
                     subtitle = "剧集播完或跳过片尾时倒计时切至下一集",
@@ -259,6 +266,53 @@ private fun WallpaperSoftnessSlider(appearance: AppAppearanceState) {
             describeValue = { "$it%" },
             onPreviewChange = { previewPercent = it },
         )
+    }
+}
+
+@Composable
+private fun PlaybackEngineSelector(selected: PlaybackEngine, onSelect: (PlaybackEngine) -> Unit) {
+    val feedback = LocalInteractionHaptics.current
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+        ) {
+            Column(Modifier.weight(1f)) {
+                AppText("播放内核", style = Theme.Type.Body)
+                AppText(selected.subtitle, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+            }
+            Row(
+                Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                    .background(Theme.Colors.Elevated.copy(alpha = .7f))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                PlaybackEngine.entries.forEach { engine ->
+                    val active = selected == engine
+                    Box(
+                        Modifier.heightIn(min = 34.dp)
+                            .clip(RoundedCornerShape(Theme.Radius.Pill))
+                            .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
+                            .hapticClickable {
+                                if (!active) feedback.detent()
+                                onSelect(engine)
+                            }
+                            .padding(horizontal = Theme.Space.Medium),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppText(
+                            engine.label,
+                            style = Theme.Type.Label,
+                            color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

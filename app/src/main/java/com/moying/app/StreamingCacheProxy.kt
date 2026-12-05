@@ -305,6 +305,14 @@ internal class StreamingCacheProxy(
     fun stats(url: String, contentKey: String = "", headers: Map<String, String> = emptyMap()): StreamCacheStats =
         findEntry(url, contentKey, headers)?.let { stats(it, 0) } ?: StreamCacheStats()
 
+    /** 若代理已嗅探到 HLS 清单（manifest 或 mpegurl MIME），直接告知 Media3 避免无扩展名代理 URL 误判。 */
+    fun isKnownHls(url: String, contentKey: String = "", headers: Map<String, String> = emptyMap()): Boolean {
+        val item = findEntry(url, contentKey, headers) ?: return false
+        return item.manifest != null ||
+            item.mime.contains("mpegurl", ignoreCase = true) ||
+            item.url.contains(".m3u", ignoreCase = true)
+    }
+
     fun availableDiskBytes(): Long? =
         diskAvailableBytesOverride?.invoke()
             ?: (if (directory.isDirectory) directory else appContext.filesDir).usableSpace

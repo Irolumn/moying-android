@@ -19,6 +19,12 @@ interface PlayerController {
     val hasRenderedVideoFrame: Boolean get() = isPlaying && !isBuffering
     /** 主界面 SurfaceView 是否已接管播放画布（用于小窗回主屏时无黑闪无缝交接）。 */
     val mainSurfaceAttached: Boolean get() = false
+    /** 当前生效的播放内核。 */
+    val engine: PlaybackEngine get() = PlaybackEngine.SYSTEM
+    /** 供播放器控制栏展示的精炼内核徽标（例如 "Media3 · 硬解" / "系统内核"）。 */
+    val engineBadge: String get() = if (engine == PlaybackEngine.MEDIA3) "Media3" else "系统内核"
+    /** 热切换播放内核并无缝保留当前集、进度、倍速与画布；persist=true 时同时写入全局偏好。 */
+    fun switchEngine(target: PlaybackEngine, persist: Boolean = false) { }
     val errorMessage: String? get() = null
     val videoAspectRatio: Float? get() = null
     /** 系统网络缓冲回调换算出的媒体位置（毫秒），不是磁盘缓存大小。 */

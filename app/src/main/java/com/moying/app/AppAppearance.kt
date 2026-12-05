@@ -58,6 +58,12 @@ enum class AppStylePack(val label: String, val wallpaper: BuiltInWallpaper?) {
     val wallpaperAsset: String? get() = wallpaper?.asset
 }
 
+/** 可热切换的播放内核：默认使用次世代 Media3 (ExoPlayer)，随时可一键回退系统原生 MediaPlayer。 */
+enum class PlaybackEngine(val label: String, val subtitle: String) {
+    MEDIA3("Media3", "次世代 ExoPlayer 内核 · 精准 Seek 与 HLS 强兼容（推荐）"),
+    SYSTEM("系统原生", "系统 MediaPlayer 兼容回退内核"),
+}
+
 /** 输入：应用上下文；输出：播放缓存与预取的流量开关（设置页与缓存代理共用）。 */
 internal object PlaybackNetworkPreferences {
     private const val FileName = "moying-playback"
@@ -67,6 +73,7 @@ internal object PlaybackNetworkPreferences {
     private const val HoldSpeedKey = "hold-speed"
     private const val DoubleTapSeekKey = "double-tap-seek"
     private const val AutoPipOnLeaveKey = "auto-pip-on-leave"
+    private const val PlaybackEngineKey = "playback-engine"
 
     /** 默认仅 Wi-Fi 预缓存，移动数据下只按播放进度缓存当前集。 */
     fun read(context: Context): Boolean =
@@ -113,6 +120,16 @@ internal object PlaybackNetworkPreferences {
 
     fun writeAutoPipOnLeave(context: Context, value: Boolean) {
         context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putBoolean(AutoPipOnLeaveKey, value).apply()
+    }
+
+    /** 默认启用 Media3 内核；老版本升级或用户手动切换时均可无缝读写。 */
+    fun readPlaybackEngine(context: Context): PlaybackEngine {
+        val raw = context.getSharedPreferences(FileName, Context.MODE_PRIVATE).getString(PlaybackEngineKey, null)
+        return PlaybackEngine.entries.firstOrNull { it.name == raw } ?: PlaybackEngine.MEDIA3
+    }
+
+    fun writePlaybackEngine(context: Context, engine: PlaybackEngine) {
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putString(PlaybackEngineKey, engine.name).apply()
     }
 }
 
@@ -246,6 +263,8 @@ class AppAppearanceState internal constructor(private val context: Context) {
     val doubleTapSeekEnabled: Boolean get() = selectedDoubleTapSeek
     private var selectedAutoPipOnLeave by mutableStateOf(PlaybackNetworkPreferences.readAutoPipOnLeave(context))
     val autoPipOnLeave: Boolean get() = selectedAutoPipOnLeave
+    private var selectedPlaybackEngine by mutableStateOf(PlaybackNetworkPreferences.readPlaybackEngine(context))
+    val playbackEngine: PlaybackEngine get() = selectedPlaybackEngine
     private var selectedWallpaperSoftness by mutableFloatStateOf(
         preferences.getFloat("wallpaper-softness", 0.25f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.25f,
     )
@@ -290,6 +309,12 @@ class AppAppearanceState internal constructor(private val context: Context) {
     fun setAutoPipOnLeave(enabled: Boolean) {
         selectedAutoPipOnLeave = enabled
         PlaybackNetworkPreferences.writeAutoPipOnLeave(context, enabled)
+    }
+
+    fun setPlaybackEngine(engine: PlaybackEngine) {
+        if (selectedPlaybackEngine == engine) return
+        selectedPlaybackEngine = engine
+        PlaybackNetworkPreferences.writePlaybackEngine(context, engine)
     }
 
     fun setWallpaperSoftness(value: Float) {

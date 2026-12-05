@@ -982,8 +982,33 @@ fun PlayerScreen(
                             ActionButton("重试", ::playOrRetry)
                             ActionButton("换源", { togglePanel("换源") }, primary = false)
                         }
+                        if (resolutionError == null && currentUrl.isNotBlank()) {
+                            val fallbackEngine = if (controller.engine == PlaybackEngine.MEDIA3) {
+                                PlaybackEngine.SYSTEM
+                            } else PlaybackEngine.MEDIA3
+                            val fallbackLabel = if (fallbackEngine == PlaybackEngine.SYSTEM) {
+                                "切到系统内核并续播"
+                            } else "切到 Media3 并续播"
+                            ActionButton(
+                                fallbackLabel,
+                                {
+                                    controller.switchEngine(fallbackEngine, persist = false)
+                                    feedback = GestureFeedback("已切至${fallbackEngine.label}内核并续播")
+                                },
+                                primary = false,
+                            )
+                        }
                     }
                 }
+            }
+            // 竖屏画面右上角微胶囊：随播放控件淡入淡出，展示当前生效的播放内核与硬解状态。
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !fullscreen && active && playbackControlsVisible && !heroOpeningActive,
+                modifier = Modifier.align(Alignment.TopEnd).padding(Theme.Space.Medium),
+                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
+                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+            ) {
+                EngineStatusCapsule(controller.engineBadge)
             }
             // 显式暂停时在画面中央给出克制的玻璃播放按钮（弹簧缩放淡入淡出）。
             val showCenterPausePlay = active && !locked && !controller.playbackRequested && !controller.isBuffering &&
@@ -1112,6 +1137,8 @@ fun PlayerScreen(
                             maxLines = Playback.FirstEpisode,
                             modifier = Modifier.weight(Theme.Size.Weight).then(titleMarquee),
                         )
+                        Spacer(Modifier.width(Theme.Space.XSmall))
+                        EngineStatusCapsule(controller.engineBadge)
                     }
                 }
             }
@@ -1962,6 +1989,26 @@ private fun PlayerSynopsis(movieId: String, synopsis: String) {
 }
 
 /** 选集与缓存操作解耦：普通态整格专心切集，缓存态整格点击下载/暂停/重试，彻底消除 22dp 误触。 */
+@Composable
+private fun EngineStatusCapsule(badge: String) {
+    val shape = RoundedCornerShape(Theme.Radius.Pill)
+    Row(
+        Modifier.clip(shape)
+            .background(Color(0x7A0B101A))
+            .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.36f), shape)
+            .padding(horizontal = Theme.Space.Small, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            Modifier.size(5.dp)
+                .clip(shape)
+                .background(Theme.Colors.Accent),
+        )
+        AppText(badge, style = Theme.Type.Micro, color = Theme.Colors.OnMedia, maxLines = 1)
+    }
+}
+
 @Composable
 private fun EpisodeCacheTile(
     label: String,

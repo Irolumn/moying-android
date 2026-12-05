@@ -572,13 +572,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        LaunchedEffect(returningFromFloating, controller.mainSurfaceAttached) {
+        LaunchedEffect(returningFromFloating, controller.mainSurfaceAttached, controller.hasRenderedVideoFrame, controller.errorMessage) {
             if (!returningFromFloating) return@LaunchedEffect
-            if (controller.mainSurfaceAttached) {
+            if (controller.mainSurfaceAttached && (controller.hasRenderedVideoFrame || controller.errorMessage != null)) {
                 FloatingPlayerWindow.dismiss(keepPlayback = true)
                 returningFromFloating = false
             } else {
-                delay(280L)
+                delay(320L)
                 if (returningFromFloating) {
                     FloatingPlayerWindow.dismiss(keepPlayback = true)
                     returningFromFloating = false

@@ -11,8 +11,8 @@ android {
         applicationId = "com.moying.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 120
-        versionName = "1.9.71"
+        versionCode = 121
+        versionName = "2.0.0"
         testInstrumentationRunner = "com.moying.app.SourceDeletionInstrumentation"
     }
     buildFeatures { compose = true }
@@ -50,5 +50,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     // 窗口尺寸类：按窗口宽度/高度断点分支，不依赖设备型号。
     implementation("androidx.window:window-core:1.5.0")
+    // Media3 ExoPlayer 核心与 HLS 支持（不引入 media3-ui，严控包体增量）。
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

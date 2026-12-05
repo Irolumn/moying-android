@@ -32,7 +32,7 @@ data class RetainedPlayback(
 
 /** 输入：应用上下文；输出：跨页面与 Activity 重建复用的单一播放会话。 */
 class PlaybackSession private constructor(context: Context) {
-    val controller: PlayerController = AndroidPlayerController(context.applicationContext)
+    val controller: PlayerController = SwitchablePlayerController(context.applicationContext)
     var selection by mutableStateOf<RetainedPlayback?>(null)
         private set
     private val handler = Handler(Looper.getMainLooper())
