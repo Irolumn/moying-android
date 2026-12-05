@@ -586,7 +586,44 @@ internal class StreamingCacheProxy(
             val targetRole = nextRoles[entry] ?: 0
             if (entry.roles != targetRole) entry.roles = targetRole
         }
+        pruneInactiveEntries()
         scheduleDeletedCleanup()
+    }
+
+    /** 长时间追剧后按最近访问顺序裁剪非活跃内存注册表，防止热路径扫描表随观看时长无限增长。 */
+    private fun pruneInactiveEntries() {
+        if (entries.size <= 128) return
+        val victims = entries.values
+            .filter { !it.pinned && !it.offlineRun && it.roles == 0 && it.requests == 0 && !it.downloading && it.sockets.isEmpty() && it.relays.isEmpty() }
+            .sortedBy { it.lastAccess }
+        val excess = (entries.size - 96).coerceAtLeast(0)
+        if (excess <= 0 || victims.isEmpty()) return
+        synchronized(registration) {
+            victims.take(excess).forEach { candidate ->
+                if (!candidate.pinned && !candidate.offlineRun && candidate.roles == 0 && candidate.requests == 0 && !candidate.downloading) {
+                    entries.remove(candidate.request, candidate)
+                    byId.remove(candidate.id, candidate)
+                    candidate.ranges.values.forEach { span -> rangeFiles.remove(span.file.absolutePath, span) }
+                }
+            }
+        }
+    }
+
+    /** 当上游媒体版本校验值（ETag / Last-Modified）发生变化时，立即作废旧稀疏区间，避免混入旧版本分片。 */
+    private fun invalidateMismatchedSpans(value: Entry, validator: String?) {
+        if (validator == null || value.ranges.isEmpty()) return
+        synchronized(value.ranges) {
+            value.ranges.values.forEach { span ->
+                if (span.validator != validator) {
+                    synchronized(span) {
+                        if (span.validator != validator) {
+                            span.available = 0L
+                            span.validator = null
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun prefetchLoop(root: Entry, upcoming: Boolean) {
@@ -754,7 +791,10 @@ internal class StreamingCacheProxy(
                 if (offline) recordOfflineIssue(value, epoch, httpOfflineIssue(status))
                 return
             }
-            if (!offline) value.validator = responseValidator
+            if (!offline) {
+                value.validator = responseValidator
+                invalidateMismatchedSpans(value, responseValidator)
+            }
             val mime = connection.contentType.orEmpty().substringBefore(';').trim()
             if (offline && (mime.equals("text/html", true) || mime.contains("json", true))) {
                 throw OfflineResponseException("片源返回了网页或错误信息，请刷新片源或换线路")
@@ -830,6 +870,7 @@ internal class StreamingCacheProxy(
                     value.available = data.size.toLong()
                     value.length = data.size.toLong()
                     value.validator = responseValidator
+                    invalidateMismatchedSpans(value, responseValidator)
                     value.complete = true
                 }
             } else {
@@ -895,7 +936,10 @@ internal class StreamingCacheProxy(
                             }
                             value.length = length
                             value.mime = mime.ifBlank { "application/octet-stream" }
-                            if (offline) value.validator = if (resumed) responseValidator ?: previousValidator else responseValidator
+                            if (offline) {
+                                value.validator = if (resumed) responseValidator ?: previousValidator else responseValidator
+                                invalidateMismatchedSpans(value, value.validator)
+                            }
                             value.signal.notifyAll()
                         }
                     }
@@ -1236,6 +1280,29 @@ internal class StreamingCacheProxy(
         }
         visit(root, 0)
         return seen.toList()
+    }
+
+    /** 校验某条已标记完成的离线缓存是否在磁盘上完整可读（含 HLS 变体与音轨依赖树）。 */
+    fun verifyOfflineIntegrity(url: String, contentKey: String, headers: Map<String, String> = emptyMap()): Boolean {
+        initialized.await()
+        if (url.isBlank()) return false
+        val root = entry(url, contentKey, headers)
+        val tree = restoreTree(root)
+        if (!offlineTreeComplete(root)) return false
+        fun diskOk(value: Entry, depth: Int): Boolean {
+            if (depth > 6 || !value.file.isFile) return false
+            if (value.length >= 0L && value.file.length() < value.length) return false
+            val manifest = value.manifest ?: return value.file.length() > 0L
+            if (manifest.variants.isNotEmpty()) {
+                val video = offlineVariant(value, manifest) ?: return false
+                val audio = offlineAudio(value, manifest)
+                return diskOk(video, depth + 1) && (audio == null || diskOk(audio, depth + 1))
+            }
+            return manifest.segments.isNotEmpty() && manifest.segments.all { seg ->
+                diskOk(seg.entry, depth + 1) && seg.dependencies.all { dep -> diskOk(dep, depth + 1) }
+            }
+        }
+        return tree.isNotEmpty() && diskOk(root, 0)
     }
 
     /** Release one record; shared HLS resources and active playback remain available. */
@@ -1592,8 +1659,12 @@ internal class StreamingCacheProxy(
                 }
                 if (earlyStart != null && earlyStart > value.available && value.manifest == null &&
                     request[0] != "HEAD") {
-                    value.prefixSuppressed = true
-                    requestPriorityUpdate()
+                    // 区分小体积尾置 moov 元数据探测与真正的用户远跳 Seek：小探测不抑制首段前缀下载，加快起播。
+                    val isSmallMetadataProbe = earlyEnd != null && (earlyEnd - earlyStart) in 0L..(512L * 1024L)
+                    if (!isSmallMetadataProbe) {
+                        value.prefixSuppressed = true
+                        requestPriorityUpdate()
+                    }
                     relay(value, output, earlyStart, earlyRange.groupValues[2].toLongOrNull(), false, true)
                     return
                 }
@@ -1783,7 +1854,7 @@ internal class StreamingCacheProxy(
             activeRangeFiles.compute(span.file.absolutePath) { _, count -> (count ?: AtomicLong()).also { it.incrementAndGet() } }
             try { synchronized(span) {
                 if (!span.file.exists()) span.available = 0L
-                if (value.validator != null && span.validator != null && value.validator != span.validator) span.available = 0L
+                if (value.validator != null && span.validator != value.validator) span.available = 0L
                 fun sendHeaders() {
                     if (headersSent) return
                     val last = end?.let { if (value.length >= 0) min(it, value.length - 1) else it } ?: value.length - 1

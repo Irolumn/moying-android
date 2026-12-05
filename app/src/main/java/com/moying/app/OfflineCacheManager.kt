@@ -273,6 +273,28 @@ internal class OfflineCacheManager internal constructor(
         for (owner in owners) {
             runCacheMaintenance("Restore offline cache") { cache.restoreOfflineOwnersWithHeaders(listOf(owner)) }
         }
+        // 启动后后台校验已标记完成的离线缓存树，若磁盘分片或 HLS 音轨缺失则自动标出「修复下载」入口。
+        val completedToCheck = synchronized(lock) {
+            records.values.filter { it.status == OfflineStatus.COMPLETED && it.url.isNotBlank() }.toList()
+        }
+        var integrityChanged = false
+        for (record in completedToCheck) {
+            val intact = runCatching { cache.verifyOfflineIntegrity(record.url, record.cacheKey, record.headers) }.getOrDefault(true)
+            if (!intact) {
+                synchronized(lock) {
+                    val latest = records[record.cacheKey]
+                    if (latest != null && latest.status == OfflineStatus.COMPLETED) {
+                        records[record.cacheKey] = latest.copy(
+                            status = OfflineStatus.FAILED,
+                            message = "缓存文件不完整，点击修复下载",
+                            updatedAt = System.currentTimeMillis(),
+                        )
+                        integrityChanged = true
+                    }
+                }
+            }
+        }
+        if (integrityChanged) publish(true)
         while (running) {
             val deletes = synchronized(lock) {
                 val values = pendingDeletes.values.toList()

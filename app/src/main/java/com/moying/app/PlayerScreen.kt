@@ -78,6 +78,14 @@ import kotlinx.coroutines.withContext
 private val PlaybackToggleIconOffset = Theme.Size.PlayerIconInset - Theme.Size.PlayerRowShift
 private const val IntroSettingsPanel = "片头设置"
 private const val SleepTimerPanel = "定时关闭"
+private const val ConfirmSwitchPanel = "确认目标集数"
+
+private data class PendingEpisodeSwitch(
+    val targetName: String,
+    val episodes: List<Episode>,
+    val suggestedNumber: Int,
+    val onConfirm: (episodeNumber: Int, inheritPosition: Boolean) -> Unit,
+)
 private const val MinimumIntroEndMillis = 1_000L
 private const val MinimumOutroMillis = 5_000L
 private const val MaximumOutroMillis = 600_000L
@@ -216,6 +224,8 @@ fun PlayerScreen(
     var searchedSources by remember { mutableStateOf(false) }
     var sourceError by remember { mutableStateOf<String?>(null) }
     var switchNotice by remember { mutableStateOf<String?>(null) }
+    var pendingSwitch by remember(movie.id) { mutableStateOf<PendingEpisodeSwitch?>(null) }
+    var pendingSwitchInheritPos by remember(movie.id) { mutableStateOf(false) }
     var alternatives by remember(movie.id) { mutableStateOf(emptyList<Movie>()) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -449,18 +459,19 @@ fun PlayerScreen(
         }
         panel = null; controlsVisible = true
     }
-    /** 宽容换源：优先精确匹配当前集；命名不一致时也允许切过去，自动打开选集方便核对。 */
+    /** 宽容换源：精确匹配或单集影片直接切换；多集且命名不一致时保留当前播放并弹出确认选集，避免串集误切。 */
     fun selectRoute(target: PlaybackRoute) {
         if (!activeNow.value) return
         autoNextCountdown = null
         if (target.id != routeId) {
             val match = currentEpisode?.let { matchRouteEpisode(it, listOf(target)) }
-            saveProgress()
-            loadedPlaybackKey = null
             if (match != null) {
+                saveProgress()
+                loadedPlaybackKey = null
                 episode = match.episode.number
                 routeId = target.id
                 panel = null
+                pendingSwitch = null
                 switchNotice = null
                 controlsVisible = true
             } else {
@@ -472,11 +483,36 @@ fun PlayerScreen(
                     switchNotice = "「${target.name}」暂无可播放剧集"
                     return
                 }
-                position = Playback.Start
-                episode = fallback.number
-                routeId = target.id
-                switchNotice = "已切到「${target.name}」，集数命名不同请核对选集"
-                panel = "选集"
+                if (playable.size <= 1) {
+                    saveProgress()
+                    loadedPlaybackKey = null
+                    position = Playback.Start
+                    episode = fallback.number
+                    routeId = target.id
+                    panel = null
+                    pendingSwitch = null
+                    switchNotice = null
+                    controlsVisible = true
+                    return
+                }
+                pendingSwitchInheritPos = false
+                pendingSwitch = PendingEpisodeSwitch(
+                    targetName = target.name,
+                    episodes = playable,
+                    suggestedNumber = fallback.number,
+                    onConfirm = { chosenNumber, inheritPosition ->
+                        saveProgress()
+                        loadedPlaybackKey = null
+                        if (!inheritPosition) position = Playback.Start
+                        episode = chosenNumber
+                        routeId = target.id
+                        pendingSwitch = null
+                        switchNotice = null
+                        panel = null
+                        controlsVisible = true
+                    },
+                )
+                panel = ConfirmSwitchPanel
                 controlsVisible = true
             }
         } else {
@@ -487,20 +523,47 @@ fun PlayerScreen(
         if (!activeNow.value || onSwitchMovie == null) return
         val targetRoutes = repository.getPlaybackRoutes(target.id)
         val match = currentEpisode?.let { matchRouteEpisode(it, targetRoutes) }
-        saveProgress()
         if (match != null) {
+            saveProgress()
+            pendingSwitch = null
             onSwitchMovie(target, WatchHistory(target.id, match.episode.number, position, knownDuration,
                 System.currentTimeMillis(), routeId = match.route.id))
         } else {
             val fallbackRoute = targetRoutes.firstOrNull { r -> r.episodes.any { it.url.isNotBlank() } }
-            val fallbackEpisode = fallbackRoute?.episodes?.firstOrNull { it.number == episode && it.url.isNotBlank() }
-                ?: fallbackRoute?.episodes?.firstOrNull { it.url.isNotBlank() }
+            val playable = fallbackRoute?.episodes?.filter { it.url.isNotBlank() }.orEmpty()
+            val fallbackEpisode = playable.firstOrNull { it.number == episode } ?: playable.firstOrNull()
             if (fallbackRoute == null || fallbackEpisode == null) {
                 switchNotice = "该片源暂无可播放剧集"
                 return
             }
-            onSwitchMovie(target, WatchHistory(target.id, fallbackEpisode.number, Playback.Start, target.durationMillis,
-                System.currentTimeMillis(), routeId = fallbackRoute.id))
+            if (playable.size <= 1) {
+                saveProgress()
+                pendingSwitch = null
+                onSwitchMovie(target, WatchHistory(target.id, fallbackEpisode.number, Playback.Start, target.durationMillis,
+                    System.currentTimeMillis(), routeId = fallbackRoute.id))
+                return
+            }
+            pendingSwitchInheritPos = false
+            pendingSwitch = PendingEpisodeSwitch(
+                targetName = "${target.title} · ${fallbackRoute.name}",
+                episodes = playable,
+                suggestedNumber = fallbackEpisode.number,
+                onConfirm = { chosenNumber, inheritPosition ->
+                    saveProgress()
+                    pendingSwitch = null
+                    panel = null
+                    onSwitchMovie(target, WatchHistory(
+                        target.id,
+                        chosenNumber,
+                        if (inheritPosition) position else Playback.Start,
+                        target.durationMillis,
+                        System.currentTimeMillis(),
+                        routeId = fallbackRoute.id,
+                    ))
+                },
+            )
+            panel = ConfirmSwitchPanel
+            controlsVisible = true
         }
     }
     fun cacheEpisodes(tracks: List<Episode>) {
@@ -1302,7 +1365,44 @@ fun PlayerScreen(
                             }
                             IconAction("关闭面板", Theme.IconPaths.Close, { panel = null; controlsVisible = true })
                         }
-                        if (activePanelName == SleepTimerPanel) {
+                        if (activePanelName == ConfirmSwitchPanel) {
+                            val req = pendingSwitch
+                            if (req != null) {
+                                Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                                    AppText(
+                                        "「${req.targetName}」集数命名与当前线路不同，请先选定目标集再切换，避免串集：",
+                                        style = Theme.Type.Caption,
+                                        color = Theme.Colors.MediaSecondary,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                                        PlayerChip(
+                                            if (pendingSwitchInheritPos) "进度：继承当前 ${formatTime(position)}" else "进度：从头播放",
+                                            { pendingSwitchInheritPos = !pendingSwitchInheritPos },
+                                            selected = pendingSwitchInheritPos,
+                                        )
+                                    }
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Fixed(panelColumns),
+                                        modifier = Modifier.weight(Theme.Size.Weight),
+                                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                                    ) {
+                                        items(req.episodes, key = { it.number }) { track ->
+                                            EpisodeCacheTile(
+                                                label = track.name,
+                                                selected = track.number == req.suggestedNumber,
+                                                available = true,
+                                                record = null,
+                                                downloadMode = false,
+                                                onPlay = { req.onConfirm(track.number, pendingSwitchInheritPos) },
+                                                onDownloadAction = {},
+                                                modifier = Modifier.heightIn(min = Theme.Size.Touch),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (activePanelName == SleepTimerPanel) {
                             SleepTimerPanelContent(
                                 selectedMinutes = sleepTimerMinutes,
                                 activeLabel = sleepTimerLabel,

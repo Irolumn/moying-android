@@ -97,6 +97,18 @@ class PlaybackSession private constructor(context: Context) {
         hostOwner = null
     }
 
+    @Volatile var confirmedPositionMillis: Long = Playback.Start
+        private set
+    @Volatile var pendingSeekMillis: Long? = null
+        private set
+
+    fun recordSeekIntent(positionMillis: Long) {
+        val target = positionMillis.coerceAtLeast(Playback.Start)
+        pendingSeekMillis = target
+        confirmedPositionMillis = target
+        controller.seek(target)
+    }
+
     /** 输入：影片/线路/集数/地址与初始进度；输出：相同媒体直接复用，换集换源才重新准备。 */
     fun ensurePlayback(media: RetainedPlayback, durationMillis: Long, startMillis: Long) {
         // 用户再次主动进入或恢复播放时解除删除抑制，允许重新记录新的观看进度。
@@ -104,6 +116,8 @@ class PlaybackSession private constructor(context: Context) {
         // 地址或请求头变化需要重新回源，解析完成前的空地址保留画布和待续播位置。
         if (selection == media) { updateActivity(); return }
         selection = media
+        confirmedPositionMillis = startMillis.coerceAtLeast(Playback.Start)
+        pendingSeekMillis = startMillis.takeIf { it > Playback.Start }
         resumeRequested = media.url.isNotBlank()
         active = desiredActive()
         cancelIdleCleanup()
@@ -132,7 +146,12 @@ class PlaybackSession private constructor(context: Context) {
         val current = selection ?: return
         if (suppressedHistoryKey == current.key) return
         if (expectedKey != null && expectedKey != current.key) return
-        val position = controller.getPosition()
+        val position = controller.getPosition().also { pos ->
+            if (pos > Playback.Start) {
+                confirmedPositionMillis = pos
+                pendingSeekMillis = null
+            }
+        }
         val duration = controller.getDuration()
         if (current.url.isNotBlank() && duration > Playback.Start) {
             repository.saveHistory(WatchHistory(current.movieId, current.episode, position, duration,

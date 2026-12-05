@@ -252,7 +252,8 @@ private fun groupedRecords(records: List<OfflineRecord>): List<OfflineRecordGrou
 
 private fun recordActionLabel(record: OfflineRecord): String = when (record.status) {
     OfflineStatus.QUEUED, OfflineStatus.WAITING, OfflineStatus.DOWNLOADING -> "暂停"
-    OfflineStatus.PAUSED, OfflineStatus.FAILED -> "继续"
+    OfflineStatus.PAUSED -> "继续"
+    OfflineStatus.FAILED -> if (record.message?.contains("修复") == true) "修复下载" else "重试"
     OfflineStatus.COMPLETED -> "播放"
 }
 
