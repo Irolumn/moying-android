@@ -45,6 +45,24 @@ object Theme {
         Color(0xFFF2F4F7), Color(0xFFFDFEFF), Color(0xFFE4EAF1), Color(0xFFD2DAE4),
         Color(0xFF18202B), Color(0xFF526174), Color(0xFF566375), Color(0xFF0760BD), Color(0xFFDDEBFC),
     )
+    // 曜夜影院：炭黑石墨配香槟金（深色）；雾灰纯白配深古铜（浅色），无壁纸时极富影院质感。
+    private val obsidianDark = Palette(
+        Color(0xFF0C0E12), Color(0xFF171B22), Color(0xFF222731), Color(0xFF303744),
+        Color(0xFFF4F1EA), Color(0xFFBCB6AA), Color(0xFF918B80), Color(0xFFD7B783), Color(0xFF352D20),
+    )
+    private val obsidianLight = Palette(
+        Color(0xFFF1F3F6), Color(0xFFFFFFFF), Color(0xFFE5E8EE), Color(0xFFCED4DE),
+        Color(0xFF161A22), Color(0xFF4F5663), Color(0xFF5D6574), Color(0xFF7A5B2B), Color(0xFFECE2D1),
+    )
+    // 暖纸书房：手工米纸配深陶棕（浅色）；烟棕炭配暖铜金（深色），温润护眼耐看。
+    private val warmPaperDark = Palette(
+        Color(0xFF15110F), Color(0xFF211B18), Color(0xFF2E2622), Color(0xFF453933),
+        Color(0xFFF5EFE7), Color(0xFFCBBFB2), Color(0xFF9E9082), Color(0xFFDDA972), Color(0xFF3C2B1E),
+    )
+    private val warmPaperLight = Palette(
+        Color(0xFFF3EDE3), Color(0xFFFFF9F0), Color(0xFFE8DFD2), Color(0xFFD4C7B4),
+        Color(0xFF261E18), Color(0xFF5C4E44), Color(0xFF6A5B50), Color(0xFF78452E), Color(0xFFE9D7CA),
+    )
     private val bunnyDark = Palette(
         Color(0xFF20121C), Color(0xFF2C1A27), Color(0xFF3C2836), Color(0xFF59394E),
         Color(0xFFFFF2F7), Color(0xFFEACAD9), Color(0xFFC3A4B5), Color(0xFFFFC2DE), Color(0xFF512941),
@@ -200,6 +218,8 @@ object Theme {
     private val isOriginal: Boolean get() = appearance.stylePack == AppStylePack.ORIGINAL
     private val targetPalette: Palette get() = when (appearance.stylePack) {
         AppStylePack.ORIGINAL -> if (isDark) originalDark else originalLight
+        AppStylePack.OBSIDIAN -> if (isDark) obsidianDark else obsidianLight
+        AppStylePack.WARM_PAPER -> if (isDark) warmPaperDark else warmPaperLight
         AppStylePack.CINEMA -> appearance.cinemaPalette ?: cinemaPalette(isDark, appearance.cinemaSeed)
         AppStylePack.TIME -> checkNotNull(appearance.timePalette)
         AppStylePack.BUNNY -> if (isDark) bunnyDark else bunnyLight
@@ -233,6 +253,31 @@ object Theme {
         SideEffect {
             animatedPalette = if (current == target) null else current
         }
+    }
+
+    internal data class PackPreviewSwatch(
+        val darkBg: Color,
+        val darkCard: Color,
+        val darkAccent: Color,
+        val lightBg: Color,
+        val lightCard: Color,
+        val lightAccent: Color,
+    )
+
+    internal fun previewSwatchFor(pack: AppStylePack): PackPreviewSwatch? = when (pack) {
+        AppStylePack.ORIGINAL -> PackPreviewSwatch(
+            originalDark.background, originalDark.surface, originalDark.accent,
+            originalLight.background, originalLight.surface, originalLight.accent,
+        )
+        AppStylePack.OBSIDIAN -> PackPreviewSwatch(
+            obsidianDark.background, obsidianDark.surface, obsidianDark.accent,
+            obsidianLight.background, obsidianLight.surface, obsidianLight.accent,
+        )
+        AppStylePack.WARM_PAPER -> PackPreviewSwatch(
+            warmPaperDark.background, warmPaperDark.surface, warmPaperDark.accent,
+            warmPaperLight.background, warmPaperLight.surface, warmPaperLight.accent,
+        )
+        else -> null
     }
 
     /** 深浅与配色一起更新，应用内各区域读取同一套颜色。 */

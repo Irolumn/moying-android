@@ -40,6 +40,8 @@ enum class BuiltInWallpaper(val label: String, val asset: String) {
 
 enum class AppStylePack(val label: String, val wallpaper: BuiltInWallpaper?) {
     ORIGINAL("原版", null),
+    OBSIDIAN("曜夜影院", null),
+    WARM_PAPER("暖纸书房", null),
     CINEMA("影院氛围", null),
     TIME("时间主题", null),
     BUNNY("云朵兔", BuiltInWallpaper.BUNNY),

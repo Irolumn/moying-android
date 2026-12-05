@@ -44,7 +44,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
@@ -196,25 +199,42 @@ internal fun RollingNumericText(
     }
 }
 
-/** 与三列海报等比例的柔和脉冲骨架占位块（尊重减弱动画设置）。 */
+/** 与三列海报等比例的低对比斜向光扫 Shimmer 骨架占位块（尊重减弱动画设置）。 */
 @Composable
 internal fun PosterSkeletonCard(modifier: Modifier = Modifier) {
     val reduced = LocalReducedMotion.current
-    val pulseAlpha = if (reduced) {
-        0.46f
+    val shimmerProgress = if (reduced) {
+        -1f
     } else {
-        val transition = rememberInfiniteTransition(label = "poster-skeleton")
+        val transition = rememberInfiniteTransition(label = "poster-shimmer")
         transition.animateFloat(
-            initialValue = 0.32f,
-            targetValue = 0.62f,
+            initialValue = -0.6f,
+            targetValue = 1.6f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 900),
-                repeatMode = RepeatMode.Reverse,
+                animation = tween(durationMillis = 1250),
+                repeatMode = RepeatMode.Restart,
             ),
-            label = "poster-skeleton-alpha",
+            label = "poster-shimmer-sweep",
         ).value
     }
-    val fill = Theme.Colors.Elevated.copy(alpha = pulseAlpha)
+    val baseFill = Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.44f else 0.56f)
+    val sheenColor = (if (Theme.isDark) Color.White else Color.White).copy(alpha = if (Theme.isDark) 0.11f else 0.34f)
+    val shimmerMod = if (reduced) Modifier.background(baseFill) else Modifier.drawWithCache {
+        onDrawBehind {
+            drawRect(baseFill)
+            val span = size.width * 0.72f
+            val centerX = size.width * shimmerProgress
+            drawRect(
+                Brush.linearGradient(
+                    0f to Color.Transparent,
+                    0.5f to sheenColor,
+                    1f to Color.Transparent,
+                    start = Offset(centerX - span, 0f),
+                    end = Offset(centerX + span, size.height * 0.65f),
+                ),
+            )
+        }
+    }
     Column(
         modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
@@ -223,25 +243,25 @@ internal fun PosterSkeletonCard(modifier: Modifier = Modifier) {
             Modifier.fillMaxWidth()
                 .aspectRatio(Theme.Size.CoverAspect)
                 .clip(RoundedCornerShape(Theme.PlaygroundGlass.PosterRadius))
-                .background(fill),
+                .then(shimmerMod),
         )
         Box(
             Modifier.fillMaxWidth(.86f)
                 .height(13.dp)
                 .clip(RoundedCornerShape(Theme.Radius.Tag))
-                .background(fill),
+                .then(shimmerMod),
         )
         Box(
             Modifier.fillMaxWidth(.62f)
                 .height(13.dp)
                 .clip(RoundedCornerShape(Theme.Radius.Tag))
-                .background(fill.copy(alpha = pulseAlpha * .88f)),
+                .background(baseFill.copy(alpha = baseFill.alpha * .85f)),
         )
         Box(
             Modifier.fillMaxWidth(.48f)
                 .height(10.dp)
                 .clip(RoundedCornerShape(Theme.Radius.Tag))
-                .background(fill.copy(alpha = pulseAlpha * .72f)),
+                .background(baseFill.copy(alpha = baseFill.alpha * .68f)),
         )
     }
 }

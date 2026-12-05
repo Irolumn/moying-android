@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -36,7 +37,8 @@ import kotlin.math.roundToLong
 private data class StylePackGroup(val title: String, val packs: List<AppStylePack>)
 
 private val StylePackGroups = listOf(
-    StylePackGroup("光影氛围", listOf(AppStylePack.ORIGINAL, AppStylePack.CINEMA, AppStylePack.TIME)),
+    StylePackGroup("纯色艺术", listOf(AppStylePack.ORIGINAL, AppStylePack.OBSIDIAN, AppStylePack.WARM_PAPER)),
+    StylePackGroup("动态光影", listOf(AppStylePack.CINEMA, AppStylePack.TIME)),
     StylePackGroup("柔和质感", listOf(AppStylePack.BUNNY, AppStylePack.SILK, AppStylePack.MOON)),
     StylePackGroup(
         "插画与实景",
@@ -327,6 +329,7 @@ private fun StylePackChoices(packs: List<AppStylePack>, selected: AppStylePack, 
             selected = selected == pack,
             previewHeight = previewHeight,
             modifier = modifier,
+            swatch = Theme.previewSwatchFor(pack),
             timePreview = pack == AppStylePack.TIME,
             cinemaPreview = pack == AppStylePack.CINEMA,
         ) { onSelect(pack) }
@@ -379,12 +382,14 @@ private fun AppearancePreview(
     selected: Boolean,
     previewHeight: Dp,
     modifier: Modifier,
+    swatch: Theme.PackPreviewSwatch? = null,
     timePreview: Boolean = false,
     cinemaPreview: Boolean = false,
     onSelect: () -> Unit,
 ) {
     val feedback = LocalInteractionHaptics.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(16.dp)
+    val rimColor = if (selected) Theme.Colors.Accent else Theme.Glass.RimLight
     Column(
         modifier.selectable(selected, role = Role.RadioButton, interactionSource = null, indication = null) {
             if (!selected) feedback.detent()
@@ -394,7 +399,9 @@ private fun AppearancePreview(
         verticalArrangement = Arrangement.spacedBy(Theme.Space.StatusGap),
     ) {
         Box(
-            Modifier.fillMaxWidth().height(previewHeight).clip(shape),
+            Modifier.fillMaxWidth().height(previewHeight)
+                .clip(shape)
+                .border(if (selected) 1.5.dp else Theme.Space.Hairline, rimColor, shape),
             contentAlignment = Alignment.Center,
         ) {
             if (cinemaPreview) {
@@ -406,6 +413,41 @@ private fun AppearancePreview(
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                     listOf(Color(0xFF242449), Color(0xFF926986), Color(0xFFF3B896), Color(0xFFC4E2EE)),
                 )))
+            } else if (swatch != null) {
+                // 双面微缩界面预览卡：左侧深色界面 + 右侧浅色界面 + 强调色胶囊与迎光玻璃反光。
+                Row(Modifier.matchParentSize()) {
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().background(swatch.darkBg).padding(6.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Box(Modifier.fillMaxWidth(.8f).height(5.dp).clip(RoundedCornerShape(4.dp)).background(swatch.darkAccent))
+                        Box(
+                            Modifier.fillMaxWidth().weight(1f).padding(vertical = 5.dp)
+                                .clip(RoundedCornerShape(6.dp)).background(swatch.darkCard),
+                        )
+                        Box(Modifier.fillMaxWidth(.65f).height(4.dp).clip(RoundedCornerShape(4.dp)).background(swatch.darkAccent.copy(alpha = .75f)))
+                    }
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().background(swatch.lightBg).padding(6.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Box(Modifier.fillMaxWidth(.8f).height(5.dp).clip(RoundedCornerShape(4.dp)).background(swatch.lightAccent))
+                        Box(
+                            Modifier.fillMaxWidth().weight(1f).padding(vertical = 5.dp)
+                                .clip(RoundedCornerShape(6.dp)).background(swatch.lightCard),
+                        )
+                        Box(Modifier.fillMaxWidth(.65f).height(4.dp).clip(RoundedCornerShape(4.dp)).background(swatch.lightAccent.copy(alpha = .75f)))
+                    }
+                }
+                Box(
+                    Modifier.matchParentSize().background(
+                        Brush.linearGradient(
+                            0f to Color.White.copy(alpha = .18f),
+                            0.42f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = .12f),
+                        ),
+                    ),
+                )
             } else if (asset == null) {
                 Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(Color(0xFF252D3A), Color(0xFF0D1016)))))
                 BrandIcon(Modifier.size(30.dp), forceOriginal = true)

@@ -831,8 +831,9 @@ fun PlayerScreen(
         .background(if (fullscreen) Theme.Colors.Black else Theme.Colors.Transparent)
         .drawBehind {
             if (!fullscreen) {
-                val topAlpha = if (Theme.isDark) 0.24f else 0.14f
-                val bottomAlpha = if (Theme.isDark) 0.28f else 0.16f
+                // 克制的银幕边界环境光：上缘承接状态栏，下缘自视频底边收窄 48dp 渐隐，保持下方简介纯净阅读底色。
+                val topAlpha = if (Theme.isDark) 0.18f else 0.09f
+                val bottomAlpha = if (Theme.isDark) 0.16f else 0.08f
                 val videoBottomY = (topInset.toPx() + size.width / videoAspect.coerceAtLeast(Theme.Size.MinPortraitVideoAspect))
                     .coerceIn(0f, size.height)
                 drawRect(
@@ -840,18 +841,19 @@ fun PlayerScreen(
                         0f to animatedTopGlow.copy(alpha = topAlpha),
                         1f to Color.Transparent,
                         startY = 0f,
-                        endY = (topInset.toPx() + 64.dp.toPx()).coerceAtLeast(1f),
+                        endY = (topInset.toPx() + 56.dp.toPx()).coerceAtLeast(1f),
                     ),
                 )
-                val glowRadius = size.width * 0.72f
-                drawCircle(
-                    Brush.radialGradient(
-                        listOf(animatedBottomGlow.copy(alpha = bottomAlpha), Color.Transparent),
-                        center = Offset(size.width * 0.5f, videoBottomY + 12.dp.toPx()),
-                        radius = glowRadius,
+                val fadeHeight = 48.dp.toPx()
+                drawRect(
+                    Brush.verticalGradient(
+                        0f to animatedBottomGlow.copy(alpha = bottomAlpha),
+                        1f to Color.Transparent,
+                        startY = videoBottomY,
+                        endY = (videoBottomY + fadeHeight).coerceAtMost(size.height),
                     ),
-                    radius = glowRadius,
-                    center = Offset(size.width * 0.5f, videoBottomY + 12.dp.toPx()),
+                    topLeft = Offset(0f, videoBottomY),
+                    size = androidx.compose.ui.geometry.Size(size.width, fadeHeight.coerceAtMost((size.height - videoBottomY).coerceAtLeast(0f))),
                 )
             }
         }
@@ -2014,9 +2016,16 @@ private fun EpisodeCacheTile(
         verticalArrangement = Arrangement.Center,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+            if (selected && !downloadMode) {
+                Box(
+                    Modifier.size(6.dp)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(Theme.Colors.Accent),
+                )
+            }
             AppText(
                 label,
-                style = Theme.Type.Caption,
+                style = Theme.Type.NumericCaption,
                 color = if (selected && !downloadMode) Theme.Colors.Accent else if (available) Theme.Colors.Text else Theme.Colors.Muted,
                 maxLines = Playback.FirstEpisode,
                 modifier = Modifier.weight(Theme.Size.Weight),

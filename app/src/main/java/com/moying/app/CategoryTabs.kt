@@ -4,13 +4,17 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -106,16 +110,25 @@ internal fun CategoryTabs(
         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
     ) {
         categories.forEach { category ->
+            val isSelected = category.id == selected
             val emphasis = animateFloatAsState(
-                if (category.id == selected) 1f else 0f,
+                if (isSelected) 1f else 0f,
                 AppleMotion.floatSnappy(reduced),
                 label = "category-emphasis",
             )
+            val pillShape = RoundedCornerShape(Theme.Radius.Pill)
             Box(
                 Modifier.heightIn(min = Theme.Size.Touch).widthIn(min = Theme.Size.Touch, max = 168.dp)
                     .onSizeChanged { widths[category.id] = it.width }
+                    .clip(pillShape)
+                    .then(
+                        if (isSelected) {
+                            Modifier.background(Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.36f else 0.45f))
+                                .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.32f), pillShape)
+                        } else Modifier
+                    )
                     .hapticClickable { onSelect(category.id) }
-                    .semantics { role = Role.Tab; this.selected = category.id == selected }
+                    .semantics { role = Role.Tab; this.selected = isSelected }
                     .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.Small),
                 contentAlignment = Alignment.Center,
             ) {

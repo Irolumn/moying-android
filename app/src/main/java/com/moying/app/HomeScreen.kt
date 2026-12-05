@@ -7,6 +7,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -20,7 +22,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -199,21 +204,14 @@ internal fun HomeScreen(
                 if (recent.isNotEmpty() && showRecommendations && panels.active != HomePanel.SEARCH) {
                     val (resumeMovie, resume) = recent.first()
                     Spacer(Modifier.height(Theme.Space.Page))
-                    if (recent.size > 1) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            WallpaperText("继续观看", Modifier.weight(1f), style = Theme.Type.Label, color = Theme.Colors.Text)
-                            Box(Modifier.heightIn(min = Theme.Size.Touch).hapticClickable { showRecent = !showRecent }
-                                .padding(horizontal = Theme.Space.Small), contentAlignment = Alignment.Center) {
-                                WallpaperText(if (showRecent) "收起" else "最近观看", style = Theme.Type.Label, color = Theme.Colors.Accent)
-                            }
-                        }
-                    }
-                    PlaybackHistoryGlassContainer(
+                    CinemaResumeHeroCard(
                         movie = resumeMovie,
                         record = resume,
                         loadingDeferred = deferNewPosters,
-                        label = if (recent.size == 1) "继续观看" else null,
                         heroState = heroState,
+                        hasMoreRecent = recent.size > 1,
+                        showingMoreRecent = showRecent,
+                        onToggleMoreRecent = { showRecent = !showRecent },
                         onOpen = { onOpenMovie(resumeMovie, resume) },
                     )
                     if (showRecent && recent.size > 1) {
@@ -362,13 +360,15 @@ internal fun HomeScreen(
         CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
             val pillShape = RoundedCornerShape(Theme.Radius.Pill)
             AmbientGlassSurface(
-                Modifier.fillMaxWidth().appleFloatingShadow(pillShape, elevation = 14.dp),
+                Modifier.fillMaxWidth().appleFloatingShadow(pillShape, elevation = 16.dp),
                 shape = pillShape,
                 lightResponse = false,
                 style = CatalogGlassStyle.SCROLL,
             ) {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = Theme.Space.Small),
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                        .background(Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.24f else 0.36f))
+                        .padding(horizontal = Theme.Space.Small),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                 ) {
@@ -425,5 +425,151 @@ internal fun HomeScreen(
         }
     }
     }
+    }
+}
+
+/** 首页第一眼 2.1:1 电影银幕画幅续播 Hero 卡：backdrop 优先、柔和影院底罩、2.5dp 进度轨与右下液态玻璃播放圆钮。 */
+@Composable
+private fun CinemaResumeHeroCard(
+    movie: Movie,
+    record: WatchHistory,
+    loadingDeferred: Boolean,
+    heroState: HeroTransitionState?,
+    hasMoreRecent: Boolean,
+    showingMoreRecent: Boolean,
+    onToggleMoreRecent: () -> Unit,
+    onOpen: () -> Unit,
+) {
+    val heroShape = RoundedCornerShape(24.dp)
+    val rimBrush = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (Theme.isDark) 0.26f else 0.45f),
+            Color.White.copy(alpha = 0.06f),
+            Color.Black.copy(alpha = 0.22f),
+        ),
+    )
+    val scrimBrush = Brush.verticalGradient(
+        0f to Color(0x42070B12),
+        0.34f to Color(0x18070B12),
+        0.64f to Color(0x9A070B12),
+        1f to Color(0xEB070B12),
+    )
+    val artwork = movie.backdrop.ifBlank { movie.poster }
+    val watched = isHistoryWatched(record)
+    val remainingMillis = (record.durationMillis - record.positionMillis).coerceAtLeast(0L)
+    val subtitle = when {
+        watched -> "${episodeLabel(movie, record.episode)} · 已看完"
+        record.durationMillis > record.positionMillis && remainingMillis > 0L ->
+            "${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)} · 剩 ${formatTime(remainingMillis)}"
+        else -> "${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)}"
+    }
+    val progressFraction = if (record.durationMillis > Playback.Start) {
+        (record.positionMillis.toFloat() / record.durationMillis).coerceIn(0f, 1f)
+    } else 0f
+
+    Box(
+        Modifier.fillMaxWidth()
+            .aspectRatio(2.1f)
+            .appleFloatingShadow(heroShape, elevation = 20.dp)
+            .clip(heroShape)
+            .heroPosterAnchor(heroState, movie.id)
+            .background(Theme.Colors.Surface)
+            .hapticClickable(onClick = onOpen)
+            .border(Theme.Space.Hairline, rimBrush, heroShape),
+    ) {
+        if (artwork.isNotBlank()) {
+            AssetImage(
+                artwork,
+                movie.title,
+                Modifier.matchParentSize(),
+                contentScale = ContentScale.Crop,
+                loadingDeferred = loadingDeferred,
+            )
+        }
+        Box(Modifier.matchParentSize().background(scrimBrush))
+
+        // 顶部状态与展开条
+        Row(
+            Modifier.align(Alignment.TopStart).fillMaxWidth().padding(Theme.Space.Medium),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                    .background(Color(0x660A101B))
+                    .border(Theme.Space.Hairline, Color.White.copy(alpha = 0.22f), RoundedCornerShape(Theme.Radius.Pill))
+                    .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Tiny),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+            ) {
+                AppIcon(Theme.IconPaths.Play, Modifier.size(11.dp), tint = Theme.Colors.Accent, filled = true)
+                AppText("继续观看", style = Theme.Type.Micro, color = Theme.Colors.OnMedia)
+            }
+            if (hasMoreRecent) {
+                Box(
+                    Modifier.heightIn(min = 32.dp)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(Color(0x660A101B))
+                        .border(Theme.Space.Hairline, Color.White.copy(alpha = 0.20f), RoundedCornerShape(Theme.Radius.Pill))
+                        .hapticClickable(onClick = onToggleMoreRecent)
+                        .padding(horizontal = Theme.Space.Medium),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText(
+                        if (showingMoreRecent) "收起最近" else "最近观看",
+                        style = Theme.Type.Micro,
+                        color = Theme.Colors.OnMedia,
+                    )
+                }
+            }
+        }
+
+        // 底部标题、进度与右下角玻璃播放圆钮
+        Row(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(Theme.Space.Large),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+        ) {
+            Column(
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+            ) {
+                AppText(movie.title, style = Theme.Type.Title, color = Theme.Colors.OnMedia, maxLines = 2)
+                AppText(
+                    subtitle,
+                    style = Theme.Type.NumericCaption,
+                    color = Theme.Colors.MediaSecondary,
+                    maxLines = 1,
+                )
+                Box(
+                    Modifier.fillMaxWidth().padding(top = Theme.Space.Tiny)
+                        .height(3.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(Color.White.copy(alpha = 0.24f)),
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth(progressFraction).fillMaxHeight()
+                            .clip(RoundedCornerShape(Theme.Radius.Pill))
+                            .background(Theme.Colors.Accent),
+                    )
+                }
+            }
+            val playShape = RoundedCornerShape(Theme.Radius.Pill)
+            Box(
+                Modifier.size(46.dp)
+                    .clip(playShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.28f),
+                                Color.White.copy(alpha = 0.14f),
+                            ),
+                        ),
+                    )
+                    .border(Theme.Space.Hairline, Color.White.copy(alpha = 0.42f), playShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppIcon(Theme.IconPaths.Play, Modifier.size(20.dp).offset(x = 1.dp), tint = Theme.Colors.OnMedia, filled = true)
+            }
+        }
     }
 }

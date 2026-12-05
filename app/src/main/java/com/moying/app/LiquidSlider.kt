@@ -11,22 +11,37 @@
  */
 package com.moying.app
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -40,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -77,6 +93,7 @@ fun LiquidSlider(
     onPreviewChange: ((Long?) -> Unit)? = null,
     detentFractions: List<Float> = emptyList(),
     markerFractions: List<Float> = emptyList(),
+    showTimeBubble: Boolean = false,
 ) {
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
@@ -85,6 +102,7 @@ fun LiquidSlider(
     val externalFraction = sliderFraction(position, duration)
     val bufferedFraction = sliderFraction(bufferedPosition, duration)
     var previewFraction by remember(duration) { mutableFloatStateOf(externalFraction) }
+    var dragStartPosition by remember(duration) { mutableStateOf(position) }
     var tracking by remember(duration) { mutableStateOf(false) }
     var expanded by remember(duration) { mutableStateOf(false) }
     var pendingSeek by remember(duration) { mutableStateOf<Long?>(null) }
@@ -94,6 +112,7 @@ fun LiquidSlider(
     val latestPreviewChange by rememberUpdatedState(onPreviewChange)
     val latestFraction by rememberUpdatedState(targetFraction)
     val latestDetents by rememberUpdatedState(detentFractions)
+    val latestPosition by rememberUpdatedState(position)
 
     // 控制器可能下一次轮询才报告新位置；保留松手预览，避免滑块先弹回旧播放位置。
     LaunchedEffect(position, pendingSeek, tracking) {
@@ -223,6 +242,7 @@ fun LiquidSlider(
                     var dragged = false
                     var completed = false
                     previewFraction = startFraction
+                    dragStartPosition = latestPosition
                     pendingSeek = null
                     tracking = true
                     expanded = true
@@ -332,16 +352,61 @@ fun LiquidSlider(
 
         Canvas(Modifier.matchParentSize()) {
             val value = animatedFraction.value.coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+            val p = press.value.coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+            // 拖动时轨道平滑微膨胀（1.0× -> 1.55×），强化指尖触觉重量感。
+            val activeTrackHeightPx = trackHeightPx * (1f + 0.55f * p)
             val start = physicalX(Theme.Size.EmptyFraction)
-            drawLine(trackColor, Offset(trackStart, trackY), Offset(trackEnd, trackY), trackHeightPx, StrokeCap.Round)
-            drawLine(bufferColor, Offset(start, trackY), Offset(physicalX(bufferedFraction.coerceAtLeast(value)), trackY), trackHeightPx, StrokeCap.Round)
-            drawLine(playedColor, Offset(start, trackY), Offset(physicalX(value), trackY), trackHeightPx, StrokeCap.Round)
+            drawLine(trackColor, Offset(trackStart, trackY), Offset(trackEnd, trackY), activeTrackHeightPx, StrokeCap.Round)
+            drawLine(bufferColor, Offset(start, trackY), Offset(physicalX(bufferedFraction.coerceAtLeast(value)), trackY), activeTrackHeightPx, StrokeCap.Round)
+            drawLine(playedColor, Offset(start, trackY), Offset(physicalX(value), trackY), activeTrackHeightPx, StrokeCap.Round)
             if (markerFractions.isNotEmpty()) {
                 val markerColor = Color.White.copy(alpha = .78f)
-                val markerRadius = (trackHeightPx * .55f).coerceAtLeast(2f)
+                val markerRadius = (activeTrackHeightPx * .55f).coerceAtLeast(2f)
                 markerFractions.forEach { marker ->
                     if (marker in 0.01f..0.99f) {
                         drawCircle(markerColor, radius = markerRadius, center = Offset(physicalX(marker), trackY))
+                    }
+                }
+            }
+        }
+
+        if (showTimeBubble && enabled) {
+            val reduced = LocalReducedMotion.current
+            val previewMillis = (duration.toDouble() * previewFraction).roundToLong().coerceIn(Playback.Start, duration)
+            val deltaSec = (previewMillis - dragStartPosition) / Playback.MillisPerSecond
+            val deltaText = when {
+                deltaSec > 0L -> "+${formatTime(deltaSec * Playback.MillisPerSecond)}"
+                deltaSec < 0L -> "-${formatTime(-deltaSec * Playback.MillisPerSecond)}"
+                else -> null
+            }
+            val bubbleShape = RoundedCornerShape(Theme.Radius.Pill)
+            var measuredBubbleWidth by remember { mutableIntStateOf(0) }
+            val fallbackBubbleWidthPx = with(density) { (if (deltaText != null) 124.dp else 72.dp).toPx() }
+            val bubbleYOffsetPx = with(density) { (-38).dp.toPx() }
+            AnimatedVisibility(
+                visible = tracking,
+                modifier = Modifier
+                    .onSizeChanged { measuredBubbleWidth = it.width }
+                    .graphicsLayer {
+                        val halfBubble = (if (measuredBubbleWidth > 0) measuredBubbleWidth.toFloat() else fallbackBubbleWidthPx) * 0.5f
+                        val clampedCenter = physicalX(previewFraction).coerceIn(halfBubble, (widthPx - halfBubble).coerceAtLeast(halfBubble))
+                        translationX = clampedCenter - halfBubble
+                        translationY = trackY + bubbleYOffsetPx
+                    },
+                enter = fadeIn(AppleMotion.floatSnappy(reduced)) + scaleIn(initialScale = 0.88f, animationSpec = AppleMotion.floatSnappy(reduced)),
+                exit = fadeOut(AppleMotion.floatSnappy(reduced)) + scaleOut(targetScale = 0.90f, animationSpec = AppleMotion.floatSnappy(reduced)),
+            ) {
+                Row(
+                    Modifier.clip(bubbleShape)
+                        .background(Color(0xD8111621))
+                        .border(Theme.Space.Hairline, Color.White.copy(alpha = 0.28f), bubbleShape)
+                        .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Tiny),
+                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppText(formatTime(previewMillis), style = Theme.Type.NumericLabel, color = Theme.Colors.OnMedia, maxLines = 1)
+                    if (deltaText != null) {
+                        AppText(deltaText, style = Theme.Type.NumericMicro, color = Theme.Colors.Accent, maxLines = 1)
                     }
                 }
             }
