@@ -54,7 +54,7 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
                 modifier = Modifier.weight(1f).heightIn(min = 52.dp),
                 shape = tabsShape,
                 lightResponse = false,
-                style = CatalogGlassStyle.OSHIN_CONTROL,
+                style = CatalogGlassStyle.SCROLL,
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     key(state.sourceId) {
@@ -74,7 +74,7 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
                 AmbientGlassSurface(
                     shape = RoundedCornerShape(Theme.Radius.Pill),
                     tint = if (active) Theme.Colors.AccentSurface else Theme.Glass.Fill,
-                    style = CatalogGlassStyle.OSHIN_CONTROL,
+                    style = CatalogGlassStyle.SCROLL,
                     pressDeformation = true,
                 ) {
                     Row(

@@ -150,15 +150,15 @@ internal fun HomeScreen(
                     CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
                         AmbientGlassSurface(Modifier.capsuleAnchor(panels, HomePanel.SOURCES), shape = RoundedCornerShape(Theme.Radius.Pill),
-                            style = CatalogGlassStyle.OSHIN_CONTROL, pressDeformation = true) {
+                            style = CatalogGlassStyle.SCROLL, pressDeformation = true) {
                             SourceCapsuleLabel(currentSourceName, onClick = { panels.open(HomePanel.SOURCES) })
                         }
                         AmbientGlassSurface(Modifier.capsuleAnchor(panels, HomePanel.SEARCH), shape = RoundedCornerShape(Theme.Radius.Pill),
-                            style = CatalogGlassStyle.OSHIN_CONTROL, pressDeformation = true) {
+                            style = CatalogGlassStyle.SCROLL, pressDeformation = true) {
                             IconAction("搜索影片", Theme.IconPaths.Search, { panels.open(HomePanel.SEARCH) })
                         }
                         AmbientGlassSurface(Modifier.capsuleAnchor(panels, HomePanel.APPEARANCE), shape = RoundedCornerShape(Theme.Radius.Pill),
-                            style = CatalogGlassStyle.OSHIN_CONTROL, pressDeformation = true) {
+                            style = CatalogGlassStyle.SCROLL, pressDeformation = true) {
                             IconAction("外观与设置", Theme.IconPaths.Appearance, { panels.open(HomePanel.APPEARANCE) })
                         }
                     }
@@ -237,10 +237,11 @@ internal fun HomeScreen(
                         CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                             AmbientGlassSurface(
                                 shape = RoundedCornerShape(Theme.Radius.Pill),
-                                style = CatalogGlassStyle.OSHIN_CONTROL,
+                                style = CatalogGlassStyle.SCROLL,
+                                pressDeformation = true,
                             ) {
                                 Box(
-                                    Modifier.heightIn(min = 36.dp)
+                                    Modifier.heightIn(min = 40.dp)
                                         .hapticClickable { tvBox?.let(state::searchOtherSources) }
                                         .padding(horizontal = Theme.Space.Medium),
                                     contentAlignment = Alignment.Center,
@@ -346,28 +347,34 @@ internal fun HomeScreen(
             AmbientGlassSurface(
                 Modifier.fillMaxWidth().appleFloatingShadow(pillShape, elevation = 14.dp),
                 shape = pillShape,
-                tint = Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .78f else .88f),
                 lightResponse = false,
-                style = CatalogGlassStyle.OSHIN_CONTROL,
+                style = CatalogGlassStyle.SCROLL,
             ) {
-                Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = Theme.Space.Medium)) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = Theme.Space.Small),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                ) {
                     Row(
-                        Modifier.align(Alignment.CenterStart).hapticClickable { panels.open(HomePanel.SOURCES) },
+                        Modifier.heightIn(min = Theme.Size.Touch)
+                            .widthIn(max = 116.dp)
+                            .clip(pillShape)
+                            .hapticClickable { panels.open(HomePanel.SOURCES) }
+                            .padding(horizontal = Theme.Space.Small),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
                     ) {
                         BrandIcon(Modifier.size(22.dp))
                         AppText(currentSourceName, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
                     }
-                    AppText(
-                        if (state.query.isNotBlank()) state.query else "墨映",
-                        style = Theme.Type.Title,
-                        maxLines = 1,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                    Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
-                        IconAction("搜索影片", Theme.IconPaths.Search, { panels.open(HomePanel.SEARCH) })
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        AppText(
+                            if (state.query.isNotBlank()) state.query else "墨映",
+                            style = Theme.Type.Title,
+                            maxLines = 1,
+                        )
                     }
+                    IconAction("搜索影片", Theme.IconPaths.Search, { panels.open(HomePanel.SEARCH) })
                 }
             }
         }
@@ -383,7 +390,7 @@ internal fun HomeScreen(
                         translationY = (pullIndicatorOffset * .35f - 12f).coerceAtLeast(0f)
                     },
                 shape = RoundedCornerShape(Theme.Radius.Pill),
-                style = CatalogGlassStyle.OSHIN_CONTROL,
+                style = CatalogGlassStyle.SCROLL,
             ) {
                 Row(
                     Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
@@ -406,48 +413,46 @@ internal fun HomeScreen(
         val shape = RoundedCornerShape(Theme.Appearance.PanelRadius)
         val rim = Brush.verticalGradient(listOf(Theme.Glass.RimLight, Theme.Colors.Border.copy(alpha = .5f), Theme.Glass.RimBottom))
         Dialog(onDismissRequest = { quickActionMovie = null }) {
-            Box(
-                Modifier.fillMaxWidth()
-                    .appleFloatingShadow(shape, elevation = 24.dp)
-                    .clip(shape)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .93f else .96f),
-                                Theme.Colors.Background.copy(alpha = if (Theme.isDark) .96f else .98f),
-                            ),
-                        ),
-                    )
-                    .border(Theme.Space.Hairline, rim, shape),
-            ) {
-                Column(Modifier.padding(Theme.Space.XLarge), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
-                        AssetImage(
-                            target.poster, target.title,
-                            Modifier.width(52.dp).aspectRatio(Theme.Size.CoverAspect).clip(RoundedCornerShape(Theme.Radius.Poster)),
-                        )
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
-                            AppText(target.title, style = Theme.Type.Section, maxLines = 3)
-                            val meta = listOf(target.year, target.genres, target.status).filter { it.isNotBlank() }.joinToString(" · ")
-                            if (meta.isNotBlank()) AppText(meta, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
+            CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
+                AmbientGlassSurface(
+                    Modifier.fillMaxWidth()
+                        .appleFloatingShadow(shape, elevation = 24.dp)
+                        .border(Theme.Space.Hairline, rim, shape),
+                    shape = shape,
+                    tint = Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .82f else .90f),
+                    lightResponse = false,
+                    style = CatalogGlassStyle.SCROLL,
+                ) {
+                    Column(Modifier.padding(Theme.Space.XLarge), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
+                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
+                            AssetImage(
+                                target.poster, target.title,
+                                Modifier.width(52.dp).aspectRatio(Theme.Size.CoverAspect).clip(RoundedCornerShape(Theme.Radius.Poster)),
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
+                                AppText(target.title, style = Theme.Type.Section, maxLines = 3)
+                                val meta = listOf(target.year, target.genres, target.status).filter { it.isNotBlank() }.joinToString(" · ")
+                                if (meta.isNotBlank()) AppText(meta, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
+                            }
+                            IconAction("关闭菜单", Theme.IconPaths.Close, { quickActionMovie = null })
                         }
-                    }
-                    ActionButton("立即播放", {
-                        quickActionMovie = null
-                        onOpenMovie(target, repository.history.find { it.movieId == target.id })
-                    }, Modifier.fillMaxWidth())
-                    if (tvBox != null) {
-                        ActionButton(if (fav) "取消收藏" else "加入收藏", {
-                            tvBox.setFavorite(target, !fav)
+                        ActionButton("立即播放", {
                             quickActionMovie = null
-                        }, Modifier.fillMaxWidth(), primary = false)
-                        if (tvBox.sources.any { it.id != state.sourceId }) {
-                            ActionButton("在其他片源搜索《${target.title}》", {
+                            onOpenMovie(target, repository.history.find { it.movieId == target.id })
+                        }, Modifier.fillMaxWidth())
+                        if (tvBox != null) {
+                            ActionButton(if (fav) "取消收藏" else "加入收藏", {
+                                tvBox.setFavorite(target, !fav)
                                 quickActionMovie = null
-                                state.recordSearchHistory(target.title)
-                                state.setQuery(target.title)
-                                state.searchOtherSources(tvBox)
                             }, Modifier.fillMaxWidth(), primary = false)
+                            if (tvBox.sources.any { it.id != state.sourceId }) {
+                                ActionButton("在其他片源搜索《${target.title}》", {
+                                    quickActionMovie = null
+                                    state.recordSearchHistory(target.title)
+                                    state.setQuery(target.title)
+                                    state.searchOtherSources(tvBox)
+                                }, Modifier.fillMaxWidth(), primary = false)
+                            }
                         }
                     }
                 }

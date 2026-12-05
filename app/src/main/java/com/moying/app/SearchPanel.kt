@@ -72,7 +72,7 @@ internal fun SearchPanelContent(
             IconAction("关闭搜索", Theme.IconPaths.Close, onDismiss)
         }
         AmbientGlassSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(Theme.Radius.Pill),
-            tint = Theme.Glass.FieldFill, style = CatalogGlassStyle.OSHIN_CONTROL) {
+            tint = Theme.Glass.FieldFill, style = CatalogGlassStyle.SCROLL) {
             Row(
                 Modifier.fillMaxWidth()
                     .onSearchFieldTap(moveCursorToEnd)
@@ -101,11 +101,12 @@ internal fun SearchPanelContent(
                 }
                 if (field.text.isNotEmpty()) {
                     Box(
-                        Modifier.size(28.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
+                        Modifier.size(36.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
                             .hapticClickable {
                                 field = "".asSearchFieldValue()
                                 state.setQuery("")
-                            },
+                            }
+                            .semantics { contentDescription = "清空搜索词" },
                         contentAlignment = Alignment.Center,
                     ) {
                         AppIcon(Theme.IconPaths.Close, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Secondary)
@@ -118,12 +119,12 @@ internal fun SearchPanelContent(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     AppText("最近搜索", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                     Box(
-                        Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
+                        Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
                             .hapticClickable { state.clearSearchHistory() }
                             .padding(horizontal = Theme.Space.Small),
                         contentAlignment = Alignment.Center,
                     ) {
-                        AppText("清空历史", style = Theme.Type.Micro, color = Theme.Colors.Muted)
+                        AppText("清空历史", style = Theme.Type.Caption, color = Theme.Colors.Muted)
                     }
                 }
                 Row(
@@ -132,7 +133,7 @@ internal fun SearchPanelContent(
                 ) {
                     state.searchHistory.forEach { term ->
                         Row(
-                            Modifier.heightIn(min = 36.dp)
+                            Modifier.heightIn(min = 40.dp)
                                 .clip(RoundedCornerShape(Theme.Radius.Pill))
                                 .background(Theme.Glass.FieldFill)
                                 .hapticClickable {
@@ -141,17 +142,18 @@ internal fun SearchPanelContent(
                                     state.setQuery(term)
                                     onDismiss()
                                 }
-                                .padding(start = Theme.Space.Medium, end = Theme.Space.Small),
+                                .padding(start = Theme.Space.Medium, end = Theme.Space.XSmall),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Tiny),
                         ) {
                             AppText(term, style = Theme.Type.Caption, color = Theme.Colors.Text, maxLines = 1)
                             Box(
-                                Modifier.size(22.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
-                                    .hapticClickable { state.removeSearchHistory(term) },
+                                Modifier.size(32.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
+                                    .hapticClickable { state.removeSearchHistory(term) }
+                                    .semantics { contentDescription = "删除历史 $term" },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                AppIcon(Theme.IconPaths.Close, Modifier.size(11.dp), tint = Theme.Colors.Muted)
+                                AppIcon(Theme.IconPaths.Close, Modifier.size(13.dp), tint = Theme.Colors.Muted)
                             }
                         }
                     }
@@ -193,7 +195,7 @@ internal fun SearchCandidateRow(title: String, sourceName: String? = null, onCli
     val shape = RoundedCornerShape(18.dp)
     AmbientGlassSurface(
         Modifier.fillMaxWidth(), shape = shape,
-        tint = Theme.Glass.FieldFill, style = CatalogGlassStyle.OSHIN_CONTROL,
+        tint = Theme.Glass.FieldFill, style = CatalogGlassStyle.SCROLL,
     ) {
         Box(
             modifier = Modifier.fillMaxWidth()

@@ -239,7 +239,8 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
 private fun GlassTextButton(label: String, onClick: () -> Unit) {
     AmbientGlassSurface(
         shape = RoundedCornerShape(Theme.Radius.Pill),
-        style = CatalogGlassStyle.OSHIN_CONTROL,
+        style = CatalogGlassStyle.SCROLL,
+        pressDeformation = true,
     ) {
         SettingsTextButton(label, onClick)
     }

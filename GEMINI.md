@@ -10,4 +10,4 @@
 | 资源与界面截图 | [Android 资源](app/src/main/res) · [应用资源文件](app/src/main/assets) · [界面截图](docs/screenshots) |
 | 测试代码 | [Android 设备测试](app/src/androidTest/java/com/moying/app) |
 | 构建与版本配置 | [Windows 构建脚本](build-debug.ps1) · [应用 Gradle 配置](app/build.gradle.kts) |
-| 发布约定与安装包 | [AGENTS.md](AGENTS.md) · [GitHub Releases](https://github.com/Irolumn/moying-android/releases) |
+| 设计宪法与发布约定 | [DESIGN.md](DESIGN.md) · [AGENTS.md](AGENTS.md) · [GitHub Releases](https://github.com/Irolumn/moying-android/releases) |

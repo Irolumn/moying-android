@@ -22,9 +22,12 @@ import androidx.core.content.ContextCompat
 import java.util.Calendar
 import kotlin.math.roundToInt
 
-/** 输入外部布局尺寸；输出居中系统时间及右侧实时电量，不负责横屏显隐。 */
+/** 输入外部布局尺寸；输出居中系统时间、右侧可选快捷操作与实时电量，不负责横屏显隐。 */
 @Composable
-fun PlayerStatusBar(modifier: Modifier = Modifier) {
+fun PlayerStatusBar(
+    modifier: Modifier = Modifier,
+    trailingActions: (@Composable RowScope.() -> Unit)? = null,
+) {
     val context = LocalContext.current.applicationContext
     var time by remember { mutableStateOf(currentClockText()) }
     var battery by remember { mutableStateOf(BatteryReading()) }
@@ -57,12 +60,20 @@ fun PlayerStatusBar(modifier: Modifier = Modifier) {
         val percentage = battery.percent?.let { "$it%" } ?: "--%"
         val description = "电量 $percentage${if (battery.charging) "，正在充电" else ""}"
         Row(
-            Modifier.align(Alignment.CenterEnd).clearAndSetSemantics { contentDescription = description },
+            Modifier.align(Alignment.CenterEnd),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Theme.Space.StatusGap),
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
         ) {
-            StatusBatteryIcon(battery)
-            AppText(percentage, style = Theme.Type.PlayerStatus, color = Theme.Colors.OnMedia, maxLines = Theme.Size.SingleLine)
+            trailingActions?.invoke(this)
+            Row(
+                Modifier.padding(start = if (trailingActions != null) Theme.Space.Small else Theme.Space.None)
+                    .clearAndSetSemantics { contentDescription = description },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.StatusGap),
+            ) {
+                StatusBatteryIcon(battery)
+                AppText(percentage, style = Theme.Type.PlayerStatus, color = Theme.Colors.OnMedia, maxLines = Theme.Size.SingleLine)
+            }
         }
     }
 }

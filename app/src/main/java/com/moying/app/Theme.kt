@@ -39,11 +39,11 @@ object Theme {
 
     private val originalDark = Palette(
         Color(0xFF0D1016), Color(0xFF181D26), Color(0xFF252D3A), Color(0xFF303A48),
-        Color(0xFFF5F7FB), Color(0xFFB0BAC9), Color(0xFF8390A3), Color(0xFF7EAEFF), Color(0xFF253954),
+        Color(0xFFF5F7FB), Color(0xFFB0BAC9), Color(0xFF8B98AB), Color(0xFF7EAEFF), Color(0xFF253954),
     )
     private val originalLight = Palette(
         Color(0xFFF2F4F7), Color(0xFFFDFEFF), Color(0xFFE4EAF1), Color(0xFFD2DAE4),
-        Color(0xFF18202B), Color(0xFF526174), Color(0xFF6C7A8C), Color(0xFF086FD6), Color(0xFFDDEBFC),
+        Color(0xFF18202B), Color(0xFF526174), Color(0xFF566375), Color(0xFF0760BD), Color(0xFFDDEBFC),
     )
     private val bunnyDark = Palette(
         Color(0xFF20121C), Color(0xFF2C1A27), Color(0xFF3C2836), Color(0xFF59394E),
@@ -263,7 +263,7 @@ object Theme {
         val Accent get() = palette.accent
         val AccentSurface get() = palette.accentSurface
         val OnMedia = Color(0xFFF7F9FF)
-        val OnAccent get() = if (!isOriginal && isDark) palette.background else OnMedia
+        val OnAccent get() = if (isDark) palette.background else OnMedia
         val MediaSecondary = Color(0xFFD3DAE5)
         val Black = Color(0xFF000000)
         val Overlay = Color(0xB3000000)
@@ -622,9 +622,9 @@ object Theme {
         val Label get() = Base.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium)
         val NumericLabel get() = Label.copy(fontFeatureSettings = "tnum")
         val PlayerStatus get() = Base.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
-        val Caption get() = Base.copy(fontSize = 11.sp, lineHeight = 17.sp)
+        val Caption get() = Base.copy(fontSize = 12.sp, lineHeight = 17.sp)
         val NumericCaption get() = Caption.copy(fontFeatureSettings = "tnum")
-        val Micro get() = Base.copy(fontSize = 10.sp)
+        val Micro get() = Base.copy(fontSize = 11.sp, lineHeight = 15.sp)
         val NumericMicro get() = Micro.copy(fontFeatureSettings = "tnum")
         val Hero get() = Base.copy(fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
     }

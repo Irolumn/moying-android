@@ -1,5 +1,6 @@
 package com.moying.app
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
@@ -33,6 +34,7 @@ import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -149,6 +151,7 @@ private class FloatingWindowController(
     private var attached = false
     private var controlsVisible = true
     private var activeSurface: Surface? = null
+    private var snapAnimator: ValueAnimator? = null
     private var lastSavedAt = SystemClock.elapsedRealtime()
     private var keepingScreenOn = false
 
@@ -276,6 +279,8 @@ private class FloatingWindowController(
     fun detach(keepPlayback: Boolean) {
         if (!attached) return
         attached = false
+        snapAnimator?.cancel()
+        snapAnimator = null
         handler.removeCallbacks(pollTask)
         handler.removeCallbacks(autoHideTask)
         val surface = activeSurface
@@ -471,7 +476,8 @@ private class FloatingWindowController(
         timeView = TextView(context).apply {
             text = "00:00 / 00:00"
             setTextColor(0xE6EDF3FF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            fontFeatureSettings = "tnum"
             setShadowLayer(dpF(2f), 0f, dpF(1f), 0xAA000000.toInt())
         }
         sliderColumn.addView(timeView, LinearLayout.LayoutParams(
@@ -648,6 +654,8 @@ private class FloatingWindowController(
             gestureDetector.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    snapAnimator?.cancel()
+                    snapAnimator = null
                     dragging = false
                     downRawX = event.rawX
                     downRawY = event.rawY
@@ -672,6 +680,7 @@ private class FloatingWindowController(
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) snapToNearestHorizontalEdge()
                     dragging = false
                     true
                 }
@@ -705,6 +714,30 @@ private class FloatingWindowController(
         params.y = targetY.coerceIn(bounds.top, maxY)
         runCatching { windowManager.updateViewLayout(root, params) }
         updateResponsiveControls(clampedW)
+    }
+
+    /** 拖动松手后柔和贴附到较近的屏幕左右边缘，避免悬浮窗滞留画面正中遮挡其他应用。 */
+    private fun snapToNearestHorizontalEdge() {
+        if (!attached) return
+        val bounds = screenBounds()
+        val maxX = (bounds.right - params.width).coerceAtLeast(bounds.left)
+        val centerX = params.x + params.width / 2
+        val targetX = if (centerX < (bounds.left + bounds.right) / 2) bounds.left else maxX
+        if (targetX == params.x) return
+        snapAnimator?.cancel()
+        snapAnimator = ValueAnimator.ofInt(params.x, targetX).apply {
+            duration = 190L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                if (!attached) {
+                    anim.cancel()
+                    return@addUpdateListener
+                }
+                params.x = anim.animatedValue as Int
+                runCatching { windowManager.updateViewLayout(root, params) }
+            }
+            start()
+        }
     }
 
     private fun updateResponsiveControls(widthPx: Int) {
@@ -953,7 +986,7 @@ private class GlassCircleTextButton(
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFF5F7FB.toInt()
         textAlign = Paint.Align.CENTER
-        textSize = 10f * density
+        textSize = 11f * density
         typeface = Typeface.DEFAULT_BOLD
     }
     private var shaderWidth = 0

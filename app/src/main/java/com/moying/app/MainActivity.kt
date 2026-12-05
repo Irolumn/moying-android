@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Rational
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
     private var floatingTitle = ""
     private var floatingAccentColor = 0xFF7EAEFF.toInt()
     private var openPlayerOnResume by mutableStateOf(false)
+    private var hardwareKeyPlaybackActive = false
 
     private fun updateWindowBackground(backgroundColor: Int) {
         if (windowBackgroundColor != backgroundColor) {
@@ -180,6 +182,39 @@ class MainActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPipMode = isInPictureInPictureMode
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (hardwareKeyPlaybackActive && !inPipMode && !FloatingPlayerWindow.isShowing) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    if (controller.playbackRequested) {
+                        controller.pause()
+                        playbackSession.saveProgress(repository)
+                    } else {
+                        controller.play()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                    val duration = controller.getDuration()
+                    if (duration > Playback.Start) {
+                        controller.seek((controller.getPosition() - 10_000L).coerceIn(Playback.Start, duration))
+                        playbackSession.saveProgress(repository)
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    val duration = controller.getDuration()
+                    if (duration > Playback.Start) {
+                        controller.seek((controller.getPosition() + 10_000L).coerceIn(Playback.Start, duration))
+                        playbackSession.saveProgress(repository)
+                        return true
+                    }
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onStart() {
@@ -399,6 +434,7 @@ class MainActivity : ComponentActivity() {
             floatingMovieId = movie?.id.orEmpty()
             floatingTitle = movie?.title.orEmpty()
             floatingAccentColor = Theme.Colors.Accent.toArgb()
+            hardwareKeyPlaybackActive = playerActive && panels.active == null
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canUsePip()) {
                 // 已授权悬浮窗权限时交由 onUserLeaveHint 启动自绘悬浮小窗，关闭系统自动画中画避免双小窗。
                 val systemAutoEnter = wantAutoPip && !FloatingPlayerWindow.canDraw(this@MainActivity)
@@ -801,9 +837,8 @@ class MainActivity : ComponentActivity() {
                 AmbientGlassSurface(
                     Modifier.appleFloatingShadow(toastShape, elevation = 16.dp),
                     shape = toastShape,
-                    tint = Theme.Colors.Surface.copy(alpha = if (dark) .88f else .94f),
                     lightResponse = false,
-                    style = CatalogGlassStyle.OSHIN_CONTROL,
+                    style = CatalogGlassStyle.SCROLL,
                 ) {
                     AppText(
                         lastToastText,
@@ -818,18 +853,18 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** 柔和底部渐变护底：托起悬浮玻璃底栏，稳定彩色海报与三键导航栏区域的视觉层次。 */
+/** 柔和底部渐变护底：按 35% 轻遮罩托起悬浮玻璃底栏，保留彩色海报在玻璃中的鲜活折射。 */
 @Composable
 private fun BottomNavigationScrim(dark: Boolean, modifier: Modifier = Modifier) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val tint = if (dark) Color.Black else Theme.Colors.Background
     Box(
-        modifier.height(navBottom + Theme.Size.NavHeight + 28.dp)
+        modifier.height(navBottom + Theme.Size.NavHeight + 24.dp)
             .background(
                 Brush.verticalGradient(
                     0f to Color.Transparent,
-                    .52f to tint.copy(alpha = if (dark) .36f else .30f),
-                    1f to tint.copy(alpha = if (dark) .66f else .56f),
+                    .52f to tint.copy(alpha = if (dark) .20f else .16f),
+                    1f to tint.copy(alpha = if (dark) .40f else .32f),
                 ),
             ),
     )

@@ -75,7 +75,11 @@ fun AppearancePanelContent(
                 if (showGlassSettings) "液态玻璃设置" else "外观与设置",
                 style = Theme.Type.PageTitle, modifier = Modifier.weight(1f),
             )
-            AmbientGlassSurface(shape = RoundedCornerShape(Theme.Radius.Pill), style = CatalogGlassStyle.OSHIN_CONTROL) {
+            AmbientGlassSurface(
+                shape = RoundedCornerShape(Theme.Radius.Pill),
+                style = CatalogGlassStyle.SCROLL,
+                pressDeformation = true,
+            ) {
                 IconAction("关闭设置", Theme.IconPaths.Close, onDismiss)
             }
         }
@@ -201,7 +205,8 @@ fun AppearancePanelContent(
             message?.let { AppText(it, style = Theme.Type.Caption, color = Theme.Colors.Accent) }
             AmbientGlassSurface(
                 Modifier.align(Alignment.End), shape = RoundedCornerShape(Theme.Radius.Pill),
-                style = CatalogGlassStyle.OSHIN_CONTROL,
+                style = CatalogGlassStyle.SCROLL,
+                pressDeformation = true,
             ) {
                 Box(
                     Modifier.heightIn(min = Theme.Size.Touch).hapticClickable { confirmReset = true }
@@ -306,7 +311,7 @@ internal fun AppearanceSection(title: String? = null, content: @Composable Colum
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
             lightResponse = false,
-            style = CatalogGlassStyle.OSHIN_CONTROL,
+            style = CatalogGlassStyle.SCROLL,
         ) {
             Column(Modifier.fillMaxWidth(), content = content)
         }
@@ -439,9 +444,12 @@ private fun ThemeSelector(selected: AppThemeMode, onSelect: (AppThemeMode) -> Un
             AmbientGlassSurface(
                 modifier = Modifier.offset { IntOffset(indicatorOffset.value.roundToPx(), 0) }
                     .width(tabWidth).fillMaxHeight(),
-                shape = RoundedCornerShape(16.dp), lightResponse = false,
+                shape = RoundedCornerShape(Theme.Radius.Pill),
+                tint = Theme.Colors.AccentSurface,
+                lightResponse = false,
+                style = CatalogGlassStyle.SCROLL,
             ) {
-                Box(Modifier.fillMaxSize().background(Theme.Colors.AccentSurface.copy(alpha = .88f)))
+                Box(Modifier.fillMaxSize().background(Theme.Colors.AccentSurface.copy(alpha = .55f)))
             }
         }
         Row(Modifier.fillMaxWidth()) {

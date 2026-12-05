@@ -879,7 +879,22 @@ fun PlayerScreen(
                         controller.isBuffering -> "正在缓冲…"
                         else -> null
                     }
-                    if (message != null) AppText(message, style = Theme.Type.Caption, modifier = Modifier.clip(RoundedCornerShape(Theme.Radius.Control)).background(Theme.Colors.Overlay).padding(Theme.Space.Medium))
+                    if (message != null) {
+                        GlassSurface(
+                            Modifier.appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 10.dp),
+                            shape = RoundedCornerShape(Theme.Radius.Pill),
+                            tint = Theme.Glass.VideoGlassTint,
+                            lightResponse = false,
+                            style = CatalogGlassStyle.SCROLL,
+                        ) {
+                            AppText(
+                                message,
+                                style = Theme.Type.Caption,
+                                color = Theme.Colors.OnMedia,
+                                modifier = Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
+                            )
+                        }
+                    }
                     if (active && error != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                             ActionButton("重试", ::playOrRetry)
@@ -977,13 +992,33 @@ fun PlayerScreen(
                     else WindowInsets.displayCutout
                 val titleStart = if (landscape) fullscreenBackStartPadding(cutoutTop) else Theme.Space.XSmall
                 Box(Modifier.fillMaxWidth()) {
-                    PlayerStatusBar(Modifier.windowInsetsPadding(WindowInsets.displayCutout)
-                        .height(Theme.Size.PlayerStatusHeight).padding(horizontal = Theme.Space.Page))
+                    PlayerStatusBar(
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.displayCutout)
+                            .height(Theme.Size.Touch).padding(horizontal = Theme.Space.Page),
+                        trailingActions = if (landscape) {
+                            {
+                                if (onToggleFavorite != null) {
+                                    FavoriteButton(isFavorite, onToggleFavorite, title = movie.title)
+                                }
+                                PlayerChip(scaleMode.label, {
+                                    scaleMode = scaleMode.next()
+                                    feedback = GestureFeedback("画面：${scaleMode.label}")
+                                })
+                                if (onSelectSleepTimer != null) {
+                                    PlayerChip(
+                                        sleepTimerLabel ?: "定时",
+                                        { togglePanel(SleepTimerPanel) },
+                                        selected = sleepTimerLabel != null,
+                                    )
+                                }
+                            }
+                        } else null,
+                    )
                     Row(
                         Modifier.windowInsetsPadding(titleInsets)
                             .padding(start = titleStart)
                             .fillMaxWidth(Theme.Size.PlayerTitleFraction)
-                            .height(Theme.Size.PlayerStatusHeight),
+                            .height(Theme.Size.Touch),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconAction("退出全屏", Theme.IconPaths.Back, onFullscreen,
@@ -1006,6 +1041,7 @@ fun PlayerScreen(
                 exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
                     slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 },
             ) {
+                val moveExtrasToTop = windowLayout.isLandscape
                 PlaybackControls(
                     fullscreen = true,
                     playbackKey = playbackKey,
@@ -1015,19 +1051,21 @@ fun PlayerScreen(
                     playing = controller.playbackRequested,
                     canNext = nextEpisode != null,
                     speed = controller.speed,
-                    scaleModeLabel = scaleMode.label,
-                    sleepTimerLabel = sleepTimerLabel,
+                    scaleModeLabel = if (moveExtrasToTop) null else scaleMode.label,
+                    sleepTimerLabel = if (moveExtrasToTop) null else sleepTimerLabel,
                     detentFractions = seekDetents,
                     markerFractions = seekMarkers,
                     onSeek = ::seekTo,
                     onPlayPause = { if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry() },
                     onNext = { nextEpisode?.let { selectEpisode(it.number) } },
                     onSpeed = { panel = null; controlsVisible = true; showSpeed = !showSpeed },
-                    onCycleScale = {
-                        scaleMode = scaleMode.next()
-                        feedback = GestureFeedback("画面：${scaleMode.label}")
+                    onCycleScale = if (moveExtrasToTop) null else {
+                        {
+                            scaleMode = scaleMode.next()
+                            feedback = GestureFeedback("画面：${scaleMode.label}")
+                        }
                     },
-                    onSleepTimer = if (onSelectSleepTimer != null) { { togglePanel(SleepTimerPanel) } } else null,
+                    onSleepTimer = if (!moveExtrasToTop && onSelectSleepTimer != null) { { togglePanel(SleepTimerPanel) } } else null,
                     onEnterPip = onEnterPip,
                     onPanel = { togglePanel(it) },
                     onToggleFullscreen = onFullscreen,
@@ -1116,9 +1154,19 @@ fun PlayerScreen(
                 enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)),
                 exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
             ) {
-                AppText(nextBufferLabel.orEmpty(), style = Theme.Type.NumericMicro, color = Theme.Colors.Text,
-                    modifier = Modifier.clip(RoundedCornerShape(Theme.Radius.Control)).background(Theme.Colors.Overlay)
-                        .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.Tiny))
+                GlassSurface(
+                    shape = RoundedCornerShape(Theme.Radius.Pill),
+                    tint = Theme.Glass.VideoGlassTint,
+                    lightResponse = false,
+                    style = CatalogGlassStyle.SCROLL,
+                ) {
+                    AppText(
+                        nextBufferLabel.orEmpty(),
+                        style = Theme.Type.NumericMicro,
+                        color = Theme.Colors.OnMedia,
+                        modifier = Modifier.padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
+                    )
+                }
             }
             androidx.compose.animation.AnimatedVisibility(
                 visible = playbackControlsVisible && showSpeed,

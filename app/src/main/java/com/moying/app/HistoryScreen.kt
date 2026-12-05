@@ -164,7 +164,11 @@ internal fun HistoryScreen(
                             color = Theme.Colors.Muted,
                             modifier = Modifier.padding(end = Theme.Space.Small),
                         )
-                        AmbientGlassSurface(shape = RoundedCornerShape(Theme.Radius.Pill)) {
+                        AmbientGlassSurface(
+                            shape = RoundedCornerShape(Theme.Radius.Pill),
+                            style = CatalogGlassStyle.SCROLL,
+                            pressDeformation = true,
+                        ) {
                             Box(
                                 Modifier.height(Theme.Size.Touch)
                                     .hapticClickable { editing = !editing; confirmClear = false }
