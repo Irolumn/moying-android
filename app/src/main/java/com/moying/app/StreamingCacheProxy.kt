@@ -21,6 +21,7 @@ import java.net.UnknownHostException
 import java.net.URI
 import java.net.URL
 import java.util.Properties
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -180,7 +181,16 @@ internal class StreamingCacheProxy(
     private val activeRangeFiles = ConcurrentHashMap<String, AtomicLong>()
     private val rangeFiles = ConcurrentHashMap<String, RangeSpan>()
     private val jobs = Executors.newFixedThreadPool(2, threads)
-    private val clients = Executors.newFixedThreadPool(4, threads)
+    private val clients = ThreadPoolExecutor(
+        4,
+        6,
+        30L,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(24),
+        threads,
+        ThreadPoolExecutor.AbortPolicy(),
+    )
+    private val acceptedSockets = ConcurrentHashMap.newKeySet<Socket>()
     private val acceptor = Executors.newSingleThreadExecutor(threads)
     private val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
     private val playbackBytes = AtomicLong(0L)
@@ -218,7 +228,21 @@ internal class StreamingCacheProxy(
         acceptor.execute {
             while (!closed) {
                 val socket = try { server.accept() } catch (_: Exception) { break }
-                runCatching { clients.execute { socket.use { serve(it) } } }.onFailure { runCatching { socket.close() } }
+                runCatching { socket.soTimeout = StreamCacheTuning.ReadMillis }
+                acceptedSockets.add(socket)
+                runCatching {
+                    clients.execute {
+                        try {
+                            socket.use { serve(it) }
+                        } finally {
+                            acceptedSockets.remove(socket)
+                            runCatching { socket.close() }
+                        }
+                    }
+                }.onFailure {
+                    acceptedSockets.remove(socket)
+                    runCatching { socket.close() }
+                }
             }
         }
     }
@@ -544,11 +568,12 @@ internal class StreamingCacheProxy(
         }
     }
 
+    /** 先在独立映射中计算完整角色快照再一次写入，避免锁外读取线程看到当前集被短暂清零而误断流。 */
     private fun refreshRoles() {
-        entries.values.forEach { it.roles = 0 }
+        val nextRoles = HashMap<Entry, Int>()
         fun mark(value: Entry, role: Int, seen: MutableSet<Entry>) {
             if (!seen.add(value)) return
-            value.roles = value.roles or role
+            nextRoles[value] = (nextRoles[value] ?: 0) or role
             value.manifest?.let { manifest ->
                 manifest.resources.forEach { mark(it, role, seen) }
                 manifest.variants.forEach { mark(it, role, seen) }
@@ -557,6 +582,10 @@ internal class StreamingCacheProxy(
         }
         current?.let { mark(it, 1, mutableSetOf()) }
         next?.let { mark(it, 2, mutableSetOf()) }
+        entries.values.forEach { entry ->
+            val targetRole = nextRoles[entry] ?: 0
+            if (entry.roles != targetRole) entry.roles = targetRole
+        }
         scheduleDeletedCleanup()
     }
 
@@ -1836,13 +1865,21 @@ internal class StreamingCacheProxy(
                     }
                     span.file.setLastModified(System.currentTimeMillis())
                 } finally {
-                    sink?.close()
-                    if (span.file.exists()) Properties().apply {
-                        setProperty("bytes", span.available.toString()); setProperty("total", span.total.toString())
-                        span.validator?.let { setProperty("validator", it) }
-                    }.also { props -> span.info.outputStream().use { props.store(it, null) } }
-                    value.relays -= connection
-                    connection.disconnect()
+                    try {
+                        runCatching { sink?.close() }
+                        if (span.file.exists()) {
+                            runCatching {
+                                Properties().apply {
+                                    setProperty("bytes", span.available.toString())
+                                    setProperty("total", span.total.toString())
+                                    span.validator?.let { setProperty("validator", it) }
+                                }.also { props -> span.info.outputStream().use { props.store(it, null) } }
+                            }
+                        }
+                    } finally {
+                        value.relays -= connection
+                        runCatching { connection.disconnect() }
+                    }
                 }
             } } finally { activeRangeFiles.computeIfPresent(span.file.absolutePath) { _, count -> if (count.decrementAndGet() == 0L) null else count } }
         }
@@ -1976,11 +2013,15 @@ internal class StreamingCacheProxy(
         clients.shutdownNow()
         control.shutdownNow()
         // disconnect 可能触及系统网络实现，另在线程清理，不阻塞 Compose 主线程。
-        Thread({ entries.values.forEach { entry ->
-            runCatching { entry.connection?.disconnect() }
-            entry.relays.forEach { runCatching { it.disconnect() } }
-            entry.sockets.forEach { runCatching { it.close() } }
-        } }, "Moying-CacheClose").apply { isDaemon = true; start() }
+        Thread({
+            acceptedSockets.forEach { runCatching { it.close() } }
+            acceptedSockets.clear()
+            entries.values.forEach { entry ->
+                runCatching { entry.connection?.disconnect() }
+                entry.relays.forEach { runCatching { it.disconnect() } }
+                entry.sockets.forEach { runCatching { it.close() } }
+            }
+        }, "Moying-CacheClose").apply { isDaemon = true; start() }
     }
 
     companion object {

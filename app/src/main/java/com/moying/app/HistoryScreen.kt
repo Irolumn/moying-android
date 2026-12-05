@@ -471,10 +471,6 @@ private fun LibrarySectionSwitcher(
     ) { selectionPosition ->
         Row(Modifier.fillMaxSize().padding(Theme.NavGlass.CapsuleInset)) {
             LibrarySection.entries.forEachIndexed { index, item ->
-                val distance = kotlin.math.abs(selectionPosition.value - index)
-                val proximity = (Theme.Size.FullFraction - distance / Theme.NavGlass.IconInfluenceRadius)
-                    .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
-                val color = lerp(Theme.NavGlass.InactiveText, Theme.Colors.Accent, proximity)
                 val iconPath = when (item) {
                     LibrarySection.HISTORY -> Theme.IconPaths.History
                     LibrarySection.FAVORITES -> Theme.IconPaths.Bookmark
@@ -493,14 +489,13 @@ private fun LibrarySectionSwitcher(
                         .semantics {
                             contentDescription = item.label
                             role = Role.Tab
-                            this.selected = selectionPosition.value.roundToInt() == index
+                            this.selected = selectedIndex == index
                         },
                     horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AppIcon(
-                        iconPath,
-                        modifier = Modifier.size(16.dp).graphicsLayer {
+                    Box(
+                        Modifier.size(16.dp).graphicsLayer {
                             val iconDistance = kotlin.math.abs(selectionPosition.value - index)
                             val iconProximity = (Theme.Size.FullFraction - iconDistance / Theme.NavGlass.IconInfluenceRadius)
                                 .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
@@ -508,14 +503,37 @@ private fun LibrarySectionSwitcher(
                             scaleX = iconScale
                             scaleY = iconScale
                         },
-                        tint = color,
-                    )
-                    AppText(
-                        text,
-                        style = Theme.Type.NumericLabel,
-                        color = color,
-                        maxLines = 1,
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppIcon(iconPath, Modifier.fillMaxSize().graphicsLayer {
+                            val d = kotlin.math.abs(selectionPosition.value - index)
+                            val p = (Theme.Size.FullFraction - d / Theme.NavGlass.IconInfluenceRadius)
+                                .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+                            alpha = 1f - p
+                        }, tint = Theme.NavGlass.InactiveText)
+                        AppIcon(iconPath, Modifier.fillMaxSize().graphicsLayer {
+                            val d = kotlin.math.abs(selectionPosition.value - index)
+                            val p = (Theme.Size.FullFraction - d / Theme.NavGlass.IconInfluenceRadius)
+                                .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+                            alpha = p
+                        }, tint = Theme.Colors.Accent)
+                    }
+                    Box(contentAlignment = Alignment.Center) {
+                        AppText(text, style = Theme.Type.NumericLabel, color = Theme.NavGlass.InactiveText, maxLines = 1,
+                            modifier = Modifier.graphicsLayer {
+                                val d = kotlin.math.abs(selectionPosition.value - index)
+                                val p = (Theme.Size.FullFraction - d / Theme.NavGlass.IconInfluenceRadius)
+                                    .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+                                alpha = 1f - p
+                            })
+                        AppText(text, style = Theme.Type.NumericLabel, color = Theme.Colors.Accent, maxLines = 1,
+                            modifier = Modifier.graphicsLayer {
+                                val d = kotlin.math.abs(selectionPosition.value - index)
+                                val p = (Theme.Size.FullFraction - d / Theme.NavGlass.IconInfluenceRadius)
+                                    .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+                                alpha = p
+                            })
+                    }
                 }
             }
         }

@@ -259,7 +259,8 @@ fun PlayerScreen(
     val videoFrameReady = allowRevealVideo && loadedPlaybackKey == playbackKey &&
         playbackSession.selection?.key == playbackKey &&
         controller.hasRenderedVideoFrame && controller.errorMessage == null && resolutionError == null
-    var nextIntroAttempted by rememberSaveable(playbackKey, currentUrl, nextIntroReference) { mutableStateOf(false) }
+    var nextIntroFinished by rememberSaveable(playbackKey, currentUrl, nextIntroReference) { mutableStateOf(false) }
+    var nextIntroAttempts by rememberSaveable(playbackKey, currentUrl, nextIntroReference) { mutableIntStateOf(0) }
     var nextIntroRunning by remember(playbackKey, currentEpisode, nextIntroReference) { mutableStateOf(false) }
     var nextIntroMessage by remember(playbackKey, currentEpisode, nextIntroReference) { mutableStateOf<String?>(null) }
     val unmeteredIntro = rememberIntroUnmeteredNetwork(active && introRule.autoDetectNext && nextIntroReference != null)
@@ -285,11 +286,21 @@ fun PlayerScreen(
         controller.nextBufferedBytes > Playback.Start -> "下一集已缓存 ${formatCacheSize(controller.nextBufferedBytes)}"
         else -> controller.nextPreloadMessage ?: "下一集等待预缓冲"
     }
+    // 精准门控视频采样：仅当画面上方真实存在视频玻璃控件时才启用高帧 PixelCopy，竖屏轻点常驻底栏不空耗采样。
+    val hasVideoGlassConsumer = (fullscreen && controlsVisible) ||
+        panel != null ||
+        feedback != null ||
+        showSpeed ||
+        autoNextCountdown != null ||
+        lockButtonVisible ||
+        showIntroSkip ||
+        !controller.playbackRequested ||
+        controller.isBuffering ||
+        resolving ||
+        resolutionError != null ||
+        controller.errorMessage != null
     val backdrop = rememberVideoBackdrop(
-        enabled = surfaceVisible && !pipMode && (
-            controlsVisible || panel != null || feedback != null || showSpeed ||
-                autoNextCountdown != null || lockButtonVisible || showIntroSkip || !controller.playbackRequested
-            ),
+        enabled = surfaceVisible && !pipMode && hasVideoGlassConsumer,
         ambientEnabled = surfaceVisible && active && !fullscreen && !pipMode && controller.isPlaying,
         livePlayback = controller.isPlaying || controller.isBuffering,
         refreshToken = position,
@@ -635,13 +646,14 @@ fun PlayerScreen(
     LaunchedEffect(canPrepareNextIntro, playbackKey, currentEpisode, nextIntroReference, introRecognition) {
         val current = currentEpisode ?: return@LaunchedEffect
         val next = nextIntroReference ?: return@LaunchedEffect
-        if (!canPrepareNextIntro || nextIntroAttempted || current.url.isBlank()) return@LaunchedEffect
+        if (!canPrepareNextIntro || nextIntroFinished || nextIntroAttempts >= 3 || current.url.isBlank()) return@LaunchedEffect
         if (introPreferences.readDetection(next) != null) {
+            nextIntroFinished = true
             nextIntroMessage = "已识别下一集片头"
             return@LaunchedEffect
         }
 
-        nextIntroAttempted = true
+        nextIntroAttempts++
         nextIntroRunning = true
         nextIntroMessage = null
         try {
@@ -652,6 +664,7 @@ fun PlayerScreen(
             currentCoroutineContext().ensureActive()
             if (!latestNextIntroEligibility || latestPlaybackKey != playbackKey ||
                 playbackSession.selection?.key != playbackKey) return@LaunchedEffect
+            nextIntroFinished = true
             if (match == null) {
                 nextIntroMessage = "未找到下一集的完整片头，可手动识别"
             } else {
@@ -666,8 +679,10 @@ fun PlayerScreen(
                 nextIntroMessage = "已识别下一集片头"
             }
         } catch (error: CancellationException) {
+            // 缓冲或短暂失焦取消时不永久锁死本集预识别，恢复稳定播放后按剩余次数重试。
             throw error
         } catch (_: Exception) {
+            nextIntroFinished = true
             nextIntroMessage = "未能识别下一集片头，可手动重试"
         } finally {
             nextIntroRunning = false

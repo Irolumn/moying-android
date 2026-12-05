@@ -208,7 +208,8 @@ fun BottomNavigation(
         val nestedScroll = scrollState?.let { Modifier.nestedScroll(it.connection) } ?: Modifier
         nestedScroll.scrollable(dragState, Orientation.Vertical, reverseDirection = true)
     }
-    NavLiquidGlass(destinations.indexOfFirst { it.first == selected }.coerceAtLeast(0), destinations.size,
+    val selectedIndex = destinations.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    NavLiquidGlass(selectedIndex, destinations.size,
         navWidth.fillMaxWidth().padding(horizontal = Theme.BottomTabsGlass.SideInset).navigationBarsPadding()
             .padding(bottom = Theme.Space.Small).height(Theme.Size.NavHeight)
             .appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), elevation = 20.dp)
@@ -224,19 +225,19 @@ fun BottomNavigation(
     ) { selectionPosition ->
       Row(Modifier.fillMaxSize().padding(Theme.NavGlass.CapsuleInset)) {
         destinations.forEachIndexed { index, (label, path) ->
-            val distance = kotlin.math.abs(selectionPosition.value - index)
-            val proximity = (Theme.Size.FullFraction - distance / Theme.NavGlass.IconInfluenceRadius)
-                .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
-            val color = lerp(Theme.NavGlass.InactiveText, Theme.Colors.Accent, proximity)
+            // 连续滑动位置仅在 graphicsLayer 绘制阶段读取，120Hz 拖动胶囊时零标签重组。
+            val labelStyle = Theme.Type.Caption.copy(
+                fontSize = Theme.BottomTabsGlass.LabelSize,
+                lineHeight = Theme.BottomTabsGlass.LabelLineHeight,
+            )
             Column(Modifier.weight(Theme.Size.Weight).fillMaxHeight().clip(RoundedCornerShape(Theme.Radius.Pill))
                 .hapticClickable { onNavigate(label) }.semantics {
                     contentDescription = label
                     role = Role.Tab
-                    this.selected = selectionPosition.value.roundToInt() == index
+                    this.selected = selectedIndex == index
                 }, horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(Theme.BottomTabsGlass.ContentGap, Alignment.CenterVertically)) {
-                // 页码、透镜和图标共同读取 Pager 的连续位置，滑动半程不会提前换色。
-                AppIcon(path, modifier = Modifier.size(Theme.BottomTabsGlass.IconSize).graphicsLayer {
+                Box(Modifier.size(Theme.BottomTabsGlass.IconSize).graphicsLayer {
                     val distance = kotlin.math.abs(selectionPosition.value - index)
                     val proximity = (Theme.Size.FullFraction - distance / Theme.NavGlass.IconInfluenceRadius)
                         .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
@@ -244,9 +245,34 @@ fun BottomNavigation(
                         (Theme.NavGlass.IconScalePeak - Theme.NavGlass.IconScaleRest) * proximity
                     scaleX = iconScale
                     scaleY = iconScale
-                }, tint = color)
-                AppText(label, style = Theme.Type.Caption.copy(fontSize = Theme.BottomTabsGlass.LabelSize,
-                    lineHeight = Theme.BottomTabsGlass.LabelLineHeight), color = color)
+                }, contentAlignment = Alignment.Center) {
+                    AppIcon(path, Modifier.fillMaxSize().graphicsLayer {
+                        val distance = kotlin.math.abs(selectionPosition.value - index)
+                        val proximity = (Theme.Size.FullFraction - distance / Theme.NavGlass.IconInfluenceRadius)
+                            .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+                        alpha = 1f - proximity
+                    }, tint = Theme.NavGlass.InactiveText)
+                    AppIcon(path, Modifier.fillMaxSize().graphicsLayer {
+                        val distance = kotlin.math.abs(selectionPosition.value - index)
+                        val proximity = (Theme.Size.FullFraction - distance / Theme.NavGlass.IconInfluenceRadius)
+                            .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+                        alpha = proximity
+                    }, tint = Theme.Colors.Accent)
+                }
+                Box(contentAlignment = Alignment.Center) {
+                    AppText(label, style = labelStyle, color = Theme.NavGlass.InactiveText, modifier = Modifier.graphicsLayer {
+                        val distance = kotlin.math.abs(selectionPosition.value - index)
+                        val proximity = (Theme.Size.FullFraction - distance / Theme.NavGlass.IconInfluenceRadius)
+                            .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+                        alpha = 1f - proximity
+                    })
+                    AppText(label, style = labelStyle, color = Theme.Colors.Accent, modifier = Modifier.graphicsLayer {
+                        val distance = kotlin.math.abs(selectionPosition.value - index)
+                        val proximity = (Theme.Size.FullFraction - distance / Theme.NavGlass.IconInfluenceRadius)
+                            .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+                        alpha = proximity
+                    })
+                }
             }
         }
       }

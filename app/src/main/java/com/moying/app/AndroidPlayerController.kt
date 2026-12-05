@@ -144,9 +144,12 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 if (isPlaying || playRequested) {
                     resumeOnAudioFocusGain = true
+                    pausedByAudioFocus = true
                     hasAudioFocus = false
                     player?.let { if (prepared && hasStarted && isPlaying) runCatching { it.pause() } }
                     isPlaying = false
+                    isBuffering = false
+                    cancelWatchdog()
                     unregisterNoisyReceiver()
                 }
             }
@@ -156,17 +159,22 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 hasAudioFocus = true
+                pausedByAudioFocus = false
                 if (ducked) {
                     ducked = false
                     player?.let { if (prepared) runCatching { it.setVolume(1f, 1f) } }
                 }
                 if (resumeOnAudioFocusGain) {
                     resumeOnAudioFocusGain = false
+                    lastAdvanceAt = SystemClock.elapsedRealtime()
                     if (playRequested && hasOutputSurface && prepared) startPrepared()
                 }
             }
         }
     }
+    private var pausedByAudioFocus = false
+    override var mainSurfaceAttached by mutableStateOf(false)
+        private set
     override var isPlaying by mutableStateOf(false)
         private set
     override var isCompleted by mutableStateOf(false)
@@ -198,6 +206,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     override fun attachSurface(holder: SurfaceHolder) {
         this.outputSurface = null
         this.holder = holder
+        mainSurfaceAttached = true
         val current = player
         if (current == null && source.isNotBlank() && errorMessage == null) {
             registerCurrentCache()
@@ -220,6 +229,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     override fun attachOutputSurface(surface: Surface) {
         if (!surface.isValid) return
         this.holder = null
+        mainSurfaceAttached = false
         this.outputSurface = surface
         val current = player
         if (current == null && source.isNotBlank() && errorMessage == null) {
@@ -246,6 +256,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         cancelWatchdog()
         cancelFrameReadyFallback()
         this.holder = null
+        mainSurfaceAttached = false
         if (holder == null) this.outputSurface = null
         if (this.outputSurface == null) {
             player?.let { current ->
@@ -271,7 +282,10 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         cancelWatchdog()
         cancelFrameReadyFallback()
         this.outputSurface = null
-        if (surface == null) this.holder = null
+        if (surface == null) {
+            this.holder = null
+            mainSurfaceAttached = false
+        }
         if (this.holder == null) {
             player?.let { current ->
                 if (prepared && hasStarted && isPlaying) runCatching { current.pause() }
@@ -583,9 +597,9 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         if (width > 0 && height > 0) videoAspectRatio = width.toFloat() / height
     }
 
-    private fun requestAudioFocus() {
-        val manager = audioManager ?: return
-        if (hasAudioFocus) return
+    private fun requestAudioFocus(): Boolean {
+        val manager = audioManager ?: return true
+        if (hasAudioFocus) return true
         val request = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(audioAttributes)
             .setWillPauseWhenDucked(false)
@@ -595,10 +609,12 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         hasAudioFocus = runCatching {
             manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }.getOrDefault(false)
+        return hasAudioFocus
     }
 
     private fun abandonAudioFocus() {
         resumeOnAudioFocusGain = false
+        pausedByAudioFocus = false
         ducked = false
         if (!hasAudioFocus && audioFocusRequest == null) return
         hasAudioFocus = false
@@ -629,7 +645,15 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     private fun startPrepared() {
         val current = player ?: return
         if (!prepared || awaitingResumeSeek || !playRequested || !hasOutputSurface) return
-        requestAudioFocus()
+        if (!requestAudioFocus()) {
+            pausedByAudioFocus = true
+            resumeOnAudioFocusGain = true
+            isPlaying = false
+            isBuffering = false
+            cancelWatchdog()
+            return
+        }
+        pausedByAudioFocus = false
         runCatching {
             current.setVolume(if (ducked) 0.25f else 1f, if (ducked) 0.25f else 1f)
             current.start()
@@ -876,7 +900,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     /** 页面采样只读取平台进度；持续正常播放恢复重试额度，静默停滞另有有界兜底。 */
     private fun observePlaybackProgress() {
         val now = SystemClock.elapsedRealtime()
-        if (!prepared || !hasStarted || !playRequested || !hasOutputSurface || completed || awaitingResumeSeek || nativeBuffering) {
+        if (!prepared || !hasStarted || !playRequested || pausedByAudioFocus || !hasOutputSurface || completed || awaitingResumeSeek || nativeBuffering) {
             stablePlaybackSince = 0L
             lastAdvanceAt = now
             lastObservedPosition = resumePosition

@@ -261,17 +261,17 @@ private class FloatingWindowController(
         }
 
         buildViewHierarchy()
-        session.acquireHost(owner, movieId)
 
+        // 先成功挂载悬浮窗视图再交接会话宿主；若 addView 失败，主界面原宿主保持完好不停播。
         val added = runCatching {
             windowManager.addView(root, params)
             true
         }.getOrDefault(false)
         if (!added) {
-            session.releaseHost(owner)
             return false
         }
         attached = true
+        session.acquireHost(owner, movieId)
         updateResponsiveControls(initialWidth)
         syncPlaybackState()
         scheduleAutoHide()
@@ -598,6 +598,7 @@ private class FloatingWindowController(
         var startX = 0
         var startY = 0
         var pinchStartWidth = 0
+        var pinchStartSpan = 1f
 
         val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
@@ -627,13 +628,20 @@ private class FloatingWindowController(
                 scaling = true
                 dragging = false
                 pinchStartWidth = params.width
+                pinchStartSpan = detector.currentSpan.coerceAtLeast(1f)
                 handler.removeCallbacks(autoHideTask)
                 showSizeBadge(params.width)
                 return true
             }
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                val targetWidth = (pinchStartWidth * detector.scaleFactor).roundToInt()
+                // 使用相对起点的累计双指跨度比，避免把单帧增量 scaleFactor 反复乘回起点宽度导致尺寸回弹。
+                val cumulativeScale = if (pinchStartSpan > 1f && detector.currentSpan > 1f) {
+                    detector.currentSpan / pinchStartSpan
+                } else {
+                    detector.scaleFactor
+                }
+                val targetWidth = (pinchStartWidth * cumulativeScale).roundToInt()
                 applyWidthKeepingAnchor(targetWidth, keepCenter = true)
                 showSizeBadge(params.width)
                 return true

@@ -318,18 +318,21 @@ internal object SourceImport {
                     // .m3u8 也可能装着频道目录：有界下载后识别内容，HLS 永远保留原 URL。
                     if (isM3u8 && depth < 3 && requestCount < MAX_REQUESTS && System.currentTimeMillis() - started <= 45_000L && visited.add(text)) {
                         requestCount++
-                        val body = runCatching { download(text) }.getOrElse {
+                        val downloaded = runCatching {
+                            downloadText(text, DEFAULT_USER_AGENT, SystemClock.elapsedRealtime() + DOWNLOAD_TIMEOUT)
+                        }.getOrElse {
                             if (it is InterruptedException) throw it
                             batch.notes += "未能读取 m3u8 内容，已按单条媒体地址导入"
-                            ""
+                            null
                         }
+                        val body = downloaded?.text.orEmpty()
                         val lines = body.trimStart('\uFEFF').lineSequence().map { it.trim() }
                         val hasHlsTags = lines.any { it.startsWith("#EXT-X-", true) }
                         val hasChannels = body.trimStart('\uFEFF').trimStart().startsWith("#EXTM3U", true) && body.lineSequence().any {
                             Regex("^#EXTINF\\s*:\\s*-1(?:\\.0)?(?:\\s|,)", RegexOption.IGNORE_CASE).containsMatchIn(it.trim())
                         }
-                        if (!hasHlsTags && hasChannels) {
-                            visit(body, text, depth + 1)
+                        if (downloaded != null && !hasHlsTags && hasChannels) {
+                            visit(body, downloaded.address, depth + 1)
                             return
                         }
                     }

@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
     private var floatingTitle = ""
     private var floatingAccentColor = 0xFF7EAEFF.toInt()
     private var openPlayerOnResume by mutableStateOf(false)
+    private var returningFromFloating by mutableStateOf(false)
     private var hardwareKeyPlaybackActive = false
 
     private fun updateWindowBackground(backgroundColor: Int) {
@@ -233,9 +234,11 @@ class MainActivity : ComponentActivity() {
             } else {
                 playbackSession.setForeground(playbackOwner, true)
             }
-            FloatingPlayerWindow.dismiss(keepPlayback = true)
+            // 等主屏 SurfaceView 绑定接管后再移除悬浮小窗，避免旧 Surface 先解绑引起暂停与黑闪。
+            returningFromFloating = true
             openPlayerOnResume = true
         } else {
+            returningFromFloating = false
             playbackSession.setForeground(playbackOwner, true)
         }
         updateScreenAwake()
@@ -569,6 +572,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        LaunchedEffect(returningFromFloating, controller.mainSurfaceAttached) {
+            if (!returningFromFloating) return@LaunchedEffect
+            if (controller.mainSurfaceAttached) {
+                FloatingPlayerWindow.dismiss(keepPlayback = true)
+                returningFromFloating = false
+            } else {
+                delay(280L)
+                if (returningFromFloating) {
+                    FloatingPlayerWindow.dismiss(keepPlayback = true)
+                    returningFromFloating = false
+                }
+            }
+        }
 
         SideEffect {
             updateWindowBackground(windowColor.toArgb())
@@ -685,7 +701,7 @@ class MainActivity : ComponentActivity() {
                                     onSwitchMovie = { target, history -> openMovie(target, history) },
                                     bottomPadding = navigationContentPadding,
                                     active = playerActive,
-                                    surfaceVisible = playerSurfaceVisible.value && !floatingActive,
+                                    surfaceVisible = playerSurfaceVisible.value && (!floatingActive || returningFromFloating),
                                     routesOverride = if (offlineMode) {
                                         offlineCache.routesFor(selected.id).sortedBy { if (it.id == offlineRouteId) 0 else 1 }
                                     } else null,

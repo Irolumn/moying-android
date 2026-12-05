@@ -11,8 +11,8 @@ android {
         applicationId = "com.moying.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 117
-        versionName = "1.9.68"
+        versionCode = 118
+        versionName = "1.9.69"
         testInstrumentationRunner = "com.moying.app.SourceDeletionInstrumentation"
     }
     buildFeatures { compose = true }
@@ -29,8 +29,6 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
-    // 保留已有 Ijk 原始资源，但当前播放器使用稳定的平台 API，不打包未使用的库。
-    packaging { jniLibs.excludes += "**/libijk*.so" }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
