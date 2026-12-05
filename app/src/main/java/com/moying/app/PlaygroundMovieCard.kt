@@ -81,6 +81,7 @@ internal fun PlaygroundMovieCard(
     onClick: () -> Unit,
 ) {
     val parentBackdrop = LocalAmbientBackdrop.current
+    val needsBackdropMargin = parentBackdrop != null && !parentBackdrop.flatSolid
     val posterBackdrop = rememberAmbientBackdrop()
     val density = LocalDensity.current.density
     val reducedMotion = LocalReducedMotion.current
@@ -89,7 +90,7 @@ internal fun PlaygroundMovieCard(
     }
     val marginSample = remember(parentBackdrop) { PosterMarginSample() }
     SideEffect {
-        if (!loadingDeferred) marginSample.refresh(parentBackdrop)
+        if (needsBackdropMargin && !loadingDeferred) marginSample.refresh(parentBackdrop)
     }
     val interaction = rememberGlassTouchInteraction(enabled = !loadingDeferred)
     val feedback = LocalInteractionHaptics.current
@@ -172,20 +173,25 @@ internal fun PlaygroundMovieCard(
         ) {
             AmbientBackdropHost(
                 posterBackdrop,
-                Modifier.matchParentSize().onGloballyPositioned { coordinates ->
-                    marginSample.coordinates = coordinates
-                    if (!loadingDeferred || marginSample.projection == null) marginSample.refresh(parentBackdrop)
-                },
+                Modifier.matchParentSize().then(
+                    if (needsBackdropMargin) {
+                        Modifier.onGloballyPositioned { coordinates ->
+                            marginSample.coordinates = coordinates
+                            if (!loadingDeferred || marginSample.projection == null) marginSample.refresh(parentBackdrop)
+                        }
+                    } else Modifier
+                ),
                 trackPosition = false,
                 captureOnly = posterMaterial != null,
             ) {
                 Box(Modifier.fillMaxSize().drawWithContent {
                     drawRect(Theme.Colors.Background)
-                    val source = parentBackdrop
-                    val projection = marginSample.projection
-                    if (source != null && source.ready && projection != null) {
-                        translate(projection.origin.x, projection.origin.y) {
-                            scale(projection.scaleX, projection.scaleY, pivot = Offset.Zero) { drawLayer(source.layer) }
+                    if (needsBackdropMargin) {
+                        val projection = marginSample.projection
+                        if (parentBackdrop.ready && projection != null) {
+                            translate(projection.origin.x, projection.origin.y) {
+                                scale(projection.scaleX, projection.scaleY, pivot = Offset.Zero) { drawLayer(parentBackdrop.layer) }
+                            }
                         }
                     }
                     drawContent()
@@ -306,6 +312,14 @@ private class PosterMarginSample {
         val origin = target.localPositionOf(source, Offset.Zero)
         val x = target.localPositionOf(source, Offset(source.size.width.toFloat(), 0f))
         val y = target.localPositionOf(source, Offset(0f, source.size.height.toFloat()))
-        projection = PosterMarginProjection(origin, (x.x - origin.x) / source.size.width, (y.y - origin.y) / source.size.height)
+        val next = PosterMarginProjection(origin, (x.x - origin.x) / source.size.width, (y.y - origin.y) / source.size.height)
+        val prev = projection
+        if (prev != null &&
+            kotlin.math.abs(prev.origin.x - next.origin.x) < 0.5f &&
+            kotlin.math.abs(prev.origin.y - next.origin.y) < 0.5f &&
+            kotlin.math.abs(prev.scaleX - next.scaleX) < 0.001f &&
+            kotlin.math.abs(prev.scaleY - next.scaleY) < 0.001f
+        ) return
+        projection = next
     }
 }

@@ -66,6 +66,7 @@ internal fun HistoryScreen(
     switcherGlassEnabled: Boolean = true,
     switcherGlassTuning: State<GlassTuning>? = null,
     cacheGlassTuning: State<GlassTuning>? = null,
+    onHistoryDeleted: ((movieId: String?) -> Unit)? = null,
 ) {
     val tvBox = repository as? TvBoxMovieRepository
     val scope = rememberCoroutineScope()
@@ -83,12 +84,24 @@ internal fun HistoryScreen(
         }
     }
 
-    val history = if (returnOrder == null) repository.history else remember(repository, returnOrder) {
+    // repository.history 是可变的 SnapshotStateList，必须用 derivedStateOf 产出不可变快照，
+    // 避免 remember(history) 因同一引用误判未变化而导致删除/清空后列表不刷新。
+    val history by remember(repository, returnOrder) {
         derivedStateOf {
-            val remaining = repository.history.associateByTo(LinkedHashMap()) { it.movieId }
-            returnOrder.mapNotNull { remaining.remove(it) } + remaining.values
+            if (returnOrder == null) repository.history.toList()
+            else {
+                val remaining = repository.history.associateByTo(LinkedHashMap()) { it.movieId }
+                returnOrder.mapNotNull { remaining.remove(it) } + remaining.values
+            }
         }
-    }.value
+    }
+    val historyByMovieId = remember(history) { history.associateBy { it.movieId } }
+    LaunchedEffect(history.isEmpty()) {
+        if (history.isEmpty()) {
+            editing = false
+            confirmClear = false
+        }
+    }
     val favorites = tvBox?.favorites.orEmpty()
     val offlineCount = offlineCache?.state?.completedCount ?: 0
     val scrollMotion = rememberScrollGlassMotion()
@@ -106,7 +119,7 @@ internal fun HistoryScreen(
         cal.add(Calendar.DAY_OF_YEAR, -6)
         todayStart to cal.timeInMillis
     }
-    val groupedHistory = remember(history, todayStartMillis, weekStartMillis) {
+    val groupedHistory = remember(repository, history, todayStartMillis, weekStartMillis) {
         val pairs = history.mapNotNull { record -> repository.getMovie(record.movieId)?.let { it to record } }
         HistoryDateBucket.entries.mapNotNull { bucket ->
             val items = pairs.filter { (_, rec) -> historyBucketFor(rec.watchedAt, todayStartMillis, weekStartMillis) == bucket }
@@ -272,7 +285,10 @@ internal fun HistoryScreen(
                                     heroState = heroState,
                                     allowSwipeToDelete = false,
                                     onOpen = { onOpenMovie(movie, record) },
-                                    onDelete = { repository.deleteHistory(movie.id) },
+                                    onDelete = {
+                                        onHistoryDeleted?.invoke(movie.id)
+                                        repository.deleteHistory(movie.id)
+                                    },
                                 )
                             }
                         }
@@ -334,7 +350,7 @@ internal fun HistoryScreen(
                                         Row(
                                             Modifier.weight(Theme.Size.Weight)
                                                 .clip(RoundedCornerShape(Theme.Radius.Control))
-                                                .hapticClickable { onOpenMovie(movie, repository.history.find { it.movieId == movie.id }) },
+                                                .hapticClickable { onOpenMovie(movie, historyByMovieId[movie.id]) },
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                                         ) {
@@ -414,6 +430,7 @@ internal fun HistoryScreen(
             confirmLabel = "确认清空",
             onDismiss = { confirmClear = false },
             onConfirm = {
+                onHistoryDeleted?.invoke(null)
                 repository.clearHistory()
                 confirmClear = false
                 editing = false

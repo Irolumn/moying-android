@@ -293,7 +293,7 @@ internal fun PlaybackHistoryGlassContainer(
                     }
                 }
                 if (editing && onDelete != null) {
-                    IconAction("删除${movie.title}记录", Theme.IconPaths.Trash, onDelete, tint = Theme.Colors.Accent)
+                    IconAction("删除${movie.title}记录", Theme.IconPaths.Trash, onDelete, tint = Theme.Colors.BatteryLow)
                 } else if (!editing) {
                     IconAction("继续观看${movie.title}", Theme.IconPaths.Play, onOpen)
                 }

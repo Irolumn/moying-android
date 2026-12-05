@@ -42,6 +42,7 @@ class PlaybackSession private constructor(context: Context) {
     private var visibleMovieId: String? = null
     private var active = false
     private var resumeRequested = false
+    private var suppressedHistoryKey: String? = null
     private var preloadBlockedUntil = 0L
     private val releaseNext = Runnable {
         if (!active) controller.trimRetainedResources(false)
@@ -98,6 +99,8 @@ class PlaybackSession private constructor(context: Context) {
 
     /** 输入：影片/线路/集数/地址与初始进度；输出：相同媒体直接复用，换集换源才重新准备。 */
     fun ensurePlayback(media: RetainedPlayback, durationMillis: Long, startMillis: Long) {
+        // 用户再次主动进入或恢复播放时解除删除抑制，允许重新记录新的观看进度。
+        suppressedHistoryKey = null
         // 地址或请求头变化需要重新回源，解析完成前的空地址保留画布和待续播位置。
         if (selection == media) { updateActivity(); return }
         selection = media
@@ -116,9 +119,18 @@ class PlaybackSession private constructor(context: Context) {
         controller.preload(media.url, media.key, media.headers)
     }
 
+    /** 用户主动删除或清空历史后，阻止后台/退页生命周期把当前驻留的旧播放会话回写进历史。 */
+    fun suppressHistoryForDeleted(movieId: String?) {
+        val current = selection ?: return
+        if (movieId == null || current.movieId == movieId) {
+            suppressedHistoryKey = current.key
+        }
+    }
+
     /** 输入：历史仓库及可选页面媒体身份；输出：只写当前实例的确认进度，避免旧页覆盖新集。 */
     fun saveProgress(repository: MovieRepository, expectedKey: String? = null) {
         val current = selection ?: return
+        if (suppressedHistoryKey == current.key) return
         if (expectedKey != null && expectedKey != current.key) return
         val position = controller.getPosition()
         val duration = controller.getDuration()
@@ -146,6 +158,7 @@ class PlaybackSession private constructor(context: Context) {
         if (next == active) return
         active = next
         if (next) {
+            suppressedHistoryKey = null
             cancelIdleCleanup()
             if (resumeRequested) controller.play()
         } else {

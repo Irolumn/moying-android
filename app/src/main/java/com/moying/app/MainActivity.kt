@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -313,11 +314,10 @@ class MainActivity : ComponentActivity() {
         val focusManager = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
         var appearanceMessage by remember { mutableStateOf<String?>(null) }
-        var toastMessage by remember { mutableStateOf<String?>(null) }
+        val toastHost = remember { ToastHostState() }
         var quickActionMovie by remember { mutableStateOf<Movie?>(null) }
         var lastBackPressAt by remember { mutableLongStateOf(0L) }
-        var sleepTimerMinutes by rememberSaveable { mutableStateOf<Int?>(null) }
-        var sleepTimerRemainingSec by rememberSaveable { mutableStateOf<Int?>(null) }
+        val sleepTimer = rememberSaveable(saver = SleepTimerState.Saver) { SleepTimerState() }
 
         val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
@@ -361,13 +361,13 @@ class MainActivity : ComponentActivity() {
                 immersive = false
                 rotation.exitFullscreen()
                 if (!launchFloatingWindow(moveToBack = true)) {
-                    toastMessage = "当前暂无可小窗播放的视频"
+                    toastHost.show("当前暂无可小窗播放的视频")
                 }
             } else if (canUsePip()) {
-                toastMessage = "未开启悬浮窗权限，已改用系统画中画"
+                toastHost.show("未开启悬浮窗权限，已改用系统画中画")
                 enterPipNow()
             } else {
-                toastMessage = "未开启悬浮窗权限，无法打开小窗"
+                toastHost.show("未开启悬浮窗权限，无法打开小窗")
             }
         }
         fun openSmallWindow() {
@@ -379,7 +379,7 @@ class MainActivity : ComponentActivity() {
                 }
             } else {
                 suppressNextLeaveHint = true
-                toastMessage = "请开启「显示在其他应用上层」以使用可调大小和滑块的小窗"
+                toastHost.show("请开启「显示在其他应用上层」以使用可调大小和滑块的小窗")
                 val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
                 runCatching { overlayPermissionLauncher.launch(intent) }.onFailure {
                     suppressNextLeaveHint = false
@@ -387,7 +387,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        val videoAspect = controller.videoAspectRatio ?: Theme.Size.VideoAspect
         val fullscreen = playerActive && (immersive || inPipMode)
         val movie = (if (offlineMode) offlineCache.movieFor(movieId) else null) ?: repository.getMovie(movieId) ?: firstMovie
 
@@ -424,68 +423,52 @@ class MainActivity : ComponentActivity() {
             shareRenderedPage = pageNavigation.activePage != Theme.PagerMotion.PlayerPage,
         )
         val ambientBackdrop = rememberAmbientBackdrop()
+        val solidFlatBackground = background == AppBackgroundStyle.SOLID && !timeTheme && !cinemaTheme
+        SideEffect { ambientBackdrop.flatSolid = solidFlatBackground }
         val interactionHaptics = rememberInteractionHaptics()
         val navigationContentPadding = Theme.Size.NavHeight + Theme.Space.Large + Theme.NavGlass.TetherUp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val playing = controller.isPlaying
-        val buffering = controller.isBuffering
-        val shouldKeepScreenOn = playerActive && (playing || buffering)
-        val wantAutoPip = appearance.autoPipOnLeave && playerActive && (playing || buffering) && !floatingActive
-        SideEffect {
-            playbackKeepsScreenOn = shouldKeepScreenOn
-            updateScreenAwake()
-            autoPipEnabled = appearance.autoPipOnLeave
-            pipEligible = wantAutoPip
-            pipAspectRatio = videoAspect
-            floatingMovieId = movie?.id.orEmpty()
-            floatingTitle = movie?.title.orEmpty()
-            floatingAccentColor = Theme.Colors.Accent.toArgb()
-            hardwareKeyPlaybackActive = playerActive && panels.active == null
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canUsePip()) {
-                // 已授权悬浮窗权限时交由 onUserLeaveHint 启动自绘悬浮小窗，关闭系统自动画中画避免双小窗。
-                val systemAutoEnter = wantAutoPip && !FloatingPlayerWindow.canDraw(this@MainActivity)
-                runCatching { setPictureInPictureParams(buildPipParams(videoAspect, autoEnter = systemAutoEnter)) }
-            }
-        }
+        PlaybackWindowBridge(
+            controller = controller,
+            playerActive = playerActive,
+            autoPipOnLeave = appearance.autoPipOnLeave,
+            floatingActive = floatingActive,
+            panelsActive = panels.active != null,
+            movieId = movie?.id.orEmpty(),
+            movieTitle = movie?.title.orEmpty(),
+            accentArgb = Theme.Colors.Accent.toArgb(),
+            onSync = { keepAwake, wantAutoPip, aspect, mId, mTitle, accent, hwKeys ->
+                playbackKeepsScreenOn = keepAwake
+                updateScreenAwake()
+                autoPipEnabled = appearance.autoPipOnLeave
+                pipEligible = wantAutoPip
+                pipAspectRatio = aspect
+                floatingMovieId = mId
+                floatingTitle = mTitle
+                floatingAccentColor = accent
+                hardwareKeyPlaybackActive = hwKeys
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canUsePip()) {
+                    // 已授权悬浮窗权限时交由 onUserLeaveHint 启动自绘悬浮小窗，关闭系统自动画中画避免双小窗。
+                    val systemAutoEnter = wantAutoPip && !FloatingPlayerWindow.canDraw(this@MainActivity)
+                    runCatching { setPictureInPictureParams(buildPipParams(aspect, autoEnter = systemAutoEnter)) }
+                }
+            },
+        )
         LaunchedEffect(playerActive) { if (!playerActive) immersive = false }
-        LaunchedEffect(toastMessage) {
-            if (toastMessage != null) {
-                delay(2_200L)
-                toastMessage = null
-            }
-        }
-        // 定时关闭倒计时：到点后自动暂停并落盘历史进度。
-        LaunchedEffect(sleepTimerRemainingSec) {
-            val remaining = sleepTimerRemainingSec ?: return@LaunchedEffect
-            if (remaining <= 0) {
-                sleepTimerRemainingSec = null
-                sleepTimerMinutes = null
-                controller.pause()
-                playbackSession.saveProgress(repository)
-                toastMessage = "定时关闭已到达，已暂停播放"
-                return@LaunchedEffect
-            }
-            delay(1_000L)
-            if (sleepTimerRemainingSec == remaining) {
-                sleepTimerRemainingSec = remaining - 1
-            }
-        }
-        val sleepTimerLabel = when {
-            sleepTimerMinutes == 0 -> "本集"
-            sleepTimerRemainingSec != null && sleepTimerRemainingSec!! > 0 -> {
-                val mins = ((sleepTimerRemainingSec!! + 59) / 60).coerceAtLeast(1)
-                "${mins}m"
-            }
-            else -> null
+        SleepTimerTicker(sleepTimer) {
+            controller.pause()
+            playbackSession.saveProgress(repository)
+            toastHost.show("定时关闭已到达，已暂停播放")
         }
 
         fun selectSleepTimer(minutes: Int?) {
-            sleepTimerMinutes = minutes
-            sleepTimerRemainingSec = if (minutes != null && minutes > 0) minutes * 60 else null
-            toastMessage = when (minutes) {
-                null -> "已关闭定时停止"
-                0 -> "已设定：播完本集自动暂停"
-                else -> "已设定：${minutes} 分钟后自动暂停"
-            }
+            sleepTimer.select(minutes)
+            toastHost.show(
+                when (minutes) {
+                    null -> "已关闭定时停止"
+                    0 -> "已设定：播完本集自动暂停"
+                    else -> "已设定：${minutes} 分钟后自动暂停"
+                },
+            )
         }
 
         fun rememberPlayerOrigin() {
@@ -621,7 +604,7 @@ class MainActivity : ComponentActivity() {
                     finish()
                 } else {
                     lastBackPressAt = now
-                    toastMessage = "再按一次退出墨映"
+                    toastHost.show("再按一次退出墨映")
                 }
             }
         }
@@ -680,6 +663,7 @@ class MainActivity : ComponentActivity() {
                                     switcherGlassEnabled = navigationGlassEnabled,
                                     switcherGlassTuning = appearance.glassTuningState(GlassArea.NAVIGATION),
                                     cacheGlassTuning = appearance.glassTuningState(GlassArea.CACHE),
+                                    onHistoryDeleted = playbackSession::suppressHistoryForDeleted,
                                 )
                             }
                         }
@@ -694,7 +678,7 @@ class MainActivity : ComponentActivity() {
                                     fullscreen = fullscreen,
                                     onFullscreen = {
                                         immersive = !immersive
-                                        rotation.toggleFullscreen(fullscreen, videoAspect)
+                                        rotation.toggleFullscreen(fullscreen, controller.videoAspectRatio ?: Theme.Size.VideoAspect)
                                     },
                                     playbackSession = playbackSession,
                                     playbackOwner = playbackOwner,
@@ -712,13 +696,10 @@ class MainActivity : ComponentActivity() {
                                     appearance = appearance,
                                     pipMode = inPipMode,
                                     onEnterPip = ::openSmallWindow,
-                                    sleepTimerMinutes = sleepTimerMinutes,
-                                    sleepTimerLabel = sleepTimerLabel,
+                                    sleepTimerMinutes = sleepTimer.minutes,
+                                    sleepTimerLabel = sleepTimer.label,
                                     onSelectSleepTimer = ::selectSleepTimer,
-                                    onEpisodeCompletedForTimer = {
-                                        sleepTimerMinutes = null
-                                        sleepTimerRemainingSec = null
-                                    },
+                                    onEpisodeCompletedForTimer = sleepTimer::clear,
                                     onVideoStageBounds = { bounds ->
                                         videoStageRect = bounds
                                         heroTransition.updateVideoStageBounds(bounds)
@@ -900,36 +881,167 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            var lastToastText by remember { mutableStateOf("") }
-            LaunchedEffect(toastMessage) { toastMessage?.let { lastToastText = it } }
-            AnimatedVisibility(
-                visible = !inPipMode && toastMessage != null,
-                modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = if (fullscreen) Theme.Space.XXLarge else navigationContentPadding + Theme.Space.Medium),
-                enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
-                    slideInVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 } +
-                    scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-                    slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 } +
-                    scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-            ) {
-                val toastShape = RoundedCornerShape(Theme.Radius.Pill)
-                AmbientGlassSurface(
-                    Modifier.appleFloatingShadow(toastShape, elevation = 16.dp),
-                    shape = toastShape,
-                    lightResponse = false,
-                    style = CatalogGlassStyle.SCROLL,
-                ) {
-                    AppText(
-                        lastToastText,
-                        style = Theme.Type.Caption,
-                        color = Theme.Colors.Text,
-                        modifier = Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
-                    )
-                }
-            }
+            AppToastOverlay(
+                toastHost = toastHost,
+                hidden = inPipMode,
+                reducedMotion = reducedMotion,
+                bottomPadding = if (fullscreen) Theme.Space.XXLarge else navigationContentPadding + Theme.Space.Medium,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
         }
+    }
+}
+
+@Stable
+private class ToastHostState {
+    var message by mutableStateOf<String?>(null)
+        private set
+    var lastText by mutableStateOf("")
+        private set
+
+    fun show(text: String) {
+        lastText = text
+        message = text
+    }
+
+    fun dismiss() {
+        message = null
+    }
+}
+
+@Composable
+private fun AppToastOverlay(
+    toastHost: ToastHostState,
+    hidden: Boolean,
+    reducedMotion: Boolean,
+    bottomPadding: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val current = toastHost.message
+    LaunchedEffect(current) {
+        if (current != null) {
+            delay(2_200L)
+            if (toastHost.message == current) toastHost.dismiss()
+        }
+    }
+    AnimatedVisibility(
+        visible = !hidden && current != null,
+        modifier = modifier.padding(bottom = bottomPadding),
+        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
+            slideInVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 } +
+            scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
+            slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 } +
+            scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+    ) {
+        val toastShape = RoundedCornerShape(Theme.Radius.Pill)
+        AmbientGlassSurface(
+            Modifier.appleFloatingShadow(toastShape, elevation = 16.dp),
+            shape = toastShape,
+            lightResponse = false,
+            style = CatalogGlassStyle.SCROLL,
+        ) {
+            AppText(
+                toastHost.lastText,
+                style = Theme.Type.Caption,
+                color = Theme.Colors.Text,
+                modifier = Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
+            )
+        }
+    }
+}
+
+@Stable
+private class SleepTimerState(
+    initialMinutes: Int? = null,
+    initialRemainingSec: Int? = null,
+) {
+    var minutes by mutableStateOf(initialMinutes)
+        private set
+    var remainingSec by mutableStateOf(initialRemainingSec)
+        internal set
+
+    // 仅在显示的分钟文案变化时通知订阅者，屏蔽每秒倒计时向根部传播重组。
+    val label by derivedStateOf {
+        val currentMinutes = minutes
+        val remaining = remainingSec
+        when {
+            currentMinutes == 0 -> "本集"
+            remaining != null && remaining > 0 -> "${((remaining + 59) / 60).coerceAtLeast(1)}m"
+            else -> null
+        }
+    }
+
+    fun select(nextMinutes: Int?) {
+        minutes = nextMinutes
+        remainingSec = if (nextMinutes != null && nextMinutes > 0) nextMinutes * 60 else null
+    }
+
+    fun clear() {
+        minutes = null
+        remainingSec = null
+    }
+
+    companion object {
+        val Saver = androidx.compose.runtime.saveable.listSaver<SleepTimerState, Int?>(
+            save = { listOf(it.minutes, it.remainingSec) },
+            restore = { SleepTimerState(it.getOrNull(0), it.getOrNull(1)) },
+        )
+    }
+}
+
+/** 独立倒计时叶节点：每秒仅重组自身，不触发 MoyingApp 整树重组。 */
+@Composable
+private fun SleepTimerTicker(
+    state: SleepTimerState,
+    onExpired: () -> Unit,
+) {
+    val latestOnExpired by rememberUpdatedState(onExpired)
+    val remaining = state.remainingSec
+    LaunchedEffect(remaining) {
+        if (remaining == null) return@LaunchedEffect
+        if (remaining <= 0) {
+            state.clear()
+            latestOnExpired()
+            return@LaunchedEffect
+        }
+        delay(1_000L)
+        if (state.remainingSec == remaining) {
+            state.remainingSec = remaining - 1
+        }
+    }
+}
+
+/** 独立播放状态桥接叶节点：仅在播放/缓冲/画幅变化时同步窗口常亮与画中画参数，不触发主界面根部重组。 */
+@Composable
+private fun PlaybackWindowBridge(
+    controller: PlayerController,
+    playerActive: Boolean,
+    autoPipOnLeave: Boolean,
+    floatingActive: Boolean,
+    panelsActive: Boolean,
+    movieId: String,
+    movieTitle: String,
+    accentArgb: Int,
+    onSync: (
+        keepAwake: Boolean,
+        wantAutoPip: Boolean,
+        aspect: Float,
+        movieId: String,
+        movieTitle: String,
+        accentArgb: Int,
+        hwKeys: Boolean,
+    ) -> Unit,
+) {
+    val playing = controller.isPlaying
+    val buffering = controller.isBuffering
+    val aspect = controller.videoAspectRatio ?: Theme.Size.VideoAspect
+    val keepAwake = playerActive && (playing || buffering)
+    val wantAutoPip = autoPipOnLeave && playerActive && (playing || buffering) && !floatingActive
+    val hwKeys = playerActive && !panelsActive
+    SideEffect {
+        onSync(keepAwake, wantAutoPip, aspect, movieId, movieTitle, accentArgb, hwKeys)
     }
 }
 

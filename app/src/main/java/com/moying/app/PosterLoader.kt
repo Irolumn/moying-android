@@ -32,15 +32,16 @@ import kotlin.math.roundToInt
 
 /** 海报下载、解码与缓存写入分别限流，界面拿到解码结果后即可显示。 */
 internal object PosterLoader {
-    private const val MEMORY_BYTES = 16 * 1024 * 1024
-    private const val ENCODED_MEMORY_BYTES = 8 * 1024 * 1024
-    private const val DISK_BYTES = 48L * 1024 * 1024
-    private const val TRIM_DISK_BYTES = 42L * 1024 * 1024
+    private val memoryBudgetBytes = (Runtime.getRuntime().maxMemory() / 12L)
+        .coerceIn(20L * 1024 * 1024, 36L * 1024 * 1024).toInt()
+    private const val ENCODED_MEMORY_BYTES = 10 * 1024 * 1024
+    private const val DISK_BYTES = 64L * 1024 * 1024
+    private const val TRIM_DISK_BYTES = 54L * 1024 * 1024
     private const val DISK_ENTRY_BYTES = 2 * 1024 * 1024
     private const val MAX_DECODE_PIXELS = 4L * 1024 * 1024
     private const val MAX_TARGET_EDGE = 1536
     private const val SIZE_BUCKET = 32
-    private const val SCROLL_DWELL_MILLIS = 40L
+    private const val SCROLL_DWELL_MILLIS = 32L
 
     private data class Key(val source: String, val width: Int, val height: Int) {
         fun covers(other: Key): Boolean = width >= other.width && height >= other.height
@@ -49,7 +50,7 @@ internal object PosterLoader {
     private class Request<T>(val work: Deferred<T>, var subscribers: Int = 0)
     private data class Thumbnail(val context: Context, val key: Key, val bitmap: Bitmap)
 
-    private val memory = object : LruCache<String, Cached>(MEMORY_BYTES) {
+    private val memory = object : LruCache<String, Cached>(memoryBudgetBytes) {
         override fun sizeOf(key: String, value: Cached): Int = value.bytes
     }
     private val encodedMemory = object : LruCache<String, ByteArray>(ENCODED_MEMORY_BYTES) {
@@ -57,9 +58,9 @@ internal object PosterLoader {
     }
     private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // A limited number of images may hold encoded bytes while waiting to decode.
-    private val imageSlots = Semaphore(6)
-    private val downloadSlots = Semaphore(4)
-    private val decodeSlots = Semaphore(2)
+    private val imageSlots = Semaphore(8)
+    private val downloadSlots = Semaphore(6)
+    private val decodeSlots = Semaphore(Runtime.getRuntime().availableProcessors().coerceIn(3, 4))
     private val requestsLock = Any()
     private val imageRequests = HashMap<Key, Request<ImageBitmap?>>()
     private val downloadRequests = HashMap<String, Request<ByteArray?>>()
@@ -86,7 +87,7 @@ internal object PosterLoader {
             // UI_HIDDEN=20 只是普通转后台，不能按数值大小误判为 RUNNING_LOW=10。
             level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
                 level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ->
-                memory.trimToSize(MEMORY_BYTES / 2)
+                memory.trimToSize(memoryBudgetBytes / 2)
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
                 level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
                 level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ->
@@ -178,9 +179,11 @@ internal object PosterLoader {
         while (bounds.outWidth / (sample * 2) >= key.width && bounds.outHeight / (sample * 2) >= key.height) sample *= 2
         while (bounds.outWidth / sample > 4096 || bounds.outHeight / sample > 4096 ||
             (bounds.outWidth / sample).toLong() * (bounds.outHeight / sample) > MAX_DECODE_PIXELS) sample *= 2
+        // 无透明通道的 JPEG 海报使用 RGB_565，内存占用与 GPU 纹理上传带宽减半；PNG/WebP 保持 ARGB_8888。
+        val opaqueJpeg = bounds.outMimeType.equals("image/jpeg", ignoreCase = true)
         val decoded = decode(BitmapFactory.Options().apply {
             inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inPreferredConfig = if (opaqueJpeg) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
             inScaled = false
         }) ?: return null
         val ratio = max(key.width.toFloat() / decoded.width, key.height.toFloat() / decoded.height).coerceAtMost(1f)
@@ -237,9 +240,13 @@ internal object PosterLoader {
                 }
                 path
             }
-            // These files already contain a bounded thumbnail for this size bucket.
-            // Decode outside the lock so cache hits don't block each other or a write.
-            BitmapFactory.decodeFile(file.path)?.also { file.setLastModified(System.currentTimeMillis()) }
+            // These files already contain a bounded JPEG thumbnail for this size bucket.
+            // Decode outside the lock as RGB_565 to halve RAM & GPU upload cost.
+            val options = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.RGB_565
+                inScaled = false
+            }
+            BitmapFactory.decodeFile(file.path, options)?.also { file.setLastModified(System.currentTimeMillis()) }
         } catch (_: Exception) { null }
     }
 

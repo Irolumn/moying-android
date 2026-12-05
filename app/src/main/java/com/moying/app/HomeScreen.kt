@@ -47,11 +47,32 @@ internal fun HomeScreen(
 ) {
     val tvBox = repository as? TvBoxMovieRepository
     val feedback = LocalInteractionHaptics.current
-    val recent = repository.history.asSequence().mapNotNull { record ->
-        repository.getMovie(record.movieId)?.let { it to record }
-    }.take(3).toList()
+    val historyByMovieId by remember(repository) {
+        derivedStateOf { repository.history.associateBy { it.movieId } }
+    }
+    val recent by remember(repository) {
+        derivedStateOf {
+            repository.history.asSequence().mapNotNull { record ->
+                repository.getMovie(record.movieId)?.let { it to record }
+            }.take(3).toList()
+        }
+    }
     var showRecent by rememberSaveable { mutableStateOf(false) }
     val deferNewPosters by remember(state.gridState) { derivedStateOf { state.gridState.isScrollInProgress } }
+
+    // 静默预加载下一页：滑到距离底部约 6 张海报（约 2 行）时即提前发起请求，逛片库几乎无等待感。
+    LaunchedEffect(state.gridState, state.catalogKey, state.loadedPage, state.hasMore, state.loading, state.loadError) {
+        if (!state.hasMore || state.loading || state.loadError != null) return@LaunchedEffect
+        snapshotFlow {
+            val info = state.gridState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to info.totalItemsCount
+        }.collect { (lastVisible, total) ->
+            if (total > 2 && lastVisible >= total - 7 && state.hasMore && !state.loading && state.loadError == null) {
+                state.nextPage()
+            }
+        }
+    }
 
     // 轻量下拉刷新：仅在列表处于顶部且继续下拉时激活。
     val density = LocalDensity.current
@@ -282,7 +303,7 @@ internal fun HomeScreen(
                         isFavorite = tvBox?.isFavorite(movie.id) == true,
                         onLongClick = onQuickActionMovie?.let { action -> { action(movie) } },
                     ) {
-                        onOpenMovie(movie, repository.history.find { it.movieId == movie.id })
+                        onOpenMovie(movie, historyByMovieId[movie.id])
                     }
                 }
             }
@@ -299,7 +320,7 @@ internal fun HomeScreen(
             ) { (source, movie) ->
                 CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                     SearchCandidateRow(movie.title, source.name) {
-                        onOpenMovie(movie, repository.history.find { it.movieId == movie.id })
+                        onOpenMovie(movie, historyByMovieId[movie.id])
                     }
                 }
             }

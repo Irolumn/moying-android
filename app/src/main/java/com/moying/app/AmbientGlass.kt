@@ -53,6 +53,7 @@ val LocalAmbientBackdrop = staticCompositionLocalOf<AmbientBackdrop?> { null }
 class AmbientBackdrop internal constructor(internal val layer: GraphicsLayer) {
     internal var bounds by mutableStateOf(Rect.Zero)
     internal var ready by mutableStateOf(false)
+    internal var flatSolid by mutableStateOf(false)
     internal var coordinates by mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy())
 }
 

@@ -60,6 +60,41 @@ internal object SharedNavigationGlassProgram {
     val shader = RuntimeShader(NAVIGATION_GLASS_SHADER)
 }
 
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private data class IdleGlassEffectKey(
+    val style: CatalogGlassStyle,
+    val density: Float,
+    val width: Float,
+    val height: Float,
+    val padding: Float,
+    val r0: Float,
+    val r1: Float,
+    val r2: Float,
+    val r3: Float,
+    val tintArgb: Int,
+    val tuning: GlassTuning,
+    val lightX: Float,
+    val lightY: Float,
+    val panelExpansion: Float,
+    val dark: Boolean,
+)
+
+/** 静止态玻璃效果共享缓存：同尺寸同参数的海报/滚动卡片复用同一不可变 Skia RenderEffect，避免滑屏时反复创建滤镜。 */
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object SharedIdleGlassEffects {
+    private const val MAX_ENTRIES = 24
+    private val cache = object : LinkedHashMap<IdleGlassEffectKey, androidx.compose.ui.graphics.RenderEffect>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<IdleGlassEffectKey, androidx.compose.ui.graphics.RenderEffect>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    @Synchronized
+    fun getOrCreate(
+        key: IdleGlassEffectKey,
+        create: () -> androidx.compose.ui.graphics.RenderEffect,
+    ): androidx.compose.ui.graphics.RenderEffect = cache[key] ?: create().also { cache[key] = it }
+}
+
 /** 输入：屏幕密度；输出：导航、卡片和视频共用的 Catalog GPU 模糊，不做 CPU 采样。 */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal fun createNavigationGlassBlur(density: Float, style: CatalogGlassStyle = CatalogGlassStyle.DEFAULT,
@@ -214,16 +249,44 @@ private class Api33NavigationGlassEffect(private val density: Float, private val
             touch == previousTouch && press == previousPress && releaseProgress == previousRelease &&
             radiiUnchanged && selectionLens == previousSelectionLens && surfaceTint == previousTint &&
             tuning == previousTuning && lightDirection == previousLight && panelExpansion == previousPanelExpansion) return
-        bindNavigationGlassUniforms(shader, density, size, padding, capsule, touch, press, cornerRadii,
-            selectionLens, surfaceTint, releaseProgress, style, tuning, lightDirection, panelExpansion)
-        // Skia 在创建 ImageFilter 时快照 uniforms；只更新 shader 不会改变已有 effect。
-        // 缓存编译后的 shader 和 blur，仅参数改变时重新绑定轻量效果；不创建像素位图。
-        val blurRadius = catalogBlurRadius(style, press, tuning, panelExpansion)
-        if (blurRadius != previousBlurRadius) {
-            blur = createNavigationGlassBlur(density, style, press, tuning, panelExpansion)
-            previousBlurRadius = blurRadius
+        val idleSharable = !selectionLens && press == 0f && releaseProgress == 0f
+        if (idleSharable) {
+            val defaultR = size.height / 2f
+            val key = IdleGlassEffectKey(
+                style = style,
+                density = density,
+                width = size.width,
+                height = size.height,
+                padding = padding,
+                r0 = cornerRadii?.getOrNull(0) ?: defaultR,
+                r1 = cornerRadii?.getOrNull(1) ?: defaultR,
+                r2 = cornerRadii?.getOrNull(2) ?: defaultR,
+                r3 = cornerRadii?.getOrNull(3) ?: defaultR,
+                tintArgb = (surfaceTint ?: Theme.NavGlass.Tint).toArgb(),
+                tuning = tuning,
+                lightX = lightDirection.x,
+                lightY = lightDirection.y,
+                panelExpansion = panelExpansion,
+                dark = Theme.isDark,
+            )
+            boundEffect = SharedIdleGlassEffects.getOrCreate(key) {
+                bindNavigationGlassUniforms(shader, density, size, padding, Rect.Zero, Offset.Zero, 0f, cornerRadii,
+                    false, surfaceTint, 0f, style, tuning, lightDirection, panelExpansion)
+                val idleBlur = createNavigationGlassBlur(density, style, 0f, tuning, panelExpansion)
+                snapshotNavigationGlassFilter(shader, idleBlur).asComposeRenderEffect()
+            }
+        } else {
+            bindNavigationGlassUniforms(shader, density, size, padding, capsule, touch, press, cornerRadii,
+                selectionLens, surfaceTint, releaseProgress, style, tuning, lightDirection, panelExpansion)
+            // Skia 在创建 ImageFilter 时快照 uniforms；只更新 shader 不会改变已有 effect。
+            // 缓存编译后的 shader 和 blur，仅参数改变时重新绑定轻量效果；不创建像素位图。
+            val blurRadius = catalogBlurRadius(style, press, tuning, panelExpansion)
+            if (blurRadius != previousBlurRadius) {
+                blur = createNavigationGlassBlur(density, style, press, tuning, panelExpansion)
+                previousBlurRadius = blurRadius
+            }
+            boundEffect = snapshotNavigationGlassFilter(shader, blur).asComposeRenderEffect()
         }
-        boundEffect = snapshotNavigationGlassFilter(shader, blur).asComposeRenderEffect()
         previousSize = size
         previousPadding = padding
         previousCapsule = capsule

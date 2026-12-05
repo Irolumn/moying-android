@@ -11,15 +11,20 @@ android {
         applicationId = "com.moying.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 116
-        versionName = "1.9.67"
+        versionCode = 117
+        versionName = "1.9.68"
         testInstrumentationRunner = "com.moying.app.SourceDeletionInstrumentation"
     }
     buildFeatures { compose = true }
     buildTypes {
         getByName("release") {
             isDebuggable = false
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             // 本地分发沿用已有证书，覆盖安装时保留用户片源和观看记录。
             signingConfig = signingConfigs.getByName("debug")
         }
