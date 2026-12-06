@@ -852,6 +852,7 @@ internal class StreamingCacheProxy(
         initialized.await()
         directory.mkdirs()
         if (!value.file.exists()) value.file.createNewFile()
+        var promotedCompletedFromParts = false
         val restored = if (value.info.exists() && value.file.exists()) {
             runCatching {
                 val properties = Properties().apply { value.info.inputStream().use { load(it) } }
@@ -870,23 +871,43 @@ internal class StreamingCacheProxy(
                 value.length = properties.getProperty("length", "-1").toLong()
                 value.mime = properties.getProperty("mime", value.mime)
                 value.resolvedBase = properties.getProperty("resolvedBase", value.url)
-                value.validator = properties.getProperty("validator")
-                val partsSnap = SegmentedPartsSnapshot.read(value.partsFile)
-                if (partsSnap != null) {
-                    // 稀疏分段模式恢复：available 严格只取已校验的连续前缀，绝不把预分配空洞当作可读数据。
-                    value.segmentedMode = true
-                    value.length = partsSnap.totalLength
-                    value.validator = partsSnap.validator
-                    value.mime = partsSnap.mime
-                    if (partsSnap.resolvedUrl.isNotBlank()) value.resolvedBase = partsSnap.resolvedUrl
-                    value.available = partsSnap.contiguousPrefix
-                    value.segmentedDownloadedBytes = partsSnap.downloadedBytes
-                    value.complete = false
-                } else {
+                value.validator = sanitizeStrongValidator(properties.getProperty("validator"))
+                val propComplete = properties.getProperty("complete") == "true"
+                val fileLen = value.file.length()
+                if (propComplete && value.length >= 0L && fileLen == value.length) {
+                    // 主元数据已原子落盘 complete=true；若上次完成瞬间强杀残留 .parts，直接清理即可。
+                    if (value.partsFile.exists()) value.partsFile.delete()
                     value.segmentedMode = false
-                    value.available = value.file.length()
-                    value.segmentedDownloadedBytes = value.available
-                    value.complete = properties.getProperty("complete") == "true" && value.available == value.length
+                    value.available = fileLen
+                    value.segmentedDownloadedBytes = fileLen
+                    value.complete = true
+                } else {
+                    val partsSnap = SegmentedPartsSnapshot.read(value.partsFile)
+                    if (partsSnap != null) {
+                        value.length = partsSnap.totalLength
+                        value.validator = sanitizeStrongValidator(partsSnap.validator)
+                        value.mime = partsSnap.mime
+                        if (partsSnap.resolvedUrl.isNotBlank()) value.resolvedBase = partsSnap.resolvedUrl
+                        if (partsSnap.isComplete && partsSnap.totalLength > 0L && fileLen == partsSnap.totalLength) {
+                            // 上次分段下载已完成 fsync 与完整 .parts 落盘，仅在主元数据提交前强杀；直接晋升完成态。
+                            value.segmentedMode = false
+                            value.available = partsSnap.totalLength
+                            value.segmentedDownloadedBytes = partsSnap.totalLength
+                            value.complete = true
+                            promotedCompletedFromParts = true
+                        } else {
+                            // 稀疏分段模式恢复：available 严格只取已校验的连续前缀且不超过物理文件长度，绝不把预分配空洞当作可读数据。
+                            value.segmentedMode = true
+                            value.available = partsSnap.contiguousPrefix.coerceAtMost(fileLen)
+                            value.segmentedDownloadedBytes = partsSnap.downloadedBytes.coerceAtMost(fileLen)
+                            value.complete = false
+                        }
+                    } else {
+                        value.segmentedMode = false
+                        value.available = fileLen
+                        value.segmentedDownloadedBytes = fileLen
+                        value.complete = false
+                    }
                 }
                 if (properties.getProperty("manifest") == "true" && value.complete) {
                     value.manifest = parseManifest(value, value.file.readText(), value.resolvedBase)
@@ -916,6 +937,9 @@ internal class StreamingCacheProxy(
             value.available = 0L
         }
         value.initialized = true
+        if (restored && promotedCompletedFromParts && runCatching { saveInfo(value) }.isSuccess) {
+            value.partsFile.delete()
+        }
     }
 
     private fun recordOfflineIssue(value: Entry, epoch: Long, issue: OfflineIssue) {
@@ -974,6 +998,22 @@ internal class StreamingCacheProxy(
                     onCallEnd = { call -> value.segmentedCalls -= call },
                 )
             },
+            onPrepared = { totalLength, mime, validator, resolvedUrl, contiguousPrefix, downloadedBytes ->
+                val updated = synchronized(value.signal) {
+                    if (value.epoch != epoch) return@synchronized false
+                    value.segmentedMode = true
+                    value.length = totalLength
+                    value.mime = mime
+                    value.validator = validator
+                    if (resolvedUrl.isNotBlank()) value.resolvedBase = resolvedUrl
+                    value.available = contiguousPrefix
+                    value.segmentedDownloadedBytes = downloadedBytes
+                    value.signal.notifyAll()
+                    true
+                }
+                // 预分配文件与启动并发线程前即原子落盘主元数据 .properties，进程强杀后重启可完整续传。
+                if (updated) saveInfo(value)
+            },
             onProgress = { contiguousPrefix, totalDownloaded, totalLength, mime, validator, activeWorkers, host ->
                 synchronized(value.signal) {
                     if (value.epoch != epoch) return@synchronized
@@ -997,20 +1037,24 @@ internal class StreamingCacheProxy(
         synchronized(value.signal) { value.segmentedActiveWorkers = 0 }
         when (result.outcome) {
             SegmentedRangeDownloader.Outcome.COMPLETED -> {
-                synchronized(value.signal) {
-                    if (value.epoch == epoch) {
-                        value.segmentedMode = false
-                        value.complete = true
-                        value.available = value.length
-                        value.segmentedDownloadedBytes = value.length
-                        value.bypass = false
-                        value.offlineIssue = null
-                        value.signal.notifyAll()
-                    }
+                val committed = synchronized(value.signal) {
+                    if (value.epoch != epoch) return@synchronized false
+                    value.segmentedMode = false
+                    value.complete = true
+                    value.available = value.length
+                    value.segmentedDownloadedBytes = value.length
+                    value.bypass = false
+                    value.offlineIssue = null
+                    value.signal.notifyAll()
+                    true
                 }
-                value.fetchedAt = System.currentTimeMillis()
-                saveInfo(value)
-                if (!diskHasSpace(0L)) trim(value, offline = true)
+                if (committed) {
+                    value.fetchedAt = System.currentTimeMillis()
+                    saveInfo(value)
+                    // 仅在主元数据 .properties 原子提交 complete=true 后才清理 .parts，保证完成瞬间强杀零重下。
+                    value.partsFile.delete()
+                    if (!diskHasSpace(0L)) trim(value, offline = true)
+                }
                 return true
             }
             SegmentedRangeDownloader.Outcome.PAUSED_OR_CANCELLED -> {
@@ -1028,20 +1072,43 @@ internal class StreamingCacheProxy(
                 return true
             }
             SegmentedRangeDownloader.Outcome.FALLBACK_SINGLE -> {
-                synchronized(value.signal) {
-                    if (value.segmentedMode) {
-                        // 回退顺序下载前截断至已验证连续前缀，避免顺序追加落在预分配稀疏洞之后。
-                        val safePrefix = value.available.coerceAtLeast(0L)
-                        runCatching { RandomAccessFile(value.file, "rw").use { it.setLength(safePrefix) } }
-                        value.partsFile.delete()
-                        value.segmentedMode = false
-                        value.segmentedDownloadedBytes = safePrefix
-                    }
-                    value.segmentedFallback = true
+                val exited = exitSegmentedModeForSequentialWrite(value, markFallback = true)
+                if (!exited) {
+                    recordOfflineIssue(value, epoch, OfflineIssue("离线缓存文件整理失败，请稍后重试"))
+                    return true
                 }
                 return false
             }
         }
+    }
+
+    /**
+     * 从稀疏并行分段模式安全切换回顺序追加写入：
+     * 必须在确认截断到已验证连续前缀成功后才删除 .parts 并解除 segmentedMode；截断失败则中止顺序写入，防止文件留洞损坏。
+     */
+    private fun exitSegmentedModeForSequentialWrite(value: Entry, markFallback: Boolean = false): Boolean {
+        val exited = synchronized(value.signal) {
+            if (value.segmentedActiveWorkers > 0) return@synchronized false
+            if (value.segmentedMode || value.partsFile.exists()) {
+                val safePrefix = value.available.coerceAtLeast(0L)
+                val truncated = runCatching {
+                    RandomAccessFile(value.file, "rw").use { raf ->
+                        if (raf.length() > safePrefix) raf.setLength(safePrefix)
+                    }
+                    value.file.length() <= safePrefix
+                }.getOrDefault(false)
+                if (!truncated) return@synchronized false
+                val actualLen = value.file.length().coerceAtMost(safePrefix)
+                value.partsFile.delete()
+                value.segmentedMode = false
+                value.available = actualLen
+                value.segmentedDownloadedBytes = actualLen
+            }
+            if (markFallback) value.segmentedFallback = true
+            true
+        }
+        if (exited) saveInfoSafely(value)
+        return exited
     }
 
     private fun download(value: Entry, refresh: Boolean, epoch: Long) {
@@ -1063,9 +1130,24 @@ internal class StreamingCacheProxy(
                 if (trySegmentedOfflineDownload(value, epoch)) return
                 if (value.epoch != epoch || !needed(value) || value.complete) return
             }
-            val prefix = if (refresh) 0L else value.available
+            // 进入任何顺序写入路径前，若条目仍处于稀疏分段状态（如并行下载中途开始播放同一视频），必须先截断到连续前缀并清理 .parts。
+            if (value.segmentedMode || value.partsFile.exists()) {
+                if (!exitSegmentedModeForSequentialWrite(value)) {
+                    if (offline) recordOfflineIssue(value, epoch, OfflineIssue("请停止当前视频播放后重试缓存"))
+                    return
+                }
+            }
+            val existingAvailable = if (refresh) 0L else value.available
+            val previousValidator = sanitizeStrongValidator(value.validator)
+            // 离线断点续传必须具备强校验器（强 ETag / Last-Modified）；无可靠校验器时绝不拼接旧前缀，从零单流下载。
+            val canResumeOffline = !offline || previousValidator != null
+            if (offline && existingAvailable > 0L && !canResumeOffline && value.requests > 0) {
+                recordOfflineIssue(value, epoch, OfflineIssue("请停止当前视频播放后重试缓存"))
+                return
+            }
+            val prefix = if (canResumeOffline) existingAvailable else 0L
             // HLS 子分片直接发起普通 GET（零 Range 探测回源惩罚，最大化命中 CDN 边缘缓存）；断点续传才带 Range。
-            val probeRange = prefix == 0L && !refresh && value.manifest == null && !value.auxiliary && !value.isPlaylistSegment
+            val probeRange = prefix == 0L && !refresh && value.manifest == null && !value.auxiliary && !value.isPlaylistSegment && (!offline || canResumeOffline)
             stream = open(
                 value = value,
                 start = when {
@@ -1074,7 +1156,7 @@ internal class StreamingCacheProxy(
                     else -> null
                 },
                 end = null,
-                validator = value.validator,
+                validator = previousValidator,
                 onCallStart = { call ->
                     currentCall = call
                     value.activeCall = call
@@ -1094,10 +1176,13 @@ internal class StreamingCacheProxy(
                 if (value.manifest == null) value.resolvedBase = finalUrl
             }
             val status = stream.code
-            val responseValidator = stream.header("ETag")?.takeUnless { it.startsWith("W/") }
-                ?: stream.header("Last-Modified")
-            val previousValidator = value.validator
-            val sameRepresentation = previousValidator == null || responseValidator == null || previousValidator == responseValidator
+            val responseValidator = sanitizeStrongValidator(stream.header("ETag"))
+                ?: sanitizeStrongValidator(stream.header("Last-Modified"))
+            val sameRepresentation = if (offline) {
+                previousValidator != null && (responseValidator == null || previousValidator == responseValidator)
+            } else {
+                previousValidator == null || responseValidator == null || previousValidator == responseValidator
+            }
             if (status == 416 && prefix > 0 && stream.header("Content-Range") == "bytes */$prefix" &&
                 (!offline || sameRepresentation && (value.length < 0L || value.length == prefix))) {
                 keepSocketAlive = true
@@ -1241,27 +1326,41 @@ internal class StreamingCacheProxy(
                 val length = contentRange ?: contentLength.takeIf { it >= 0L }?.let { start + it } ?: -1L
                 val output = synchronized(value.signal) {
                     if (value.epoch != epoch || !needed(value)) return
-                    val restarting = offline && prefix > 0L && !resumed
+                    val priorPrefix = value.available.coerceAtLeast(prefix)
+                    val restarting = offline && priorPrefix > 0L && !resumed
                     if (restarting && value.requests > 0) {
                         // 已发出响应头的播放请求读完前，保留其正在读取的旧文件。
                         value.offlineIssue = OfflineIssue("请停止当前视频播放后重试缓存")
                         return
                     }
-                    if (restarting && prefix <= value.fullRestartHighWater &&
+                    if (restarting && priorPrefix <= value.fullRestartHighWater &&
                         value.stalledFullRestarts >= StreamCacheTuning.FullRestartLimit) {
                         throw OfflineResponseException("片源多次中断且无法续传，请重试或换线路")
                     }
+                    val diskLen = value.file.length()
+                    if (resumed && diskLen != prefix) {
+                        // 二次兜底：仅当磁盘比已验证前缀更长（残留尾段）时截断对齐；短于前缀绝不零填充，直接中止续传。
+                        val aligned = diskLen > prefix && runCatching {
+                            RandomAccessFile(value.file, "rw").use { it.setLength(prefix) }
+                            value.file.length() == prefix
+                        }.getOrDefault(false)
+                        if (!aligned) {
+                            if (offline) value.offlineIssue = OfflineIssue("缓存文件校验异常，请重试")
+                            return
+                        }
+                    }
                     FileOutputStream(value.file, resumed).also {
                         if (restarting) {
-                            if (prefix > value.fullRestartHighWater) {
-                                value.fullRestartHighWater = prefix
+                            if (priorPrefix > value.fullRestartHighWater) {
+                                value.fullRestartHighWater = priorPrefix
                                 value.stalledFullRestarts = 0
                             } else {
                                 value.stalledFullRestarts++
                             }
                             // 完整响应已校验，从零重写并扣除旧前缀的占用。
                             value.available = 0L
-                            if (!value.pinned) playbackBytes.addAndGet(-prefix)
+                            value.segmentedDownloadedBytes = 0L
+                            if (!value.pinned) playbackBytes.addAndGet(-priorPrefix)
                         }
                         value.length = length
                         value.mime = mime.ifBlank { "application/octet-stream" }
@@ -2167,6 +2266,14 @@ internal class StreamingCacheProxy(
         else respond(output, 302, mapOf("Location" to value.url, "Content-Length" to "0"))
     }
 
+    /** 仅保留强 ETag 或 Last-Modified；统一过滤空白、弱 ETag（W/）与历史占位符（len:/unverified），防止发出非法 If-Range。 */
+    private fun sanitizeStrongValidator(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (trimmed.equals("unverified", ignoreCase = true) || trimmed.startsWith("len:")) return null
+        if (trimmed.startsWith("W/", ignoreCase = true)) return null
+        return trimmed
+    }
+
     private fun open(
         value: Entry,
         start: Long?,
@@ -2176,6 +2283,7 @@ internal class StreamingCacheProxy(
         onCallEnd: (Call) -> Unit,
     ): HttpMediaResponse {
         val requestHeaders = checkNotNull(value.requestHeaders)
+        val safeValidator = sanitizeStrongValidator(validator)
         val origin = URL(value.url)
         var target = origin
         for (hop in 0..StreamCacheTuning.MaxRedirects) {
@@ -2191,7 +2299,7 @@ internal class StreamingCacheProxy(
                 requestBuilder.header(name, header)
             }
             if (start != null) requestBuilder.header("Range", "bytes=$start-${end ?: ""}")
-            if (start != null && validator != null) requestBuilder.header("If-Range", validator)
+            if (start != null && safeValidator != null) requestBuilder.header("If-Range", safeValidator)
             val call = httpClient.newCall(requestBuilder.build())
             var keep = false
             var response: Response? = null
@@ -2229,7 +2337,7 @@ internal class StreamingCacheProxy(
                 val saved = Properties().apply { span.info.inputStream().use { load(it) } }
                 span.available = min(file.length(), saved.getProperty("bytes", "0").toLong())
                 span.total = saved.getProperty("total", "-1").toLong()
-                span.validator = saved.getProperty("validator")
+                span.validator = sanitizeStrongValidator(saved.getProperty("validator"))
                 if (value.validator != null && span.validator != value.validator) span.available = 0L
                 if (value.length < 0 && span.total >= 0) value.length = span.total
             }

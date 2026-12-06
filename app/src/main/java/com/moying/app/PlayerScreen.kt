@@ -326,6 +326,7 @@ fun PlayerScreen(
         ambientEnabled = surfaceVisible && active && !fullscreen && !pipMode && controller.isPlaying,
         livePlayback = controller.isPlaying || controller.isBuffering || controller.playbackRequested,
         refreshToken = position,
+        frameCommitVersion = controller.frameCommitVersion,
     )
     var posterGlowSeed by remember(movie.poster) { mutableStateOf(PosterColorExtractor.peek(movie.poster)) }
     LaunchedEffect(movie.poster) {

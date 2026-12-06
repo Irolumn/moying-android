@@ -33,7 +33,9 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
+import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 private object Media3RecoveryTuning {
     const val MaxAutomaticRetries = 2
@@ -85,6 +87,9 @@ class Media3PlayerController(context: Context) : PlayerController {
     private var lastNetworkRecoveryAt = -Media3RecoveryTuning.NetworkRecoveryCooldownMillis
 
     private val handler = Handler(Looper.getMainLooper())
+    private val pausedFrameNotifyQueued = AtomicBoolean(false)
+    @Volatile
+    private var livePlayingFlag = false
     private var retryTask: Runnable? = null
     private var networkRecoveryTask: Runnable? = null
     private var networkCallbackRegistered = false
@@ -114,6 +119,8 @@ class Media3PlayerController(context: Context) : PlayerController {
     override var isBuffering by mutableStateOf(false)
         private set
     override var hasRenderedVideoFrame by mutableStateOf(false)
+        private set
+    override var frameCommitVersion by mutableLongStateOf(0L)
         private set
     override var errorMessage: String? by mutableStateOf(null)
         private set
@@ -163,6 +170,7 @@ class Media3PlayerController(context: Context) : PlayerController {
                     isCompleted = false
                     isBuffering = playRequested && hasOutputSurface
                     isPlaying = false
+                    livePlayingFlag = false
                     waitingForNetworkRecovery = playRequested
                     stablePlaybackSince = 0L
                     syncCacheState()
@@ -175,7 +183,9 @@ class Media3PlayerController(context: Context) : PlayerController {
                     isCompleted = false
                     isBuffering = false
                     isPlaying = active.isPlaying
+                    livePlayingFlag = isPlaying
                     waitingForNetworkRecovery = false
+                    frameCommitVersion++
                     syncCacheState()
                 }
                 Player.STATE_ENDED -> {
@@ -185,11 +195,13 @@ class Media3PlayerController(context: Context) : PlayerController {
                     isCompleted = true
                     isBuffering = false
                     isPlaying = false
+                    livePlayingFlag = false
                     playRequested = false
                     syncCacheState()
                 }
                 Player.STATE_IDLE -> {
                     isPlaying = false
+                    livePlayingFlag = false
                     isBuffering = false
                 }
             }
@@ -197,6 +209,7 @@ class Media3PlayerController(context: Context) : PlayerController {
 
         override fun onIsPlayingChanged(playing: Boolean) {
             isPlaying = playing
+            livePlayingFlag = playing
             if (playing) {
                 isBuffering = false
                 completed = false
@@ -220,6 +233,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         override fun onRenderedFirstFrame() {
             if (hasOutputSurface) {
                 hasRenderedVideoFrame = true
+                frameCommitVersion++
             }
         }
 
@@ -255,6 +269,17 @@ class Media3PlayerController(context: Context) : PlayerController {
                 hasOutputSurface
             if (matchesOutput) {
                 hasRenderedVideoFrame = true
+                frameCommitVersion++
+            }
+        }
+    }
+
+    private val videoFrameMetadataListener = VideoFrameMetadataListener { _, _, _, _ ->
+        // 仅在非播放态（如暂停慢速 Seek 落地解码出新帧）合并通知主线程触发一次折射补采，正常播放零开销。
+        if (!livePlayingFlag && pausedFrameNotifyQueued.compareAndSet(false, true)) {
+            handler.post {
+                pausedFrameNotifyQueued.set(false)
+                if (exoPlayer != null) frameCommitVersion++
             }
         }
     }
@@ -626,6 +651,7 @@ class Media3PlayerController(context: Context) : PlayerController {
                 created.setSeekParameters(SeekParameters.EXACT)
                 created.addListener(playerListener)
                 created.addAnalyticsListener(analyticsListener)
+                created.setVideoFrameMetadataListener(videoFrameMetadataListener)
                 exoPlayer = created
             }
     }
@@ -791,11 +817,13 @@ class Media3PlayerController(context: Context) : PlayerController {
         val old = exoPlayer
         exoPlayer = null
         isPlaying = false
+        livePlayingFlag = false
         isBuffering = false
         hasRenderedVideoFrame = false
         videoAspectRatio = null
         bufferedPosition = Playback.Start
         if (old != null) {
+            runCatching { old.clearVideoFrameMetadataListener(videoFrameMetadataListener) }
             runCatching { old.removeListener(playerListener) }
             runCatching { old.removeAnalyticsListener(analyticsListener) }
             runCatching { old.clearVideoSurface() }

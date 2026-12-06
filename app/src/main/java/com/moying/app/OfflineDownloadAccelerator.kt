@@ -321,8 +321,12 @@ internal object SegmentedRangeDownloader {
         val httpIfRange: String?,
         val mime: String,
         val resolvedUrl: String,
-    )
+    ) {
+        /** 仅当源站返回强 ETag 或 Last-Modified 时允许跨重启/暂停安全断点续传，防止同 URL 换等长新文件拼坏数据。 */
+        val hasReliableValidator: Boolean get() = !httpIfRange.isNullOrBlank()
+    }
 
+    private const val UnverifiedValidator = "unverified"
     private val ContentRangeRegex = Regex("bytes\\s+(\\d+)-(\\d+)/(\\d+)", RegexOption.IGNORE_CASE)
 
     fun run(
@@ -338,7 +342,8 @@ internal object SegmentedRangeDownloader {
         shouldContinue: () -> Boolean,
         hasDiskSpace: (Long) -> Boolean,
         openRange: (start: Long, endInclusive: Long, ifRange: String?) -> HttpMediaResponse,
-        onProgress: (contiguousPrefix: Long, totalDownloaded: Long, totalLength: Long, mime: String, validator: String, activeWorkers: Int, host: String) -> Unit,
+        onPrepared: (totalLength: Long, mime: String, validator: String?, resolvedUrl: String, contiguousPrefix: Long, downloadedBytes: Long) -> Unit,
+        onProgress: (contiguousPrefix: Long, totalDownloaded: Long, totalLength: Long, mime: String, validator: String?, activeWorkers: Int, host: String) -> Unit,
         onBytesWritten: (Long) -> Unit,
         onCallEnded: (Call) -> Unit,
     ): RunResult {
@@ -349,19 +354,24 @@ internal object SegmentedRangeDownloader {
             onCallEnded = onCallEnded,
         ) ?: return RunResult(Outcome.FALLBACK_SINGLE)
 
-        if (probe.totalLength < MinSegmentedBytes) return RunResult(Outcome.FALLBACK_SINGLE)
-        if (!hasDiskSpace(probe.totalLength - existingPrefix.coerceAtLeast(0L))) {
-            return RunResult(Outcome.FAILED_TERMINAL, "存储空间不足，释放空间后可重试")
+        // 源站未返回强 ETag / Last-Modified 时绝不启用多 Range 并行分段，直接回退单流从零下载，彻底杜绝等长换版拼坏文件。
+        if (probe.totalLength < MinSegmentedBytes || !probe.hasReliableValidator) {
+            return RunResult(Outcome.FALLBACK_SINGLE)
         }
 
-        // 2. 合并已有断点（优先读取 .parts，若首次切换则承接已有顺序前缀 [0, existingPrefix)）。
+        // 2. 先严格校验版本标识并合并有效断点。
+        val targetLenOnDisk = if (targetFile.isFile) targetFile.length() else 0L
         val priorParts = SegmentedPartsSnapshot.read(partsFile)?.takeIf {
-            it.totalLength == probe.totalLength && it.validator == probe.validator
+            it.totalLength == probe.totalLength &&
+                it.validator == probe.httpIfRange &&
+                targetLenOnDisk == probe.totalLength
         }
         val initialCompleted = when {
             priorParts != null -> priorParts.completedSpans
-            existingPrefix in 1L until probe.totalLength &&
-                (existingValidator == null || existingValidator == probe.validator) &&
+            existingPrefix in 1L..probe.totalLength &&
+                existingValidator == probe.httpIfRange &&
+                targetLenOnDisk >= existingPrefix &&
+                (existingPrefix < probe.totalLength || targetLenOnDisk == probe.totalLength) &&
                 (existingLength < 0L || existingLength == probe.totalLength) ->
                 listOf(0L to existingPrefix)
             else -> emptyList()
@@ -375,10 +385,16 @@ internal object SegmentedRangeDownloader {
             completedSpans = SegmentedPartsSnapshot.mergeSpans(initialCompleted, probe.totalLength),
         )
         val host = limiter.hostOf(probe.resolvedUrl)
-        if (initialSnap.isComplete && targetFile.length() == probe.totalLength) {
-            partsFile.delete()
-            onProgress(probe.totalLength, probe.totalLength, probe.totalLength, probe.mime, probe.validator, 0, host)
+        if (initialSnap.isComplete && targetLenOnDisk == probe.totalLength) {
+            // 保留 .parts 直到上层原子提交主元数据 complete=true 后再由上层删除，防止完成瞬间强杀丢进度。
+            onProgress(probe.totalLength, probe.totalLength, probe.totalLength, probe.mime, probe.httpIfRange, 0, host)
             return RunResult(Outcome.COMPLETED)
+        }
+
+        // 3. 按全部有效区间合并后的实际缺口检查可用磁盘空间，避免已有高比例非连续分段时误判空间不足。
+        val missingBytes = (probe.totalLength - initialSnap.downloadedBytes).coerceAtLeast(0L)
+        if (!hasDiskSpace(missingBytes)) {
+            return RunResult(Outcome.FAILED_TERMINAL, "存储空间不足，释放空间后可重试")
         }
 
         // 计算所有未下载缺口，并按初始并发度拆分为前段优先的互不重叠区间。
@@ -396,9 +412,17 @@ internal object SegmentedRangeDownloader {
             tasks += SegmentTask(start = s, cursor = s, endExclusive = e, claimed = false)
         }
 
-        // 先落盘稀疏模式 .parts，再打开 RandomAccessFile 并行原地写入，确保强杀后恢复逻辑绝不把稀疏洞当有效前缀。
+        // 先原子落盘稀疏模式 .parts 与主元数据（.properties），再预分配文件并启动写线程，强杀重启绝不丢进度。
         runCatching { SegmentedPartsSnapshot.writeAtomic(partsFile, initialSnap) }
             .onFailure { return RunResult(Outcome.FALLBACK_SINGLE) }
+        onPrepared(
+            probe.totalLength,
+            probe.mime,
+            probe.httpIfRange,
+            probe.resolvedUrl,
+            initialSnap.contiguousPrefix,
+            initialSnap.downloadedBytes,
+        )
 
         val lock = Any()
         val completedMutable = initialSnap.completedSpans.toMutableList()
@@ -458,7 +482,7 @@ internal object SegmentedRangeDownloader {
 
         try {
             val initContiguous = initialSnap.contiguousPrefix
-            onProgress(initContiguous, initialSnap.downloadedBytes, probe.totalLength, probe.mime, probe.validator, 0, host)
+            onProgress(initContiguous, initialSnap.downloadedBytes, probe.totalLength, probe.mime, probe.httpIfRange, 0, host)
 
             for (workerIndex in 0 until workerCount) {
                 pool.execute {
@@ -566,7 +590,7 @@ internal object SegmentedRangeDownloader {
                                             snap.downloadedBytes,
                                             probe.totalLength,
                                             probe.mime,
-                                            probe.validator,
+                                            probe.httpIfRange,
                                             activeWorkers.get(),
                                             respHost,
                                         )
@@ -632,7 +656,7 @@ internal object SegmentedRangeDownloader {
                                         snap.downloadedBytes,
                                         probe.totalLength,
                                         probe.mime,
-                                        probe.validator,
+                                        probe.httpIfRange,
                                         activeWorkers.get(),
                                         host,
                                     )
@@ -656,23 +680,24 @@ internal object SegmentedRangeDownloader {
                 }
                 fatalFallback.get() -> {
                     runCatching { SegmentedPartsSnapshot.writeAtomic(partsFile, finalSnap) }
-                    onProgress(finalSnap.contiguousPrefix, finalSnap.downloadedBytes, probe.totalLength, probe.mime, probe.validator, 0, host)
+                    onProgress(finalSnap.contiguousPrefix, finalSnap.downloadedBytes, probe.totalLength, probe.mime, probe.httpIfRange, 0, host)
                     RunResult(Outcome.FALLBACK_SINGLE)
                 }
                 finalSnap.isComplete && targetFile.length() == probe.totalLength -> {
                     runCatching { channel.force(true) }
-                    partsFile.delete()
-                    onProgress(probe.totalLength, probe.totalLength, probe.totalLength, probe.mime, probe.validator, 0, host)
+                    // 先持久化完整分段快照，不在此处删除 .parts；由调用方在 saveInfo(complete=true) 落盘后再清理。
+                    runCatching { SegmentedPartsSnapshot.writeAtomic(partsFile, finalSnap) }
+                    onProgress(probe.totalLength, probe.totalLength, probe.totalLength, probe.mime, probe.httpIfRange, 0, host)
                     RunResult(Outcome.COMPLETED)
                 }
                 !shouldContinue() -> {
                     runCatching { SegmentedPartsSnapshot.writeAtomic(partsFile, finalSnap) }
-                    onProgress(finalSnap.contiguousPrefix, finalSnap.downloadedBytes, probe.totalLength, probe.mime, probe.validator, 0, host)
+                    onProgress(finalSnap.contiguousPrefix, finalSnap.downloadedBytes, probe.totalLength, probe.mime, probe.httpIfRange, 0, host)
                     RunResult(Outcome.PAUSED_OR_CANCELLED)
                 }
                 else -> {
                     runCatching { SegmentedPartsSnapshot.writeAtomic(partsFile, finalSnap) }
-                    onProgress(finalSnap.contiguousPrefix, finalSnap.downloadedBytes, probe.totalLength, probe.mime, probe.validator, 0, host)
+                    onProgress(finalSnap.contiguousPrefix, finalSnap.downloadedBytes, probe.totalLength, probe.mime, probe.httpIfRange, 0, host)
                     RunResult(Outcome.FAILED_RETRYABLE, "多线程传输暂时中断，已保留断点进度")
                 }
             }
@@ -708,8 +733,7 @@ internal object SegmentedRangeDownloader {
             val total = cr.groupValues[3].toLongOrNull() ?: return null
             if (start != 0L || end != 0L || total < MinSegmentedBytes) return null
             val httpIfRange = strongValidator(stream)
-            val weakEtag = stream.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
-            val validator = httpIfRange ?: weakEtag ?: "len:$total"
+            val validator = httpIfRange ?: UnverifiedValidator
             val source = stream.bodySource() ?: return null
             val one = ByteArray(1)
             val read = source.read(one)

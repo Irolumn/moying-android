@@ -320,6 +320,11 @@ internal fun CapsulePanelHost(
         ) { measurables, constraints ->
             val width = constraints.maxWidth
             val height = constraints.maxHeight
+            // 分屏 + 输入法将可用高度压到 0 时直接返回空布局，防止 coerceIn(1, 0) 触发崩溃。
+            if (width <= 0 || height <= 0) {
+                morphGeometry.active = false
+                return@Layout layout(width.coerceAtLeast(0), height.coerceAtLeast(0)) {}
+            }
             state.anchors[panel]?.translate(-containerOrigin)
                 ?.takeIf { !it.isEmpty && it.bottom > 0f && it.top < height && it.right > 0f && it.left < width }
                 ?.let { lastGeometry.anchor = it }
@@ -334,6 +339,7 @@ internal fun CapsulePanelHost(
                 (height - (anchor.bottom + popoverGapPx).roundToInt())
                     .coerceAtLeast(220.dp.roundToPx().coerceAtMost(height))
                     .coerceAtMost(baseMaxHeight)
+                    .coerceAtLeast(1)
             } else baseMaxHeight
             val body = if (bodyVisible) {
                 val closingHeight = lastGeometry.bodyHeight.coerceIn(1, targetMaxHeight)

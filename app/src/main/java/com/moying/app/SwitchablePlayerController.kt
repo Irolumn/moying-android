@@ -44,6 +44,7 @@ class SwitchablePlayerController(context: Context) : PlayerController {
     override val speed: Float get() = delegate.speed
     override val isBuffering: Boolean get() = delegate.isBuffering
     override val hasRenderedVideoFrame: Boolean get() = delegate.hasRenderedVideoFrame
+    override val frameCommitVersion: Long get() = delegate.frameCommitVersion
     override val mainSurfaceAttached: Boolean get() = delegate.mainSurfaceAttached
     override val errorMessage: String? get() = delegate.errorMessage
     override val videoAspectRatio: Float? get() = delegate.videoAspectRatio

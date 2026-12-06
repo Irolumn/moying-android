@@ -183,6 +183,8 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         private set
     override var hasRenderedVideoFrame by mutableStateOf(false)
         private set
+    override var frameCommitVersion by mutableLongStateOf(0L)
+        private set
     override var errorMessage: String? by mutableStateOf(null)
         private set
     override var videoAspectRatio: Float? by mutableStateOf<Float?>(null)
@@ -494,6 +496,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
                 cancelWatchdog()
                 awaitingResumeSeek = false
                 captureConfirmedProgress()
+                frameCommitVersion++
                 isBuffering = playRequested && nativeBuffering
                 if (nativeBuffering) armNetworkWatchdog(active)
                 if (playRequested && hasOutputSurface) startPrepared()
@@ -522,6 +525,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
                     if (hasOutputSurface) {
                         cancelFrameReadyFallback()
                         hasRenderedVideoFrame = true
+                        frameCommitVersion++
                     }
                 }
                 MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
@@ -584,7 +588,10 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             if (awaitingResumeSeek) {
                 seekPrepared(ready, resume)
             }
-            else if (playRequested && hasOutputSurface) startPrepared()
+            else {
+                frameCommitVersion++
+                if (playRequested && hasOutputSurface) startPrepared()
+            }
         }.onFailure { if (player === ready) fail("片源准备失败，请重试或更换地址") }
     }
 
