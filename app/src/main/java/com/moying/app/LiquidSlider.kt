@@ -94,10 +94,14 @@ fun LiquidSlider(
     detentFractions: List<Float> = emptyList(),
     markerFractions: List<Float> = emptyList(),
     showTimeBubble: Boolean = false,
+    skin: SliderSkin = Theme.effectiveSliderSkin,
 ) {
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val feedback = LocalInteractionHaptics.current
+    val reducedMotion = LocalReducedMotion.current
+    val resolvedSkin = if (skin == SliderSkin.FOLLOW_THEME) Theme.stylePack.defaultSliderSkin else skin
+    val useAnimatedSkin = resolvedSkin != SliderSkin.LIQUID_GLASS
     val enabled = duration > Playback.Start
     val externalFraction = sliderFraction(position, duration)
     val bufferedFraction = sliderFraction(bufferedPosition, duration)
@@ -153,6 +157,8 @@ fun LiquidSlider(
         spring(Theme.SliderGlass.VelocityDamping, Theme.SliderGlass.VelocityStiffness, Theme.SliderGlass.VelocityThreshold),
         label = "catalog-slider-velocity",
     )
+    val trailState = rememberSliderTrailState(resolvedSkin, tracking, reducedMotion)
+    val thumbSprite = if (useAnimatedSkin) rememberSliderThumbSprite(resolvedSkin) else null
     LaunchedEffect(tracking, targetFraction, expanded) {
         if (!tracking && expanded) {
             // 与上游相同，位置接近目标后才释放玻璃的膨胀形变。
@@ -356,9 +362,10 @@ fun LiquidSlider(
             // 拖动时轨道平滑微膨胀（1.0× -> 1.55×），强化指尖触觉重量感。
             val activeTrackHeightPx = trackHeightPx * (1f + 0.55f * p)
             val start = physicalX(Theme.Size.EmptyFraction)
+            val playedEnd = physicalX(value)
             drawLine(trackColor, Offset(trackStart, trackY), Offset(trackEnd, trackY), activeTrackHeightPx, StrokeCap.Round)
             drawLine(bufferColor, Offset(start, trackY), Offset(physicalX(bufferedFraction.coerceAtLeast(value)), trackY), activeTrackHeightPx, StrokeCap.Round)
-            drawLine(playedColor, Offset(start, trackY), Offset(physicalX(value), trackY), activeTrackHeightPx, StrokeCap.Round)
+            drawSkinnedPlayedTrack(resolvedSkin, start, playedEnd, trackY, activeTrackHeightPx, playedColor, p)
             if (markerFractions.isNotEmpty()) {
                 val markerColor = Color.White.copy(alpha = .78f)
                 val markerRadius = (activeTrackHeightPx * .55f).coerceAtLeast(2f)
@@ -367,6 +374,27 @@ fun LiquidSlider(
                         drawCircle(markerColor, radius = markerRadius, center = Offset(physicalX(marker), trackY))
                     }
                 }
+            }
+            if (useAnimatedSkin) {
+                val baseThumbRadius = minOf(10.5.dp.toPx(), widthPx * 0.12f)
+                val clampedThumbX = playedEnd.coerceIn(baseThumbRadius * 1.4f, (widthPx - baseThumbRadius * 1.4f).coerceAtLeast(baseThumbRadius * 1.4f))
+                val nowNanos = trailState.frameNanos
+                if (tracking && !reducedMotion && nowNanos > 0L) {
+                    trailState.emitIfMoved(clampedThumbX, trackY, velocity.value, nowNanos)
+                }
+                if (!reducedMotion && nowNanos > 0L) {
+                    trailState.draw(this, resolvedSkin, nowNanos)
+                }
+                drawAnimatedSliderThumb(
+                    skin = resolvedSkin,
+                    center = Offset(clampedThumbX, trackY),
+                    baseRadius = baseThumbRadius,
+                    fraction = value,
+                    pressProgress = p,
+                    velocity = velocity.value,
+                    reducedMotion = reducedMotion,
+                    sprite = thumbSprite,
+                )
             }
         }
 
@@ -382,7 +410,7 @@ fun LiquidSlider(
             val bubbleShape = RoundedCornerShape(Theme.Radius.Pill)
             var measuredBubbleWidth by remember { mutableIntStateOf(0) }
             val fallbackBubbleWidthPx = with(density) { (if (deltaText != null) 124.dp else 72.dp).toPx() }
-            val bubbleYOffsetPx = with(density) { (-38).dp.toPx() }
+            val bubbleYOffsetPx = with(density) { (if (useAnimatedSkin) -44 else -38).dp.toPx() }
             AnimatedVisibility(
                 visible = tracking,
                 modifier = Modifier
@@ -412,7 +440,7 @@ fun LiquidSlider(
             }
         }
 
-        GlassSurface(
+        if (!useAnimatedSkin) GlassSurface(
             modifier = Modifier.size(with(density) { thumbWidthPx.toDp() }, with(density) { thumbHeightPx.toDp() })
                 .graphicsLayer {
                     this.scaleX = visualScaleX()

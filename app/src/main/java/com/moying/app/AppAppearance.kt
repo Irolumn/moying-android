@@ -27,6 +27,9 @@ enum class AppBackgroundStyle(val label: String) {
 }
 
 enum class BuiltInWallpaper(val label: String, val asset: String) {
+    SAKURA_ANIME("樱漫物语", "wallpapers/sakura-anime.webp"),
+    CYBER_POP("电音赛博", "wallpapers/cyber-pop.webp"),
+    NEKO_STARLIGHT("星夜喵电台", "wallpapers/neko-starlight.webp"),
     BUNNY("云朵兔", "wallpapers/bunny.webp"),
     SILK("柔缎", "wallpapers/silk.webp"),
     MOON("月光", "wallpapers/moon.webp"),
@@ -38,10 +41,41 @@ enum class BuiltInWallpaper(val label: String, val asset: String) {
     VALLEY_TRAIN("山谷列车", "wallpapers/valley-train.webp"),
 }
 
+/** 可自由替换的动画进度滑块皮肤：默认跟随主题自动联动，也可在设置里任意混搭。 */
+enum class SliderSkin(val label: String, val tag: String) {
+    FOLLOW_THEME("跟随主题", "自动"),
+    SAKURA_PINWHEEL("樱花风车", "旋转"),
+    NEKO_EARS("萌喵星耳", "动感"),
+    STAR_COMET("星轨彗星", "星尘"),
+    CYBER_PRISM("电音棱镜", "霓虹"),
+    LIQUID_GLASS("液态玻璃", "经典"),
+}
+
+/** 全应用图标风格：在极简几何与二次元星萌之间一键切换。 */
+enum class IconPack(val label: String) {
+    FOLLOW_THEME("跟随主题"),
+    ANIME("二次元星萌"),
+    MINIMAL("极简原版"),
+}
+
+/** 首页与记录页背景轻动画氛围（全屏与减弱动画时自动释放）。 */
+enum class AmbientMotif {
+    NONE,
+    SAKURA,
+    CYBER_MOTES,
+    STARLIGHT,
+    AURORA_BUBBLES,
+    SUNSET_ORBS,
+}
+
 enum class AppStylePack(val label: String, val wallpaper: BuiltInWallpaper?) {
     ORIGINAL("原版", null),
-    OBSIDIAN("曜夜影院", null),
-    WARM_PAPER("暖纸书房", null),
+    // 保留旧枚举名兼容升级持久化，配色全面换血为年轻活力的「极光汽水」与「日落蜜桃」。
+    OBSIDIAN("极光汽水", null),
+    WARM_PAPER("日落蜜桃", null),
+    SAKURA_ANIME("樱漫物语", BuiltInWallpaper.SAKURA_ANIME),
+    CYBER_POP("电音赛博", BuiltInWallpaper.CYBER_POP),
+    NEKO_STARLIGHT("星夜喵电台", BuiltInWallpaper.NEKO_STARLIGHT),
     CINEMA("影院氛围", null),
     TIME("时间主题", null),
     BUNNY("云朵兔", BuiltInWallpaper.BUNNY),
@@ -56,6 +90,32 @@ enum class AppStylePack(val label: String, val wallpaper: BuiltInWallpaper?) {
     ;
 
     val wallpaperAsset: String? get() = wallpaper?.asset
+
+    val defaultSliderSkin: SliderSkin
+        get() = when (this) {
+            SAKURA_ANIME, BUNNY, BERRY -> SliderSkin.SAKURA_PINWHEEL
+            CYBER_POP, ARCADE -> SliderSkin.CYBER_PRISM
+            NEKO_STARLIGHT, GOAT_AND_WOLF -> SliderSkin.NEKO_EARS
+            OBSIDIAN, MOON, MINT, VALLEY_TRAIN -> SliderSkin.STAR_COMET
+            else -> SliderSkin.LIQUID_GLASS
+        }
+
+    val defaultIconPack: IconPack
+        get() = when (this) {
+            SAKURA_ANIME, CYBER_POP, NEKO_STARLIGHT, BUNNY, CITRUS, MINT, BERRY, ARCADE, GOAT_AND_WOLF, VALLEY_TRAIN ->
+                IconPack.ANIME
+            else -> IconPack.MINIMAL
+        }
+
+    val ambientMotif: AmbientMotif
+        get() = when (this) {
+            SAKURA_ANIME -> AmbientMotif.SAKURA
+            CYBER_POP, ARCADE -> AmbientMotif.CYBER_MOTES
+            NEKO_STARLIGHT, MOON -> AmbientMotif.STARLIGHT
+            OBSIDIAN -> AmbientMotif.AURORA_BUBBLES
+            WARM_PAPER -> AmbientMotif.SUNSET_ORBS
+            else -> AmbientMotif.NONE
+        }
 }
 
 /** 可热切换的播放内核：默认使用次世代 Media3 (ExoPlayer)，随时可一键回退系统原生 MediaPlayer。 */
@@ -241,6 +301,18 @@ class AppAppearanceState internal constructor(private val context: Context) {
         AppStylePack.valueOf(preferences.getString("style-pack", null).orEmpty())
     }.getOrDefault(AppStylePack.ORIGINAL))
     val stylePack: AppStylePack get() = selectedStylePack
+    private var selectedSliderSkin by mutableStateOf(runCatching {
+        SliderSkin.valueOf(preferences.getString("slider-skin", null).orEmpty())
+    }.getOrDefault(SliderSkin.FOLLOW_THEME))
+    val sliderSkin: SliderSkin get() = selectedSliderSkin
+    val effectiveSliderSkin: SliderSkin
+        get() = if (selectedSliderSkin == SliderSkin.FOLLOW_THEME) selectedStylePack.defaultSliderSkin else selectedSliderSkin
+    private var selectedIconPack by mutableStateOf(runCatching {
+        IconPack.valueOf(preferences.getString("icon-pack", null).orEmpty())
+    }.getOrDefault(IconPack.FOLLOW_THEME))
+    val iconPack: IconPack get() = selectedIconPack
+    val effectiveIconPack: IconPack
+        get() = if (selectedIconPack == IconPack.FOLLOW_THEME) selectedStylePack.defaultIconPack else selectedIconPack
     private var selectedNavigationGlassEnabled by mutableStateOf(preferences.getBoolean("navigation-glass-enabled", true))
     val navigationGlassEnabled: Boolean get() = selectedNavigationGlassEnabled
     var customImageUri by mutableStateOf(preferences.getString("background-image", "").orEmpty())
@@ -350,6 +422,18 @@ class AppAppearanceState internal constructor(private val context: Context) {
         selectedBackground = AppBackgroundStyle.BUILT_IN
         preferences.edit().putString("built-in-wallpaper", wallpaper.name)
             .putString("background-style", background.name).apply()
+    }
+
+    fun setSliderSkin(skin: SliderSkin) {
+        if (selectedSliderSkin == skin) return
+        selectedSliderSkin = skin
+        preferences.edit().putString("slider-skin", skin.name).apply()
+    }
+
+    fun setIconPack(pack: IconPack) {
+        if (selectedIconPack == pack) return
+        selectedIconPack = pack
+        preferences.edit().putString("icon-pack", pack.name).apply()
     }
 
     fun setNavigationGlassEnabled(enabled: Boolean) {

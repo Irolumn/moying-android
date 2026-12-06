@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
@@ -51,6 +53,8 @@ fun AppBackground(
     timeGradient: Boolean = false,
     cinemaGlow: Boolean = false,
     wallpaperSoftness: Float = 0f,
+    ambientMotif: AmbientMotif = AmbientMotif.NONE,
+    animateAmbient: Boolean = true,
 ) {
     val context = LocalContext.current.applicationContext
     val source = if (style == AppBackgroundStyle.CUSTOM) customImageUri else ""
@@ -97,6 +101,20 @@ fun AppBackground(
                 drawCircle(Brush.radialGradient(listOf(secondary, Theme.Colors.Transparent), bottomLeft, size.maxDimension * .85f), size.maxDimension * .85f, bottomLeft)
             }
         }
+        if (style == AppBackgroundStyle.SOLID && (ambientMotif == AmbientMotif.AURORA_BUBBLES || ambientMotif == AmbientMotif.SUNSET_ORBS)) {
+            val primaryGlow = Theme.Colors.Accent.copy(alpha = if (Theme.isDark) .20f else .16f)
+            val secondaryGlow = if (ambientMotif == AmbientMotif.AURORA_BUBBLES) {
+                androidx.compose.ui.graphics.Color(0xFF62A8FF).copy(alpha = if (Theme.isDark) .16f else .14f)
+            } else {
+                androidx.compose.ui.graphics.Color(0xFFFF7EB3).copy(alpha = if (Theme.isDark) .18f else .14f)
+            }
+            Canvas(Modifier.fillMaxSize()) {
+                val topRight = Offset(size.width * .82f, size.height * .10f)
+                drawCircle(Brush.radialGradient(listOf(primaryGlow, Theme.Colors.Transparent), topRight, size.maxDimension * .85f), size.maxDimension * .85f, topRight)
+                val bottomLeft = Offset(size.width * .14f, size.height * .84f)
+                drawCircle(Brush.radialGradient(listOf(secondaryGlow, Theme.Colors.Transparent), bottomLeft, size.maxDimension * .82f), size.maxDimension * .82f, bottomLeft)
+            }
+        }
         if (style == AppBackgroundStyle.BLUE || style == AppBackgroundStyle.SAND) {
             val light = if (style == AppBackgroundStyle.BLUE) Theme.Background.BlueLight else Theme.Background.SandLight
             val shade = if (style == AppBackgroundStyle.BLUE) Theme.Background.BlueShade else Theme.Background.SandShade
@@ -116,6 +134,27 @@ fun AppBackground(
             Image(loaded.bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = imageModifier)
             BackgroundReadabilityScrim(loaded.brightness.bright, loaded.brightness.dark,
                 loaded.brightness.topBright, loaded.brightness.topDark, wallpaper, wallpaperSoftness)
+        }
+        val reducedMotion = LocalReducedMotion.current
+        if (ambientMotif != AmbientMotif.NONE && animateAmbient && !reducedMotion) {
+            var elapsedSeconds by remember(ambientMotif) { mutableFloatStateOf(0f) }
+            LaunchedEffect(ambientMotif, animateAmbient, reducedMotion) {
+                var startNanos = 0L
+                var lastPublishNanos = 0L
+                while (true) {
+                    val now = withFrameNanos { it }
+                    if (startNanos == 0L) startNanos = now
+                    // 30Hz 节流更新背景氛围，确保低功耗零卡顿。
+                    if (now - lastPublishNanos >= 33_000_000L) {
+                        lastPublishNanos = now
+                        elapsedSeconds = (now - startNanos) / 1_000_000_000f
+                    }
+                }
+            }
+            val darkTheme = Theme.isDark
+            Canvas(Modifier.fillMaxSize()) {
+                drawAmbientMotifParticles(ambientMotif, elapsedSeconds, darkTheme)
+            }
         }
     }
 }

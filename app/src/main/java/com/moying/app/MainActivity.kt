@@ -402,7 +402,16 @@ class MainActivity : ComponentActivity() {
                 cinemaSeed = PosterColorExtractor.extract(applicationContext, seedPoster)
             }
         }
-        SideEffect { Theme.applyAppearance(dark, stylePack, themeMinute, cinemaSeed) }
+        SideEffect {
+            Theme.applyAppearance(
+                dark = dark,
+                stylePack = stylePack,
+                minuteOfDay = themeMinute,
+                cinemaSeed = cinemaSeed,
+                sliderSkin = appearance.effectiveSliderSkin,
+                iconPack = appearance.effectiveIconPack,
+            )
+        }
         CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
             Theme.AnimatePaletteTransitions()
         }
@@ -426,7 +435,7 @@ class MainActivity : ComponentActivity() {
             shareRenderedPage = pageNavigation.activePage != Theme.PagerMotion.PlayerPage,
         )
         val ambientBackdrop = rememberAmbientBackdrop()
-        val solidFlatBackground = background == AppBackgroundStyle.SOLID && !timeTheme && !cinemaTheme
+        val solidFlatBackground = background == AppBackgroundStyle.SOLID && !timeTheme && !cinemaTheme && stylePack.ambientMotif == AmbientMotif.NONE
         SideEffect { ambientBackdrop.flatSolid = solidFlatBackground }
         val interactionHaptics = rememberInteractionHaptics()
         val navigationContentPadding = Theme.Size.NavHeight + Theme.Space.Large + Theme.NavGlass.TetherUp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -645,6 +654,8 @@ class MainActivity : ComponentActivity() {
                         timeGradient = timeTheme,
                         cinemaGlow = cinemaTheme,
                         wallpaperSoftness = appearance.wallpaperSoftness,
+                        ambientMotif = stylePack.ambientMotif,
+                        animateAmbient = !fullscreen && !inPipMode && pageNavigation.activePage != Theme.PagerMotion.PlayerPage,
                     )
                 }
                 HorizontalPager(
@@ -796,6 +807,8 @@ class MainActivity : ComponentActivity() {
                             onReset = {
                                 appearance.setThemeMode(AppThemeMode.DARK)
                                 appearance.setStylePack(AppStylePack.ORIGINAL)
+                                appearance.setSliderSkin(SliderSkin.FOLLOW_THEME)
+                                appearance.setIconPack(IconPack.FOLLOW_THEME)
                                 appearance.setNavigationGlassEnabled(true)
                                 appearance.setWallpaperSoftness(0.25f)
                                 appearance.resetAllGlassTuning()

@@ -23,6 +23,8 @@ object Theme {
         val timePalette: Palette? = null,
         val cinemaSeed: Color? = null,
         val cinemaPalette: Palette? = null,
+        val sliderSkin: SliderSkin = SliderSkin.LIQUID_GLASS,
+        val iconPack: IconPack = IconPack.MINIMAL,
     )
 
     private data class Palette(
@@ -45,23 +47,50 @@ object Theme {
         Color(0xFFF2F4F7), Color(0xFFFDFEFF), Color(0xFFE4EAF1), Color(0xFFD2DAE4),
         Color(0xFF18202B), Color(0xFF526174), Color(0xFF566375), Color(0xFF0760BD), Color(0xFFDDEBFC),
     )
-    // 曜夜影院：炭黑石墨配香槟金（深色）；雾灰纯白配深古铜（浅色），无壁纸时极富影院质感。
+    // 极光汽水（OBSIDIAN 槽位）：冰青极光与薄荷冷感，年轻清透高辨识度。
     private val obsidianDark = Palette(
-        Color(0xFF0C0E12), Color(0xFF171B22), Color(0xFF222731), Color(0xFF303744),
-        Color(0xFFF4F1EA), Color(0xFFBCB6AA), Color(0xFF918B80), Color(0xFFD7B783), Color(0xFF352D20),
+        Color(0xFF08131E), Color(0xFF102030), Color(0xFF183046), Color(0xFF274763),
+        Color(0xFFF0FDFF), Color(0xFF9BD6E0), Color(0xFF6FA8B5), Color(0xFF4BF5D3), Color(0xFF143F42),
     )
     private val obsidianLight = Palette(
-        Color(0xFFF1F3F6), Color(0xFFFFFFFF), Color(0xFFE5E8EE), Color(0xFFCED4DE),
-        Color(0xFF161A22), Color(0xFF4F5663), Color(0xFF5D6574), Color(0xFF7A5B2B), Color(0xFFECE2D1),
+        Color(0xFFE8FBF8), Color(0xFFFFFFFF), Color(0xFFD4F3EE), Color(0xFFAFDFD8),
+        Color(0xFF0E2A35), Color(0xFF2E5D6B), Color(0xFF477380), Color(0xFF00838F), Color(0xFFC2F2EB),
     )
-    // 暖纸书房：手工米纸配深陶棕（浅色）；烟棕炭配暖铜金（深色），温润护眼耐看。
+    // 日落蜜桃（WARM_PAPER 槽位）：元气珊瑚蜜桃与暮色莓紫，明快温柔不沉闷。
     private val warmPaperDark = Palette(
-        Color(0xFF15110F), Color(0xFF211B18), Color(0xFF2E2622), Color(0xFF453933),
-        Color(0xFFF5EFE7), Color(0xFFCBBFB2), Color(0xFF9E9082), Color(0xFFDDA972), Color(0xFF3C2B1E),
+        Color(0xFF1B101E), Color(0xFF28192C), Color(0xFF38243E), Color(0xFF54375C),
+        Color(0xFFFFF4F2), Color(0xFFE2BAC8), Color(0xFFB88FA0), Color(0xFFFF8A75), Color(0xFF4F2536),
     )
     private val warmPaperLight = Palette(
-        Color(0xFFF3EDE3), Color(0xFFFFF9F0), Color(0xFFE8DFD2), Color(0xFFD4C7B4),
-        Color(0xFF261E18), Color(0xFF5C4E44), Color(0xFF6A5B50), Color(0xFF78452E), Color(0xFFE9D7CA),
+        Color(0xFFFFF3EE), Color(0xFFFFFFFF), Color(0xFFFFE3D9), Color(0xFFF2C6BA),
+        Color(0xFF331826), Color(0xFF6B3C50), Color(0xFF7F4F64), Color(0xFFC93363), Color(0xFFFFDCE7),
+    )
+    // 樱漫物语：新海诚春日晴空蓝与透明樱花粉。
+    private val sakuraAnimeDark = Palette(
+        Color(0xFF181322), Color(0xFF241D32), Color(0xFF332946), Color(0xFF4D3F68),
+        Color(0xFFFFF6FA), Color(0xFFDEC7DF), Color(0xFFB59CBC), Color(0xFFFF8EC7), Color(0xFF4C2948),
+    )
+    private val sakuraAnimeLight = Palette(
+        Color(0xFFEFF7FF), Color(0xFFFFFFFF), Color(0xFFFFEAF3), Color(0xFFE8CBE0),
+        Color(0xFF242342), Color(0xFF514E73), Color(0xFF66628A), Color(0xFFD6337C), Color(0xFFFFD8EB),
+    )
+    // 电音赛博：深靛夜空配电光青 #3BF5FF 与霓虹玫粉。
+    private val cyberPopDark = Palette(
+        Color(0xFF0A0E22), Color(0xFF131A38), Color(0xFF1D2750), Color(0xFF304178),
+        Color(0xFFF2F8FF), Color(0xFFB2CCF5), Color(0xFF82A0D4), Color(0xFF3BF5FF), Color(0xFF183E58),
+    )
+    private val cyberPopLight = Palette(
+        Color(0xFFEEF4FF), Color(0xFFFFFFFF), Color(0xFFDFE8FF), Color(0xFFBFCFF8),
+        Color(0xFF141B42), Color(0xFF3C497E), Color(0xFF526094), Color(0xFF6C2BFF), Color(0xFFE5DAFF),
+    )
+    // 星夜喵电台：Lo-Fi 紫调星空配奶油星光黄与柔紫。
+    private val nekoStarlightDark = Palette(
+        Color(0xFF131227), Color(0xFF1E1C3A), Color(0xFF2B2852), Color(0xFF423E75),
+        Color(0xFFFDF9F0), Color(0xFFCFC9EA), Color(0xFFA39CC7), Color(0xFFFFE08A), Color(0xFF3B345E),
+    )
+    private val nekoStarlightLight = Palette(
+        Color(0xFFF3F0FF), Color(0xFFFFFFFF), Color(0xFFE8E2FC), Color(0xFFCFC4F5),
+        Color(0xFF231E46), Color(0xFF4E477A), Color(0xFF645D91), Color(0xFF6A42C2), Color(0xFFE4D9FF),
     )
     private val bunnyDark = Palette(
         Color(0xFF20121C), Color(0xFF2C1A27), Color(0xFF3C2836), Color(0xFF59394E),
@@ -215,11 +244,16 @@ object Theme {
     private var animatedPalette by mutableStateOf<Palette?>(null)
     val isDark: Boolean get() = appearance.dark
     val stylePack: AppStylePack get() = appearance.stylePack
+    val effectiveSliderSkin: SliderSkin get() = appearance.sliderSkin
+    val isAnimeIcons: Boolean get() = appearance.iconPack == IconPack.ANIME
     private val isOriginal: Boolean get() = appearance.stylePack == AppStylePack.ORIGINAL
     private val targetPalette: Palette get() = when (appearance.stylePack) {
         AppStylePack.ORIGINAL -> if (isDark) originalDark else originalLight
         AppStylePack.OBSIDIAN -> if (isDark) obsidianDark else obsidianLight
         AppStylePack.WARM_PAPER -> if (isDark) warmPaperDark else warmPaperLight
+        AppStylePack.SAKURA_ANIME -> if (isDark) sakuraAnimeDark else sakuraAnimeLight
+        AppStylePack.CYBER_POP -> if (isDark) cyberPopDark else cyberPopLight
+        AppStylePack.NEKO_STARLIGHT -> if (isDark) nekoStarlightDark else nekoStarlightLight
         AppStylePack.CINEMA -> appearance.cinemaPalette ?: cinemaPalette(isDark, appearance.cinemaSeed)
         AppStylePack.TIME -> checkNotNull(appearance.timePalette)
         AppStylePack.BUNNY -> if (isDark) bunnyDark else bunnyLight
@@ -280,21 +314,26 @@ object Theme {
         else -> null
     }
 
-    /** 深浅与配色一起更新，应用内各区域读取同一套颜色。 */
+    /** 深浅、配色、滑块与图标皮肤一起更新，应用内各区域读取同一套外观。 */
     fun applyAppearance(
         dark: Boolean,
         stylePack: AppStylePack = AppStylePack.ORIGINAL,
         minuteOfDay: Int = 0,
         cinemaSeed: Color? = null,
+        sliderSkin: SliderSkin = stylePack.defaultSliderSkin,
+        iconPack: IconPack = stylePack.defaultIconPack,
     ) {
         val minute = if (stylePack == AppStylePack.TIME) Math.floorMod(minuteOfDay, 24 * 60) else 0
         val seed = if (stylePack == AppStylePack.CINEMA) cinemaSeed else null
+        val resolvedSlider = if (sliderSkin == SliderSkin.FOLLOW_THEME) stylePack.defaultSliderSkin else sliderSkin
+        val resolvedIcons = if (iconPack == IconPack.FOLLOW_THEME) stylePack.defaultIconPack else iconPack
         if (appearance.dark == dark && appearance.stylePack == stylePack &&
-            appearance.minute == minute && appearance.cinemaSeed == seed
+            appearance.minute == minute && appearance.cinemaSeed == seed &&
+            appearance.sliderSkin == resolvedSlider && appearance.iconPack == resolvedIcons
         ) return
         val timePalette = if (stylePack == AppStylePack.TIME) paletteAtTime(dark, minute) else null
         val dynamic = if (stylePack == AppStylePack.CINEMA) cinemaPalette(dark, seed) else null
-        appearance = AppliedAppearance(dark, stylePack, minute, timePalette, seed, dynamic)
+        appearance = AppliedAppearance(dark, stylePack, minute, timePalette, seed, dynamic, resolvedSlider, resolvedIcons)
     }
 
     object Colors {
@@ -735,27 +774,49 @@ object Theme {
         const val GestureFeedbackMillis = 1_000L
     }
     object IconPaths {
-        val Appearance = "M12 3 A9 9 0 1 0 12 21 A3 3 0 0 0 15 18 C15 16 13 17 13 15 C13 13 18 15 20 12 C23 7 17 3 12 3 Z M7 9 L7 9.1 M11 6 L11 6.1 M16 7 L16 7.1 M6 14 L6 14.1"
-        val Home = "M3 11 L12 3 L21 11 M5 9 L5 21 L10 21 L10 15 L14 15 L14 21 L19 21 L19 9"
-        val History = "M3 5 L3 10 L8 10 M3 10 A9 9 0 1 1 4 17 M12 7 L12 12 L16 14"
-        val Library = "M4 6 L10 6 L12 8 L20 8 L20 19 L4 19 Z"
-        val Bookmark = "M6 4 L18 4 L18 21 L12 17 L6 21 Z"
+        val Appearance get() = if (isAnimeIcons) {
+            "M4 20 L13.5 10.5 M16 4 L17.3 7.7 L21 9 L17.3 10.3 L16 14 L14.7 10.3 L11 9 L14.7 7.7 Z M7 5 L7.6 6.6 L9.2 7.2 L7.6 7.8 L7 9.4 L6.4 7.8 L4.8 7.2 L6.4 6.6 Z"
+        } else "M12 3 A9 9 0 1 0 12 21 A3 3 0 0 0 15 18 C15 16 13 17 13 15 C13 13 18 15 20 12 C23 7 17 3 12 3 Z M7 9 L7 9.1 M11 6 L11 6.1 M16 7 L16 7.1 M6 14 L6 14.1"
+        val Home get() = if (isAnimeIcons) {
+            "M3.5 11.5 L7.5 4.5 L10.5 8 L13.5 8 L16.5 4.5 L20.5 11.5 M5.5 10.5 L5.5 19 A2 2 0 0 0 7.5 21 L16.5 21 A2 2 0 0 0 18.5 19 L18.5 10.5 M12 12.5 L13.1 15.1 L15.7 16 L13.1 16.9 L12 19.5 L10.9 16.9 L8.3 16 L10.9 15.1 Z"
+        } else "M3 11 L12 3 L21 11 M5 9 L5 21 L10 21 L10 15 L14 15 L14 21 L19 21 L19 9"
+        val History get() = if (isAnimeIcons) {
+            "M3.5 6 L3.5 10.5 L8 10.5 M4 10.5 A8.5 8.5 0 1 1 5.5 17.5 M12 8 L13 11 L16 12 L13 13 L12 16 L11 13 L8 12 L11 11 Z"
+        } else "M3 5 L3 10 L8 10 M3 10 A9 9 0 1 1 4 17 M12 7 L12 12 L16 14"
+        val Library get() = if (isAnimeIcons) {
+            "M4 7.5 A2 2 0 0 1 6 5.5 L10 5.5 L12 7.5 L18 7.5 A2 2 0 0 1 20 9.5 L20 17.5 A2 2 0 0 1 18 19.5 L6 19.5 A2 2 0 0 1 4 17.5 Z"
+        } else "M4 6 L10 6 L12 8 L20 8 L20 19 L4 19 Z"
+        val Bookmark get() = if (isAnimeIcons) {
+            "M12 20.2 C12 20.2 4 15.1 4 9.2 A4.5 4.5 0 0 1 12 6.4 A4.5 4.5 0 0 1 20 9.2 C20 15.1 12 20.2 12 20.2 Z"
+        } else "M6 4 L18 4 L18 21 L12 17 L6 21 Z"
         val Back = "M15 5 L8 12 L15 19"
-        val Play = "M8 5 L19 12 L8 19 Z"
+        val Play get() = if (isAnimeIcons) {
+            "M8.5 5.4 C7.4 4.8 6.5 5.3 6.5 6.6 L6.5 17.4 C6.5 18.7 7.4 19.2 8.5 18.6 L18.2 13.2 C19.3 12.6 19.3 11.4 18.2 10.8 Z"
+        } else "M8 5 L19 12 L8 19 Z"
         val Next = "M4 5 L13 12 L4 19 Z M16 5 L18 5 L18 19 L16 19 Z M21 5 L23 5 L23 19 L21 19 Z"
-        val Pause = "M8 5 L8 19 M16 5 L16 19"
+        val Pause get() = if (isAnimeIcons) {
+            "M8 6 A1.5 1.5 0 0 1 9.5 7.5 L9.5 16.5 A1.5 1.5 0 0 1 6.5 16.5 L6.5 7.5 A1.5 1.5 0 0 1 8 6 Z M16 6 A1.5 1.5 0 0 1 17.5 7.5 L17.5 16.5 A1.5 1.5 0 0 1 14.5 16.5 L14.5 7.5 A1.5 1.5 0 0 1 16 6 Z"
+        } else "M8 5 L8 19 M16 5 L16 19"
         val ChargingBolt = "M13 2 L5 14 L11 14 L9 22 L19 9 L13 9 Z"
-        val Search = "M10.5 3 A7.5 7.5 0 1 0 10.5 18 A7.5 7.5 0 0 0 10.5 3 M16 16 L22 22"
+        val Search get() = if (isAnimeIcons) {
+            "M10.5 3.5 A7 7 0 1 0 10.5 17.5 A7 7 0 0 0 10.5 3.5 M15.8 15.8 L21.2 21.2 M10.5 7.2 L11.4 9.6 L13.8 10.5 L11.4 11.4 L10.5 13.8 L9.6 11.4 L7.2 10.5 L9.6 9.6 Z"
+        } else "M10.5 3 A7.5 7.5 0 1 0 10.5 18 A7.5 7.5 0 0 0 10.5 3 M16 16 L22 22"
         val Close = "M6 6 L18 18 M18 6 L6 18"
-        val Fullscreen = "M3 9 L3 3 L9 3 M15 3 L21 3 L21 9 M21 15 L21 21 L15 21 M9 21 L3 21 L3 15"
+        val Fullscreen get() = if (isAnimeIcons) {
+            "M4 9 L4 6 A2 2 0 0 1 6 4 L9 4 M15 4 L18 4 A2 2 0 0 1 20 6 L20 9 M20 15 L20 18 A2 2 0 0 1 18 20 L15 20 M9 20 L6 20 A2 2 0 0 1 4 18 L4 15"
+        } else "M3 9 L3 3 L9 3 M15 3 L21 3 L21 9 M21 15 L21 21 L15 21 M9 21 L3 21 L3 15"
         val Trash = "M3 6 L21 6 M9 6 L9 3 L15 3 L15 6 M6 6 L7 21 L17 21 L18 6 M10 10 L10 17 M14 10 L14 17"
         val Chevron = "M9 5 L16 12 L9 19"
         val ChevronDown = "M6 9 L12 15 L18 9"
-        val Download = "M12 3 L12 15 M7 10 L12 15 L17 10 M4 20 L20 20"
+        val Download get() = if (isAnimeIcons) {
+            "M12 4 L12 14.5 M8 11 L12 15.2 L16 11 M5 17.5 A2.5 2.5 0 0 0 7.5 20 L16.5 20 A2.5 2.5 0 0 0 19 17.5"
+        } else "M12 3 L12 15 M7 10 L12 15 L17 10 M4 20 L20 20"
         val Check = "M4 12 L9 17 L20 6"
         val Lock = "M7 11 L7 7 A5 5 0 0 1 17 7 L17 11 M5 11 L19 11 L19 21 L5 21 Z M12 15 L12 17"
         val Unlock = "M7 11 L7 7 A5 5 0 0 1 16.5 5 M5 11 L19 11 L19 21 L5 21 Z M12 15 L12 17"
-        val Pip = "M3 5 L21 5 L21 19 L3 19 Z M12 11 L19 11 L19 17 L12 17 Z"
+        val Pip get() = if (isAnimeIcons) {
+            "M5 5 L19 5 A2 2 0 0 1 21 7 L21 17 A2 2 0 0 1 19 19 L5 19 A2 2 0 0 1 3 17 L3 7 A2 2 0 0 1 5 5 Z M13 11 L18 11 A1 1 0 0 1 19 12 L19 16 A1 1 0 0 1 18 17 L13 17 A1 1 0 0 1 12 16 L12 12 A1 1 0 0 1 13 11 Z"
+        } else "M3 5 L21 5 L21 19 L3 19 Z M12 11 L19 11 L19 17 L12 17 Z"
         val Timer = "M12 5 A8 8 0 1 0 12 21 A8 8 0 1 0 12 5 M12 9 L12 13 L15 15 M9 2 L15 2"
         val Sort = "M8 4 L8 20 M4 8 L8 4 L12 8 M16 20 L16 4 M12 16 L16 20 L20 16"
         val AspectRatio = "M3 6 L21 6 L21 18 L3 18 Z M7 10 L7 14 L11 14 M17 14 L17 10 L13 10"

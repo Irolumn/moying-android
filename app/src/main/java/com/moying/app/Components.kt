@@ -393,7 +393,15 @@ internal fun MoyingSwitch(
                     Modifier.fillMaxSize().background(
                         Brush.verticalGradient(listOf(Color.White.copy(alpha = .96f), Color(0xD9E4EDFA))),
                     ),
-                )
+                ) {
+                    val switchSkin = Theme.effectiveSliderSkin
+                    if (switchSkin != SliderSkin.LIQUID_GLASS) {
+                        val emblemTint = if (checked) Theme.Colors.Accent else Theme.Colors.Secondary.copy(alpha = .6f)
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawSwitchSkinEmblem(switchSkin, emblemTint)
+                        }
+                    }
+                }
             }
         }
     }

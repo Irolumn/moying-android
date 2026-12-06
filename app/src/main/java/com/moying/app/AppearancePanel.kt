@@ -3,6 +3,7 @@ package com.moying.app
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -13,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -21,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -38,14 +41,20 @@ import kotlin.math.roundToLong
 private data class StylePackGroup(val title: String, val packs: List<AppStylePack>)
 
 private val StylePackGroups = listOf(
-    StylePackGroup("纯色艺术", listOf(AppStylePack.ORIGINAL, AppStylePack.OBSIDIAN, AppStylePack.WARM_PAPER)),
-    StylePackGroup("动态光影", listOf(AppStylePack.CINEMA, AppStylePack.TIME)),
-    StylePackGroup("柔和质感", listOf(AppStylePack.BUNNY, AppStylePack.SILK, AppStylePack.MOON)),
     StylePackGroup(
-        "插画与实景",
+        "二次元与动画",
+        listOf(
+            AppStylePack.SAKURA_ANIME, AppStylePack.CYBER_POP, AppStylePack.NEKO_STARLIGHT,
+            AppStylePack.BUNNY, AppStylePack.GOAT_AND_WOLF, AppStylePack.VALLEY_TRAIN,
+        ),
+    ),
+    StylePackGroup("年轻潮色", listOf(AppStylePack.ORIGINAL, AppStylePack.OBSIDIAN, AppStylePack.WARM_PAPER)),
+    StylePackGroup("动态光影", listOf(AppStylePack.CINEMA, AppStylePack.TIME)),
+    StylePackGroup(
+        "果味与柔和",
         listOf(
             AppStylePack.CITRUS, AppStylePack.MINT, AppStylePack.BERRY,
-            AppStylePack.ARCADE, AppStylePack.GOAT_AND_WOLF, AppStylePack.VALLEY_TRAIN,
+            AppStylePack.ARCADE, AppStylePack.SILK, AppStylePack.MOON,
         ),
     ),
 )
@@ -107,6 +116,9 @@ fun AppearancePanelContent(
                         }
                     }
                 }
+            }
+            AppearanceSection("滑块与图标皮肤") {
+                SliderAndIconSkinPanel(appearance)
             }
             AppearanceSection("显示模式") {
                 ThemeSelector(appearance.themeMode, appearance::setThemeMode)
@@ -239,6 +251,150 @@ fun AppearancePanelContent(
                 onReset()
             },
         )
+    }
+}
+
+@Composable
+private fun SliderAndIconSkinPanel(appearance: AppAppearanceState) {
+    val feedback = LocalInteractionHaptics.current
+    var previewPos by remember { mutableLongStateOf(42_000L) }
+    val previewDuration = 100_000L
+    val activeSkin = appearance.effectiveSliderSkin
+    Column(
+        Modifier.fillMaxWidth().padding(Theme.Space.Large),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+    ) {
+        // 实时试拖预览盒：选完皮肤可直接在这里拖动体验旋转樱花、动感猫耳、星尘或电音棱镜！
+        val previewShape = RoundedCornerShape(18.dp)
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(previewShape)
+                .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.56f else 0.72f))
+                .border(Theme.Space.Hairline, Theme.Glass.RimLight, previewShape)
+                .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+            verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppText("实时试拖预览 · ${activeSkin.label}", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small), verticalAlignment = Alignment.CenterVertically) {
+                    AppIcon(Theme.IconPaths.Home, Modifier.size(16.dp), tint = Theme.Colors.Accent)
+                    AppIcon(Theme.IconPaths.Search, Modifier.size(16.dp), tint = Theme.Colors.Text)
+                    AppIcon(Theme.IconPaths.Bookmark, Modifier.size(16.dp), tint = Theme.Colors.Accent, filled = true)
+                    AppIcon(Theme.IconPaths.Appearance, Modifier.size(16.dp), tint = Theme.Colors.Text)
+                    AppIcon(Theme.IconPaths.Play, Modifier.size(16.dp), tint = Theme.Colors.Accent, filled = true)
+                }
+            }
+            LiquidSlider(
+                position = previewPos,
+                duration = previewDuration,
+                onSeek = { previewPos = it },
+                bufferedPosition = 76_000L,
+                contentLabel = "滑块皮肤预览",
+                showTimeBubble = true,
+                skin = activeSkin,
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+            AppText("进度条滑块皮肤", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+            val rows = SliderSkin.entries.chunked(3)
+            Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                rows.forEach { rowItems ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                    ) {
+                        rowItems.forEach { skin ->
+                            val selected = appearance.sliderSkin == skin
+                            val previewRenderSkin = if (skin == SliderSkin.FOLLOW_THEME) appearance.stylePack.defaultSliderSkin else skin
+                            val chipShape = RoundedCornerShape(14.dp)
+                            Row(
+                                Modifier.weight(1f)
+                                    .heightIn(min = 42.dp)
+                                    .clip(chipShape)
+                                    .background(
+                                        if (selected) Theme.Colors.AccentSurface
+                                        else Theme.Colors.Elevated.copy(alpha = 0.55f),
+                                    )
+                                    .border(
+                                        if (selected) 1.25.dp else Theme.Space.Hairline,
+                                        if (selected) Theme.Colors.Accent else Theme.Colors.Border.copy(alpha = 0.65f),
+                                        chipShape,
+                                    )
+                                    .hapticClickable {
+                                        if (!selected) feedback.detent()
+                                        appearance.setSliderSkin(skin)
+                                    }
+                                    .padding(horizontal = Theme.Space.Small),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            ) {
+                                if (previewRenderSkin != SliderSkin.LIQUID_GLASS) {
+                                    val chipSprite = rememberSliderThumbSprite(previewRenderSkin)
+                                    Canvas(Modifier.size(20.dp)) {
+                                        drawAnimatedSliderThumb(
+                                            skin = previewRenderSkin,
+                                            center = Offset(size.width * 0.5f, size.height * 0.5f),
+                                            baseRadius = size.minDimension * 0.36f,
+                                            fraction = 0.25f,
+                                            pressProgress = 0f,
+                                            velocity = 0f,
+                                            reducedMotion = true,
+                                            sprite = chipSprite,
+                                        )
+                                    }
+                                }
+                                AppText(
+                                    skin.label,
+                                    style = Theme.Type.Caption,
+                                    color = if (selected) Theme.Colors.Accent else Theme.Colors.Text,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+            AppText("全应用图标风格", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+            Row(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                    .background(Theme.Colors.Elevated.copy(alpha = 0.68f))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                IconPack.entries.forEach { pack ->
+                    val active = appearance.iconPack == pack
+                    Box(
+                        Modifier.weight(1f)
+                            .heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(Theme.Radius.Pill))
+                            .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
+                            .hapticClickable {
+                                if (!active) feedback.detent()
+                                appearance.setIconPack(pack)
+                            }
+                            .padding(horizontal = Theme.Space.Small),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppText(
+                            pack.label,
+                            style = Theme.Type.Caption,
+                            color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
