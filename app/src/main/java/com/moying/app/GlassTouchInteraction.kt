@@ -74,7 +74,7 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
         offsetJob?.cancel()
         offsetJob = scope.launch { offset.snapTo(Offset.Zero) }
         animatePressure(1f, damping = Theme.NavGlass.PressDownDamping, stiffness = Theme.NavGlass.PressDownStiffness)
-        animateJellyScale(targetX = 1.14f, targetY = 1.08f, pressDown = true, quickTapImpulse = false)
+        animateJellyScale(targetX = 1.085f, targetY = 1.05f, pressDown = true, quickTapImpulse = false)
     }
 
     fun moveTouch(point: Offset) {
@@ -130,8 +130,8 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
         val stiffnessX = if (pressDown) 780f else Theme.NavGlass.JellyScaleXStiffness
         val dampingY = if (pressDown) 0.64f else Theme.NavGlass.JellyScaleYDamping
         val stiffnessY = if (pressDown) 680f else Theme.NavGlass.JellyScaleYStiffness
-        val initVx = if (!pressDown && quickTapImpulse) -2.2f else ax.velocity
-        val initVy = if (!pressDown && quickTapImpulse) -1.35f else ay.velocity
+        val initVx = if (!pressDown && quickTapImpulse) -1.05f else ax.velocity
+        val initVy = if (!pressDown && quickTapImpulse) -0.72f else ay.velocity
         scaleXJob = scope.launch { ax.animateTo(targetX, spring(dampingX, stiffnessX), initialVelocity = initVx) }
         scaleYJob = scope.launch { ay.animateTo(targetY, spring(dampingY, stiffnessY), initialVelocity = initVy) }
     }

@@ -51,6 +51,11 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal enum class HomePanel(val title: String) {
@@ -133,16 +138,16 @@ internal fun CapsulePanelHost(
     LaunchedEffect(state.active, reducedMotion) {
         val opening = state.active != null
         val target = if (opening) 1f else 0f
-        // 打开时宽高错相明显欠阻尼水滴膨胀（配合 graphicsLayer 释放真实过冲）；关闭时干脆回吸进顶栏胶囊。
+        // 克制顺滑的液态粘滞弹簧：弹性收敛不夸张，并留出清晰可感的拉丝融桥→收细断丝过渡节奏。
         val widthSpec = if (reducedMotion) snap<Float>() else if (opening) {
-            spring(0.52f, 380f, Theme.PanelMotion.SettleThreshold)
+            spring(0.82f, 290f, Theme.PanelMotion.SettleThreshold)
         } else {
-            spring(0.84f, 560f, Theme.PanelMotion.SettleThreshold)
+            spring(0.88f, 340f, Theme.PanelMotion.SettleThreshold)
         }
         val heightSpec = if (reducedMotion) snap<Float>() else if (opening) {
-            spring(0.48f, 300f, Theme.PanelMotion.SettleThreshold)
+            spring(0.78f, 235f, Theme.PanelMotion.SettleThreshold)
         } else {
-            spring(0.80f, 500f, Theme.PanelMotion.SettleThreshold)
+            spring(0.86f, 285f, Theme.PanelMotion.SettleThreshold)
         }
         coroutineScope {
             launch { state.widthProgress.animateTo(target, widthSpec) }
@@ -157,6 +162,7 @@ internal fun CapsulePanelHost(
     val panel = state.presented ?: return
     val isActive = state.active == panel
     val lastGeometry = remember(panel) { PanelGeometry() }
+    val morphGeometry = remember(panel) { LiquidMorphGeometry() }
     val contentLayer = key(panel) { rememberGraphicsLayer() }
     val movingShape = remember(state, lastGeometry) { CapsuleMorphShape(state, lastGeometry) }
     val ready by remember(state, panel) { derivedStateOf { state.active == panel && state.progress.value >= Theme.PanelMotion.ContentReady } }
@@ -164,6 +170,7 @@ internal fun CapsulePanelHost(
     val widePanel = LocalWindowLayout.current.isWide
     val bottomSheetDraggable = isActive && !widePanel && panel == HomePanel.APPEARANCE
     val dismissInteraction = remember { MutableInteractionSource() }
+    val anchorDismissInteraction = remember { MutableInteractionSource() }
     var containerOrigin by remember { mutableStateOf(Offset.Zero) }
     val latestOnDismiss by rememberUpdatedState(onDismiss)
 
@@ -229,12 +236,21 @@ internal fun CapsulePanelHost(
                 .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small)
                 .onGloballyPositioned { containerOrigin = it.localToRoot(Offset.Zero) },
             content = {
+                LiquidMorphGlassSurface(
+                    geometry = morphGeometry,
+                    progressProvider = { state.progress.value },
+                )
                 AmbientGlassSurface(
                     modifier = Modifier.appleFloatingShadow(movingShape, elevation = 24.dp),
                     shape = movingShape,
                     lightResponse = false,
                     style = CatalogGlassStyle.OSHIN_PANEL,
                     panelExpansionProvider = { state.progress.value.coerceIn(0f, 1f) },
+                ) {}
+                AmbientGlassSurface(
+                    shape = RoundedCornerShape(Theme.Radius.Pill),
+                    lightResponse = false,
+                    style = CatalogGlassStyle.SCROLL,
                 ) {}
                 if (isActive) savedPanels.SaveableStateProvider(panel.name) {
                     val scroll = when (panel) {
@@ -279,7 +295,19 @@ internal fun CapsulePanelHost(
                     // Keep the shrinking visuals without retaining the panel's hit targets.
                     Spacer(Modifier.drawBehind { drawLayer(contentLayer) })
                 }
-                Box(Modifier.clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .then(
+                            if (isActive) Modifier.clickable(
+                                interactionSource = anchorDismissInteraction,
+                                indication = null,
+                                onClick = onDismiss,
+                            ) else Modifier,
+                        )
+                        .clearAndSetSemantics { },
+                    contentAlignment = Alignment.Center,
+                ) {
                     when (panel) {
                         HomePanel.SOURCES -> SourceCapsuleLabel(sourceLabel)
                         HomePanel.SEARCH -> AppIcon(Theme.IconPaths.Search)
@@ -292,49 +320,115 @@ internal fun CapsulePanelHost(
         ) { measurables, constraints ->
             val width = constraints.maxWidth
             val height = constraints.maxHeight
-            val targetWidth = width.coerceAtMost(Theme.PanelMotion.MaxWidth.roundToPx()).coerceAtLeast(1)
-            // 宽屏下放宽高度上限：内容仍在面板内滚动，但不像手机上那样过早截断。
-            val targetMaxHeight = height.coerceAtMost((if (widePanel) Theme.Layout.PanelMaxHeightWide
-                else Theme.Appearance.PanelMaxHeight).roundToPx()).coerceAtLeast(1)
-            val body = if (bodyVisible) {
-                val closingHeight = lastGeometry.bodyHeight.coerceIn(1, targetMaxHeight)
-                val bodyConstraints = if (isActive) {
-                    Constraints(minWidth = targetWidth, maxWidth = targetWidth, maxHeight = targetMaxHeight)
-                } else Constraints.fixed(targetWidth, closingHeight)
-                measurables[1].measure(bodyConstraints).also { if (isActive) lastGeometry.bodyHeight = it.height }
-            } else null
-            val bodyHeight = lastGeometry.bodyHeight.coerceIn(1, targetMaxHeight)
-            val targetX = (width - targetWidth) / 2f
-            // 宽屏下不再贴顶或贴底，改为垂直居中，避免面板看起来像一条悬边横条。
-            val targetY = when {
-                widePanel || panel == HomePanel.FAVORITES -> (height - bodyHeight) / 2f
-                panel == HomePanel.APPEARANCE -> (height - bodyHeight).toFloat()
-                else -> 0f
-            }
             state.anchors[panel]?.translate(-containerOrigin)
                 ?.takeIf { !it.isEmpty && it.bottom > 0f && it.top < height && it.right > 0f && it.left < width }
                 ?.let { lastGeometry.anchor = it }
             val anchor = lastGeometry.anchor
                 ?: Rect(width - Theme.Size.Touch.toPx(), 0f, width.toFloat(), Theme.Size.Touch.toPx())
+            val isTopPopover = !widePanel && panel != HomePanel.APPEARANCE && panel != HomePanel.FAVORITES
+            val popoverGapPx = 18.dp.toPx()
+            val targetWidth = width.coerceAtMost(Theme.PanelMotion.MaxWidth.roundToPx()).coerceAtLeast(1)
+            val baseMaxHeight = height.coerceAtMost((if (widePanel) Theme.Layout.PanelMaxHeightWide
+                else Theme.Appearance.PanelMaxHeight).roundToPx()).coerceAtLeast(1)
+            val targetMaxHeight = if (isTopPopover) {
+                (height - (anchor.bottom + popoverGapPx).roundToInt())
+                    .coerceAtLeast(220.dp.roundToPx().coerceAtMost(height))
+                    .coerceAtMost(baseMaxHeight)
+            } else baseMaxHeight
+            val body = if (bodyVisible) {
+                val closingHeight = lastGeometry.bodyHeight.coerceIn(1, targetMaxHeight)
+                val bodyConstraints = if (isActive) {
+                    Constraints(minWidth = targetWidth, maxWidth = targetWidth, maxHeight = targetMaxHeight)
+                } else Constraints.fixed(targetWidth, closingHeight)
+                measurables[3].measure(bodyConstraints).also { if (isActive) lastGeometry.bodyHeight = it.height }
+            } else null
+            val bodyHeight = lastGeometry.bodyHeight.coerceIn(1, targetMaxHeight)
+            val targetX = (width - targetWidth) / 2f
+            // 顶部触发的弹窗落在源按钮下方 14dp，与底栏/居中弹窗一样留出清晰间距，让按钮↔面板拉丝融桥与断丝完整可见。
+            val targetY = when {
+                widePanel || panel == HomePanel.FAVORITES -> (height - bodyHeight) / 2f
+                panel == HomePanel.APPEARANCE -> (height - bodyHeight).toFloat()
+                else -> (anchor.bottom + popoverGapPx).coerceAtMost((height - bodyHeight).coerceAtLeast(0).toFloat())
+            }
             val rawHorizontal = state.widthProgress.value
             val rawVertical = state.progress.value
             val horizontal = rawHorizontal.coerceIn(0f, 1f)
             val vertical = rawVertical.coerceIn(0f, 1f)
             val visibility = vertical
-            // 布局尺寸保持稳定不折行，超过 1.0 的 Q 弹水泡过冲通过 graphicsLayer 无裁切释放（手机端也能完整看见横向果冻弹跳）。
-            val bounceScaleX = if (reducedMotion) 1f else (1f + (rawHorizontal - 1f).coerceIn(-0.04f, 0.10f) * 0.52f)
-            val bounceScaleY = if (reducedMotion) 1f else (1f + (rawVertical - 1f).coerceIn(-0.04f, 0.12f) * 0.58f)
+            // 克制微弹呼吸感，不再出现夸张弹跳。
+            val bounceScaleX = if (reducedMotion) 1f else (1f + (rawHorizontal - 1f).coerceIn(-0.02f, 0.05f) * 0.22f)
+            val bounceScaleY = if (reducedMotion) 1f else (1f + (rawVertical - 1f).coerceIn(-0.02f, 0.05f) * 0.26f)
             val frameWidth = interpolate(anchor.width, targetWidth.toFloat(), horizontal).roundToInt().coerceIn(1, width.coerceAtLeast(1))
             val frameHeight = interpolate(anchor.height, bodyHeight.toFloat(), vertical).roundToInt().coerceIn(1, height.coerceAtLeast(1))
             val x = interpolate(anchor.left, targetX, horizontal).roundToInt().coerceIn(0, (width - frameWidth).coerceAtLeast(0))
-            val y = (interpolate(anchor.top, targetY, vertical) + sheetDragOffset.value).roundToInt().coerceAtLeast(0)
+            // 顶部弹窗纵向略先脱离源按钮，在展开中后段留出完整的悬空拉丝水桥与收细断丝视野。
+            val travelY = if (isTopPopover) (1f - (1f - vertical) * (1f - vertical)).coerceIn(0f, 1f) else vertical
+            val y = (interpolate(anchor.top, targetY, travelY) + sheetDragOffset.value).roundToInt().coerceAtLeast(0)
             val radius = interpolate(anchor.height / 2f, Theme.Appearance.PanelRadius.toPx(), visibility)
-            val glass = measurables[0].measure(Constraints.fixed(frameWidth, frameHeight))
-            val glyph = measurables.last().measure(Constraints.fixed(anchor.width.roundToInt().coerceAtLeast(1), anchor.height.roundToInt().coerceAtLeast(1)))
+            val panelRect = Rect(x.toFloat(), y.toFloat(), (x + frameWidth).toFloat(), (y + frameHeight).toFloat())
+            val dxGap = max(0f, max(panelRect.left - anchor.right, anchor.left - panelRect.right))
+            val dyGap = max(0f, max(panelRect.top - anchor.bottom, anchor.top - panelRect.bottom))
+            val gapPx = hypot(dxGap, dyGap)
+            // 数学融桥条件：k > 2 * gap 时形成曲面液柱，随后随 phaseEnvelope 收细至 k < 2 * gap 干净断丝。
+            val phaseEnvelope = when {
+                reducedMotion -> 0f
+                visibility <= 0.01f -> 0f
+                visibility < 0.68f -> (visibility / 0.12f).coerceIn(0f, 1f)
+                visibility < 0.93f -> {
+                    val u = (visibility - 0.68f) / 0.25f
+                    (1f - u * u * (3f - 2f * u)).coerceIn(0f, 1f)
+                }
+                else -> 0f
+            }
+            val bridgeReachPx = 92.dp.toPx()
+            val bridgeFadePx = 56.dp.toPx()
+            val distanceGate = 1f - ((gapPx - bridgeReachPx).coerceAtLeast(0f) / bridgeFadePx).coerceIn(0f, 1f)
+            val targetK = (gapPx * 2.35f + 46.dp.toPx()).coerceAtMost(240.dp.toPx())
+            val fusionRadiusPx = targetK * phaseEnvelope * distanceGate
+            val restingBlend = if (reducedMotion) 1f else ((visibility - 0.91f) / 0.07f).coerceIn(0f, 1f)
+            val morphActive = !reducedMotion && restingBlend < 0.999f
+
+            val unionLeft = floor(min(anchor.left, panelRect.left)).toInt().coerceIn(0, (width - 1).coerceAtLeast(0))
+            val unionTop = floor(min(anchor.top, panelRect.top)).toInt().coerceIn(0, (height - 1).coerceAtLeast(0))
+            val unionRight = ceil(max(anchor.right, panelRect.right)).toInt().coerceIn(unionLeft + 1, width.coerceAtLeast(unionLeft + 1))
+            val unionBottom = ceil(max(anchor.bottom, panelRect.bottom)).toInt().coerceIn(unionTop + 1, height.coerceAtLeast(unionTop + 1))
+            val unionW = (unionRight - unionLeft).coerceAtLeast(1)
+            val unionH = (unionBottom - unionTop).coerceAtLeast(1)
+
+            morphGeometry.active = morphActive
+            morphGeometry.anchorLocal = anchor.translate(-unionLeft.toFloat(), -unionTop.toFloat())
+            morphGeometry.anchorRadiusPx = anchor.height / 2f
+            morphGeometry.panelLocal = panelRect.translate(-unionLeft.toFloat(), -unionTop.toFloat())
+            morphGeometry.panelRadiusPx = radius
+            morphGeometry.fusionRadiusPx = fusionRadiusPx
+            morphGeometry.expansion = visibility
+
+            val morphGlass = measurables[0].measure(
+                Constraints.fixed(if (morphActive) unionW else 1, if (morphActive) unionH else 1),
+            )
+            val restingPanelGlass = measurables[1].measure(Constraints.fixed(frameWidth, frameHeight))
+            val anchorW = anchor.width.roundToInt().coerceAtLeast(1)
+            val anchorH = anchor.height.roundToInt().coerceAtLeast(1)
+            val restingAnchorGlass = measurables[2].measure(Constraints.fixed(anchorW, anchorH))
+            val glyph = measurables.last().measure(Constraints.fixed(anchorW, anchorH))
+            val anchorX = anchor.left.roundToInt().coerceIn(0, (width - anchorW).coerceAtLeast(0))
+            val anchorY = anchor.top.roundToInt().coerceIn(0, (height - anchorH).coerceAtLeast(0))
+
             layout(width, height) {
-                glass.placeWithLayer(x, y) {
-                    scaleX = bounceScaleX
-                    scaleY = bounceScaleY
+                if (morphActive) {
+                    morphGlass.placeWithLayer(unionLeft, unionTop) {
+                        alpha = 1f - restingBlend
+                    }
+                }
+                if (restingBlend > 0.001f) {
+                    restingAnchorGlass.placeWithLayer(anchorX, anchorY) {
+                        alpha = restingBlend
+                    }
+                    restingPanelGlass.placeWithLayer(x, y) {
+                        alpha = restingBlend
+                        scaleX = bounceScaleX
+                        scaleY = bounceScaleY
+                    }
                 }
                 body?.placeWithLayer(x, y) {
                     alpha = ((visibility - Theme.PanelMotion.ContentStart) / (1f - Theme.PanelMotion.ContentStart)).coerceIn(0f, 1f)
@@ -343,9 +437,8 @@ internal fun CapsulePanelHost(
                     shape = PanelRevealShape(frameWidth.toFloat(), frameHeight.toFloat(), radius)
                     clip = true
                 }
-                glyph.placeWithLayer(x + (frameWidth - glyph.width) / 2, y + (frameHeight - glyph.height) / 2) {
-                    alpha = (1f - visibility / Theme.PanelMotion.GlyphEnd).coerceIn(0f, 1f)
-                }
+                // 源胶囊图标始终留在原按钮位，展开期间清晰展示“面板从这枚按钮里拉丝扯出”，点击也可顺滑吸回关闭。
+                glyph.place(anchorX, anchorY)
             }
         }
     }

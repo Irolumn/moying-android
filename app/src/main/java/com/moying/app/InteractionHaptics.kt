@@ -70,11 +70,11 @@ fun Modifier.hapticClickable(enabled: Boolean = true, onClick: () -> Unit): Modi
             launch { scaleYAnim.animateTo(Theme.Motion.ButtonPressedScaleY, spring(dampingRatio = 0.56f, stiffness = 920f)) }
         } else if (pressedAt != 0L) {
             val quickTap = (SystemClock.uptimeMillis() - pressedAt) < 110L
-            // 快速轻点时手指还没压到底就抬起了，给 X/Y 注入一对错相初速度，让每次轻点都能弹起干净利落的果冻余韵。
-            val vx = if (quickTap) -1.55f else scaleXAnim.velocity
-            val vy = if (quickTap) 2.25f else scaleYAnim.velocity
-            launch { scaleXAnim.animateTo(1f, spring(dampingRatio = 0.36f, stiffness = 360f), initialVelocity = vx) }
-            launch { scaleYAnim.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 310f), initialVelocity = vy) }
+            // 克制灵动的轻弹回位，短按有清脆肉感而不浮夸。
+            val vx = if (quickTap) -0.68f else scaleXAnim.velocity
+            val vy = if (quickTap) 1.08f else scaleYAnim.velocity
+            launch { scaleXAnim.animateTo(1f, spring(dampingRatio = 0.54f, stiffness = 400f), initialVelocity = vx) }
+            launch { scaleYAnim.animateTo(1f, spring(dampingRatio = 0.60f, stiffness = 360f), initialVelocity = vy) }
         }
     }
     // 只缩放当前控件前景，外层玻璃/背景不变；同一 source 同步点击与双轴果冻回弹，禁用不形变。

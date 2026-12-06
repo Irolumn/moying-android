@@ -161,8 +161,8 @@ fun NavLiquidGlass(
             if (abs(selection.value - selectedIndex.toFloat()) > 0.05f && !reducedMotion) {
                 launch {
                     travelPulse.stop()
-                    travelPulse.animateTo(1.0f, spring(dampingRatio = 0.56f, stiffness = 780f))
-                    travelPulse.animateTo(0f, spring(dampingRatio = 0.38f, stiffness = 240f))
+                    travelPulse.animateTo(0.62f, spring(dampingRatio = 0.72f, stiffness = 620f))
+                    travelPulse.animateTo(0f, spring(dampingRatio = 0.66f, stiffness = 280f))
                 }
             }
             selection.animateTo(
@@ -205,19 +205,19 @@ fun NavLiquidGlass(
         val horizontalLimit = Theme.NavGlass.HorizontalTether.toPx()
         val horizontal = (pull.offset.x / horizontalLimit.coerceAtLeast(1f)).coerceIn(-1f, 1f)
         val lastIdx = (itemCount - 1).coerceAtLeast(0).toFloat()
-        // 胶囊撞到首尾标签时产生的物理过冲，驱动整条液态底栏轻微惯性跟冲与果冻微扁，质感接近 iOS 26 实机。
+        // 胶囊到达首尾页签时给整条底栏极轻柔的惯性微推（最大 ~6dp），克制高级不晃眼。
         val edgeOvershoot = if (reducedMotion) 0f else (selection.value - selection.value.coerceIn(0f, lastIdx))
-        val edgeRecoilX = edgeOvershoot * 24.dp.toPx()
-        val edgeSquash = abs(edgeOvershoot).coerceAtMost(0.35f)
-        val pressure = maxOf(touchInteraction.pressProgress, travelPulse.value * 0.72f).coerceIn(0f, Theme.NavGlass.MaxPress)
+        val edgeRecoilX = edgeOvershoot * 7.dp.toPx()
+        val edgeSquash = abs(edgeOvershoot).coerceAtMost(0.20f)
+        val pressure = maxOf(touchInteraction.pressProgress, travelPulse.value * 0.45f).coerceIn(0f, Theme.NavGlass.MaxPress)
         val expansion = Theme.BottomTabsGlass.PressExpansion.toPx() * pressure
         val pressScaleX = 1f + expansion / size.width.coerceAtLeast(1f)
         val pressScaleY = 1f + expansion * PressExpansionYRatio / size.height.coerceAtLeast(1f)
-        scaleX = pressScaleX * (1f - vertical * Theme.NavGlass.TetherScaleX + abs(horizontal) * Theme.NavGlass.TetherScaleX + edgeSquash * 0.16f)
-        scaleY = pressScaleY * (1f + vertical * Theme.NavGlass.TetherScaleY - abs(horizontal) * Theme.NavGlass.TetherScaleY - edgeSquash * 0.12f)
+        scaleX = pressScaleX * (1f - vertical * Theme.NavGlass.TetherScaleX + abs(horizontal) * Theme.NavGlass.TetherScaleX + edgeSquash * 0.05f)
+        scaleY = pressScaleY * (1f + vertical * Theme.NavGlass.TetherScaleY - abs(horizontal) * Theme.NavGlass.TetherScaleY - edgeSquash * 0.04f)
         // 外边距内保留最大牵引，永远不会被拉到屏幕外或盖住系统手势区。
         val availableX = (Theme.BottomTabsGlass.SideInset.toPx() - size.width * Theme.NavGlass.TetherScaleX / 2f - Theme.Space.Hairline.toPx()).coerceAtLeast(0f)
-        val nudgeX = if (reducedMotion) 0f else horizontalLimit * 0.75f * tanh(0.08f * touchInteraction.dragOffset.x / horizontalLimit.coerceAtLeast(1f))
+        val nudgeX = if (reducedMotion) 0f else horizontalLimit * 0.45f * tanh(0.06f * touchInteraction.dragOffset.x / horizontalLimit.coerceAtLeast(1f))
         translationX = (pull.offset.x + nudgeX + edgeRecoilX).coerceIn(-availableX, availableX)
         translationY = scrollState?.offsetY ?: 0f
     }.observeGlassTouch(touchInteraction).pointerInput(itemCount, density.density, windowFocused) {

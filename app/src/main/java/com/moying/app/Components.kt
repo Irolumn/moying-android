@@ -358,8 +358,8 @@ internal fun TabletNavigationRail(
             if (abs(selection.value - selectedIndex.toFloat()) > 0.05f && !reducedMotion) {
                 launch {
                     travelPulse.stop()
-                    travelPulse.animateTo(1.0f, spring(dampingRatio = 0.56f, stiffness = 780f))
-                    travelPulse.animateTo(0f, spring(dampingRatio = 0.38f, stiffness = 240f))
+                    travelPulse.animateTo(0.62f, spring(dampingRatio = 0.72f, stiffness = 620f))
+                    travelPulse.animateTo(0f, spring(dampingRatio = 0.66f, stiffness = 280f))
                 }
             }
             selection.animateTo(
@@ -400,14 +400,14 @@ internal fun TabletNavigationRail(
         modifier = modifier
             .width(76.dp)
             .graphicsLayer {
-                // 胶囊冲撞首尾页签时驱动整根悬浮侧轨产生轻盈纵向惯性跟冲与果冻微压。
+                // 胶囊抵达首尾页签时给侧轨极克制的纵向惯性呼吸，避免过度晃动。
                 val lastIdx = (itemCount - 1).toFloat()
                 val raw = visualPosition.value
                 val edgeOver = if (reducedMotion) 0f else (raw - raw.coerceIn(0f, lastIdx))
-                val squash = abs(edgeOver).coerceAtMost(0.35f)
-                translationY = edgeOver * 22.dp.toPx()
-                scaleY = 1f + squash * 0.14f
-                scaleX = 1f - squash * 0.08f
+                val squash = abs(edgeOver).coerceAtMost(0.20f)
+                translationY = edgeOver * 6.dp.toPx()
+                scaleY = 1f + squash * 0.045f
+                scaleX = 1f - squash * 0.03f
             }
             .appleFloatingShadow(railShape, elevation = 20.dp)
             .border(Theme.Space.Hairline, rimBrush, railShape),
@@ -550,10 +550,10 @@ internal fun TabletNavigationRail(
                                 .coerceAtMost(Theme.BottomTabsGlass.MaxVelocityDistortion)
                             val squashX = (velNorm * Theme.BottomTabsGlass.VelocitySquashY)
                                 .coerceAtMost(Theme.BottomTabsGlass.MaxVelocityDistortion)
-                            val swell = if (reducedMotion) 1f else 1f + 0.14f * pulse
+                            val swell = if (reducedMotion) 1f else 1f + 0.08f * pulse
                             translationY = pos * pitchPx
-                            scaleX = (swell * (1f - squashX)).coerceIn(0.82f, 1.22f)
-                            scaleY = (swell / (1f - stretchY)).coerceIn(0.86f, 1.36f)
+                            scaleX = (swell * (1f - squashX)).coerceIn(0.88f, 1.14f)
+                            scaleY = (swell / (1f - stretchY)).coerceIn(0.90f, 1.22f)
                         }
                         .clip(itemShape)
                         .background(activeFill)
