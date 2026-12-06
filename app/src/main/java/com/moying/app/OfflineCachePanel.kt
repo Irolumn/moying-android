@@ -278,6 +278,7 @@ private fun offlineStatusLine(record: OfflineRecord): String = when (record.stat
         val percent = record.downloadPercent?.let { " $it%" }.orEmpty()
         val speedPart = if (record.bytesPerSecond > 0L) " · ${formatSpeed(record.bytesPerSecond)}" else ""
         val connPart = when {
+            record.throttled && record.activeConnections > 0 -> " · 源站限流 ${record.activeConnections}路"
             record.segmented && record.activeConnections > 1 -> " · IDM ${record.activeConnections}路"
             record.activeConnections > 1 -> " · ${record.activeConnections}路并行"
             else -> ""

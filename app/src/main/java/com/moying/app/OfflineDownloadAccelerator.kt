@@ -1,10 +1,13 @@
 package com.moying.app
 
 import android.os.SystemClock
+import okhttp3.Call
+import okhttp3.Response
+import okio.BufferedSource
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
-import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -20,17 +23,45 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
+ * 统一的 OkHttp 持久连接响应句柄：
+ * - 正常消费完响应体后调用 close()（不 cancel），底层 TCP/TLS 或 HTTP/2 连接自动归还 ConnectionPool 供下个分片 0ms 复用；
+ * - 主动取消/暂停/大段截断或读流异常时调用 cancelAndClose()，立即打断阻塞 Socket 读取且不浪费带宽排空。
+ */
+internal class HttpMediaResponse(
+    val call: Call,
+    val response: Response,
+) : Closeable {
+    val code: Int get() = response.code
+    val finalUrl: String get() = response.request.url.toString()
+    val contentType: String get() = response.header("Content-Type").orEmpty()
+    val contentEncoding: String get() = response.header("Content-Encoding").orEmpty()
+    val contentLength: Long get() = response.body?.contentLength() ?: -1L
+    fun header(name: String): String? = response.header(name)
+    fun bodySource(): BufferedSource? = response.body?.source()
+
+    override fun close() {
+        runCatching { response.close() }
+    }
+
+    fun cancelAndClose() {
+        runCatching { call.cancel() }
+        runCatching { response.close() }
+    }
+}
+
+/**
  * 按目标 Host 维度的 AIMD 自适应并发调控器：
- * - 正常稳定拉取时逐步恢复至档位上限（4/8 路）；
- * - 遇到 HTTP 429 / 503 或连续超时立即阶梯降并发（8 -> 4 -> 2 -> 1），并尊重 Retry-After；
- * - 避免盲目满并发触发免费 CDN 防刷封锁。
+ * - 正常稳定拉取时逐步攀升至档位上限（最高 16 路持久连接）；
+ * - 用户在设置中上调并发档位时立即生效，不再受历史低档位残留拖累；
+ * - 遇到 HTTP 429 / 503 立即阶梯降并发并尊重 Retry-After；偶发超时温和回退且不把主动取消误记为源站故障。
  */
 internal class HostConcurrencyLimiter {
-    private class HostState(initial: Int) {
+    private class HostState(initial: Int, var lastMode: DownloadConcurrencyMode) {
         var limit = initial
         var cleanSuccesses = 0
         var consecutiveTimeouts = 0
         var backoffUntilMs = 0L
+        var throttled = false
     }
 
     private val states = ConcurrentHashMap<String, HostState>()
@@ -40,48 +71,68 @@ internal class HostConcurrencyLimiter {
 
     fun allowedConcurrency(host: String, mode: DownloadConcurrencyMode, foregroundBusy: Boolean): Int {
         if (foregroundBusy) return 1
-        val state = states.computeIfAbsent(host) { HostState(mode.initialConcurrency) }
+        val state = states.computeIfAbsent(host) { HostState(mode.initialConcurrency, mode) }
         synchronized(state) {
+            if (state.lastMode != mode) {
+                state.lastMode = mode
+                // 档位切换时立即同步目标初始并发（若未处于限流状态则直接抬升，不再停留在旧档位）。
+                if (!state.throttled || mode.maxConcurrency < state.limit) {
+                    state.limit = mode.initialConcurrency
+                }
+            }
             val now = SystemClock.elapsedRealtime()
-            if (now < state.backoffUntilMs) return 1
+            if (now < state.backoffUntilMs) return min(2, mode.maxConcurrency)
             if (state.limit > mode.maxConcurrency) state.limit = mode.maxConcurrency
             return state.limit.coerceIn(1, mode.maxConcurrency)
         }
     }
 
+    fun isThrottled(host: String, mode: DownloadConcurrencyMode): Boolean {
+        val state = states[host] ?: return false
+        synchronized(state) {
+            val now = SystemClock.elapsedRealtime()
+            return now < state.backoffUntilMs || (state.throttled && state.limit < mode.initialConcurrency)
+        }
+    }
+
     fun onSuccess(host: String, mode: DownloadConcurrencyMode) {
-        val state = states.computeIfAbsent(host) { HostState(mode.initialConcurrency) }
+        val state = states.computeIfAbsent(host) { HostState(mode.initialConcurrency, mode) }
         synchronized(state) {
             state.consecutiveTimeouts = 0
             if (state.limit < mode.maxConcurrency) {
                 state.cleanSuccesses++
-                if (state.cleanSuccesses >= 4) {
+                if (state.cleanSuccesses >= 3) {
                     state.cleanSuccesses = 0
                     state.limit = (state.limit + 1).coerceAtMost(mode.maxConcurrency)
+                    if (state.limit >= mode.initialConcurrency) state.throttled = false
                 }
+            } else {
+                state.throttled = false
             }
         }
     }
 
     fun onThrottled(host: String, retryAfterSeconds: Long? = null) {
-        val state = states.computeIfAbsent(host) { HostState(4) }
+        val state = states.computeIfAbsent(host) { HostState(8, DownloadConcurrencyMode.ADAPTIVE) }
         synchronized(state) {
             state.cleanSuccesses = 0
+            state.throttled = true
             state.limit = max(1, state.limit / 2)
-            val waitMs = ((retryAfterSeconds ?: 3L).coerceIn(1L, 15L)) * 1_000L
+            val waitMs = ((retryAfterSeconds ?: 2L).coerceIn(1L, 12L)) * 1_000L
             state.backoffUntilMs = max(state.backoffUntilMs, SystemClock.elapsedRealtime() + waitMs)
         }
     }
 
     fun onTimeout(host: String) {
-        val state = states.computeIfAbsent(host) { HostState(4) }
+        val state = states.computeIfAbsent(host) { HostState(8, DownloadConcurrencyMode.ADAPTIVE) }
         synchronized(state) {
             state.cleanSuccesses = 0
             state.consecutiveTimeouts++
-            if (state.consecutiveTimeouts >= 2) {
+            if (state.consecutiveTimeouts >= 3) {
                 state.consecutiveTimeouts = 0
-                state.limit = max(1, state.limit / 2)
-                state.backoffUntilMs = max(state.backoffUntilMs, SystemClock.elapsedRealtime() + 2_000L)
+                state.throttled = true
+                state.limit = max(2, (state.limit * 3) / 4)
+                state.backoffUntilMs = max(state.backoffUntilMs, SystemClock.elapsedRealtime() + 1_500L)
             }
         }
     }
@@ -228,18 +279,19 @@ internal data class SegmentedPartsSnapshot(
 }
 
 /**
- * IDM 级多 Range 动态分段下载器：
- * - 206 + 强校验器（ETag / Last-Modified）+ 大文件（>= 6 MiB）自动启用；
- * - 4~8 路并发 Range 请求，经 FileChannel.write(buf, offset) 原地零合并落盘；
- * - 空闲 worker 自动对半切分最慢剩余分段（Work-Stealing，两半均 >= 1 MiB）；
+ * IDM 级多 Range 动态分段下载器（基于 OkHttp 4.12 持久连接池）：
+ * - 206 + 大文件（>= 4 MiB）自动启用；
+ * - 最高 16 路并发 Range 请求，经 FileChannel.write(buf, offset) 原地零合并落盘；
+ * - 空闲 worker 自动对半切分最慢剩余分段（Work-Stealing，两半均 >= 512 KiB）；
  * - 实时推进连续前缀（供播放器无损读）与总并集字节（供进度条与 MB/s 测速）；
  * - 随时暂停/强杀后可基于 `.parts` 精准断点续传；不满足条件时优雅返回 FALLBACK 走原单连接路径。
  */
 internal object SegmentedRangeDownloader {
     const val MinSegmentedBytes = 4L * 1_024L * 1_024L
     const val MinSplitPieceBytes = 512L * 1_024L
-    private const val BufferSize = 64 * 1_024
+    private const val BufferSize = 128 * 1_024
     private const val CheckpointIntervalMs = 1_500L
+    private const val CleanCloseTailBytes = 64L * 1_024L
 
     enum class Outcome {
         COMPLETED,
@@ -285,18 +337,16 @@ internal object SegmentedRangeDownloader {
         foregroundBusy: () -> Boolean,
         shouldContinue: () -> Boolean,
         hasDiskSpace: (Long) -> Boolean,
-        openRange: (start: Long, endInclusive: Long, ifRange: String?) -> HttpURLConnection,
-        onProgress: (contiguousPrefix: Long, totalDownloaded: Long, totalLength: Long, mime: String, validator: String, activeWorkers: Int) -> Unit,
+        openRange: (start: Long, endInclusive: Long, ifRange: String?) -> HttpMediaResponse,
+        onProgress: (contiguousPrefix: Long, totalDownloaded: Long, totalLength: Long, mime: String, validator: String, activeWorkers: Int, host: String) -> Unit,
         onBytesWritten: (Long) -> Unit,
-        onRegisterConnection: (HttpURLConnection) -> Unit,
-        onUnregisterConnection: (HttpURLConnection) -> Unit,
+        onCallEnded: (Call) -> Unit,
     ): RunResult {
         if (!shouldContinue()) return RunResult(Outcome.PAUSED_OR_CANCELLED)
-        // 1. 极轻 1 字节探测：确认 206 Partial Content + 明确总长 + 强校验器 + 非网页/非清单。
+        // 1. 极轻 1 字节探测：确认 206 Partial Content + 明确总长 + 非网页/非清单，读完 1 字节直接归还暖连接。
         val probe = probeRangeCapability(
             openRange = openRange,
-            onRegisterConnection = onRegisterConnection,
-            onUnregisterConnection = onUnregisterConnection,
+            onCallEnded = onCallEnded,
         ) ?: return RunResult(Outcome.FALLBACK_SINGLE)
 
         if (probe.totalLength < MinSegmentedBytes) return RunResult(Outcome.FALLBACK_SINGLE)
@@ -324,9 +374,10 @@ internal object SegmentedRangeDownloader {
             resolvedUrl = probe.resolvedUrl,
             completedSpans = SegmentedPartsSnapshot.mergeSpans(initialCompleted, probe.totalLength),
         )
+        val host = limiter.hostOf(probe.resolvedUrl)
         if (initialSnap.isComplete && targetFile.length() == probe.totalLength) {
             partsFile.delete()
-            onProgress(probe.totalLength, probe.totalLength, probe.totalLength, probe.mime, probe.validator, 0)
+            onProgress(probe.totalLength, probe.totalLength, probe.totalLength, probe.mime, probe.validator, 0, host)
             return RunResult(Outcome.COMPLETED)
         }
 
@@ -337,9 +388,8 @@ internal object SegmentedRangeDownloader {
             return RunResult(Outcome.FALLBACK_SINGLE)
         }
 
-        val host = limiter.hostOf(probe.resolvedUrl)
         val initialWorkers = limiter.allowedConcurrency(host, concurrencyMode(), foregroundBusy())
-            .coerceIn(2, 12)
+            .coerceIn(2, 16)
         val tasks = ArrayList<SegmentTask>()
         val initialSegments = partitionGaps(gaps, initialWorkers)
         for ((s, e) in initialSegments) {
@@ -403,12 +453,12 @@ internal object SegmentedRangeDownloader {
         }
 
         val channel: FileChannel = raf.channel
-        val workerCount = concurrencyMode().maxConcurrency.coerceIn(2, 12)
+        val workerCount = concurrencyMode().maxConcurrency.coerceIn(2, 16)
         val doneLatch = CountDownLatch(workerCount)
 
         try {
             val initContiguous = initialSnap.contiguousPrefix
-            onProgress(initContiguous, initialSnap.downloadedBytes, probe.totalLength, probe.mime, probe.validator, 0)
+            onProgress(initContiguous, initialSnap.downloadedBytes, probe.totalLength, probe.mime, probe.validator, 0, host)
 
             for (workerIndex in 0 until workerCount) {
                 pool.execute {
@@ -418,17 +468,17 @@ internal object SegmentedRangeDownloader {
                             // 动态遵循 Host AIMD 并发上限与前台播放让路策略。
                             val allowed = limiter.allowedConcurrency(host, concurrencyMode(), foregroundBusy())
                             if (workerIndex >= allowed) {
-                                // 如果所有任务已完成则直接退出；否则短暂退让等待配额回升。
                                 val anyLeft = synchronized(lock) { tasks.any { it.remaining > 0L } }
                                 if (!anyLeft) break
-                                Thread.sleep(250L)
+                                Thread.sleep(200L)
                                 continue
                             }
 
                             val task = claimNextTask() ?: break
                             activeWorkers.incrementAndGet()
-                            var conn: HttpURLConnection? = null
+                            var stream: HttpMediaResponse? = null
                             var completedCleanly = false
+                            var reuseSocket = false
                             try {
                                 val reqStart = task.cursor
                                 val reqEnd = task.endExclusive - 1L
@@ -436,21 +486,21 @@ internal object SegmentedRangeDownloader {
                                     completedCleanly = true
                                     continue
                                 }
-                                conn = openRange(reqStart, reqEnd, probe.httpIfRange)
-                                onRegisterConnection(conn)
+                                stream = openRange(reqStart, reqEnd, probe.httpIfRange)
+                                val respHost = limiter.hostOf(stream.finalUrl).ifBlank { host }
                                 if (stopSignal.get() || !shouldContinue()) break
 
-                                val status = conn.responseCode
+                                val status = stream.code
                                 if (status == 429 || status == 503) {
-                                    val retryAfter = conn.getHeaderField("Retry-After")?.toLongOrNull()
-                                    limiter.onThrottled(host, retryAfter)
-                                    drainErrorStream(conn)
+                                    val retryAfter = stream.header("Retry-After")?.toLongOrNull()
+                                    limiter.onThrottled(respHost, retryAfter)
+                                    reuseSocket = true
                                     synchronized(lock) { task.claimed = false }
-                                    Thread.sleep(600L)
+                                    Thread.sleep(500L)
                                     continue
                                 }
                                 if (status == 401 || status == 403 || status == 404 || status == 410) {
-                                    drainErrorStream(conn)
+                                    reuseSocket = true
                                     synchronized(lock) {
                                         terminalMessage = "片源拒绝或已失效（HTTP $status），请刷新片源或换线路"
                                         fatalTerminalError.set(true)
@@ -458,83 +508,85 @@ internal object SegmentedRangeDownloader {
                                     }
                                     break
                                 }
-                                // 若源站忽略 Range 返回 200 或拒绝分段 416，或真实校验器变化，立即优雅退回单连接。
-                                val respValidator = strongValidator(conn)
+                                val respValidator = strongValidator(stream)
                                 val validatorChanged = probe.httpIfRange != null && respValidator != null && respValidator != probe.httpIfRange
-                                val encoding = conn.contentEncoding.orEmpty().trim()
+                                val encoding = stream.contentEncoding.trim()
                                 val badEncoding = encoding.isNotEmpty() && !encoding.equals("identity", ignoreCase = true)
-                                if (status != HttpURLConnection.HTTP_PARTIAL || validatorChanged || badEncoding) {
-                                    drainErrorStream(conn)
+                                if (status != 206 || validatorChanged || badEncoding) {
                                     fatalFallback.set(true)
                                     stopSignal.set(true)
                                     break
                                 }
-                                val cr = ContentRangeRegex.matchEntire(conn.getHeaderField("Content-Range").orEmpty().trim())
+                                val cr = ContentRangeRegex.matchEntire(stream.header("Content-Range").orEmpty().trim())
                                 val crStart = cr?.groupValues?.get(1)?.toLongOrNull()
                                 val crEnd = cr?.groupValues?.get(2)?.toLongOrNull()
                                 val crTotal = cr?.groupValues?.get(3)?.toLongOrNull()
                                 if (crStart != reqStart || crEnd == null || crEnd < reqStart || crTotal != probe.totalLength) {
-                                    drainErrorStream(conn)
                                     fatalFallback.set(true)
                                     stopSignal.set(true)
                                     break
                                 }
 
-                                conn.inputStream.use { input ->
-                                    while (!stopSignal.get() && shouldContinue()) {
-                                        val limitEnd = min(task.endExclusive, crEnd + 1L)
-                                        val left = limitEnd - task.cursor
-                                        if (left <= 0L) break
-                                        val toRead = min(buffer.size.toLong(), left).toInt()
-                                        val read = input.read(buffer, 0, toRead)
-                                        if (read < 0) break
-                                        if (read == 0) continue
+                                val source = stream.bodySource() ?: throw IOException("Empty range body")
+                                while (!stopSignal.get() && shouldContinue()) {
+                                    val limitEnd = min(task.endExclusive, crEnd + 1L)
+                                    val left = limitEnd - task.cursor
+                                    if (left <= 0L) break
+                                    val toRead = min(buffer.size.toLong(), left).toInt()
+                                    val read = source.read(buffer, 0, toRead)
+                                    if (read < 0) break
+                                    if (read == 0) continue
 
-                                        val writeOffset = task.cursor
-                                        val byteBuf = ByteBuffer.wrap(buffer, 0, read)
-                                        var pos = writeOffset
-                                        while (byteBuf.hasRemaining()) {
-                                            val written = channel.write(byteBuf, pos)
-                                            if (written <= 0) throw IOException("Short channel write")
-                                            pos += written
-                                        }
-                                        val nextCursor = writeOffset + read
-                                        var snapToReport: SegmentedPartsSnapshot? = null
-                                        var shouldSaveParts = false
-                                        synchronized(lock) {
-                                            task.cursor = nextCursor
-                                            val now = SystemClock.elapsedRealtime()
-                                            if (now - lastCheckpointAt.get() >= CheckpointIntervalMs) {
-                                                lastCheckpointAt.set(now)
-                                                shouldSaveParts = true
-                                                snapToReport = snapshotLocked()
-                                            }
-                                        }
-                                        onBytesWritten(read.toLong())
-                                        if (shouldSaveParts && snapToReport != null) {
-                                            val snap = snapToReport!!
-                                            runCatching { SegmentedPartsSnapshot.writeAtomic(partsFile, snap) }
-                                            onProgress(
-                                                snap.contiguousPrefix,
-                                                snap.downloadedBytes,
-                                                probe.totalLength,
-                                                probe.mime,
-                                                probe.validator,
-                                                activeWorkers.get(),
-                                            )
+                                    val writeOffset = task.cursor
+                                    val byteBuf = ByteBuffer.wrap(buffer, 0, read)
+                                    var pos = writeOffset
+                                    while (byteBuf.hasRemaining()) {
+                                        val written = channel.write(byteBuf, pos)
+                                        if (written <= 0) throw IOException("Short channel write")
+                                        pos += written
+                                    }
+                                    val nextCursor = writeOffset + read
+                                    var snapToReport: SegmentedPartsSnapshot? = null
+                                    var shouldSaveParts = false
+                                    synchronized(lock) {
+                                        task.cursor = nextCursor
+                                        val now = SystemClock.elapsedRealtime()
+                                        if (now - lastCheckpointAt.get() >= CheckpointIntervalMs) {
+                                            lastCheckpointAt.set(now)
+                                            shouldSaveParts = true
+                                            snapToReport = snapshotLocked()
                                         }
                                     }
+                                    onBytesWritten(read.toLong())
+                                    if (shouldSaveParts && snapToReport != null) {
+                                        val snap = snapToReport!!
+                                        runCatching { SegmentedPartsSnapshot.writeAtomic(partsFile, snap) }
+                                        onProgress(
+                                            snap.contiguousPrefix,
+                                            snap.downloadedBytes,
+                                            probe.totalLength,
+                                            probe.mime,
+                                            probe.validator,
+                                            activeWorkers.get(),
+                                            respHost,
+                                        )
+                                    }
+                                }
+
+                                // 仅当完整消费响应体或仅剩极短尾字节时归还暖连接；被 Work-Stealing 大幅截断时直接 cancel 止损。
+                                val unreadUpstream = (crEnd + 1L) - task.cursor
+                                if (unreadUpstream <= CleanCloseTailBytes) {
+                                    reuseSocket = true
                                 }
 
                                 if (task.cursor >= task.endExclusive) {
                                     completedCleanly = true
-                                    limiter.onSuccess(host, concurrencyMode())
+                                    limiter.onSuccess(respHost, concurrencyMode())
                                     synchronized(lock) {
                                         completedMutable += task.start to task.cursor
                                         tasks.remove(task)
                                     }
                                 } else {
-                                    // 连接提前断开或被窃取：保留已落盘进度并释放剩余段继续重拉。
                                     synchronized(lock) {
                                         if (task.cursor > task.start) completedMutable += task.start to task.cursor
                                         tasks.remove(task)
@@ -542,9 +594,9 @@ internal object SegmentedRangeDownloader {
                                             tasks += SegmentTask(task.cursor, task.cursor, task.endExclusive, claimed = false)
                                         }
                                     }
-                                    if (!stopSignal.get() && shouldContinue()) {
-                                        limiter.onTimeout(host)
-                                        if (retryableFailureCount.incrementAndGet() >= 12) {
+                                    if (!stopSignal.get() && shouldContinue() && !stream.call.isCanceled()) {
+                                        limiter.onTimeout(respHost)
+                                        if (retryableFailureCount.incrementAndGet() >= 16) {
                                             stopSignal.set(true)
                                         }
                                     }
@@ -557,18 +609,20 @@ internal object SegmentedRangeDownloader {
                                         tasks += SegmentTask(task.cursor, task.cursor, task.endExclusive, claimed = false)
                                     }
                                 }
-                                if (!stopSignal.get() && shouldContinue()) {
+                                val intentionalCancel = stopSignal.get() || !shouldContinue() || stream?.call?.isCanceled() == true
+                                if (!intentionalCancel) {
                                     limiter.onTimeout(host)
-                                    if (retryableFailureCount.incrementAndGet() >= 12) {
+                                    if (retryableFailureCount.incrementAndGet() >= 16) {
                                         stopSignal.set(true)
                                     } else {
-                                        runCatching { Thread.sleep(350L) }
+                                        runCatching { Thread.sleep(300L) }
                                     }
                                 }
                             } finally {
-                                conn?.let {
-                                    onUnregisterConnection(it)
-                                    runCatching { it.disconnect() }
+                                stream?.let { res ->
+                                    if (reuseSocket && !stopSignal.get() && shouldContinue()) res.close()
+                                    else res.cancelAndClose()
+                                    onCallEnded(res.call)
                                 }
                                 activeWorkers.decrementAndGet()
                                 if (completedCleanly) {
@@ -580,6 +634,7 @@ internal object SegmentedRangeDownloader {
                                         probe.mime,
                                         probe.validator,
                                         activeWorkers.get(),
+                                        host,
                                     )
                                 }
                             }
@@ -600,25 +655,24 @@ internal object SegmentedRangeDownloader {
                     RunResult(Outcome.FAILED_TERMINAL, terminalMessage ?: "片源下载失败，请换线路")
                 }
                 fatalFallback.get() -> {
-                    // 若回退前尚无任何非连续写入，清理 .parts；保留已验证的连续前缀供单连接续传。
                     runCatching { SegmentedPartsSnapshot.writeAtomic(partsFile, finalSnap) }
-                    onProgress(finalSnap.contiguousPrefix, finalSnap.downloadedBytes, probe.totalLength, probe.mime, probe.validator, 0)
+                    onProgress(finalSnap.contiguousPrefix, finalSnap.downloadedBytes, probe.totalLength, probe.mime, probe.validator, 0, host)
                     RunResult(Outcome.FALLBACK_SINGLE)
                 }
                 finalSnap.isComplete && targetFile.length() == probe.totalLength -> {
                     runCatching { channel.force(true) }
                     partsFile.delete()
-                    onProgress(probe.totalLength, probe.totalLength, probe.totalLength, probe.mime, probe.validator, 0)
+                    onProgress(probe.totalLength, probe.totalLength, probe.totalLength, probe.mime, probe.validator, 0, host)
                     RunResult(Outcome.COMPLETED)
                 }
                 !shouldContinue() -> {
                     runCatching { SegmentedPartsSnapshot.writeAtomic(partsFile, finalSnap) }
-                    onProgress(finalSnap.contiguousPrefix, finalSnap.downloadedBytes, probe.totalLength, probe.mime, probe.validator, 0)
+                    onProgress(finalSnap.contiguousPrefix, finalSnap.downloadedBytes, probe.totalLength, probe.mime, probe.validator, 0, host)
                     RunResult(Outcome.PAUSED_OR_CANCELLED)
                 }
                 else -> {
                     runCatching { SegmentedPartsSnapshot.writeAtomic(partsFile, finalSnap) }
-                    onProgress(finalSnap.contiguousPrefix, finalSnap.downloadedBytes, probe.totalLength, probe.mime, probe.validator, 0)
+                    onProgress(finalSnap.contiguousPrefix, finalSnap.downloadedBytes, probe.totalLength, probe.mime, probe.validator, 0, host)
                     RunResult(Outcome.FAILED_RETRYABLE, "多线程传输暂时中断，已保留断点进度")
                 }
             }
@@ -636,50 +690,49 @@ internal object SegmentedRangeDownloader {
     }
 
     private fun probeRangeCapability(
-        openRange: (start: Long, endInclusive: Long, ifRange: String?) -> HttpURLConnection,
-        onRegisterConnection: (HttpURLConnection) -> Unit,
-        onUnregisterConnection: (HttpURLConnection) -> Unit,
+        openRange: (start: Long, endInclusive: Long, ifRange: String?) -> HttpMediaResponse,
+        onCallEnded: (Call) -> Unit,
     ): ProbeInfo? {
-        var conn: HttpURLConnection? = null
+        var stream: HttpMediaResponse? = null
+        var reuseSocket = false
         return try {
-            conn = openRange(0L, 0L, null)
-            onRegisterConnection(conn)
-            if (conn.responseCode != HttpURLConnection.HTTP_PARTIAL) return null
-            val mime = conn.contentType.orEmpty().substringBefore(';').trim()
+            stream = openRange(0L, 0L, null)
+            if (stream.code != 206) return null
+            val mime = stream.contentType.substringBefore(';').trim()
             if (mime.equals("text/html", true) || mime.contains("json", true) || mime.contains("mpegurl", true)) return null
-            val encoding = conn.contentEncoding.orEmpty().trim()
+            val encoding = stream.contentEncoding.trim()
             if (encoding.isNotEmpty() && !encoding.equals("identity", ignoreCase = true)) return null
-            val cr = ContentRangeRegex.matchEntire(conn.getHeaderField("Content-Range").orEmpty().trim()) ?: return null
+            val cr = ContentRangeRegex.matchEntire(stream.header("Content-Range").orEmpty().trim()) ?: return null
             val start = cr.groupValues[1].toLongOrNull() ?: return null
             val end = cr.groupValues[2].toLongOrNull() ?: return null
             val total = cr.groupValues[3].toLongOrNull() ?: return null
             if (start != 0L || end != 0L || total < MinSegmentedBytes) return null
-            // 优先使用强 ETag / Last-Modified；对于省略校验头但正确支持 206 的直链 CDN，以声明总长作为回退指纹。
-            val httpIfRange = strongValidator(conn)
-            val weakEtag = conn.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+            val httpIfRange = strongValidator(stream)
+            val weakEtag = stream.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
             val validator = httpIfRange ?: weakEtag ?: "len:$total"
-            // 读取并排空单字节响应体，确保底层 Keep-Alive 连接可被系统复用。
-            val firstByte = conn.inputStream.use { it.read() }
-            if (firstByte < 0 || firstByte == '#'.code || firstByte == '<'.code) return null
-            ProbeInfo(total, validator, httpIfRange, mime.ifBlank { "video/mp4" }, conn.url.toString())
+            val source = stream.bodySource() ?: return null
+            val one = ByteArray(1)
+            val read = source.read(one)
+            if (read != 1) return null
+            val firstByte = one[0].toInt() and 0xFF
+            if (firstByte == '#'.code || firstByte == '<'.code) return null
+            // 1 字节响应已消费完毕，归还暖连接给后续并发 worker 复用。
+            reuseSocket = true
+            ProbeInfo(total, validator, httpIfRange, mime.ifBlank { "video/mp4" }, stream.finalUrl)
         } catch (_: Exception) {
             null
         } finally {
-            conn?.let {
-                onUnregisterConnection(it)
-                runCatching { it.disconnect() }
+            stream?.let { res ->
+                if (reuseSocket) res.close() else res.cancelAndClose()
+                onCallEnded(res.call)
             }
         }
     }
 
-    private fun strongValidator(conn: HttpURLConnection): String? {
-        val etag = conn.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("W/") }
+    private fun strongValidator(stream: HttpMediaResponse): String? {
+        val etag = stream.header("ETag")?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("W/") }
         if (etag != null) return etag
-        return conn.getHeaderField("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() }
-    }
-
-    private fun drainErrorStream(conn: HttpURLConnection) {
-        runCatching { conn.errorStream?.use { it.readBytes() } }
+        return stream.header("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     private fun computeGaps(completed: List<Pair<Long, Long>>, totalLength: Long): List<Pair<Long, Long>> {

@@ -5,6 +5,13 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.media.MediaMetadataRetriever
 import android.os.SystemClock
+import okhttp3.Call
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
 import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
@@ -12,7 +19,6 @@ import java.io.IOException
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
-import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -39,10 +45,10 @@ import kotlin.math.min
 internal object StreamCacheTuning {
     const val BudgetBytes = 1_024L * 1_024L * 1_024L
     const val ReserveDiskBytes = 128L * 1_024L * 1_024L
-    const val ReadBytes = 64 * 1_024
+    const val ReadBytes = 128 * 1_024
     const val ManifestLimitBytes = 4 * 1_024 * 1_024
-    const val ConnectMillis = 6_000
-    const val ReadMillis = 10_000
+    const val ConnectMillis = 8_000
+    const val ReadMillis = 12_000
     const val WaitMillis = 100L
     const val RetryMillis = 3_000L
     const val ManifestRefreshMillis = 3_000L
@@ -81,6 +87,7 @@ internal data class OfflineDownloadProgress(
     val bytesPerSecond: Long = 0L,
     val activeConnections: Int = 0,
     val segmented: Boolean = false,
+    val throttled: Boolean = false,
 )
 internal data class OfflineDownloadResult(val rootId: String = "", val success: Boolean = false, val cancelled: Boolean = false, val error: String? = null, val waitingForNetwork: Boolean = false)
 
@@ -124,7 +131,7 @@ internal class StreamingCacheProxy(
         @Volatile var timelineEnd = Long.MAX_VALUE
         @Volatile var timelineStart = Long.MAX_VALUE
         @Volatile var manifest: Manifest? = null
-        @Volatile var connection: HttpURLConnection? = null
+        @Volatile var activeCall: Call? = null
         @Volatile var selectedVariant: Entry? = null
         @Volatile var selectedAudio: Entry? = null
         @Volatile var mediaDurationMillis = 0L
@@ -142,8 +149,9 @@ internal class StreamingCacheProxy(
         @Volatile var segmentedMode = false
         @Volatile var segmentedDownloadedBytes = 0L
         @Volatile var segmentedActiveWorkers = 0
+        @Volatile var segmentedHost = ""
         @Volatile var segmentedFallback = false
-        val segmentedConnections = ConcurrentHashMap.newKeySet<HttpURLConnection>()
+        val segmentedCalls = ConcurrentHashMap.newKeySet<Call>()
         var fullRestartHighWater = 0L
         var stalledFullRestarts = 0
         @Volatile var deleteWhenUnused = false
@@ -157,7 +165,7 @@ internal class StreamingCacheProxy(
         @Volatile var rangesInitialized = false
         val ranges = ConcurrentSkipListMap<Long, RangeSpan>()
         val sockets = ConcurrentHashMap.newKeySet<Socket>()
-        val relays = ConcurrentHashMap.newKeySet<HttpURLConnection>()
+        val relayCalls = ConcurrentHashMap.newKeySet<Call>()
         val parentMasters = ConcurrentHashMap.newKeySet<Entry>()
         val parentAudioMasters = ConcurrentHashMap.newKeySet<Entry>()
     }
@@ -190,16 +198,35 @@ internal class StreamingCacheProxy(
     private val threads = java.util.concurrent.ThreadFactory { task -> Thread(task, "Moying-VideoCache").apply { isDaemon = true } }
     private val downloads = ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS, PriorityBlockingQueue(), threads)
     /** 离线下载独立高并发池（与前台播放 4 线程池物理隔离，空闲 30s 自动回收零常驻线程）。 */
-    private val offlineDownloads = ThreadPoolExecutor(12, 12, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(), threads).apply {
+    private val offlineDownloads = ThreadPoolExecutor(16, 16, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(), threads).apply {
         allowCoreThreadTimeOut(true)
     }
     /** IDM 单文件多 Range 并行子工作池（与调度池隔离，彻底杜绝线程池自饥饿死锁）。 */
-    private val offlineRangePool = ThreadPoolExecutor(12, 12, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(), threads).apply {
+    private val offlineRangePool = ThreadPoolExecutor(16, 16, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(), threads).apply {
         allowCoreThreadTimeOut(true)
     }
+    /** 持久连接 HTTP 客户端：48 条空闲连接池 + HTTP/2 多路复用 + 真正 Keep-Alive 复用，彻底突破系统 5 连接瓶颈。 */
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(48, 5, TimeUnit.MINUTES))
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 96
+            maxRequestsPerHost = 32
+        })
+        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .connectTimeout(StreamCacheTuning.ConnectMillis.toLong(), TimeUnit.MILLISECONDS)
+        .readTimeout(StreamCacheTuning.ReadMillis.toLong(), TimeUnit.MILLISECONDS)
+        .writeTimeout(StreamCacheTuning.ReadMillis.toLong(), TimeUnit.MILLISECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
     private val offlineWakeSignal = Object()
     private val hostLimiter = HostConcurrencyLimiter()
     private val offlineSpeedMeter = OfflineSpeedMeter()
+    private val diskBytesLock = Any()
+    @Volatile private var cachedDiskBytes = -1L
+    @Volatile private var cachedDiskCheckedAt = 0L
+    private val writtenSinceDiskCheck = AtomicLong(0L)
     private val control = Executors.newSingleThreadExecutor(threads)
     private val controlPending = AtomicBoolean(false)
     private val sequence = AtomicLong()
@@ -239,11 +266,6 @@ internal class StreamingCacheProxy(
     private var nextJob: Future<*>? = null
 
     init {
-        // 放宽 Android HttpURLConnection 默认每 Host 仅 5 条 Keep-Alive 连接上限，释放 8~12 路并行吞吐。
-        runCatching {
-            System.setProperty("http.keepAlive", "true")
-            System.setProperty("http.maxConnections", "24")
-        }
         control.execute {
             try {
                 directory.mkdirs()
@@ -344,9 +366,29 @@ internal class StreamingCacheProxy(
             item.url.contains(".m3u", ignoreCase = true)
     }
 
-    fun availableDiskBytes(): Long? =
-        diskAvailableBytesOverride?.invoke()
-            ?: (if (directory.isDirectory) directory else appContext.filesDir).usableSpace
+    fun availableDiskBytes(forceRefresh: Boolean = false): Long? {
+        diskAvailableBytesOverride?.let { return it.invoke() }
+        val now = SystemClock.elapsedRealtime()
+        val cached = cachedDiskBytes
+        val written = writtenSinceDiskCheck.get()
+        val nearReserve = cached >= 0L && (cached - written) < StreamCacheTuning.ReserveDiskBytes * 2L
+        if (!forceRefresh && cached >= 0L && !nearReserve && now - cachedDiskCheckedAt < 1_500L) {
+            return (cached - written).coerceAtLeast(0L)
+        }
+        val fresh = (if (directory.isDirectory) directory else appContext.filesDir).usableSpace
+        synchronized(diskBytesLock) {
+            cachedDiskBytes = fresh
+            cachedDiskCheckedAt = now
+            writtenSinceDiskCheck.set(0L)
+        }
+        return fresh
+    }
+
+    private fun recordDiskWrite(bytes: Long) {
+        if (bytes > 0L && diskAvailableBytesOverride == null) {
+            writtenSinceDiskCheck.addAndGet(bytes)
+        }
+    }
 
     private fun diskHasSpace(bytes: Long = 0L): Boolean =
         (availableDiskBytes() ?: 0L) >= StreamCacheTuning.ReserveDiskBytes + bytes
@@ -573,9 +615,9 @@ internal class StreamingCacheProxy(
                             value.timelineStart > positionMillis + currentWindowMillis())
                     if (value.roles == 0 || (value.roles == 2 && blockNext) || value.prefixSuppressed || outsideWindow) {
                         value.epoch++
-                        runCatching { value.connection?.disconnect() }
+                        runCatching { value.activeCall?.cancel() }
                         if (value.roles == 0 || (value.roles == 2 && blockNext)) {
-                            value.relays.forEach { runCatching { it.disconnect() } }
+                            value.relayCalls.forEach { runCatching { it.cancel() } }
                             if (value.roles == 0) value.sockets.forEach { runCatching { it.close() } }
                         }
                         value.lastAttempt = 0L
@@ -633,7 +675,7 @@ internal class StreamingCacheProxy(
     private fun pruneInactiveEntries() {
         if (entries.size <= 128) return
         val victims = entries.values
-            .filter { !it.pinned && !it.offlineRun && it.roles == 0 && it.requests == 0 && !it.downloading && it.sockets.isEmpty() && it.relays.isEmpty() }
+            .filter { !it.pinned && !it.offlineRun && it.roles == 0 && it.requests == 0 && !it.downloading && it.sockets.isEmpty() && it.relayCalls.isEmpty() }
             .sortedBy { it.lastAccess }
         val excess = (entries.size - 96).coerceAtLeast(0)
         if (excess <= 0 || victims.isEmpty()) return
@@ -846,16 +888,17 @@ internal class StreamingCacheProxy(
                     start = start,
                     end = endInclusive,
                     validator = ifRange,
-                    onOpen = { conn ->
-                        value.segmentedConnections += conn
+                    onCallStart = { call ->
+                        value.segmentedCalls += call
                         if (closed || value.epoch != epoch || !offlineDemand(value)) {
+                            call.cancel()
                             throw IOException("Segmented range cancelled")
                         }
                     },
-                    onClose = { conn -> value.segmentedConnections -= conn },
+                    onCallEnd = { call -> value.segmentedCalls -= call },
                 )
             },
-            onProgress = { contiguousPrefix, totalDownloaded, totalLength, mime, validator, activeWorkers ->
+            onProgress = { contiguousPrefix, totalDownloaded, totalLength, mime, validator, activeWorkers, host ->
                 synchronized(value.signal) {
                     if (value.epoch != epoch) return@synchronized
                     value.segmentedMode = true
@@ -865,12 +908,15 @@ internal class StreamingCacheProxy(
                     value.available = contiguousPrefix
                     value.segmentedDownloadedBytes = totalDownloaded
                     value.segmentedActiveWorkers = activeWorkers
+                    if (host.isNotBlank()) value.segmentedHost = host
                     value.signal.notifyAll()
                 }
             },
-            onBytesWritten = { count -> offlineSpeedMeter.recordBytes(count) },
-            onRegisterConnection = { conn -> value.segmentedConnections += conn },
-            onUnregisterConnection = { conn -> value.segmentedConnections -= conn },
+            onBytesWritten = { count ->
+                recordDiskWrite(count)
+                offlineSpeedMeter.recordBytes(count)
+            },
+            onCallEnded = { call -> value.segmentedCalls -= call },
         )
         synchronized(value.signal) { value.segmentedActiveWorkers = 0 }
         when (result.outcome) {
@@ -888,7 +934,7 @@ internal class StreamingCacheProxy(
                 }
                 value.fetchedAt = System.currentTimeMillis()
                 saveInfo(value)
-                trim(value, offline = true)
+                if (!diskHasSpace(0L)) trim(value, offline = true)
                 return true
             }
             SegmentedRangeDownloader.Outcome.PAUSED_OR_CANCELLED -> {
@@ -923,9 +969,11 @@ internal class StreamingCacheProxy(
     }
 
     private fun download(value: Entry, refresh: Boolean, epoch: Long) {
-        var connection: HttpURLConnection? = null
+        var stream: HttpMediaResponse? = null
+        var currentCall: Call? = null
+        var keepSocketAlive = false
         val offline = offlineDemand(value)
-        val requestHost = hostLimiter.hostOf(value.resolvedBase.ifBlank { value.url })
+        var requestHost = hostLimiter.hostOf(value.resolvedBase.ifBlank { value.url })
         try {
             initialize(value)
             if (value.epoch != epoch || !needed(value) || (value.roles == 2 && value.requests == 0 && !offlineDemand(value) && !allowedNext()) ||
@@ -942,32 +990,52 @@ internal class StreamingCacheProxy(
             val prefix = if (refresh) 0L else value.available
             // HLS 子分片直接发起普通 GET（零 Range 探测回源惩罚，最大化命中 CDN 边缘缓存）；断点续传才带 Range。
             val probeRange = prefix == 0L && !refresh && value.manifest == null && !value.auxiliary && !value.isPlaylistSegment
-            connection = open(value, when {
-                prefix > 0L -> prefix
-                probeRange -> 0L
-                else -> null
-            }, null, value.validator, onOpen = { opened ->
-                value.connection = opened
-                if (value.epoch != epoch || !needed(value)) throw IOException("Media request cancelled")
-            }, onClose = { value.connection = null })
+            stream = open(
+                value = value,
+                start = when {
+                    prefix > 0L -> prefix
+                    probeRange -> 0L
+                    else -> null
+                },
+                end = null,
+                validator = value.validator,
+                onCallStart = { call ->
+                    currentCall = call
+                    value.activeCall = call
+                    if (value.epoch != epoch || !needed(value)) {
+                        call.cancel()
+                        throw IOException("Media request cancelled")
+                    }
+                },
+                onCallEnd = { call ->
+                    if (value.activeCall === call) value.activeCall = null
+                },
+            )
             if (value.epoch != epoch || !needed(value)) return
-            val status = connection.responseCode
-            val responseValidator = connection.getHeaderField("ETag")?.takeUnless { it.startsWith("W/") }
-                ?: connection.getHeaderField("Last-Modified")
+            val finalUrl = stream.finalUrl
+            if (finalUrl.isNotBlank()) {
+                requestHost = hostLimiter.hostOf(finalUrl)
+                if (value.manifest == null) value.resolvedBase = finalUrl
+            }
+            val status = stream.code
+            val responseValidator = stream.header("ETag")?.takeUnless { it.startsWith("W/") }
+                ?: stream.header("Last-Modified")
             val previousValidator = value.validator
             val sameRepresentation = previousValidator == null || responseValidator == null || previousValidator == responseValidator
-            if (status == 416 && prefix > 0 && connection.getHeaderField("Content-Range") == "bytes */$prefix" &&
+            if (status == 416 && prefix > 0 && stream.header("Content-Range") == "bytes */$prefix" &&
                 (!offline || sameRepresentation && (value.length < 0L || value.length == prefix))) {
+                keepSocketAlive = true
                 value.length = prefix
                 value.complete = true
                 if (offline) value.bypass = false
                 saveInfo(value)
                 return
             }
-            if (status !in 200..299 || offline && status != HttpURLConnection.HTTP_OK && status != HttpURLConnection.HTTP_PARTIAL) {
+            if (status !in 200..299 || offline && status != 200 && status != 206) {
+                keepSocketAlive = true
                 if (offline) {
                     if (status == 429 || status == 503) {
-                        val retryAfter = connection.getHeaderField("Retry-After")?.toLongOrNull()
+                        val retryAfter = stream.header("Retry-After")?.toLongOrNull()
                         hostLimiter.onThrottled(requestHost, retryAfter)
                     }
                     recordOfflineIssue(value, epoch, httpOfflineIssue(status))
@@ -978,17 +1046,17 @@ internal class StreamingCacheProxy(
                 value.validator = responseValidator
                 invalidateMismatchedSpans(value, responseValidator)
             }
-            val mime = connection.contentType.orEmpty().substringBefore(';').trim()
+            val mime = stream.contentType.substringBefore(';').trim()
             if (offline && (mime.equals("text/html", true) || mime.contains("json", true))) {
                 throw OfflineResponseException("片源返回了网页或错误信息，请刷新片源或换线路")
             }
-            val response = connection.inputStream.buffered()
+            val source = stream.bodySource() ?: throw IOException("Empty response")
             var isManifest = mime.contains("mpegurl", true) || value.manifest != null
-            if (prefix == 0L || offline && status == HttpURLConnection.HTTP_OK) {
-                response.mark(64)
+            if (prefix == 0L || offline && status == 200) {
+                // 使用 Okio peek() 零拷贝嗅探前 32 字节，无需额外 BufferedInputStream 包装。
+                val peek = source.peek()
                 val probe = ByteArray(32)
-                val count = response.read(probe)
-                response.reset()
+                val count = peek.read(probe)
                 val header = if (count > 0) probe.decodeToString(endIndex = count).trimStart('\uFEFF', ' ', '\r', '\n', '\t') else ""
                 if (header.startsWith("#EXTM3U")) isManifest = true
                 if (offline) {
@@ -997,35 +1065,36 @@ internal class StreamingCacheProxy(
                         throw OfflineResponseException("片源返回了网页或错误信息，请刷新片源或换线路")
                     }
                 }
-                if (!offline && probeRange && status != HttpURLConnection.HTTP_PARTIAL && !isManifest) {
+                if (!offline && probeRange && status != 206 && !isManifest) {
                     // No Range support. Retain the total for suffix requests through the header-aware relay.
-                    if (value.hasRequestContext) value.length = connection.contentLengthLong
+                    if (value.hasRequestContext) value.length = stream.contentLength
                     abandon(value)
                     return
                 }
             }
             if (isManifest) {
-                val text = response.use { input ->
-                    val output = ByteArrayOutputStream()
-                    val buffer = ByteArray(StreamCacheTuning.ReadBytes)
-                    while (output.size() <= StreamCacheTuning.ManifestLimitBytes) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(StreamCacheTuning.ReadBytes)
+                while (output.size() <= StreamCacheTuning.ManifestLimitBytes) {
+                    val count = source.read(buffer, 0, buffer.size)
+                    if (count < 0) {
+                        keepSocketAlive = true
+                        break
                     }
-                    val bytes = output.toByteArray()
-                    if (bytes.size > StreamCacheTuning.ManifestLimitBytes) {
-                        throw OfflineResponseException("片源的播放列表过大，无法离线缓存")
-                    }
-                    bytes.toString(Charsets.UTF_8)
+                    output.write(buffer, 0, count)
                 }
+                val bytes = output.toByteArray()
+                if (bytes.size > StreamCacheTuning.ManifestLimitBytes) {
+                    throw OfflineResponseException("片源的播放列表过大，无法离线缓存")
+                }
+                val text = bytes.toString(Charsets.UTF_8)
                 val normalized = text.removePrefix("\uFEFF")
                 if (!normalized.trimStart().startsWith("#EXTM3U")) {
                     throw OfflineResponseException("片源返回了无效的播放列表，请换线路")
                 }
                 if (value.epoch != epoch || !needed(value)) return
                 val data = normalized.toByteArray()
-                val manifest = parseManifest(value, normalized, connection.url.toString())
+                val manifest = parseManifest(value, normalized, finalUrl)
                 val manifestBytes = (data.size - value.available).coerceAtLeast(0L)
                 if (!writeHasSpace(offline, manifestBytes) || !diskHasSpace(data.size.toLong())) {
                     trim(value, offline, manifestBytes, diskBytes = data.size.toLong())
@@ -1047,8 +1116,9 @@ internal class StreamingCacheProxy(
                         value.limited = true
                         return
                     }
+                    recordDiskWrite(manifestBytes)
                     value.mime = "application/vnd.apple.mpegurl"
-                    value.resolvedBase = connection.url.toString()
+                    value.resolvedBase = finalUrl
                     value.manifest = manifest
                     value.available = data.size.toLong()
                     value.length = data.size.toLong()
@@ -1057,10 +1127,10 @@ internal class StreamingCacheProxy(
                     value.complete = true
                 }
             } else {
-                val rangeHeader = connection.getHeaderField("Content-Range").orEmpty()
-                val contentLength = connection.contentLengthLong
+                val rangeHeader = stream.header("Content-Range").orEmpty()
+                val contentLength = stream.contentLength
                 var rangeEnd: Long? = null
-                if (status == HttpURLConnection.HTTP_PARTIAL) {
+                if (status == 206) {
                     if (offline) {
                         val range = StreamCacheTuning.ContentRange.matchEntire(rangeHeader)?.groupValues
                         val start = range?.get(1)?.toLongOrNull()
@@ -1081,107 +1151,112 @@ internal class StreamingCacheProxy(
                         }
                     }
                 }
-                val resumed = prefix > 0L && status == HttpURLConnection.HTTP_PARTIAL
+                val resumed = prefix > 0L && status == 206
                 if (prefix > 0L && !resumed && !offline) {
                     // 播放预取保留合法前缀，将忽略 Range 的地址交回播放器直连。
                     abandon(value)
                     return
                 }
                 val start = if (resumed) prefix else 0L
-                val contentRange = if (!offline || status == HttpURLConnection.HTTP_PARTIAL) {
+                val contentRange = if (!offline || status == 206) {
                     rangeHeader.substringAfterLast('/', "").toLongOrNull()
                 } else null
                 val length = contentRange ?: contentLength.takeIf { it >= 0L }?.let { start + it } ?: -1L
-                response.use { input ->
-                    val stream = synchronized(value.signal) {
-                        if (value.epoch != epoch || !needed(value)) return
-                        val restarting = offline && prefix > 0L && !resumed
-                        if (restarting && value.requests > 0) {
-                            // 已发出响应头的播放请求读完前，保留其正在读取的旧文件。
-                            value.offlineIssue = OfflineIssue("请停止当前视频播放后重试缓存")
-                            return
-                        }
-                        if (restarting && prefix <= value.fullRestartHighWater &&
-                            value.stalledFullRestarts >= StreamCacheTuning.FullRestartLimit) {
-                            throw OfflineResponseException("片源多次中断且无法续传，请重试或换线路")
-                        }
-                        FileOutputStream(value.file, resumed).also {
-                            if (restarting) {
-                                if (prefix > value.fullRestartHighWater) {
-                                    value.fullRestartHighWater = prefix
-                                    value.stalledFullRestarts = 0
-                                } else {
-                                    value.stalledFullRestarts++
-                                }
-                                // 完整响应已校验，从零重写并扣除旧前缀的占用。
-                                value.available = 0L
-                                if (!value.pinned) playbackBytes.addAndGet(-prefix)
-                            }
-                            value.length = length
-                            value.mime = mime.ifBlank { "application/octet-stream" }
-                            if (offline) {
-                                value.validator = if (resumed) responseValidator ?: previousValidator else responseValidator
-                                invalidateMismatchedSpans(value, value.validator)
-                            }
-                            value.signal.notifyAll()
-                        }
+                val output = synchronized(value.signal) {
+                    if (value.epoch != epoch || !needed(value)) return
+                    val restarting = offline && prefix > 0L && !resumed
+                    if (restarting && value.requests > 0) {
+                        // 已发出响应头的播放请求读完前，保留其正在读取的旧文件。
+                        value.offlineIssue = OfflineIssue("请停止当前视频播放后重试缓存")
+                        return
                     }
-                    stream.use { output ->
-                        if (offline) saveInfo(value)
-                        val buffer = ByteArray(StreamCacheTuning.ReadBytes)
-                        while (needed(value) && value.epoch == epoch && (!value.prefixSuppressed || offlineDemand(value)) && !Thread.currentThread().isInterrupted) {
-                            if (value.roles == 2 && value.requests == 0 && !offlineDemand(value) && !allowedNext()) break
-                            if (!offlineDemand(value) && prefetchBudgetExhausted(value)) { value.lastAttempt = 0L; break }
-                            if (offline && value.length > 0L && value.available == value.length) {
-                                if (contentLength < 0L && input.read() >= 0) {
+                    if (restarting && prefix <= value.fullRestartHighWater &&
+                        value.stalledFullRestarts >= StreamCacheTuning.FullRestartLimit) {
+                        throw OfflineResponseException("片源多次中断且无法续传，请重试或换线路")
+                    }
+                    FileOutputStream(value.file, resumed).also {
+                        if (restarting) {
+                            if (prefix > value.fullRestartHighWater) {
+                                value.fullRestartHighWater = prefix
+                                value.stalledFullRestarts = 0
+                            } else {
+                                value.stalledFullRestarts++
+                            }
+                            // 完整响应已校验，从零重写并扣除旧前缀的占用。
+                            value.available = 0L
+                            if (!value.pinned) playbackBytes.addAndGet(-prefix)
+                        }
+                        value.length = length
+                        value.mime = mime.ifBlank { "application/octet-stream" }
+                        if (offline) {
+                            value.validator = if (resumed) responseValidator ?: previousValidator else responseValidator
+                            invalidateMismatchedSpans(value, value.validator)
+                        }
+                        value.signal.notifyAll()
+                    }
+                }
+                output.use { fileOut ->
+                    // HLS 子分片写完后统一 saveInfo 一次，省去每片额外一次 .tmp 创建与 rename 磁盘开销。
+                    if (offline && !value.isPlaylistSegment) saveInfo(value)
+                    val buffer = ByteArray(StreamCacheTuning.ReadBytes)
+                    while (needed(value) && value.epoch == epoch && (!value.prefixSuppressed || offlineDemand(value)) && !Thread.currentThread().isInterrupted) {
+                        if (value.roles == 2 && value.requests == 0 && !offlineDemand(value) && !allowedNext()) break
+                        if (!offlineDemand(value) && prefetchBudgetExhausted(value)) { value.lastAttempt = 0L; break }
+                        if (offline && value.length > 0L && value.available == value.length) {
+                            if (contentLength < 0L) {
+                                val extra = ByteArray(1)
+                                if (source.read(extra, 0, 1) >= 0) {
                                     throw OfflineResponseException("片源返回的内容超出声明长度，请换线路")
                                 }
-                                value.complete = true
-                                break
                             }
-                            val count = input.read(buffer)
-                            if (count < 0) {
-                                if (offline && (value.available == start || rangeEnd?.let { value.available <= it } == true ||
-                                        status == HttpURLConnection.HTTP_OK && length >= 0L && value.available != length)) {
-                                    throw IOException("Incomplete response")
-                                }
-                                value.complete = value.length < 0L || value.available == value.length
-                                if (value.length < 0L) value.length = value.available
-                                break
+                            keepSocketAlive = true
+                            value.complete = true
+                            break
+                        }
+                        val count = source.read(buffer, 0, buffer.size)
+                        if (count < 0) {
+                            keepSocketAlive = true
+                            if (offline && (value.available == start || rangeEnd?.let { value.available <= it } == true ||
+                                    status == 200 && length >= 0L && value.available != length)) {
+                                throw IOException("Incomplete response")
                             }
-                            if (offline && (value.epoch != epoch || !needed(value))) break
-                            if (rangeEnd?.let { count > it - value.available + 1L } == true) {
-                                throw OfflineResponseException("片源返回的分段数据超出声明范围，请换线路")
+                            value.complete = value.length < 0L || value.available == value.length
+                            if (value.length < 0L) value.length = value.available
+                            break
+                        }
+                        if (offline && (value.epoch != epoch || !needed(value))) break
+                        if (rangeEnd?.let { count > it - value.available + 1L } == true) {
+                            throw OfflineResponseException("片源返回的分段数据超出声明范围，请换线路")
+                        }
+                        val bytes = count.toLong()
+                        val writingOffline = offlineDemand(value)
+                        if (!writeHasSpace(writingOffline, bytes)) trim(value, writingOffline, bytes)
+                        val written = synchronized(value.signal) {
+                            if (value.epoch != epoch || (offline && !needed(value))) return@synchronized false
+                            if (!writeHasSpace(writingOffline, bytes)) {
+                                value.limited = true
+                                return@synchronized false
                             }
-                            val bytes = count.toLong()
-                            val writingOffline = offlineDemand(value)
-                            if (!writeHasSpace(writingOffline, bytes)) trim(value, writingOffline, bytes)
-                            val written = synchronized(value.signal) {
-                                if (value.epoch != epoch || (offline && !needed(value))) return@synchronized false
-                                if (!writeHasSpace(writingOffline, bytes)) {
+                            val growth = if (value.pinned) 0L else bytes
+                            try {
+                                if (!writeWithinPlaybackBudget(growth) { fileOut.write(buffer, 0, count) }) {
                                     value.limited = true
                                     return@synchronized false
                                 }
-                                val growth = if (value.pinned) 0L else bytes
-                                try {
-                                    if (!writeWithinPlaybackBudget(growth) { output.write(buffer, 0, count) }) {
-                                        value.limited = true
-                                        return@synchronized false
-                                    }
-                                } catch (failure: IOException) {
-                                    // 部分写入时保留已确认的连续前缀，避免下次续传重复追加。
-                                    runCatching { output.channel.truncate(value.available) }
-                                    if (!diskHasSpace(bytes)) value.limited = true
-                                    throw failure
-                                }
-                                value.available += count
-                                if (offline) value.segmentedDownloadedBytes = value.available
-                                value.signal.notifyAll()
-                                true
+                            } catch (failure: IOException) {
+                                // 部分写入时保留已确认的连续前缀，避免下次续传重复追加。
+                                runCatching { fileOut.channel.truncate(value.available) }
+                                if (!diskHasSpace(bytes)) value.limited = true
+                                throw failure
                             }
-                            if (!written) break
-                            if (offline) offlineSpeedMeter.recordBytes(bytes)
+                            value.available += count
+                            if (offline) value.segmentedDownloadedBytes = value.available
+                            value.signal.notifyAll()
+                            true
                         }
+                        if (!written) break
+                        recordDiskWrite(bytes)
+                        if (offline) offlineSpeedMeter.recordBytes(bytes)
                     }
                 }
             }
@@ -1200,9 +1275,11 @@ internal class StreamingCacheProxy(
                 finally { runCatching { retriever.release() } }
             }
             saveInfo(value)
-            trim(value, offline)
+            // 离线模式磁盘充裕时不再在每片末尾争抢全局 @Synchronized trim 锁，避免 16 路并发串行化。
+            if (!offline || !diskHasSpace(0L)) trim(value, offline)
         } catch (error: Exception) {
-            if (offline) {
+            val intentionalCancel = currentCall?.isCanceled() == true || closed || value.epoch != epoch || !offlineDemand(value)
+            if (offline && !intentionalCancel) {
                 if (error is SocketTimeoutException) hostLimiter.onTimeout(requestHost)
                 if (error is IOException && !diskHasSpace(1L)) value.limited = true
                 val issue = when (error) {
@@ -1213,11 +1290,16 @@ internal class StreamingCacheProxy(
                 }
                 recordOfflineIssue(value, epoch, issue)
             }
-            // 网络恢复后 ensure 从磁盘前缀续传，缓存失败不会修改播放器确认进度。
-            runCatching { saveInfo(value) }
+            // 保留已有部分落盘数据的元数据，确保暂停/重启后准确续传。
+            if (value.available > 0L || !value.isPlaylistSegment) {
+                runCatching { saveInfo(value) }
+            }
         } finally {
-            connection?.disconnect()
-            value.connection = null
+            stream?.let { res ->
+                if (keepSocketAlive) res.close() else res.cancelAndClose()
+                if (value.activeCall === res.call) value.activeCall = null
+            }
+            if (value.activeCall === currentCall) value.activeCall = null
             value.downloading = false
             synchronized(value.signal) { value.signal.notifyAll() }
             if (offline) synchronized(offlineWakeSignal) { offlineWakeSignal.notifyAll() }
@@ -1511,9 +1593,9 @@ internal class StreamingCacheProxy(
                 value.deleteWhenUnused = true
                 if (value.requests == 0) {
                     value.epoch++
-                    runCatching { value.connection?.disconnect() }
-                    value.segmentedConnections.forEach { runCatching { it.disconnect() } }
-                    value.segmentedConnections.clear()
+                    runCatching { value.activeCall?.cancel() }
+                    value.segmentedCalls.forEach { runCatching { it.cancel() } }
+                    value.segmentedCalls.clear()
                 }
             }
             saveInfoSafely(value)
@@ -1601,8 +1683,12 @@ internal class StreamingCacheProxy(
         }
     }
 
-    /** 调度已选清单与分片，每条轨道只提交一小批。 */
-    private fun driveOffline(value: Entry, depth: Int = 0): String? {
+    /** 调度已选清单与分片，跨视音频轨道共享同一 Host 并发预算。 */
+    private fun driveOffline(
+        value: Entry,
+        depth: Int = 0,
+        hostInFlight: MutableMap<String, Int> = HashMap(),
+    ): String? {
         if (depth > 6) return "片源的播放列表嵌套过深，请换线路"
         markOffline(value)
         if (value.manifest?.live == true) return "直播内容不支持离线缓存"
@@ -1613,7 +1699,7 @@ internal class StreamingCacheProxy(
         val manifest = value.manifest ?: return null
         // 只下载解密/init 资源；字幕等未选中的 MEDIA 清单不进入离线产物。
         manifest.resources.filter { it.auxiliary }.forEach { child ->
-            driveOffline(child, depth + 1)?.let { return it }
+            driveOffline(child, depth + 1, hostInFlight)?.let { return it }
         }
         if (manifest.variants.isNotEmpty()) {
             val video = offlineVariant(value, manifest) ?: return null
@@ -1625,19 +1711,23 @@ internal class StreamingCacheProxy(
                 saveInfoSafely(value)
             }
             listOfNotNull(video, audio).distinct().forEach { track ->
-                driveOffline(track, depth + 1)?.let { return it }
+                driveOffline(track, depth + 1, hostInFlight)?.let { return it }
             }
             return null
         }
         if (manifest.segments.isEmpty()) return "片源的播放列表没有可下载的分片，请换线路"
-        val segmentHost = hostLimiter.hostOf(value.resolvedBase.ifBlank { value.url })
+        // 按实际分片 Host（而非播放列表 Host）核算并发配额，彻底修复索尼/百度/闪电等跨域名片源 AIMD 错配。
+        val sampleSegment = manifest.segments.firstOrNull { !segmentReady(it) }?.entry
+            ?: manifest.segments.first().entry
+        val segmentHost = hostLimiter.hostOf(sampleSegment.resolvedBase.ifBlank { sampleSegment.url })
         val parallelSegments = hostLimiter.allowedConcurrency(
             host = segmentHost,
             mode = currentConcurrencyMode(),
             foregroundBusy = isForegroundPlaybackBusy(),
-        ).coerceIn(1, 12)
-        // 只把真实在途 downloading 的分片计入并发槽，处于失败冷却期的分片绝不占坑卡死整条 8~12 路流水线。
-        var inFlight = manifest.segments.count { seg -> !segmentReady(seg) && seg.entry.downloading }
+        ).coerceIn(1, 16)
+        val trackInFlight = manifest.segments.count { seg -> !segmentReady(seg) && seg.entry.downloading }
+        var inFlight = (hostInFlight[segmentHost] ?: 0) + trackInFlight
+        hostInFlight[segmentHost] = inFlight
         for (segment in manifest.segments) {
             if (segmentReady(segment)) {
                 segment.dependencies.forEach(::retainReadyOfflineEntry)
@@ -1649,10 +1739,13 @@ internal class StreamingCacheProxy(
             if (inFlight >= parallelSegments) break
             segment.dependencies.forEach { dependency ->
                 dependency.isPlaylistSegment = true
-                driveOffline(dependency, depth + 1)?.let { return it }
+                driveOffline(dependency, depth + 1, hostInFlight)?.let { return it }
             }
-            driveOffline(segment.entry, depth + 1)?.let { return it }
-            if (segment.entry.downloading) inFlight++
+            driveOffline(segment.entry, depth + 1, hostInFlight)?.let { return it }
+            if (segment.entry.downloading) {
+                inFlight++
+                hostInFlight[segmentHost] = inFlight
+            }
         }
         return null
     }
@@ -1695,15 +1788,18 @@ internal class StreamingCacheProxy(
         val length = root.length
         val complete = offlineTreeComplete(root)
         val speed = if (complete) 0L else offlineSpeedMeter.sampleBytesPerSecond()
+        val mode = currentConcurrencyMode()
         if (root.manifest == null) {
             val bytes = if (root.segmentedMode) maxOf(root.available, root.segmentedDownloadedBytes) else root.available
             val activeConns = if (complete) 0 else if (root.segmentedMode) root.segmentedActiveWorkers else if (root.downloading) 1 else 0
+            val host = root.segmentedHost.ifBlank { hostLimiter.hostOf(root.resolvedBase.ifBlank { root.url }) }
+            val throttled = !complete && hostLimiter.isThrottled(host, mode)
             val fraction = when {
                 complete -> 1f
                 length > 0L -> (bytes.toFloat() / length).coerceIn(0f, 0.99f)
                 else -> null
             }
-            return OfflineDownloadProgress(fraction, bytes, speed, activeConns, segmented = root.segmentedMode)
+            return OfflineDownloadProgress(fraction, bytes, speed, activeConns, segmented = root.segmentedMode, throttled = throttled)
         }
 
         val entries = mutableSetOf<Entry>()
@@ -1711,6 +1807,7 @@ internal class StreamingCacheProxy(
         var inventoryKnown = true
         var total = 0
         var ready = 0
+        var sampleSegmentUrl: String? = null
         fun visit(value: Entry, depth: Int) {
             if (depth > 6) {
                 inventoryKnown = false
@@ -1740,6 +1837,9 @@ internal class StreamingCacheProxy(
                         entries += segment.entry
                         entries.addAll(segment.dependencies)
                         if (segmentReady(segment)) ready++
+                        else if (sampleSegmentUrl == null) {
+                            sampleSegmentUrl = segment.entry.resolvedBase.ifBlank { segment.entry.url }
+                        }
                     }
                 }
             }
@@ -1753,7 +1853,9 @@ internal class StreamingCacheProxy(
             else -> null
         }
         val activeConns = if (complete) 0 else entries.count { it.downloading }
-        return OfflineDownloadProgress(fraction, entries.sumOf { it.available }, speed, activeConns, segmented = false)
+        val segHost = sampleSegmentUrl?.let(hostLimiter::hostOf).orEmpty()
+        val throttled = !complete && segHost.isNotBlank() && hostLimiter.isThrottled(segHost, mode)
+        return OfflineDownloadProgress(fraction, entries.sumOf { it.available }, speed, activeConns, segmented = false, throttled = throttled)
     }
 
     private fun collectTree(root: Entry): List<Entry> {
@@ -1779,10 +1881,10 @@ internal class StreamingCacheProxy(
             value.offlineRun = false
             if (value.downloading && value.requests == 0) {
                 value.epoch++
-                runCatching { value.connection?.disconnect() }
+                runCatching { value.activeCall?.cancel() }
             }
-            value.segmentedConnections.forEach { conn -> runCatching { conn.disconnect() } }
-            value.segmentedConnections.clear()
+            value.segmentedCalls.forEach { call -> runCatching { call.cancel() } }
+            value.segmentedCalls.clear()
             value.segmentedActiveWorkers = 0
             synchronized(value.signal) { value.signal.notifyAll() }
         }
@@ -1984,51 +2086,51 @@ internal class StreamingCacheProxy(
         start: Long?,
         end: Long?,
         validator: String?,
-        onOpen: (HttpURLConnection) -> Unit,
-        onClose: (HttpURLConnection) -> Unit,
-    ): HttpURLConnection {
+        onCallStart: (Call) -> Unit,
+        onCallEnd: (Call) -> Unit,
+    ): HttpMediaResponse {
         val requestHeaders = checkNotNull(value.requestHeaders)
         val origin = URL(value.url)
         var target = origin
         for (hop in 0..StreamCacheTuning.MaxRedirects) {
-            if (value.hasRequestContext && (target.protocol !in setOf("http", "https") || target.userInfo != null || target.host.isBlank())) {
+            if (target.protocol !in setOf("http", "https") ||
+                (value.hasRequestContext && (target.userInfo != null || target.host.isBlank()))) {
                 throw IOException("Invalid media address")
             }
-            val connection = (target.openConnection() as HttpURLConnection).apply {
-                connectTimeout = StreamCacheTuning.ConnectMillis
-                readTimeout = StreamCacheTuning.ReadMillis
-                instanceFollowRedirects = !value.hasRequestContext
-                setRequestProperty("Accept-Encoding", "identity")
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Moying/1.4")
-                MediaRequestHeaders.forRedirect(requestHeaders, origin, target).forEach { (name, header) ->
-                    setRequestProperty(name, header)
-                }
-                if (start != null) setRequestProperty("Range", "bytes=$start-${end ?: ""}")
-                if (start != null && validator != null) setRequestProperty("If-Range", validator)
+            val requestBuilder = Request.Builder()
+                .url(target)
+                .header("Accept-Encoding", "identity")
+                .header("User-Agent", "Mozilla/5.0 (Android) Moying/1.4")
+            MediaRequestHeaders.forRedirect(requestHeaders, origin, target).forEach { (name, header) ->
+                requestBuilder.header(name, header)
             }
+            if (start != null) requestBuilder.header("Range", "bytes=$start-${end ?: ""}")
+            if (start != null && validator != null) requestBuilder.header("If-Range", validator)
+            val call = httpClient.newCall(requestBuilder.build())
             var keep = false
+            var response: Response? = null
             try {
-                onOpen(connection)
-                val location = if (value.hasRequestContext && connection.responseCode in StreamCacheTuning.Redirects)
-                    connection.getHeaderField("Location") else null
+                onCallStart(call)
+                response = call.execute()
+                val location = if (response.code in StreamCacheTuning.Redirects) response.header("Location") else null
                 if (location == null) {
                     keep = true
-                    return connection
+                    return HttpMediaResponse(call, response)
                 }
                 if (hop == StreamCacheTuning.MaxRedirects) throw IOException("Too many media redirects")
                 target = URL(target, location)
             } finally {
                 if (!keep) {
-                    onClose(connection)
-                    connection.disconnect()
+                    runCatching { response?.close() }
+                    onCallEnd(call)
                 }
             }
         }
         throw IOException("Too many media redirects")
     }
 
-    private fun openRelay(value: Entry, start: Long, end: Long?, validator: String? = null): HttpURLConnection =
-        open(value, start, end, validator, { value.relays.add(it) }, { value.relays.remove(it) })
+    private fun openRelay(value: Entry, start: Long, end: Long?, validator: String? = null): HttpMediaResponse =
+        open(value, start, end, validator, { value.relayCalls.add(it) }, { value.relayCalls.remove(it) })
 
     private fun initializeRanges(value: Entry) = synchronized(value.ranges) {
         if (value.rangesInitialized) return
@@ -2103,18 +2205,19 @@ internal class StreamingCacheProxy(
                     return false
                 }
                 val chunkEnd = min(span.start + StreamCacheTuning.RangeChunkBytes - 1, end ?: Long.MAX_VALUE)
-                val connection = openRelay(value, position, chunkEnd, value.validator)
+                val stream = openRelay(value, position, chunkEnd, value.validator)
                 var sink: FileOutputStream? = null
+                var keepSocketAlive = false
                 try {
-                    val status = connection.responseCode
-                    val contentRange = Regex("bytes (\\d+)-(\\d+)/(\\d+|\\*)").matchEntire(connection.getHeaderField("Content-Range").orEmpty())
+                    val status = stream.code
+                    val contentRange = Regex("bytes (\\d+)-(\\d+)/(\\d+|\\*)").matchEntire(stream.header("Content-Range").orEmpty())
                     val actualStart = contentRange?.groupValues?.get(1)?.toLongOrNull()
                     val actualEnd = contentRange?.groupValues?.get(2)?.toLongOrNull()
                     if (status != 206 || actualStart != position || actualEnd == null || actualEnd < position || actualEnd > chunkEnd) {
-                        if (headersSent) { connection.disconnect(); relayDirect(value, output, position, end, false, false); return true }
+                        if (headersSent) { stream.cancelAndClose(); relayDirect(value, output, position, end, false, false); return true }
                         return false
                     }
-                    val validator = connection.getHeaderField("ETag")?.takeUnless { it.startsWith("W/") } ?: connection.getHeaderField("Last-Modified")
+                    val validator = stream.header("ETag")?.takeUnless { it.startsWith("W/") } ?: stream.header("Last-Modified")
                     if (value.validator != null && validator != null && value.validator != validator) {
                         value.bypass = true
                         if (headersSent) throw java.io.IOException("Media changed during range playback")
@@ -2124,31 +2227,32 @@ internal class StreamingCacheProxy(
                     span.validator = value.validator
                     val total = contentRange?.groupValues?.get(3)?.toLongOrNull()
                     if (total != null) { value.length = total; span.total = total }
-                    value.mime = connection.contentType?.substringBefore(';')?.ifBlank { value.mime } ?: value.mime
+                    value.mime = stream.contentType.substringBefore(';').ifBlank { value.mime }
                     sendHeaders()
                     val oldBytes = span.file.length()
                     if (span.available == 0L && oldBytes > 0L) { span.file.writeBytes(byteArrayOf()); playbackBytes.addAndGet(-oldBytes) }
                     sink = FileOutputStream(span.file, span.available > 0)
-                    connection.inputStream.use { input ->
-                        var left = actualEnd + 1 - position
-                        while (!closed && value.roles != 0 && left > 0L) {
-                            val count = input.read(buffer, 0, min(buffer.size.toLong(), left).toInt())
-                            if (count < 0) break
-                            if (sink != null) {
-                                if (!writeHasSpace(false, count.toLong())) trim(null, bytes = count.toLong())
-                                if (diskHasSpace(count.toLong()) &&
-                                    writeWithinPlaybackBudget(count.toLong()) { sink?.write(buffer, 0, count) }) {
-                                    span.available += count
-                                } else {
-                                    sink?.close()
-                                    sink = null
-                                }
+                    val source = stream.bodySource() ?: throw IOException("Empty range relay body")
+                    var left = actualEnd + 1 - position
+                    while (!closed && value.roles != 0 && left > 0L) {
+                        val count = source.read(buffer, 0, min(buffer.size.toLong(), left).toInt())
+                        if (count < 0) break
+                        if (sink != null) {
+                            if (!writeHasSpace(false, count.toLong())) trim(null, bytes = count.toLong())
+                            if (diskHasSpace(count.toLong()) &&
+                                writeWithinPlaybackBudget(count.toLong()) { sink?.write(buffer, 0, count) }) {
+                                span.available += count
+                                recordDiskWrite(count.toLong())
+                            } else {
+                                sink?.close()
+                                sink = null
                             }
-                            output.write(buffer, 0, count); position += count; left -= count
-                            value.readPosition = position
                         }
-                        if (left > 0L) throw java.io.EOFException("Incomplete range response")
+                        output.write(buffer, 0, count); position += count; left -= count
+                        value.readPosition = position
                     }
+                    if (left > 0L) throw java.io.EOFException("Incomplete range response")
+                    keepSocketAlive = true
                     span.file.setLastModified(System.currentTimeMillis())
                 } finally {
                     try {
@@ -2163,8 +2267,8 @@ internal class StreamingCacheProxy(
                             }
                         }
                     } finally {
-                        value.relays -= connection
-                        runCatching { connection.disconnect() }
+                        value.relayCalls -= stream.call
+                        if (keepSocketAlive) stream.close() else stream.cancelAndClose()
                     }
                 }
             } } finally { activeRangeFiles.computeIfPresent(span.file.absolutePath) { _, count -> if (count.decrementAndGet() == 0L) null else count } }
@@ -2178,16 +2282,18 @@ internal class StreamingCacheProxy(
     }
 
     private fun relayDirect(value: Entry, output: OutputStream, start: Long, end: Long?, head: Boolean, withHeaders: Boolean) {
-        val connection = openRelay(value, start, end)
+        val stream = openRelay(value, start, end)
+        var keepSocketAlive = false
         try {
-            val status = connection.responseCode
+            val status = stream.code
             if (status !in 200..299) {
+                keepSocketAlive = true
                 if (withHeaders) upstreamFailure(value, output)
                 return
             }
-            val partial = status == HttpURLConnection.HTTP_PARTIAL
+            val partial = status == 206
             if (partial) {
-                val returnedStart = Regex("bytes (\\d+)-").find(connection.getHeaderField("Content-Range").orEmpty())?.groupValues?.get(1)?.toLongOrNull()
+                val returnedStart = Regex("bytes (\\d+)-").find(stream.header("Content-Range").orEmpty())?.groupValues?.get(1)?.toLongOrNull()
                 if (returnedStart != start) {
                     value.bypass = true
                     if (withHeaders) { upstreamFailure(value, output); return }
@@ -2199,28 +2305,34 @@ internal class StreamingCacheProxy(
                 if (withHeaders) { upstreamFailure(value, output); return }
                 throw java.io.IOException("Range not supported")
             }
-            val totalLength = connection.getHeaderField("Content-Range").orEmpty().substringAfterLast('/', "").toLongOrNull() ?: connection.contentLengthLong.takeIf { it >= 0L }
-            val receivedLength = if (partial) connection.contentLengthLong else connection.contentLengthLong.takeIf { it >= 0 }?.minus(start) ?: -1L
+            val totalLength = stream.header("Content-Range").orEmpty().substringAfterLast('/', "").toLongOrNull() ?: stream.contentLength.takeIf { it >= 0L }
+            val receivedLength = if (partial) stream.contentLength else stream.contentLength.takeIf { it >= 0 }?.minus(start) ?: -1L
             val length = end?.let { if (receivedLength >= 0L) min(receivedLength, it - start + 1L) else it - start + 1L } ?: receivedLength
             if (withHeaders) {
-                val headers = mutableMapOf("Content-Type" to (connection.contentType ?: value.mime), "Accept-Ranges" to "bytes")
+                val headers = mutableMapOf("Content-Type" to stream.contentType.ifBlank { value.mime }, "Accept-Ranges" to "bytes")
                 if (length >= 0) headers["Content-Length"] = length.toString()
-                connection.getHeaderField("Content-Range")?.let { headers["Content-Range"] = it }
+                stream.header("Content-Range")?.let { headers["Content-Range"] = it }
                 if (!partial && start > 0L && totalLength != null && length >= 0L) headers["Content-Range"] = "bytes $start-${start + length - 1}/$totalLength"
                 respond(output, if (partial || (start > 0L && totalLength != null)) 206 else 200, headers)
             }
             if (head) return
-            connection.inputStream.use { input ->
-                val buffer = ByteArray(StreamCacheTuning.ReadBytes)
-                var remaining = end?.let { it - start + 1 } ?: Long.MAX_VALUE
-                while (!closed && remaining > 0) {
-                    val count = input.read(buffer, 0, min(buffer.size.toLong(), remaining).toInt())
-                    if (count < 0) break
-                    output.write(buffer, 0, count)
-                    remaining -= count
+            val source = stream.bodySource() ?: return
+            val buffer = ByteArray(StreamCacheTuning.ReadBytes)
+            var remaining = end?.let { it - start + 1 } ?: Long.MAX_VALUE
+            while (!closed && remaining > 0) {
+                val count = source.read(buffer, 0, min(buffer.size.toLong(), remaining).toInt())
+                if (count < 0) {
+                    keepSocketAlive = true
+                    break
                 }
+                output.write(buffer, 0, count)
+                remaining -= count
             }
-        } finally { value.relays -= connection; connection.disconnect() }
+            if (remaining == 0L) keepSocketAlive = true
+        } finally {
+            value.relayCalls -= stream.call
+            if (keepSocketAlive) stream.close() else stream.cancelAndClose()
+        }
     }
 
     /** 输入：缓存预算；输出：仅逐出未使用/已看过分片，活动文件不边下载边逐出重下。 */
@@ -2300,16 +2412,18 @@ internal class StreamingCacheProxy(
         acceptor.shutdownNow()
         clients.shutdownNow()
         control.shutdownNow()
-        // disconnect 可能触及系统网络实现，另在线程清理，不阻塞 Compose 主线程。
+        // cancel 与连接池回收另在后台线程清理，不阻塞 Compose 主线程。
         Thread({
+            runCatching { httpClient.dispatcher.cancelAll() }
             acceptedSockets.forEach { runCatching { it.close() } }
             acceptedSockets.clear()
             entries.values.forEach { entry ->
-                runCatching { entry.connection?.disconnect() }
-                entry.segmentedConnections.forEach { runCatching { it.disconnect() } }
-                entry.relays.forEach { runCatching { it.disconnect() } }
+                runCatching { entry.activeCall?.cancel() }
+                entry.segmentedCalls.forEach { runCatching { it.cancel() } }
+                entry.relayCalls.forEach { runCatching { it.cancel() } }
                 entry.sockets.forEach { runCatching { it.close() } }
             }
+            runCatching { httpClient.connectionPool.evictAll() }
         }, "Moying-CacheClose").apply { isDaemon = true; start() }
     }
 

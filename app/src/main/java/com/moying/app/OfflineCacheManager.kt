@@ -41,10 +41,11 @@ internal data class OfflineRecord(
     val updatedAt: Long = 0L,
     val headers: Map<String, String> = emptyMap(),
     val sourceEpisode: Episode? = null,
-    /** 以下三项仅为运行期实时测速/并发状态，不写入磁盘 JSON。 */
+    /** 以下四项仅为运行期实时测速/并发状态，不写入磁盘 JSON。 */
     val bytesPerSecond: Long = 0L,
     val activeConnections: Int = 0,
     val segmented: Boolean = false,
+    val throttled: Boolean = false,
 ) {
     val downloadPercent: Int? get() = progress?.let { (it * 100f).toInt().coerceIn(0, 99) }
 }
@@ -184,6 +185,7 @@ internal class OfflineCacheManager internal constructor(
                 bytesPerSecond = 0L,
                 activeConnections = 0,
                 segmented = false,
+                throttled = false,
                 updatedAt = System.currentTimeMillis(),
             )
             cancelledKeys += cacheKey
@@ -380,6 +382,7 @@ internal class OfflineCacheManager internal constructor(
                 bytesPerSecond = 0L,
                 activeConnections = 0,
                 segmented = false,
+                throttled = false,
                 updatedAt = System.currentTimeMillis(),
             )
             cancelledKeys -= key
@@ -408,6 +411,7 @@ internal class OfflineCacheManager internal constructor(
                                 bytesPerSecond = progress.bytesPerSecond,
                                 activeConnections = progress.activeConnections,
                                 segmented = progress.segmented,
+                                throttled = progress.throttled,
                             )
                         }
                     }
@@ -450,6 +454,7 @@ internal class OfflineCacheManager internal constructor(
                         bytesPerSecond = 0L,
                         activeConnections = 0,
                         segmented = false,
+                        throttled = false,
                         updatedAt = now,
                     )
                     result.success -> current.copy(
@@ -460,6 +465,7 @@ internal class OfflineCacheManager internal constructor(
                         bytesPerSecond = 0L,
                         activeConnections = 0,
                         segmented = false,
+                        throttled = false,
                         updatedAt = now,
                     )
                     result.waitingForNetwork || !canDownloadNow() -> current.copy(
@@ -469,6 +475,7 @@ internal class OfflineCacheManager internal constructor(
                         bytesPerSecond = 0L,
                         activeConnections = 0,
                         segmented = false,
+                        throttled = false,
                         updatedAt = now,
                     )
                     result.cancelled -> current.copy(
@@ -477,6 +484,7 @@ internal class OfflineCacheManager internal constructor(
                         bytesPerSecond = 0L,
                         activeConnections = 0,
                         segmented = false,
+                        throttled = false,
                         updatedAt = now,
                     )
                     else -> current.copy(
@@ -486,6 +494,7 @@ internal class OfflineCacheManager internal constructor(
                         bytesPerSecond = 0L,
                         activeConnections = 0,
                         segmented = false,
+                        throttled = false,
                         updatedAt = now,
                     )
                 }
@@ -537,7 +546,7 @@ internal class OfflineCacheManager internal constructor(
     }
 
     fun refreshAvailableSpace() {
-        main.post { state = state.copy(availableBytes = cache.availableDiskBytes()) }
+        main.post { state = state.copy(availableBytes = cache.availableDiskBytes(forceRefresh = true)) }
     }
 
     private fun wake() = synchronized(lock) { lock.notifyAll() }
