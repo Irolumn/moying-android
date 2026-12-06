@@ -1756,21 +1756,49 @@ fun PlayerScreen(
             }
         }
         if (splitLayout) {
-            Row(Modifier.fillMaxWidth().weight(Theme.Size.Weight).padding(bottom = bottomPadding)) {
+            // 平板横屏分栏播放舞台：左侧圆角影院舞台 + 等宽控制栏，右侧完整高度详情与多列选集。
+            Row(
+                Modifier.fillMaxWidth().weight(Theme.Size.Weight)
+                    .padding(start = Theme.Space.Large, end = Theme.Space.Small, top = Theme.Space.Small, bottom = bottomPadding),
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+            ) {
                 BoxWithConstraints(Modifier.weight(Theme.Layout.PlayerSplitMainWeight).fillMaxHeight()) {
+                    val paneMaxWidth = maxWidth
                     val stageAspect = videoAspect.coerceAtLeast(Theme.Size.MinPortraitVideoAspect)
-                    val stageHeight = (maxHeight - Theme.Size.PlayerControlsHeight - 48.dp - Theme.Space.Small).coerceAtLeast(Theme.Space.None)
-                    val stageWidth = minOf(maxWidth, stageHeight * stageAspect)
-                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                        videoStage(Modifier.width(stageWidth).aspectRatio(stageAspect))
-                        controlsBar()
+                    val singleRowControls = paneMaxWidth >= 560.dp && LocalDensity.current.fontScale <= 1.15f
+                    val controlsAllowance = if (singleRowControls) Theme.Size.PlayerControlsHeight + 28.dp
+                        else Theme.Size.PlayerControlsHeight + 76.dp
+                    val stageHeight = (maxHeight - controlsAllowance).coerceAtLeast(Theme.Space.None)
+                    val stageWidth = minOf(paneMaxWidth, stageHeight * stageAspect)
+                    val stageShape = RoundedCornerShape(20.dp)
+                    Column(
+                        Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small, Alignment.CenterVertically),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        videoStage(
+                            Modifier.width(stageWidth)
+                                .aspectRatio(stageAspect)
+                                .appleFloatingShadow(stageShape, elevation = 18.dp)
+                                .clip(stageShape)
+                                .border(Theme.Space.Hairline, Theme.Glass.RimLight, stageShape),
+                        )
+                        Box(Modifier.width(stageWidth.coerceAtLeast(minOf(paneMaxWidth, 560.dp)))) {
+                            controlsBar()
+                        }
                     }
                 }
                 details(Modifier.weight(Theme.Layout.PlayerSplitSideWeight).fillMaxHeight())
             }
         } else {
-            videoStage(if (fullscreen) Modifier.fillMaxWidth().weight(Theme.Size.FullscreenWeight)
-                else Modifier.fillMaxWidth().aspectRatio(videoAspect.coerceAtLeast(Theme.Size.MinPortraitVideoAspect)))
+            val portraitStageModifier = when {
+                fullscreen -> Modifier.fillMaxWidth().weight(Theme.Size.FullscreenWeight)
+                windowLayout.isLargeScreen -> Modifier.fillMaxWidth()
+                    .aspectRatio(videoAspect.coerceAtLeast(Theme.Size.MinPortraitVideoAspect))
+                    .heightIn(max = 380.dp)
+                else -> Modifier.fillMaxWidth().aspectRatio(videoAspect.coerceAtLeast(Theme.Size.MinPortraitVideoAspect))
+            }
+            videoStage(portraitStageModifier)
             if (!fullscreen) controlsBar()
             if (!fullscreen) details(Modifier.fillMaxWidth().weight(Theme.Size.Weight))
         }
@@ -1891,7 +1919,10 @@ private fun PlaybackControls(
     modifier: Modifier = Modifier,
     onIntroSettings: (() -> Unit)? = null,
 ) {
-    Column(modifier.fillMaxWidth().padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall)) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall)) {
+    // 按实际控件容器宽度与字号决定单排还是双排：平板宽容器走单排大间距释放视频高度，手机竖屏走双排对角隔离防误触。
+    val wideSingleRow = !fullscreen && maxWidth >= 560.dp && LocalDensity.current.fontScale <= 1.15f
+    Column(Modifier.fillMaxWidth()) {
         key(playbackKey) {
             SeekBar(
                 position, knownDuration, onSeek,
@@ -1946,25 +1977,29 @@ private fun PlaybackControls(
                     maxLines = 1,
                 )
             }
-            if (fullscreen) {
+            if (fullscreen || wideSingleRow) {
                 PlayerChip("${speed}×", onSpeed)
                 onIntroSettings?.let { PlayerChip("片头", it) }
-                scaleModeLabel?.let { label -> onCycleScale?.let { PlayerChip(label, it) } }
-                onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null) }
-                PlayerChip("选集", { onPanel("选集") })
-                PlayerChip("换源", { onPanel("换源") })
+                if (fullscreen) {
+                    scaleModeLabel?.let { label -> onCycleScale?.let { PlayerChip(label, it) } }
+                    onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null) }
+                    PlayerChip("选集", { onPanel("选集") })
+                    PlayerChip("换源", { onPanel("换源") })
+                } else {
+                    onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null) }
+                }
                 onEnterPip?.let {
                     Spacer(Modifier.width(Theme.Space.XSmall))
                     IconAction("小窗播放", Theme.IconPaths.Pip, it, tint = Theme.Colors.Secondary)
-                    Spacer(Modifier.width(Theme.Space.Small))
+                    Spacer(Modifier.width(Theme.Space.Medium))
                     Box(
                         Modifier.width(Theme.Space.Hairline)
                             .height(18.dp)
                             .background(Theme.Colors.Border.copy(alpha = 0.65f)),
                     )
-                    Spacer(Modifier.width(Theme.Space.Small))
+                    Spacer(Modifier.width(Theme.Space.Medium))
                 }
-                IconAction("退出全屏", Theme.IconPaths.Fullscreen, onToggleFullscreen)
+                IconAction(if (fullscreen) "退出全屏" else "全屏播放", Theme.IconPaths.Fullscreen, onToggleFullscreen)
             } else {
                 // 竖屏主行最右侧独享全屏按钮，与下排左侧的小窗按钮形成大跨度空间隔离，杜绝误触。
                 Box(
@@ -1980,7 +2015,7 @@ private fun PlaybackControls(
                 }
             }
         }
-        if (!fullscreen) {
+        if (!fullscreen && !wideSingleRow) {
             Box(
                 Modifier.fillMaxWidth()
                     .padding(vertical = 4.dp)
@@ -2019,6 +2054,7 @@ private fun PlaybackControls(
                 }
             }
         }
+    }
     }
 }
 

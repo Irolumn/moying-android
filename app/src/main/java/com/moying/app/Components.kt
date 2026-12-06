@@ -279,6 +279,105 @@ fun BottomNavigation(
     }
 }
 
+/**
+ * 平板横屏专属左侧悬浮液态玻璃导航栏（对标 iPadOS / visionOS 悬浮胶囊侧轨）：
+ * 释放全部纵向视口高度给片单网格、片库与分栏播放舞台，并严格位于系统 safeDrawing 区域内。
+ */
+@Composable
+internal fun TabletNavigationRail(
+    selected: String,
+    onNavigate: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val destinations = listOf(
+        "首页" to Theme.IconPaths.Home,
+        "播放" to Theme.IconPaths.Play,
+        "片库" to Theme.IconPaths.Library,
+    )
+    val railShape = RoundedCornerShape(28.dp)
+    val itemShape = RoundedCornerShape(20.dp)
+    val rimBrush = Brush.verticalGradient(
+        listOf(
+            Theme.Glass.RimLight,
+            Theme.Colors.Border.copy(alpha = 0.42f),
+            Theme.Glass.RimBottom,
+        ),
+    )
+    val feedback = LocalInteractionHaptics.current
+    AmbientGlassSurface(
+        modifier = modifier
+            .width(76.dp)
+            .appleFloatingShadow(railShape, elevation = 20.dp)
+            .border(Theme.Space.Hairline, rimBrush, railShape),
+        shape = railShape,
+        lightResponse = false,
+        style = CatalogGlassStyle.SCROLL,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            BrandIcon(Modifier.size(30.dp))
+            Box(
+                Modifier
+                    .width(30.dp)
+                    .height(Theme.Space.Hairline)
+                    .background(Theme.Colors.Border.copy(alpha = 0.55f)),
+            )
+            destinations.forEach { (label, path) ->
+                val isSelected = selected == label
+                val fill = if (isSelected) {
+                    Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.86f else 0.94f)
+                } else {
+                    Color.Transparent
+                }
+                val contentColor = if (isSelected) Theme.Colors.Accent else Theme.NavGlass.InactiveText
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(60.dp)
+                        .clip(itemShape)
+                        .background(fill)
+                        .then(
+                            if (isSelected) {
+                                Modifier.border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.42f), itemShape)
+                            } else Modifier,
+                        )
+                        .hapticClickable {
+                            if (!isSelected) feedback.detent()
+                            onNavigate(label)
+                        }
+                        .semantics {
+                            contentDescription = label
+                            role = Role.Tab
+                            this.selected = isSelected
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                ) {
+                    AppIcon(
+                        path,
+                        Modifier.size(Theme.BottomTabsGlass.IconSize),
+                        tint = contentColor,
+                    )
+                    AppText(
+                        label,
+                        style = Theme.Type.Caption.copy(
+                            fontSize = Theme.BottomTabsGlass.LabelSize,
+                            lineHeight = Theme.BottomTabsGlass.LabelLineHeight,
+                        ),
+                        color = contentColor,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** 输入：播放器进度；输出：Catalog 胶囊滑块，支持片头/片尾刻度触感与视觉标记。 */
 @Composable
 fun SeekBar(

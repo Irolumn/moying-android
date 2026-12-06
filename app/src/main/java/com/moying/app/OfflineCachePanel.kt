@@ -108,51 +108,42 @@ internal fun OfflineCacheContent(
             }
         }
 
-        // 每部已缓存影片以一张完整的液态玻璃大卡呈现（附海报封面与圆润剧集子块），避免堆叠扁长条。
-        groups.forEach { group ->
-            ScrollGlassContainer(Modifier.fillMaxWidth(), motion = motion) {
-                Column(
-                    Modifier.fillMaxWidth().padding(Theme.Space.Large),
-                    verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
-                    ) {
-                        if (group.movie.poster.isNotBlank()) {
-                            AssetImage(
-                                group.movie.poster,
-                                group.movie.title,
-                                Modifier.width(Theme.ScrollGlass.CompactPosterWidth)
-                                    .aspectRatio(Theme.Size.CoverAspect)
-                                    .clip(RoundedCornerShape(Theme.Radius.Poster)),
-                            )
-                        }
-                        Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
-                            WallpaperText(group.movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = 2)
-                            WallpaperText(
-                                "${group.records.size} 集 · ${formatSize(group.bytes)}",
-                                style = Theme.Type.Caption,
-                                color = Theme.Colors.Secondary,
-                                maxLines = 1,
-                            )
-                        }
-                        Box(
-                            Modifier.heightIn(min = 38.dp)
-                                .clip(RoundedCornerShape(Theme.Radius.Pill))
-                                .background(Theme.Colors.AccentSurface.copy(alpha = .76f))
-                                .hapticClickable { confirmMovie = group }
-                                .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
-                            contentAlignment = Alignment.Center,
+        // 每部已缓存影片以一张完整的液态玻璃大卡呈现；宽屏下按两列编排，避免超宽拉条且不嵌套懒网格。
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val twoColumn = maxWidth >= 680.dp && groups.size > 1
+            if (twoColumn) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
+                    groups.chunked(2).forEach { pair ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                            verticalAlignment = Alignment.Top,
                         ) {
-                            AppText("删整剧", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                            pair.forEach { group ->
+                                OfflineGroupCard(
+                                    group = group,
+                                    cache = cache,
+                                    motion = motion,
+                                    onDeleteMovie = { confirmMovie = group },
+                                    onOpenEpisode = onOpenEpisode,
+                                    modifier = Modifier.weight(Theme.Size.Weight),
+                                )
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(Theme.Size.Weight))
                         }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                        group.records.forEach { record ->
-                            OfflineRecordRow(record, cache, onOpenEpisode)
-                        }
+                }
+            } else {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
+                    groups.forEach { group ->
+                        OfflineGroupCard(
+                            group = group,
+                            cache = cache,
+                            motion = motion,
+                            onDeleteMovie = { confirmMovie = group },
+                            onOpenEpisode = onOpenEpisode,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
@@ -182,6 +173,63 @@ internal fun OfflineCacheContent(
                 confirmMovie = null
             },
         )
+    }
+}
+
+@Composable
+private fun OfflineGroupCard(
+    group: OfflineRecordGroup,
+    cache: OfflineCacheManager,
+    motion: ScrollGlassMotion?,
+    onDeleteMovie: () -> Unit,
+    onOpenEpisode: (String, String, Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ScrollGlassContainer(modifier, motion = motion) {
+        Column(
+            Modifier.fillMaxWidth().padding(Theme.Space.Large),
+            verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+            ) {
+                if (group.movie.poster.isNotBlank()) {
+                    AssetImage(
+                        group.movie.poster,
+                        group.movie.title,
+                        Modifier.width(Theme.ScrollGlass.CompactPosterWidth)
+                            .aspectRatio(Theme.Size.CoverAspect)
+                            .clip(RoundedCornerShape(Theme.Radius.Poster)),
+                    )
+                }
+                Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+                    WallpaperText(group.movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = 2)
+                    WallpaperText(
+                        "${group.records.size} 集 · ${formatSize(group.bytes)}",
+                        style = Theme.Type.Caption,
+                        color = Theme.Colors.Secondary,
+                        maxLines = 1,
+                    )
+                }
+                Box(
+                    Modifier.heightIn(min = 38.dp)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(Theme.Colors.AccentSurface.copy(alpha = .76f))
+                        .hapticClickable(onClick = onDeleteMovie)
+                        .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText("删整剧", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                group.records.forEach { record ->
+                    OfflineRecordRow(record, cache, onOpenEpisode)
+                }
+            }
+        }
     }
 }
 

@@ -148,16 +148,19 @@ internal fun HomeScreen(
 
     CompositionLocalProvider(LocalViewConfiguration provides gridTouch) {
     BoxWithConstraints(Modifier.fillMaxSize().nestedScroll(pullConnection)) {
-    val columns = (maxWidth.value / Theme.Layout.PosterColumnStep.value).toInt()
+    val wideContent = maxWidth >= 680.dp
+    val columnStep = if (wideContent) 168.dp else Theme.Layout.PosterColumnStep
+    val columns = (maxWidth.value / columnStep.value).toInt()
         .coerceIn(Theme.Layout.PosterColumnsMin, Theme.Layout.PosterColumnsMax)
-    val horizontalPadding = if (windowLayout.isWide) Theme.Space.XXLarge else Theme.Space.Page
+    val horizontalPadding = if (wideContent) Theme.Space.XXLarge else Theme.Space.Page
+    val gridGap = if (wideContent) Theme.Space.Large else Theme.Space.Medium
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         state = state.gridState,
         modifier = Modifier.fillMaxSize().graphicsLayer { translationY = pullIndicatorOffset * .35f },
         contentPadding = PaddingValues(start = horizontalPadding, end = horizontalPadding, bottom = bottomPadding),
-        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+        horizontalArrangement = Arrangement.spacedBy(gridGap),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Page),
     ) {
         item(key = "home-header", contentType = "header", span = { GridItemSpan(maxLineSpan) }) {
@@ -206,32 +209,108 @@ internal fun HomeScreen(
                 if (recent.isNotEmpty() && showRecommendations && panels.active != HomePanel.SEARCH) {
                     val (resumeMovie, resume) = recent.first()
                     Spacer(Modifier.height(Theme.Space.Page))
-                    CinemaResumeHeroCard(
-                        movie = resumeMovie,
-                        record = resume,
-                        loadingDeferred = deferNewPosters,
-                        heroState = heroState,
-                        hasMoreRecent = recent.size > 1,
-                        showingMoreRecent = showRecent,
-                        onToggleMoreRecent = { showRecent = !showRecent },
-                        onOpen = { onOpenMovie(resumeMovie, resume) },
-                    )
-                    if (showRecent && recent.size > 1) {
-                        Spacer(Modifier.height(Theme.Space.Small))
-                        ScrollGlassContainer {
-                            Column {
-                                recent.drop(1).forEach { (movie, record) ->
-                                    Row(Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
-                                        .hapticClickable { onOpenMovie(movie, record) }
-                                        .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
-                                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
-                                        verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            WallpaperText(movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = 2)
-                                            WallpaperText("${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)}",
-                                                style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                    if (wideContent) {
+                        // 平板宽屏双栏影院续播区：固定 236dp 电影横幅高度，不再按 2.1:1 拉伸吞掉整屏，右侧常驻最近观看。
+                        val heroHeight = 236.dp
+                        if (recent.size > 1) {
+                            Row(
+                                Modifier.fillMaxWidth().height(heroHeight),
+                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                CinemaResumeHeroCard(
+                                    movie = resumeMovie,
+                                    record = resume,
+                                    loadingDeferred = deferNewPosters,
+                                    heroState = heroState,
+                                    hasMoreRecent = false,
+                                    showingMoreRecent = false,
+                                    onToggleMoreRecent = {},
+                                    onOpen = { onOpenMovie(resumeMovie, resume) },
+                                    modifier = Modifier.weight(1.45f).fillMaxHeight(),
+                                    fixedHeight = heroHeight,
+                                )
+                                ScrollGlassContainer(Modifier.weight(1f).fillMaxHeight()) {
+                                    Column(
+                                        Modifier.fillMaxSize().padding(Theme.Space.Large),
+                                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                                    ) {
+                                        WallpaperText("最近观看", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                                        recent.drop(1).take(3).forEach { (movie, record) ->
+                                            Row(
+                                                Modifier.fillMaxWidth().weight(1f, fill = false)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .hapticClickable { onOpenMovie(movie, record) }
+                                                    .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
+                                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                if (movie.poster.isNotBlank()) {
+                                                    AssetImage(
+                                                        movie.poster,
+                                                        movie.title,
+                                                        Modifier.width(36.dp).aspectRatio(Theme.Size.CoverAspect)
+                                                            .clip(RoundedCornerShape(Theme.Radius.Poster)),
+                                                        loadingDeferred = deferNewPosters,
+                                                    )
+                                                }
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    WallpaperText(movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = 1)
+                                                    WallpaperText(
+                                                        "${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)}",
+                                                        style = Theme.Type.Micro,
+                                                        color = Theme.Colors.Secondary,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                                AppIcon(Theme.IconPaths.Play, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Accent)
+                                            }
                                         }
-                                        AppIcon(Theme.IconPaths.Play, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Secondary)
+                                    }
+                                }
+                            }
+                        } else {
+                            CinemaResumeHeroCard(
+                                movie = resumeMovie,
+                                record = resume,
+                                loadingDeferred = deferNewPosters,
+                                heroState = heroState,
+                                hasMoreRecent = false,
+                                showingMoreRecent = false,
+                                onToggleMoreRecent = {},
+                                onOpen = { onOpenMovie(resumeMovie, resume) },
+                                modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+                                fixedHeight = heroHeight,
+                            )
+                        }
+                    } else {
+                        CinemaResumeHeroCard(
+                            movie = resumeMovie,
+                            record = resume,
+                            loadingDeferred = deferNewPosters,
+                            heroState = heroState,
+                            hasMoreRecent = recent.size > 1,
+                            showingMoreRecent = showRecent,
+                            onToggleMoreRecent = { showRecent = !showRecent },
+                            onOpen = { onOpenMovie(resumeMovie, resume) },
+                        )
+                        if (showRecent && recent.size > 1) {
+                            Spacer(Modifier.height(Theme.Space.Small))
+                            ScrollGlassContainer {
+                                Column {
+                                    recent.drop(1).forEach { (movie, record) ->
+                                        Row(Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
+                                            .hapticClickable { onOpenMovie(movie, record) }
+                                            .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
+                                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f)) {
+                                                WallpaperText(movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = 2)
+                                                WallpaperText("${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)}",
+                                                    style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                                            }
+                                            AppIcon(Theme.IconPaths.Play, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Secondary)
+                                        }
                                     }
                                 }
                             }
@@ -361,8 +440,9 @@ internal fun HomeScreen(
     ) {
         CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
             val pillShape = RoundedCornerShape(Theme.Radius.Pill)
+            val pillWidth = if (wideContent) Modifier.widthIn(max = 720.dp).fillMaxWidth() else Modifier.fillMaxWidth()
             AmbientGlassSurface(
-                Modifier.fillMaxWidth().appleFloatingShadow(pillShape, elevation = 16.dp),
+                pillWidth.appleFloatingShadow(pillShape, elevation = 16.dp),
                 shape = pillShape,
                 lightResponse = false,
                 style = CatalogGlassStyle.SCROLL,
@@ -441,6 +521,8 @@ private fun CinemaResumeHeroCard(
     showingMoreRecent: Boolean,
     onToggleMoreRecent: () -> Unit,
     onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+    fixedHeight: Dp? = null,
 ) {
     val heroShape = RoundedCornerShape(24.dp)
     val rimBrush = Brush.verticalGradient(
@@ -469,9 +551,13 @@ private fun CinemaResumeHeroCard(
         (record.positionMillis.toFloat() / record.durationMillis).coerceIn(0f, 1f)
     } else 0f
 
+    val sizeModifier = if (fixedHeight != null) {
+        modifier.height(fixedHeight)
+    } else {
+        modifier.fillMaxWidth().aspectRatio(2.1f)
+    }
     Box(
-        Modifier.fillMaxWidth()
-            .aspectRatio(2.1f)
+        sizeModifier
             .appleFloatingShadow(heroShape, elevation = 20.dp)
             .clip(heroShape)
             .heroPosterAnchor(heroState, movie.id)

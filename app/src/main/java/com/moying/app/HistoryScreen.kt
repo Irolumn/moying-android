@@ -145,12 +145,79 @@ internal fun HistoryScreen(
         sectionNavigation.navigateTo(target)
     }
 
+    val windowLayout = LocalWindowLayout.current
+    val compactLandscapeHeader = windowLayout.useTabletSideRail
+    val horizontalInset = if (windowLayout.isWide) Theme.Space.XXLarge else Theme.ScrollGlass.PageInset
+
     Column(Modifier.fillMaxSize()) {
+        val effectiveTuning = switcherGlassTuning ?: LocalGlassTuning.current
+        if (compactLandscapeHeader) {
+            // 平板横屏单排集成顶栏：标题居左、三段玻璃切页胶囊居中、管理按钮居右，省下约 74dp 纵向空间。
+            Box(
+                Modifier.fillMaxWidth()
+                    .padding(start = horizontalInset, end = horizontalInset, top = Theme.Space.Large, bottom = Theme.Space.Small)
+                    .heightIn(min = 56.dp),
+            ) {
+                AppText("片库", style = Theme.Type.PageTitle, modifier = Modifier.align(Alignment.CenterStart))
+                CompositionLocalProvider(LocalGlassTuning provides effectiveTuning) {
+                    Box(Modifier.align(Alignment.Center).widthIn(max = 440.dp)) {
+                        LibrarySectionSwitcher(
+                            selectedIndex = section.ordinal,
+                            historyCount = history.size,
+                            favoriteCount = favorites.size,
+                            offlineCount = offlineCount,
+                            linkedPosition = sectionNavigation.position,
+                            onSelect = ::selectSection,
+                            onPagerDragStart = sectionNavigation::beginDrag,
+                            onPagerDragPosition = sectionNavigation::dragTo,
+                            onPagerDragEnd = { target, velocity ->
+                                if (target != LibrarySection.HISTORY.ordinal) editing = false
+                                sectionNavigation.finishDrag(target, velocity)
+                            },
+                            onPagerDragCancel = sectionNavigation::cancelDrag,
+                            glassEnabled = switcherGlassEnabled,
+                        )
+                    }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = section == LibrarySection.HISTORY && history.isNotEmpty(),
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
+                        scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+                    exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
+                        scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RollingNumericText(
+                            value = history.size,
+                            suffix = " 部",
+                            style = Theme.Type.NumericCaption,
+                            color = Theme.Colors.Muted,
+                            modifier = Modifier.padding(end = Theme.Space.Small),
+                        )
+                        AmbientGlassSurface(
+                            shape = RoundedCornerShape(Theme.Radius.Pill),
+                            style = CatalogGlassStyle.SCROLL,
+                            pressDeformation = true,
+                        ) {
+                            Box(
+                                Modifier.height(Theme.Size.Touch)
+                                    .hapticClickable { editing = !editing; confirmClear = false }
+                                    .padding(horizontal = Theme.Space.Large),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AppText(if (editing) "完成" else "管理", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
         Column(
             Modifier.fillMaxWidth()
                 .padding(
-                    start = Theme.ScrollGlass.PageInset,
-                    end = Theme.ScrollGlass.PageInset,
+                    start = horizontalInset,
+                    end = horizontalInset,
                     top = Theme.ScrollGlass.PageInset,
                     bottom = Theme.Space.Small,
                 ),
@@ -194,7 +261,6 @@ internal fun HistoryScreen(
                     }
                 }
             }
-            val effectiveTuning = switcherGlassTuning ?: LocalGlassTuning.current
             CompositionLocalProvider(LocalGlassTuning provides effectiveTuning) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     LibrarySectionSwitcher(
@@ -216,6 +282,7 @@ internal fun HistoryScreen(
                 }
             }
         }
+        }
 
         HorizontalPager(
             state = sectionPager,
@@ -231,8 +298,8 @@ internal fun HistoryScreen(
                         Modifier.fillMaxSize().nestedScroll(scrollMotion.connection),
                         state = listState,
                         contentPadding = PaddingValues(
-                            start = Theme.ScrollGlass.PageInset,
-                            end = Theme.ScrollGlass.PageInset,
+                            start = horizontalInset,
+                            end = horizontalInset,
                             top = Theme.Space.Small,
                             bottom = bottomPadding,
                         ),
@@ -316,8 +383,8 @@ internal fun HistoryScreen(
                         Modifier.fillMaxSize().nestedScroll(scrollMotion.connection),
                         state = favoritesGridState,
                         contentPadding = PaddingValues(
-                            start = Theme.ScrollGlass.PageInset,
-                            end = Theme.ScrollGlass.PageInset,
+                            start = horizontalInset,
+                            end = horizontalInset,
                             top = Theme.Space.Small,
                             bottom = bottomPadding,
                         ),
@@ -393,8 +460,8 @@ internal fun HistoryScreen(
                             Modifier.fillMaxSize().nestedScroll(scrollMotion.connection),
                             state = offlineGridState,
                             contentPadding = PaddingValues(
-                                start = Theme.ScrollGlass.PageInset,
-                                end = Theme.ScrollGlass.PageInset,
+                                start = horizontalInset,
+                                end = horizontalInset,
                                 top = Theme.Space.Small,
                                 bottom = bottomPadding,
                             ),

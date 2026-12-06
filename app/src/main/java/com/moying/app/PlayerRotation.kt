@@ -34,7 +34,8 @@ private enum class PlayerRotationAxis(val request: Int) {
 /** 输入：宿主、是否在播放页、窗口是否为大屏；输出：随前台生命周期释放的方向控制，不重建播放状态。 */
 @Composable
 internal fun rememberPlayerRotation(activity: ComponentActivity, inPlayer: Boolean, allowWideRotation: Boolean): PlayerRotationController {
-    val rotation = remember(activity) { PlayerRotationController(activity) }
+    // 构造期即写入初始方向策略，确保 ON_RESUME 与首帧绝不对横屏平板误发 SCREEN_ORIENTATION_PORTRAIT。
+    val rotation = remember(activity) { PlayerRotationController(activity, inPlayer, allowWideRotation) }
     DisposableEffect(rotation, activity) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -51,19 +52,22 @@ internal fun rememberPlayerRotation(activity: ComponentActivity, inPlayer: Boole
         }
     }
     SideEffect {
-        rotation.setPlayerActive(inPlayer)
-        rotation.setWideRotation(allowWideRotation)
+        rotation.sync(inPlayer = inPlayer, allowWideRotation = allowWideRotation)
     }
     return rotation
 }
 
 /** USER 负责自动旋转；传感器只判断何时安全撤销手动覆盖，避免方向请求与实际配置互相追逐。 */
-internal class PlayerRotationController(private val activity: ComponentActivity) {
+internal class PlayerRotationController(
+    private val activity: ComponentActivity,
+    initialPlayerActive: Boolean = false,
+    initialWideRotation: Boolean = false,
+) {
     private val handler = Handler(Looper.getMainLooper())
     private val resolver = activity.contentResolver
-    private var playerActive = false
+    private var playerActive = initialPlayerActive
     private var foreground = false
-    private var wideRotation = false
+    private var wideRotation = initialWideRotation
     private var disposed = false
     private var autoRotation = false
     private var observingSettings = false
@@ -80,17 +84,27 @@ internal class PlayerRotationController(private val activity: ComponentActivity)
         }
     }
 
-    /** 输入：页面是否为播放页；输出：首页/历史固定竖屏，离开播放页时清除手动方向。 */
-    fun setPlayerActive(value: Boolean) {
+    /** 原子同步播放页状态与大屏自由旋转能力，避免先按默认小屏强锁竖屏造成平板冷启动闪转。 */
+    fun sync(inPlayer: Boolean, allowWideRotation: Boolean) {
         if (disposed) return
-        if (playerActive != value) {
-            playerActive = value
+        if (wideRotation != allowWideRotation) {
+            wideRotation = allowWideRotation
+            if (allowWideRotation) {
+                cancelRelease()
+                manualAxis = null
+            }
+        }
+        if (playerActive != inPlayer) {
+            playerActive = inPlayer
             cancelRelease()
-            if (!value) manualAxis = null
+            if (!inPlayer) manualAxis = null
             updateObservation()
         }
         applyPolicy()
     }
+
+    /** 输入：页面是否为播放页；输出：手机非播放页固定竖屏，平板全程自由方向，离开播放页清除手动方向。 */
+    fun setPlayerActive(value: Boolean) = sync(inPlayer = value, allowWideRotation = wideRotation)
 
     /** 输入：宿主是否处于 RESUMED；输出：仅前台观察设置和物理方向。 */
     fun setForeground(value: Boolean) {
@@ -101,19 +115,24 @@ internal class PlayerRotationController(private val activity: ComponentActivity)
     }
 
     /** 输入：窗口是否达到平板尺寸；输出：大窗口不再强制竖屏，小窗口保持原有竖屏策略。 */
-    fun setWideRotation(value: Boolean) {
-        if (disposed || wideRotation == value) return
-        wideRotation = value
-        applyPolicy()
-    }
+    fun setWideRotation(value: Boolean) = sync(inPlayer = playerActive, allowWideRotation = value)
 
     /** 输入：实际横屏布局；输出：优先读取尚在过渡中的手动意图，连续按键也不会误反转。 */
     fun isFullscreenRequested(actualFullscreen: Boolean): Boolean = playerActive &&
         (manualAxis?.let { it == PlayerRotationAxis.LANDSCAPE } ?: actualFullscreen)
 
-    /** 输入：当前实际布局和视频宽高比；输出：横屏视频全屏转横屏，竖屏视频全屏保持竖屏最大化。 */
+    /** 输入：当前实际布局和视频宽高比；输出：平板保持当前横竖方向直接沉浸全屏，手机横屏视频切横屏。 */
     fun toggleFullscreen(actualFullscreen: Boolean, videoAspect: Float = 16f / 9f) {
         if (!playerActive || disposed) return
+        if (wideRotation) {
+            // 平板（常配键盘/支架）进出全屏直接按当前方向放大/还原，绝不强行拧转屏幕方向。
+            if (manualAxis != null) {
+                manualAxis = null
+                applyPolicy()
+                updateSensor()
+            }
+            return
+        }
         if (isFullscreenRequested(actualFullscreen)) {
             releaseManualAxis()
         } else {
@@ -147,8 +166,8 @@ internal class PlayerRotationController(private val activity: ComponentActivity)
     private fun applyPolicy() {
         if (disposed || activity.isFinishing || activity.isDestroyed) return
         val requested = when {
-            !playerActive -> if (wideRotation) ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            wideRotation -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            !playerActive -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             else -> manualAxis?.request ?: ActivityInfo.SCREEN_ORIENTATION_USER
         }
         if (activity.requestedOrientation != requested) activity.requestedOrientation = requested

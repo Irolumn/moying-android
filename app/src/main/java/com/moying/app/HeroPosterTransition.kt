@@ -65,12 +65,21 @@ internal class HeroTransitionState {
         }
     }
 
+    fun clearVideoStageBounds() {
+        videoBounds = null
+    }
+
     fun isHidingAnchor(movieId: String): Boolean = activeFlight?.movieId == movieId
 
     fun isOpeningMovie(movieId: String): Boolean =
         activeFlight?.let { it.opening && it.movieId == movieId } == true
 
-    fun launchOpen(movie: Movie, fallbackTarget: Rect, reducedMotion: Boolean): Boolean {
+    fun launchOpen(
+        movie: Movie,
+        fallbackTarget: Rect,
+        reducedMotion: Boolean,
+        targetCornerRadius: Dp = 0.dp,
+    ): Boolean {
         if (reducedMotion || movie.poster.isBlank()) return false
         val origin = anchors[movie.id]?.takeIf { !it.isEmpty } ?: return false
         val target = videoBounds?.takeIf { !it.isEmpty } ?: fallbackTarget
@@ -82,13 +91,13 @@ internal class HeroTransitionState {
             from = origin,
             to = target,
             fromRadius = Theme.PlaygroundGlass.PosterRadius,
-            toRadius = 0.dp,
+            toRadius = targetCornerRadius,
             opening = true,
         )
         return true
     }
 
-    fun launchClose(movie: Movie, reducedMotion: Boolean): Boolean {
+    fun launchClose(movie: Movie, reducedMotion: Boolean, sourceCornerRadius: Dp = 0.dp): Boolean {
         if (reducedMotion || movie.poster.isBlank()) return false
         val origin = videoBounds?.takeIf { !it.isEmpty } ?: return false
         val target = anchors[movie.id]?.takeIf { !it.isEmpty } ?: return false
@@ -98,7 +107,7 @@ internal class HeroTransitionState {
             poster = movie.poster,
             from = origin,
             to = target,
-            fromRadius = 0.dp,
+            fromRadius = sourceCornerRadius,
             toRadius = Theme.PlaygroundGlass.PosterRadius,
             opening = false,
         )

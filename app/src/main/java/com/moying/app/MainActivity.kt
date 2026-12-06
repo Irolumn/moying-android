@@ -284,8 +284,8 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun MoyingApp() {
         val configuration = LocalConfiguration.current
-        val windowLayout = remember(configuration.screenWidthDp, configuration.screenHeightDp) {
-            WindowLayout(configuration.screenWidthDp, configuration.screenHeightDp)
+        val windowLayout = remember(configuration.screenWidthDp, configuration.screenHeightDp, configuration.smallestScreenWidthDp) {
+            WindowLayout(configuration.screenWidthDp, configuration.screenHeightDp, configuration.smallestScreenWidthDp)
         }
         val appearance = rememberAppAppearance(applicationContext)
         val offlineCache = remember { OfflineCacheManager.get(applicationContext) }
@@ -363,19 +363,23 @@ class MainActivity : ComponentActivity() {
         var initialRouteId by rememberSaveable { mutableStateOf(repository.history.find { it.movieId == movieId }?.routeId) }
         var initialPosition by rememberSaveable { mutableLongStateOf(repository.history.find { it.movieId == movieId }?.positionMillis ?: Playback.Start) }
         var playbackRequestId by rememberSaveable { mutableIntStateOf(0) }
+        LaunchedEffect(windowLayout) {
+            videoStageRect = null
+            heroTransition.clearVideoStageBounds()
+        }
         var immersive by remember { mutableStateOf(false) }
         var suppressAutoLandscape by remember { mutableStateOf(false) }
         var wasLandscape by remember { mutableStateOf(windowLayout.isLandscape) }
-        val autoLandscapeFullscreen = !windowLayout.isLargeScreen && windowLayout.isLandscape
-        LaunchedEffect(windowLayout.isLandscape) {
+        val autoLandscapeFullscreen = !windowLayout.isTablet && windowLayout.isLandscape
+        LaunchedEffect(windowLayout.isLandscape, windowLayout.isTablet) {
             if (!windowLayout.isLandscape) {
                 suppressAutoLandscape = false
-                if (wasLandscape) immersive = false
+                if (!windowLayout.isTablet && wasLandscape) immersive = false
             }
             wasLandscape = windowLayout.isLandscape
         }
         val floatingActive = FloatingPlayerWindow.isShowing
-        val rotation = rememberPlayerRotation(this@MainActivity, playerActive && !inPipMode && !floatingActive, windowLayout.isLargeScreen)
+        val rotation = rememberPlayerRotation(this@MainActivity, playerActive && !inPipMode && !floatingActive, windowLayout.isTablet)
         fun exitPlayerFullscreen() {
             immersive = false
             if (autoLandscapeFullscreen) suppressAutoLandscape = true
@@ -463,7 +467,10 @@ class MainActivity : ComponentActivity() {
         val solidFlatBackground = background == AppBackgroundStyle.SOLID && !timeTheme && !cinemaTheme && stylePack.ambientMotif == AmbientMotif.NONE
         SideEffect { ambientBackdrop.flatSolid = solidFlatBackground }
         val interactionHaptics = rememberInteractionHaptics()
-        val navigationContentPadding = Theme.Size.NavHeight + Theme.Space.Large + Theme.NavGlass.TetherUp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val navigationContentPadding = Theme.Size.NavHeight + Theme.Space.Large + Theme.NavGlass.TetherUp + navBarBottom
+        val showTabletRail = windowLayout.useTabletSideRail && !fullscreen && !inPipMode
+        val pageBottomPadding = if (showTabletRail) navBarBottom + Theme.Space.Large else navigationContentPadding
         PlaybackWindowBridge(
             controller = controller,
             playerActive = playerActive,
@@ -535,7 +542,9 @@ class MainActivity : ComponentActivity() {
             initialEpisode = history?.episode ?: Playback.FirstEpisode
             initialRouteId = history?.routeId
             initialPosition = history?.positionMillis ?: Playback.Start
-            val launchedHero = !playerActive && heroTransition.launchOpen(selected, estimatedVideoStageRect, reducedMotion)
+            val heroFallback = if (windowLayout.useTabletSideRail) Rect.Zero else estimatedVideoStageRect
+            val heroStageRadius = if (windowLayout.useTabletSideRail) 20.dp else 0.dp
+            val launchedHero = !playerActive && heroTransition.launchOpen(selected, heroFallback, reducedMotion, targetCornerRadius = heroStageRadius)
             if (launchedHero) pageNavigation.showListPage(Theme.PagerMotion.PlayerPage)
             else pageNavigation.navigateTo(Theme.PagerMotion.PlayerPage)
         }
@@ -640,7 +649,7 @@ class MainActivity : ComponentActivity() {
             if (fullscreen) {
                 exitPlayerFullscreen()
             } else if (pageNavigation.committedPage == Theme.PagerMotion.PlayerPage || pager.targetPage == Theme.PagerMotion.PlayerPage) {
-                movie?.let { heroTransition.launchClose(it, reducedMotion) }
+                movie?.let { heroTransition.launchClose(it, reducedMotion, sourceCornerRadius = if (windowLayout.useTabletSideRail) 20.dp else 0.dp) }
                 if (playerReturnPage == Theme.PagerMotion.HistoryPage) {
                     historyGridState.requestScrollToItem(historyReturnIndex, historyReturnOffset)
                 }
@@ -687,9 +696,13 @@ class MainActivity : ComponentActivity() {
                         animateAmbient = !fullscreen && !inPipMode && pageNavigation.activePage != Theme.PagerMotion.PlayerPage,
                     )
                 }
+                val railContentInset = if (showTabletRail) {
+                    Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.End))
+                        .padding(start = 96.dp)
+                } else Modifier
                 HorizontalPager(
                     state = pager,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(railContentInset),
                     beyondViewportPageCount = Theme.PagerMotion.AdjacentPages,
                     userScrollEnabled = false,
                     key = { Theme.PagerMotion.PageNames[it] },
@@ -700,7 +713,7 @@ class MainActivity : ComponentActivity() {
                                 HomeScreen(repository, homeState, ::openMovie, panels,
                                     posterGlass = appearance.glassTuningState(GlassArea.POSTER),
                                     panelGlass = appearance.glassTuningState(GlassArea.PANELS),
-                                    bottomPadding = navigationContentPadding + Theme.Space.Section,
+                                    bottomPadding = pageBottomPadding + Theme.Space.Section,
                                     heroState = heroTransition,
                                     onQuickActionMovie = { quickActionMovie = it })
                             }
@@ -710,7 +723,7 @@ class MainActivity : ComponentActivity() {
                                 HistoryScreen(
                                     repository = repository,
                                     onOpenMovie = ::openMovie,
-                                    bottomPadding = navigationContentPadding + Theme.Space.Page,
+                                    bottomPadding = pageBottomPadding + Theme.Space.Page,
                                     listState = historyGridState,
                                     returnOrder = historyReturnOrder,
                                     offlineCache = offlineCache,
@@ -738,7 +751,7 @@ class MainActivity : ComponentActivity() {
                                     playbackSession = playbackSession,
                                     playbackOwner = playbackOwner,
                                     onSwitchMovie = { target, history -> openMovie(target, history) },
-                                    bottomPadding = navigationContentPadding,
+                                    bottomPadding = pageBottomPadding,
                                     active = playerActive,
                                     surfaceVisible = playerSurfaceVisible.value && (!floatingActive || returningFromFloating),
                                     routesOverride = if (offlineMode) {
@@ -770,10 +783,27 @@ class MainActivity : ComponentActivity() {
             if (!fullscreen && !inPipMode) {
                 HeroPosterOverlay(heroTransition, Modifier.matchParentSize())
             }
-            if (!fullscreen && !inPipMode) {
+            if (!fullscreen && !inPipMode && !showTabletRail) {
                 BottomNavigationScrim(dark, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
             }
-            if (!fullscreen && !inPipMode) Box(Modifier.align(Alignment.BottomCenter).then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier)) {
+            if (showTabletRail) {
+                Box(
+                    Modifier.align(Alignment.CenterStart)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
+                        .padding(start = Theme.Space.Medium)
+                        .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier),
+                ) {
+                    CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.NAVIGATION)) {
+                        TabletNavigationRail(
+                            selected = screen,
+                            onNavigate = { destination ->
+                                navigateToPage(Theme.PagerMotion.PageNames.indexOf(destination).coerceAtLeast(Theme.PagerMotion.HomePage))
+                            },
+                        )
+                    }
+                }
+            }
+            if (!fullscreen && !inPipMode && !showTabletRail) Box(Modifier.align(Alignment.BottomCenter).then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier)) {
                 CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.NAVIGATION)) {
                     BottomNavigation(screen, onNavigate = { destination ->
                         navigateToPage(Theme.PagerMotion.PageNames.indexOf(destination).coerceAtLeast(Theme.PagerMotion.HomePage))
@@ -942,7 +972,7 @@ class MainActivity : ComponentActivity() {
                 toastHost = toastHost,
                 hidden = inPipMode,
                 reducedMotion = reducedMotion,
-                bottomPadding = if (fullscreen) Theme.Space.XXLarge else navigationContentPadding + Theme.Space.Medium,
+                bottomPadding = if (fullscreen || showTabletRail) navBarBottom + Theme.Space.XXLarge else navigationContentPadding + Theme.Space.Medium,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
