@@ -344,9 +344,16 @@ class MainActivity : ComponentActivity() {
         val playerSurfaceVisible = remember(pageNavigation) {
             derivedStateOf(structuralEqualityPolicy()) {
                 val playerPage = Theme.PagerMotion.PlayerPage
-                (pageNavigation.committedPage == playerPage || pager.targetPage == playerPage) &&
-                    kotlin.math.abs(pageNavigation.position.value - playerPage) < .5f
+                if (!pageNavigation.navDragging && !pageNavigation.isTransitioning) {
+                    pageNavigation.committedPage == playerPage
+                } else {
+                    (pageNavigation.committedPage == playerPage || pager.targetPage == playerPage) &&
+                        kotlin.math.abs(pageNavigation.position.value - playerPage) < .5f
+                }
             }
+        }
+        LaunchedEffect(configuration.orientation, configuration.screenWidthDp) {
+            pageNavigation.restorePosition()
         }
         val firstMovie = repository.fallbackMovie
         var movieId by rememberSaveable { mutableStateOf(playbackSession.selection?.movieId ?: repository.history.firstOrNull()?.movieId ?: "") }
@@ -357,12 +364,31 @@ class MainActivity : ComponentActivity() {
         var initialPosition by rememberSaveable { mutableLongStateOf(repository.history.find { it.movieId == movieId }?.positionMillis ?: Playback.Start) }
         var playbackRequestId by rememberSaveable { mutableIntStateOf(0) }
         var immersive by remember { mutableStateOf(false) }
+        var suppressAutoLandscape by remember { mutableStateOf(false) }
+        var wasLandscape by remember { mutableStateOf(windowLayout.isLandscape) }
+        val autoLandscapeFullscreen = !windowLayout.isLargeScreen && windowLayout.isLandscape
+        LaunchedEffect(windowLayout.isLandscape) {
+            if (!windowLayout.isLandscape) {
+                suppressAutoLandscape = false
+                if (wasLandscape) immersive = false
+            }
+            wasLandscape = windowLayout.isLandscape
+        }
         val floatingActive = FloatingPlayerWindow.isShowing
         val rotation = rememberPlayerRotation(this@MainActivity, playerActive && !inPipMode && !floatingActive, windowLayout.isLargeScreen)
+        fun exitPlayerFullscreen() {
+            immersive = false
+            if (autoLandscapeFullscreen) suppressAutoLandscape = true
+            rotation.exitFullscreen()
+        }
+        fun enterPlayerFullscreen() {
+            suppressAutoLandscape = false
+            immersive = true
+            rotation.toggleFullscreen(false, controller.videoAspectRatio ?: Theme.Size.VideoAspect)
+        }
         val overlayPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             if (FloatingPlayerWindow.canDraw(this@MainActivity)) {
-                immersive = false
-                rotation.exitFullscreen()
+                exitPlayerFullscreen()
                 if (!launchFloatingWindow(moveToBack = true)) {
                     toastHost.show("当前暂无可小窗播放的视频")
                 }
@@ -375,8 +401,7 @@ class MainActivity : ComponentActivity() {
         }
         fun openSmallWindow() {
             if (FloatingPlayerWindow.canDraw(this@MainActivity)) {
-                immersive = false
-                rotation.exitFullscreen()
+                exitPlayerFullscreen()
                 if (!launchFloatingWindow(moveToBack = true) && canUsePip()) {
                     enterPipNow()
                 }
@@ -390,7 +415,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        val fullscreen = playerActive && (immersive || inPipMode)
+        val fullscreen = playerActive && (immersive || inPipMode || (autoLandscapeFullscreen && !suppressAutoLandscape))
         val movie = (if (offlineMode) offlineCache.movieFor(movieId) else null) ?: repository.getMovie(movieId) ?: firstMovie
 
         // 动态影院主题：从当前观看（或最近观看）影片海报提取低开销氛围主色。
@@ -465,7 +490,12 @@ class MainActivity : ComponentActivity() {
                 }
             },
         )
-        LaunchedEffect(playerActive) { if (!playerActive) immersive = false }
+        LaunchedEffect(playerActive) {
+            if (!playerActive) {
+                immersive = false
+                suppressAutoLandscape = false
+            }
+        }
         SleepTimerTicker(sleepTimer) {
             controller.pause()
             playbackSession.saveProgress(repository)
@@ -608,8 +638,7 @@ class MainActivity : ComponentActivity() {
         // 首页返回二次确认防误退，其余页面正常返回上一级。
         BackHandler(enabled = !inPipMode) {
             if (fullscreen) {
-                immersive = false
-                rotation.exitFullscreen()
+                exitPlayerFullscreen()
             } else if (pageNavigation.committedPage == Theme.PagerMotion.PlayerPage || pager.targetPage == Theme.PagerMotion.PlayerPage) {
                 movie?.let { heroTransition.launchClose(it, reducedMotion) }
                 if (playerReturnPage == Theme.PagerMotion.HistoryPage) {
@@ -704,8 +733,7 @@ class MainActivity : ComponentActivity() {
                                     controller = controller,
                                     fullscreen = fullscreen,
                                     onFullscreen = {
-                                        immersive = !immersive
-                                        rotation.toggleFullscreen(fullscreen, controller.videoAspectRatio ?: Theme.Size.VideoAspect)
+                                        if (fullscreen) exitPlayerFullscreen() else enterPlayerFullscreen()
                                     },
                                     playbackSession = playbackSession,
                                     playbackOwner = playbackOwner,

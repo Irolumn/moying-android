@@ -35,33 +35,43 @@ private class VideoSurfaceBinding {
     private var controller: PlayerController? = null
     private var backdrop: VideoBackdrop? = null
     private var surfaceReady = false
+    private var attachedSurface: android.view.Surface? = null
     private var bounds = Rect.Zero
+    private fun attachIfValid(holder: SurfaceHolder) {
+        val surface = holder.surface
+        if (surface == null || !surface.isValid) return
+        surfaceReady = true
+        if (attachedSurface === surface) return
+        attachedSurface = surface
+        controller?.attachSurface(holder)
+    }
     private val callback = object : SurfaceHolder.Callback {
         override fun surfaceCreated(holder: SurfaceHolder) {
             if (view?.holder !== holder) return
-            surfaceReady = true
-            controller?.attachSurface(holder)
+            attachIfValid(holder)
         }
 
-        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) { }
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+            if (view?.holder !== holder) return
+            if (width > 0 && height > 0) attachIfValid(holder)
+        }
 
         override fun surfaceDestroyed(holder: SurfaceHolder) {
             if (view?.holder !== holder) return
             surfaceReady = false
+            attachedSurface = null
             controller?.detachSurface(holder)
         }
     }
     private val attachment = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(attached: View) {
             val source = view ?: return
-            if (source.holder.surface.isValid) {
-                surfaceReady = true
-                controller?.attachSurface(source.holder)
-            }
+            attachIfValid(source.holder)
         }
         override fun onViewDetachedFromWindow(detached: View) {
             view?.holder?.let { controller?.detachSurface(it) }
             surfaceReady = false
+            attachedSurface = null
         }
     }
 
@@ -70,14 +80,15 @@ private class VideoSurfaceBinding {
         if (view !== source) {
             release()
             view = source
-            surfaceReady = source.holder.surface.isValid
+            surfaceReady = source.holder.surface?.isValid == true
             source.holder.addCallback(callback)
             source.addOnAttachStateChangeListener(attachment)
         }
         if (controller !== nextController) {
             if (surfaceReady) controller?.detachSurface(source.holder)
             controller = nextController
-            if (surfaceReady) nextController.attachSurface(source.holder)
+            attachedSurface = null
+            if (surfaceReady) attachIfValid(source.holder)
         }
         if (backdrop !== nextBackdrop) {
             backdrop?.detach(source)
@@ -104,6 +115,7 @@ private class VideoSurfaceBinding {
         controller = null
         backdrop = null
         surfaceReady = false
+        attachedSurface = null
         bounds = Rect.Zero
     }
 }

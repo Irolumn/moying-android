@@ -189,6 +189,10 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         private set
     override var bufferedPosition by mutableLongStateOf(0L)
         private set
+    override var bufferingBytesPerSecond by mutableLongStateOf(0L)
+        private set
+    override var multiStreamBuffering by mutableStateOf(false)
+        private set
     override var nextPreloadReady by mutableStateOf(false)
         private set
     override var nextBufferedDuration by mutableLongStateOf(0L)
@@ -214,7 +218,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         }
         else if (current != null && prepared) {
             runCatching { applyOutputSurface(current) }
-                .onFailure { fail("视频画面暂不可用") }
+                .onFailure { fail("视频画面暂不可用", recoverable = true); return }
             if (awaitingResumeSeek || nativeBuffering) {
                 isBuffering = playRequested
                 armNetworkWatchdog(current)
@@ -237,7 +241,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             openSource()
         } else if (current != null && prepared) {
             runCatching { applyOutputSurface(current) }
-                .onFailure { fail("视频画面暂不可用") }
+                .onFailure { fail("视频画面暂不可用", recoverable = true); return }
             if (awaitingResumeSeek || nativeBuffering) {
                 isBuffering = playRequested
                 armNetworkWatchdog(current)
@@ -893,6 +897,8 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         streamCache?.let {
             it.playbackSpeed = playbackSpeed
             it.foregroundBuffering = playRequested && isBuffering
+            multiStreamBuffering = it.multiStreamBufferActive()
+            bufferingBytesPerSecond = if (playRequested && isBuffering) it.playbackBytesPerSecond() else 0L
             it.updatePosition(resumePosition)
         }
     }

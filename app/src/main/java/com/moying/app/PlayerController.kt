@@ -29,6 +29,10 @@ interface PlayerController {
     val videoAspectRatio: Float? get() = null
     /** 系统网络缓冲回调换算出的媒体位置（毫秒），不是磁盘缓存大小。 */
     val bufferedPosition: Long get() = 0L
+    /** 在线播放代理实测缓冲速率（字节/秒），用于缓冲态直观提示当前吞吐。 */
+    val bufferingBytesPerSecond: Long get() = 0L
+    /** 当前是否已激活多路并行缓冲（Wi-Fi 且开关开启）。 */
+    val multiStreamBuffering: Boolean get() = false
     val nextPreloadReady: Boolean get() = false
     /** 下一集实际连续缓存/平台报告的可播放时间；未知时为 0，不按下载字节猜测秒数。 */
     val nextBufferedDuration: Long get() = 0L

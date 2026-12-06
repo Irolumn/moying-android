@@ -134,6 +134,7 @@ internal object PlaybackNetworkPreferences {
     private const val AutoPipOnLeaveKey = "auto-pip-on-leave"
     private const val PlaybackEngineKey = "playback-engine"
     private const val DownloadConcurrencyKey = "download-concurrency"
+    private const val MultiStreamBufferKey = "multi-stream-buffer"
 
     /** 默认仅 Wi-Fi 预缓存，移动数据下只按播放进度缓存当前集。 */
     fun read(context: Context): Boolean =
@@ -199,6 +200,14 @@ internal object PlaybackNetworkPreferences {
 
     fun writeDownloadConcurrency(context: Context, mode: DownloadConcurrencyMode) {
         context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putString(DownloadConcurrencyKey, mode.name).apply()
+    }
+
+    /** 在线播放多路并行缓冲：默认开启，Wi-Fi 下并发预缓冲多片 HLS / MP4 分块以减少卡顿。 */
+    fun readMultiStreamBuffer(context: Context): Boolean =
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).getBoolean(MultiStreamBufferKey, true)
+
+    fun writeMultiStreamBuffer(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putBoolean(MultiStreamBufferKey, enabled).apply()
     }
 }
 
@@ -348,6 +357,8 @@ class AppAppearanceState internal constructor(private val context: Context) {
     val playbackEngine: PlaybackEngine get() = selectedPlaybackEngine
     private var selectedDownloadConcurrency by mutableStateOf(PlaybackNetworkPreferences.readDownloadConcurrency(context))
     val downloadConcurrency: DownloadConcurrencyMode get() = selectedDownloadConcurrency
+    private var selectedMultiStreamBuffer by mutableStateOf(PlaybackNetworkPreferences.readMultiStreamBuffer(context))
+    val multiStreamBuffer: Boolean get() = selectedMultiStreamBuffer
     private var selectedWallpaperSoftness by mutableFloatStateOf(
         preferences.getFloat("wallpaper-softness", 0.25f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.25f,
     )
@@ -404,6 +415,12 @@ class AppAppearanceState internal constructor(private val context: Context) {
         if (selectedDownloadConcurrency == mode) return
         selectedDownloadConcurrency = mode
         PlaybackNetworkPreferences.writeDownloadConcurrency(context, mode)
+    }
+
+    fun setMultiStreamBuffer(enabled: Boolean) {
+        if (selectedMultiStreamBuffer == enabled) return
+        selectedMultiStreamBuffer = enabled
+        PlaybackNetworkPreferences.writeMultiStreamBuffer(context, enabled)
     }
 
     fun setWallpaperSoftness(value: Float) {

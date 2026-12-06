@@ -810,12 +810,24 @@ fun PlayerScreen(
         }
     }
 
+    // 跨竖屏、全屏、平板分栏与系统画中画共享同一份 VideoSurface 组合身份，旋转/切布局绝不销毁重建 SurfaceView。
+    val movableVideoSurface = remember(controller) {
+        movableContentOf<Modifier, VideoBackdrop?> { surfaceModifier, surfaceBackdrop ->
+            VideoSurface(controller, surfaceModifier, surfaceBackdrop)
+        }
+    }
+    val engineStatusLabel = if (controller.multiStreamBuffering) {
+        "${controller.engineBadge} · 多路"
+    } else {
+        controller.engineBadge
+    }
+
     // 画中画小窗模式：只保留纯视频画布，不渲染任何浮层、状态栏或详情列表。
     if (pipMode) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Theme.Colors.Black).clipToBounds()) {
             val videoWidth = minOf(maxWidth, maxHeight * videoAspect)
             if (surfaceVisible && (active || playbackSession.selection?.movieId == movie.id)) {
-                VideoSurface(controller, Modifier.size(videoWidth, videoWidth / videoAspect).align(Alignment.Center), null)
+                movableVideoSurface(Modifier.size(videoWidth, videoWidth / videoAspect).align(Alignment.Center), null)
             }
         }
         return
@@ -896,7 +908,7 @@ fun PlayerScreen(
                     VideoScaleMode.STRETCH -> maxWidth to maxHeight
                 }
             if (surfaceVisible && (active || playbackSession.selection?.movieId == movie.id)) {
-                VideoSurface(controller, Modifier.size(videoWidth, videoHeight).align(Alignment.Center), backdrop)
+                movableVideoSurface(Modifier.size(videoWidth, videoHeight).align(Alignment.Center), backdrop)
             }
             // 海报飞入前目标区域保持黑底，避免出现两张海报重叠；落地瞬间无缝切换为舞台海报并维持至视频首帧渲染完成。
             if (heroOpeningActive) {
@@ -958,7 +970,9 @@ fun PlayerScreen(
                         resolving -> "正在解析播放地址…"
                         error != null -> error
                         currentUrl.isBlank() -> "暂无可播放地址"
-                        controller.isBuffering -> "正在缓冲…"
+                        controller.isBuffering -> if (controller.bufferingBytesPerSecond > 0L) {
+                            "正在缓冲… ${formatSpeed(controller.bufferingBytesPerSecond)}"
+                        } else "正在缓冲…"
                         else -> null
                     }
                     if (message != null) {
@@ -1008,7 +1022,7 @@ fun PlayerScreen(
                 enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
                 exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
             ) {
-                EngineStatusCapsule(controller.engineBadge)
+                EngineStatusCapsule(engineStatusLabel)
             }
             // 显式暂停时在画面中央给出克制的玻璃播放按钮（弹簧缩放淡入淡出）。
             val showCenterPausePlay = active && !locked && !controller.playbackRequested && !controller.isBuffering &&
@@ -1138,7 +1152,7 @@ fun PlayerScreen(
                             modifier = Modifier.weight(Theme.Size.Weight).then(titleMarquee),
                         )
                         Spacer(Modifier.width(Theme.Space.XSmall))
-                        EngineStatusCapsule(controller.engineBadge)
+                        EngineStatusCapsule(engineStatusLabel)
                     }
                 }
             }
@@ -1745,7 +1759,7 @@ fun PlayerScreen(
             Row(Modifier.fillMaxWidth().weight(Theme.Size.Weight).padding(bottom = bottomPadding)) {
                 BoxWithConstraints(Modifier.weight(Theme.Layout.PlayerSplitMainWeight).fillMaxHeight()) {
                     val stageAspect = videoAspect.coerceAtLeast(Theme.Size.MinPortraitVideoAspect)
-                    val stageHeight = (maxHeight - Theme.Size.PlayerControlsHeight - Theme.Space.Small).coerceAtLeast(Theme.Space.None)
+                    val stageHeight = (maxHeight - Theme.Size.PlayerControlsHeight - 48.dp - Theme.Space.Small).coerceAtLeast(Theme.Space.None)
                     val stageWidth = minOf(maxWidth, stageHeight * stageAspect)
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                         videoStage(Modifier.width(stageWidth).aspectRatio(stageAspect))
@@ -1932,26 +1946,78 @@ private fun PlaybackControls(
                     maxLines = 1,
                 )
             }
-            PlayerChip("${speed}×", onSpeed)
-            onIntroSettings?.let { PlayerChip("片头", it) }
             if (fullscreen) {
+                PlayerChip("${speed}×", onSpeed)
+                onIntroSettings?.let { PlayerChip("片头", it) }
                 scaleModeLabel?.let { label -> onCycleScale?.let { PlayerChip(label, it) } }
                 onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null) }
                 PlayerChip("选集", { onPanel("选集") })
                 PlayerChip("换源", { onPanel("换源") })
+                onEnterPip?.let {
+                    Spacer(Modifier.width(Theme.Space.XSmall))
+                    IconAction("小窗播放", Theme.IconPaths.Pip, it, tint = Theme.Colors.Secondary)
+                    Spacer(Modifier.width(Theme.Space.Small))
+                    Box(
+                        Modifier.width(Theme.Space.Hairline)
+                            .height(18.dp)
+                            .background(Theme.Colors.Border.copy(alpha = 0.65f)),
+                    )
+                    Spacer(Modifier.width(Theme.Space.Small))
+                }
+                IconAction("退出全屏", Theme.IconPaths.Fullscreen, onToggleFullscreen)
             } else {
-                onSleepTimer?.let {
-                    if (sleepTimerLabel != null) {
-                        PlayerChip(sleepTimerLabel, it, selected = true)
-                    } else {
-                        IconAction("定时关闭", Theme.IconPaths.Timer, it, tint = Theme.Colors.Secondary)
-                    }
+                // 竖屏主行最右侧独享全屏按钮，与下排左侧的小窗按钮形成大跨度空间隔离，杜绝误触。
+                Box(
+                    Modifier.size(Theme.Size.Touch)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.56f else 0.72f))
+                        .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.65f), RoundedCornerShape(Theme.Radius.Pill))
+                        .hapticClickable(onClick = onToggleFullscreen)
+                        .semantics { contentDescription = "全屏播放" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppIcon(Theme.IconPaths.Fullscreen, tint = Theme.Colors.Text)
                 }
             }
-            onEnterPip?.let {
-                IconAction("小窗播放", Theme.IconPaths.Pip, it, tint = Theme.Colors.Secondary)
+        }
+        if (!fullscreen) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .height(Theme.Space.Hairline)
+                    .background(Theme.Colors.Border.copy(alpha = 0.45f)),
+            )
+            Row(
+                Modifier.fillMaxWidth().height(38.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+            ) {
+                onEnterPip?.let { enterPip ->
+                    Row(
+                        Modifier.heightIn(min = 36.dp)
+                            .clip(RoundedCornerShape(Theme.Radius.Pill))
+                            .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.44f else 0.62f))
+                            .hapticClickable(onClick = enterPip)
+                            .padding(horizontal = Theme.Space.Medium)
+                            .semantics { contentDescription = "小窗播放" },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        AppIcon(Theme.IconPaths.Pip, Modifier.size(16.dp), tint = Theme.Colors.Secondary)
+                        AppText("小窗", style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
+                    }
+                }
+                Spacer(Modifier.weight(Theme.Size.Weight))
+                PlayerChip("${speed}×", onSpeed)
+                onIntroSettings?.let { PlayerChip("片头", it) }
+                onSleepTimer?.let {
+                    PlayerChip(
+                        sleepTimerLabel ?: "定时",
+                        it,
+                        selected = sleepTimerLabel != null,
+                    )
+                }
             }
-            IconAction(if (fullscreen) "退出全屏" else "全屏播放", Theme.IconPaths.Fullscreen, onToggleFullscreen)
         }
     }
 }

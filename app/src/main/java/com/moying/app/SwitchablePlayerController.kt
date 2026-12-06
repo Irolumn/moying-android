@@ -48,6 +48,8 @@ class SwitchablePlayerController(context: Context) : PlayerController {
     override val errorMessage: String? get() = delegate.errorMessage
     override val videoAspectRatio: Float? get() = delegate.videoAspectRatio
     override val bufferedPosition: Long get() = delegate.bufferedPosition
+    override val bufferingBytesPerSecond: Long get() = delegate.bufferingBytesPerSecond
+    override val multiStreamBuffering: Boolean get() = delegate.multiStreamBuffering
     override val nextPreloadReady: Boolean get() = delegate.nextPreloadReady
     override val nextBufferedDuration: Long get() = delegate.nextBufferedDuration
     override val nextBufferedBytes: Long get() = delegate.nextBufferedBytes

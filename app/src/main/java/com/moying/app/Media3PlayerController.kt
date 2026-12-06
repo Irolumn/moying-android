@@ -60,8 +60,9 @@ class Media3PlayerController(context: Context) : PlayerController {
     private var exoPlayer: ExoPlayer? = null
     private var streamCache: StreamingCacheProxy? = null
     private var holder: SurfaceHolder? = null
+    private var attachedSurface: Surface? = null
     private var outputSurface: Surface? = null
-    private val hasOutputSurface: Boolean get() = holder != null || outputSurface?.isValid == true
+    private val hasOutputSurface: Boolean get() = holder?.surface?.isValid == true || outputSurface?.isValid == true
 
     private var source = ""
     private var sourceCacheKey = ""
@@ -75,6 +76,7 @@ class Media3PlayerController(context: Context) : PlayerController {
     private var completed = false
     private var sourceGeneration = 0L
     private var automaticRetries = 0
+    private var decoderRecoveryAttempted = false
     private var triedAlternateContainer = false
     private var usingHls = false
     private var waitingForNetworkRecovery = false
@@ -118,6 +120,10 @@ class Media3PlayerController(context: Context) : PlayerController {
     override var videoAspectRatio: Float? by mutableStateOf<Float?>(null)
         private set
     override var bufferedPosition by mutableLongStateOf(0L)
+        private set
+    override var bufferingBytesPerSecond by mutableLongStateOf(0L)
+        private set
+    override var multiStreamBuffering by mutableStateOf(false)
         private set
     override var nextPreloadReady by mutableStateOf(false)
         private set
@@ -254,15 +260,27 @@ class Media3PlayerController(context: Context) : PlayerController {
     }
 
     override fun attachSurface(holder: SurfaceHolder) {
+        val surface = holder.surface
+        if (surface == null || !surface.isValid) return
+        val sameValidBinding = this.holder === holder && this.attachedSurface === surface && this.outputSurface == null
         this.outputSurface = null
         this.holder = holder
+        this.attachedSurface = surface
         mainSurfaceAttached = true
         val current = exoPlayer
         if (current == null && source.isNotBlank() && errorMessage == null) {
             registerCurrentCache()
             openSource(forceContainer = null)
         } else if (current != null) {
-            runCatching { current.setVideoSurfaceHolder(holder) }
+            if (current.playerError != null && source.isNotBlank() && playRequested) {
+                captureConfirmedProgress()
+                releaseExoPlayer()
+                openSource(forceContainer = usingHls)
+                return
+            }
+            if (!sameValidBinding) {
+                runCatching { current.setVideoSurfaceHolder(holder) }
+            }
             if (playRequested) {
                 current.playWhenReady = true
                 if (current.playbackState == Player.STATE_IDLE) current.prepare()
@@ -272,15 +290,19 @@ class Media3PlayerController(context: Context) : PlayerController {
 
     override fun attachOutputSurface(surface: Surface) {
         if (!surface.isValid) return
+        val sameValidBinding = this.holder == null && this.outputSurface === surface && this.attachedSurface === surface
         this.holder = null
         mainSurfaceAttached = false
         this.outputSurface = surface
+        this.attachedSurface = surface
         val current = exoPlayer
         if (current == null && source.isNotBlank() && errorMessage == null) {
             registerCurrentCache()
             openSource(forceContainer = null)
         } else if (current != null) {
-            runCatching { current.setVideoSurface(surface) }
+            if (!sameValidBinding) {
+                runCatching { current.setVideoSurface(surface) }
+            }
             if (playRequested) {
                 current.playWhenReady = true
                 if (current.playbackState == Player.STATE_IDLE) current.prepare()
@@ -293,6 +315,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         val detachedHolder = this.holder
         captureConfirmedProgress()
         this.holder = null
+        this.attachedSurface = null
         mainSurfaceAttached = false
         if (holder == null) this.outputSurface = null
         if (this.outputSurface == null) {
@@ -312,6 +335,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         val detachedSurface = this.outputSurface
         captureConfirmedProgress()
         this.outputSurface = null
+        this.attachedSurface = null
         if (surface == null) {
             this.holder = null
             mainSurfaceAttached = false
@@ -346,6 +370,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         waitingForNetworkRecovery = false
         stablePlaybackSince = 0L
         automaticRetries = 0
+        decoderRecoveryAttempted = false
         triedAlternateContainer = false
         ensureNetworkCallback()
         val nextSource = url.trim()
@@ -430,6 +455,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         if (errorMessage != null || current == null) {
             errorMessage = null
             automaticRetries = 0
+            decoderRecoveryAttempted = false
             triedAlternateContainer = false
             registerCurrentCache()
             if (hasOutputSurface) openSource(forceContainer = null)
@@ -529,6 +555,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         sourceCacheKey = ""
         sourceHeaders = emptyMap()
         holder = null
+        attachedSurface = null
         outputSurface = null
         mainSurfaceAttached = false
         resumePosition = Playback.Start
@@ -607,7 +634,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         val currentHolder = holder
         val currentSurface = outputSurface
         when {
-            currentHolder != null -> runCatching { target.setVideoSurfaceHolder(currentHolder) }
+            currentHolder != null && currentHolder.surface?.isValid == true -> runCatching { target.setVideoSurfaceHolder(currentHolder) }
             currentSurface != null && currentSurface.isValid -> runCatching { target.setVideoSurface(currentSurface) }
             else -> runCatching { target.clearVideoSurface() }
         }
@@ -623,6 +650,15 @@ class Media3PlayerController(context: Context) : PlayerController {
             triedAlternateContainer = true
             val flipped = !usingHls
             openSource(forceContainer = flipped)
+            return
+        }
+        // 屏幕旋转或画布切换偶发硬件解码器 Surface 重绑异常时，按当前已确认进度静默重建一次解码器自愈。
+        val isSurfaceOrDecoderGlitch = error.errorCode in 4001..4005 || error.errorCode == 7001
+        if (isSurfaceOrDecoderGlitch && !decoderRecoveryAttempted && playRequested && hasOutputSurface && source.isNotBlank()) {
+            decoderRecoveryAttempted = true
+            isBuffering = true
+            releaseExoPlayer()
+            openSource(forceContainer = usingHls)
             return
         }
         val ioRecoverable = error.errorCode in 2000..2999
@@ -678,6 +714,7 @@ class Media3PlayerController(context: Context) : PlayerController {
             if (stablePlaybackSince == 0L) stablePlaybackSince = now
             if (now - stablePlaybackSince >= Media3RecoveryTuning.StablePlaybackMillis) {
                 automaticRetries = 0
+                decoderRecoveryAttempted = false
                 waitingForNetworkRecovery = false
             }
         }
@@ -711,6 +748,8 @@ class Media3PlayerController(context: Context) : PlayerController {
         cache.playbackSpeed = playbackSpeed
         // 仅在用户主动播放且正在缓冲时标记前台占用，暂停或切离播放页时绝不拖慢后台离线并行下载。
         cache.foregroundBuffering = playRequested && isBuffering
+        multiStreamBuffering = cache.multiStreamBufferActive()
+        bufferingBytesPerSecond = if (playRequested && isBuffering) cache.playbackBytesPerSecond() else 0L
     }
 
     private fun ensureNetworkCallback() {

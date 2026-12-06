@@ -212,6 +212,13 @@ fun AppearancePanelContent(
                     onCheckedChange = appearance::setWifiOnlyPrecache,
                 )
                 SettingsDivider()
+                MoyingSwitch(
+                    label = "多路并行缓冲",
+                    subtitle = "Wi-Fi 播放时 6 路并发预缓冲 HLS 分片与 MP4 分块，减少卡顿与拖进度等待",
+                    checked = appearance.multiStreamBuffer,
+                    onCheckedChange = appearance::setMultiStreamBuffer,
+                )
+                SettingsDivider()
                 DownloadConcurrencySelector(appearance.downloadConcurrency, appearance::setDownloadConcurrency)
                 SettingsDivider()
                 MoyingSwitch(

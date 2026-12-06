@@ -27,7 +27,8 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
     private var settleJob: Job? = null
 
     val isTransitioning: Boolean get() = navDragging || settling || pager.isScrollInProgress
-    val activePage: Int? get() = pager.currentPage.takeIf {
+    // userScrollEnabled=false 时仅由显式拖动或切换动画触发换页；旋转重测期间保持 committedPage 稳定，避免误失活播放页。
+    val activePage: Int? get() = if (!navDragging && !settling) committedPage else pager.currentPage.takeIf {
         !isTransitioning && abs(pager.currentPageOffsetFraction) < Theme.PagerMotion.SettledEpsilon
     }
 
