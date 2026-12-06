@@ -13,12 +13,15 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,19 +47,12 @@ private val StylePackGroups = listOf(
     StylePackGroup(
         "二次元与动画",
         listOf(
-            AppStylePack.SAKURA_ANIME, AppStylePack.CYBER_POP, AppStylePack.NEKO_STARLIGHT,
-            AppStylePack.BUNNY, AppStylePack.GOAT_AND_WOLF, AppStylePack.VALLEY_TRAIN,
+            AppStylePack.SAKURA_ANIME, AppStylePack.CYBER_POP,
+            AppStylePack.NEKO_STARLIGHT, AppStylePack.GOAT_AND_WOLF,
         ),
     ),
-    StylePackGroup("年轻潮色", listOf(AppStylePack.ORIGINAL, AppStylePack.OBSIDIAN, AppStylePack.WARM_PAPER)),
     StylePackGroup("动态光影", listOf(AppStylePack.CINEMA, AppStylePack.TIME)),
-    StylePackGroup(
-        "果味与柔和",
-        listOf(
-            AppStylePack.CITRUS, AppStylePack.MINT, AppStylePack.BERRY,
-            AppStylePack.ARCADE, AppStylePack.SILK, AppStylePack.MOON,
-        ),
-    ),
+    StylePackGroup("纯色", listOf(AppStylePack.ORIGINAL, AppStylePack.OBSIDIAN, AppStylePack.WARM_PAPER)),
 )
 
 /** 统一的外观与播放体验设置面板：分组主题套装、壁纸柔化、液态玻璃、播放习惯与防误触恢复默认。 */
@@ -614,15 +610,33 @@ private fun AppearancePreview(
                 .border(if (selected) 1.5.dp else Theme.Space.Hairline, rimColor, shape),
             contentAlignment = Alignment.Center,
         ) {
-            if (cinemaPreview) {
-                Box(Modifier.matchParentSize().background(Brush.linearGradient(
-                    listOf(Color(0xFF1A1426), Color(0xFF3E294D), Color(0xFFC27C5E), Color(0xFF16202C)),
-                )))
-                AppIcon(Theme.IconPaths.Play, Modifier.size(22.dp), tint = Color(0xFFF6E7D8), filled = true)
-            } else if (timePreview) {
-                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                    listOf(Color(0xFF242449), Color(0xFF926986), Color(0xFFF3B896), Color(0xFFC4E2EE)),
-                )))
+            if (cinemaPreview || timePreview) {
+                val reduced = LocalReducedMotion.current
+                var previewSeconds by remember(cinemaPreview, timePreview, reduced) { mutableFloatStateOf(0f) }
+                LaunchedEffect(cinemaPreview, timePreview, reduced) {
+                    if (reduced) return@LaunchedEffect
+                    var start = 0L
+                    var last = 0L
+                    while (true) {
+                        val now = withFrameNanos { it }
+                        if (start == 0L) start = now
+                        if (now - last >= 45_000_000L) {
+                            last = now
+                            previewSeconds = (now - start) / 1_000_000_000f
+                        }
+                    }
+                }
+                val motif = if (cinemaPreview) AmbientMotif.CINEMA_LIGHT else AmbientMotif.TIME_LIGHT
+                val baseBg = if (cinemaPreview) Color(0xFF141126) else Color(0xFF1E2248)
+                val previewAccent = if (cinemaPreview) Color(0xFFFF7A9E) else Color(0xFFF3B896)
+                val previewSurface = if (cinemaPreview) Color(0xFF3E2960) else Color(0xFF6B5994)
+                Canvas(Modifier.matchParentSize().background(baseBg)) {
+                    drawDynamicLightBackdrop(motif, previewSeconds, isDark = true, accent = previewAccent, accentSurface = previewSurface)
+                    drawAmbientMotifParticles(motif, previewSeconds, isDark = true, accent = previewAccent)
+                }
+                if (cinemaPreview) {
+                    AppIcon(Theme.IconPaths.Play, Modifier.size(20.dp), tint = Color(0xFFF6E7D8), filled = true)
+                }
             } else if (swatch != null) {
                 // 双面微缩界面预览卡：左侧深色界面 + 右侧浅色界面 + 强调色胶囊与迎光玻璃反光。
                 Row(Modifier.matchParentSize()) {

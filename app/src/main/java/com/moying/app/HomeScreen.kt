@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -24,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -541,16 +543,38 @@ private fun CinemaResumeHeroCard(
                     color = Theme.Colors.MediaSecondary,
                     maxLines = 1,
                 )
-                Box(
-                    Modifier.fillMaxWidth().padding(top = Theme.Space.Tiny)
-                        .height(3.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
-                        .background(Color.White.copy(alpha = 0.24f)),
+                val heroSkin = Theme.effectiveSliderSkin
+                val heroAccent = Theme.Colors.Accent
+                val reduced = LocalReducedMotion.current
+                var heroFlow by remember(heroSkin, reduced) { mutableFloatStateOf(0f) }
+                LaunchedEffect(heroSkin, reduced, progressFraction) {
+                    if (reduced || progressFraction <= 0.01f) {
+                        heroFlow = 0f
+                        return@LaunchedEffect
+                    }
+                    var start = 0L
+                    var last = 0L
+                    while (true) {
+                        val now = withFrameNanos { it }
+                        if (start == 0L) start = now
+                        if (now - last >= 40_000_000L) {
+                            last = now
+                            heroFlow = ((now - start) / 1_000_000_000f * 0.36f) % 1f
+                        }
+                    }
+                }
+                Canvas(
+                    Modifier.fillMaxWidth().padding(top = Theme.Space.Tiny).height(4.dp),
                 ) {
-                    Box(
-                        Modifier.fillMaxWidth(progressFraction).fillMaxHeight()
-                            .clip(RoundedCornerShape(Theme.Radius.Pill))
-                            .background(Theme.Colors.Accent),
-                    )
+                    val y = size.height * 0.5f
+                    val h = size.height
+                    val cap = h * 0.5f
+                    val end = (size.width - cap).coerceAtLeast(cap)
+                    drawLine(Color.White.copy(alpha = 0.24f), Offset(cap, y), Offset(end, y), h, StrokeCap.Round)
+                    if (progressFraction > 0.005f) {
+                        val playedEnd = cap + (end - cap) * progressFraction
+                        drawSkinnedPlayedTrack(heroSkin, cap, playedEnd, y, h, heroAccent, 0.25f, heroFlow)
+                    }
                 }
             }
             val playShape = RoundedCornerShape(Theme.Radius.Pill)

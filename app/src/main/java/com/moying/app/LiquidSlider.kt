@@ -159,6 +159,23 @@ fun LiquidSlider(
     )
     val trailState = rememberSliderTrailState(resolvedSkin, tracking, reducedMotion)
     val thumbSprite = if (useAnimatedSkin) rememberSliderThumbSprite(resolvedSkin) else null
+    var flowSeconds by remember(resolvedSkin, enabled, reducedMotion) { mutableFloatStateOf(0f) }
+    LaunchedEffect(resolvedSkin, enabled, reducedMotion) {
+        if (!enabled || reducedMotion) {
+            flowSeconds = 0f
+            return@LaunchedEffect
+        }
+        var startNanos = 0L
+        var lastPublish = 0L
+        while (true) {
+            val now = withFrameNanos { it }
+            if (startNanos == 0L) startNanos = now
+            if (now - lastPublish >= 33_000_000L) {
+                lastPublish = now
+                flowSeconds = (now - startNanos) / 1_000_000_000f
+            }
+        }
+    }
     LaunchedEffect(tracking, targetFraction, expanded) {
         if (!tracking && expanded) {
             // 与上游相同，位置接近目标后才释放玻璃的膨胀形变。
@@ -363,9 +380,10 @@ fun LiquidSlider(
             val activeTrackHeightPx = trackHeightPx * (1f + 0.55f * p)
             val start = physicalX(Theme.Size.EmptyFraction)
             val playedEnd = physicalX(value)
+            val flowPhase = if (reducedMotion) 0f else (flowSeconds * 0.42f) % 1f
             drawLine(trackColor, Offset(trackStart, trackY), Offset(trackEnd, trackY), activeTrackHeightPx, StrokeCap.Round)
             drawLine(bufferColor, Offset(start, trackY), Offset(physicalX(bufferedFraction.coerceAtLeast(value)), trackY), activeTrackHeightPx, StrokeCap.Round)
-            drawSkinnedPlayedTrack(resolvedSkin, start, playedEnd, trackY, activeTrackHeightPx, playedColor, p)
+            drawSkinnedPlayedTrack(resolvedSkin, start, playedEnd, trackY, activeTrackHeightPx, playedColor, p, flowPhase)
             if (markerFractions.isNotEmpty()) {
                 val markerColor = Color.White.copy(alpha = .78f)
                 val markerRadius = (activeTrackHeightPx * .55f).coerceAtLeast(2f)
@@ -374,6 +392,11 @@ fun LiquidSlider(
                         drawCircle(markerColor, radius = markerRadius, center = Offset(physicalX(marker), trackY))
                     }
                 }
+            }
+            if (!reducedMotion && enabled) {
+                val baseRadius = minOf(10.5.dp.toPx(), widthPx * 0.12f)
+                val flowThumbX = playedEnd.coerceIn(baseRadius * 1.4f, (widthPx - baseRadius * 1.4f).coerceAtLeast(baseRadius * 1.4f))
+                drawSliderFlowParticles(resolvedSkin, start, playedEnd, trackY, flowThumbX, flowSeconds, playedColor)
             }
             if (useAnimatedSkin) {
                 val baseThumbRadius = minOf(10.5.dp.toPx(), widthPx * 0.12f)

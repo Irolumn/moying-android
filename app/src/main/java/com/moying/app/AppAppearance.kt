@@ -30,15 +30,7 @@ enum class BuiltInWallpaper(val label: String, val asset: String) {
     SAKURA_ANIME("樱漫物语", "wallpapers/sakura-anime.webp"),
     CYBER_POP("电音赛博", "wallpapers/cyber-pop.webp"),
     NEKO_STARLIGHT("星夜喵电台", "wallpapers/neko-starlight.webp"),
-    BUNNY("云朵兔", "wallpapers/bunny.webp"),
-    SILK("柔缎", "wallpapers/silk.webp"),
-    MOON("月光", "wallpapers/moon.webp"),
-    CITRUS("橘子汽水", "wallpapers/citrus.webp"),
-    MINT("薄荷巡游", "wallpapers/mint.webp"),
-    BERRY("莓果波普", "wallpapers/berry.webp"),
-    ARCADE("霓虹电玩", "wallpapers/arcade.webp"),
     GOAT_AND_WOLF("喜羊羊与灰太狼", "wallpapers/goat-and-wolf.webp"),
-    VALLEY_TRAIN("山谷列车", "wallpapers/valley-train.webp"),
 }
 
 /** 可自由替换的动画进度滑块皮肤：默认跟随主题自动联动，也可在设置里任意混搭。 */
@@ -64,54 +56,49 @@ enum class AmbientMotif {
     SAKURA,
     CYBER_MOTES,
     STARLIGHT,
+    CINEMA_LIGHT,
+    TIME_LIGHT,
     AURORA_BUBBLES,
     SUNSET_ORBS,
 }
 
 enum class AppStylePack(val label: String, val wallpaper: BuiltInWallpaper?) {
     ORIGINAL("原版", null),
-    // 保留旧枚举名兼容升级持久化，配色全面换血为年轻活力的「极光汽水」与「日落蜜桃」。
-    OBSIDIAN("极光汽水", null),
-    WARM_PAPER("日落蜜桃", null),
+    // 保留旧枚举名兼容升级持久化：对应纯色「汽水」与「蜜桃」。
+    OBSIDIAN("汽水", null),
+    WARM_PAPER("蜜桃", null),
     SAKURA_ANIME("樱漫物语", BuiltInWallpaper.SAKURA_ANIME),
     CYBER_POP("电音赛博", BuiltInWallpaper.CYBER_POP),
     NEKO_STARLIGHT("星夜喵电台", BuiltInWallpaper.NEKO_STARLIGHT),
     CINEMA("影院氛围", null),
     TIME("时间主题", null),
-    BUNNY("云朵兔", BuiltInWallpaper.BUNNY),
-    SILK("柔缎", BuiltInWallpaper.SILK),
-    MOON("月光", BuiltInWallpaper.MOON),
-    CITRUS("橘子汽水", BuiltInWallpaper.CITRUS),
-    MINT("薄荷巡游", BuiltInWallpaper.MINT),
-    BERRY("莓果波普", BuiltInWallpaper.BERRY),
-    ARCADE("霓虹电玩", BuiltInWallpaper.ARCADE),
     GOAT_AND_WOLF("喜羊羊与灰太狼", BuiltInWallpaper.GOAT_AND_WOLF),
-    VALLEY_TRAIN("山谷列车", BuiltInWallpaper.VALLEY_TRAIN),
     ;
 
     val wallpaperAsset: String? get() = wallpaper?.asset
 
     val defaultSliderSkin: SliderSkin
         get() = when (this) {
-            SAKURA_ANIME, BUNNY, BERRY -> SliderSkin.SAKURA_PINWHEEL
-            CYBER_POP, ARCADE -> SliderSkin.CYBER_PRISM
+            SAKURA_ANIME -> SliderSkin.SAKURA_PINWHEEL
+            CYBER_POP -> SliderSkin.CYBER_PRISM
             NEKO_STARLIGHT, GOAT_AND_WOLF -> SliderSkin.NEKO_EARS
-            OBSIDIAN, MOON, MINT, VALLEY_TRAIN -> SliderSkin.STAR_COMET
+            OBSIDIAN, CINEMA, TIME -> SliderSkin.STAR_COMET
             else -> SliderSkin.LIQUID_GLASS
         }
 
     val defaultIconPack: IconPack
         get() = when (this) {
-            SAKURA_ANIME, CYBER_POP, NEKO_STARLIGHT, BUNNY, CITRUS, MINT, BERRY, ARCADE, GOAT_AND_WOLF, VALLEY_TRAIN ->
-                IconPack.ANIME
+            SAKURA_ANIME, CYBER_POP, NEKO_STARLIGHT, GOAT_AND_WOLF -> IconPack.ANIME
             else -> IconPack.MINIMAL
         }
 
     val ambientMotif: AmbientMotif
         get() = when (this) {
             SAKURA_ANIME -> AmbientMotif.SAKURA
-            CYBER_POP, ARCADE -> AmbientMotif.CYBER_MOTES
-            NEKO_STARLIGHT, MOON -> AmbientMotif.STARLIGHT
+            CYBER_POP -> AmbientMotif.CYBER_MOTES
+            NEKO_STARLIGHT -> AmbientMotif.STARLIGHT
+            CINEMA -> AmbientMotif.CINEMA_LIGHT
+            TIME -> AmbientMotif.TIME_LIGHT
             OBSIDIAN -> AmbientMotif.AURORA_BUBBLES
             WARM_PAPER -> AmbientMotif.SUNSET_ORBS
             else -> AmbientMotif.NONE
@@ -321,7 +308,7 @@ class AppAppearanceState internal constructor(private val context: Context) {
     val background: AppBackgroundStyle get() = selectedBackground
     private var selectedWallpaper by mutableStateOf(runCatching {
         BuiltInWallpaper.valueOf(preferences.getString("built-in-wallpaper", null).orEmpty())
-    }.getOrDefault(BuiltInWallpaper.BUNNY))
+    }.getOrDefault(BuiltInWallpaper.SAKURA_ANIME))
     val builtInWallpaper: BuiltInWallpaper? get() = selectedWallpaper.takeIf { background == AppBackgroundStyle.BUILT_IN }
     private var selectedWifiOnlyPrecache by mutableStateOf(PlaybackNetworkPreferences.read(context))
     val wifiOnlyPrecache: Boolean get() = selectedWifiOnlyPrecache

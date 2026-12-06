@@ -78,6 +78,37 @@ fun AppBackground(
         AppBackgroundStyle.SAND -> Theme.Background.SandBase
         else -> Theme.Colors.Background
     }
+    val effectiveMotif = when {
+        ambientMotif != AmbientMotif.NONE -> ambientMotif
+        cinemaGlow -> AmbientMotif.CINEMA_LIGHT
+        timeGradient -> AmbientMotif.TIME_LIGHT
+        else -> AmbientMotif.NONE
+    }
+    val hasDynamicBackdrop = style == AppBackgroundStyle.SOLID && (
+        effectiveMotif == AmbientMotif.CINEMA_LIGHT ||
+            effectiveMotif == AmbientMotif.TIME_LIGHT ||
+            effectiveMotif == AmbientMotif.AURORA_BUBBLES ||
+            effectiveMotif == AmbientMotif.SUNSET_ORBS
+        )
+    val reducedMotion = LocalReducedMotion.current
+    var elapsedSeconds by remember(effectiveMotif) { mutableFloatStateOf(0f) }
+    LaunchedEffect(effectiveMotif, animateAmbient, reducedMotion) {
+        if (effectiveMotif == AmbientMotif.NONE || !animateAmbient || reducedMotion) {
+            elapsedSeconds = 0f
+            return@LaunchedEffect
+        }
+        var startNanos = 0L
+        var lastPublishNanos = 0L
+        while (true) {
+            val now = withFrameNanos { it }
+            if (startNanos == 0L) startNanos = now
+            // 30Hz 节流更新动态光影与氛围粒子，确保丝滑与低功耗兼得。
+            if (now - lastPublishNanos >= 33_000_000L) {
+                lastPublishNanos = now
+                elapsedSeconds = (now - startNanos) / 1_000_000_000f
+            }
+        }
+    }
     Box(modifier.background(base).onSizeChanged { measured ->
         val bucket = Theme.Background.ImageSizeBucket
         // Preserve the viewport aspect for crop sampling; loadBackground still
@@ -85,34 +116,12 @@ fun AppBackground(
         fun bounded(value: Int) = ((value + bucket - 1) / bucket) * bucket
         target = IntSize(bounded(measured.width), bounded(measured.height))
     }) {
-        if (timeGradient && style == AppBackgroundStyle.SOLID) {
-            val horizon = Theme.Colors.AccentSurface
+        if (hasDynamicBackdrop) {
+            val darkTheme = Theme.isDark
+            val accent = Theme.Colors.Accent
+            val accentSurface = Theme.Colors.AccentSurface
             Canvas(Modifier.fillMaxSize()) {
-                drawRect(Brush.verticalGradient(listOf(base, horizon, base)))
-            }
-        }
-        if (cinemaGlow && style == AppBackgroundStyle.SOLID) {
-            val glow = Theme.Colors.Accent.copy(alpha = if (Theme.isDark) .22f else .18f)
-            val secondary = Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) .46f else .36f)
-            Canvas(Modifier.fillMaxSize()) {
-                val topCenter = Offset(size.width * .68f, size.height * .14f)
-                drawCircle(Brush.radialGradient(listOf(glow, Theme.Colors.Transparent), topCenter, size.maxDimension * .95f), size.maxDimension * .95f, topCenter)
-                val bottomLeft = Offset(size.width * .18f, size.height * .82f)
-                drawCircle(Brush.radialGradient(listOf(secondary, Theme.Colors.Transparent), bottomLeft, size.maxDimension * .85f), size.maxDimension * .85f, bottomLeft)
-            }
-        }
-        if (style == AppBackgroundStyle.SOLID && (ambientMotif == AmbientMotif.AURORA_BUBBLES || ambientMotif == AmbientMotif.SUNSET_ORBS)) {
-            val primaryGlow = Theme.Colors.Accent.copy(alpha = if (Theme.isDark) .20f else .16f)
-            val secondaryGlow = if (ambientMotif == AmbientMotif.AURORA_BUBBLES) {
-                androidx.compose.ui.graphics.Color(0xFF62A8FF).copy(alpha = if (Theme.isDark) .16f else .14f)
-            } else {
-                androidx.compose.ui.graphics.Color(0xFFFF7EB3).copy(alpha = if (Theme.isDark) .18f else .14f)
-            }
-            Canvas(Modifier.fillMaxSize()) {
-                val topRight = Offset(size.width * .82f, size.height * .10f)
-                drawCircle(Brush.radialGradient(listOf(primaryGlow, Theme.Colors.Transparent), topRight, size.maxDimension * .85f), size.maxDimension * .85f, topRight)
-                val bottomLeft = Offset(size.width * .14f, size.height * .84f)
-                drawCircle(Brush.radialGradient(listOf(secondaryGlow, Theme.Colors.Transparent), bottomLeft, size.maxDimension * .82f), size.maxDimension * .82f, bottomLeft)
+                drawDynamicLightBackdrop(effectiveMotif, elapsedSeconds, darkTheme, accent, accentSurface)
             }
         }
         if (style == AppBackgroundStyle.BLUE || style == AppBackgroundStyle.SAND) {
@@ -135,25 +144,11 @@ fun AppBackground(
             BackgroundReadabilityScrim(loaded.brightness.bright, loaded.brightness.dark,
                 loaded.brightness.topBright, loaded.brightness.topDark, wallpaper, wallpaperSoftness)
         }
-        val reducedMotion = LocalReducedMotion.current
-        if (ambientMotif != AmbientMotif.NONE && animateAmbient && !reducedMotion) {
-            var elapsedSeconds by remember(ambientMotif) { mutableFloatStateOf(0f) }
-            LaunchedEffect(ambientMotif, animateAmbient, reducedMotion) {
-                var startNanos = 0L
-                var lastPublishNanos = 0L
-                while (true) {
-                    val now = withFrameNanos { it }
-                    if (startNanos == 0L) startNanos = now
-                    // 30Hz 节流更新背景氛围，确保低功耗零卡顿。
-                    if (now - lastPublishNanos >= 33_000_000L) {
-                        lastPublishNanos = now
-                        elapsedSeconds = (now - startNanos) / 1_000_000_000f
-                    }
-                }
-            }
+        if (effectiveMotif != AmbientMotif.NONE && animateAmbient && !reducedMotion) {
             val darkTheme = Theme.isDark
+            val accent = Theme.Colors.Accent
             Canvas(Modifier.fillMaxSize()) {
-                drawAmbientMotifParticles(ambientMotif, elapsedSeconds, darkTheme)
+                drawAmbientMotifParticles(effectiveMotif, elapsedSeconds, darkTheme, accent)
             }
         }
     }
@@ -174,18 +169,8 @@ private fun BackgroundReadabilityScrim(
     val scrim = Theme.Background.ImageScrim
     val scrimTone = Theme.Background.ImageScrimTone
     val builtIn = wallpaper != null
-    // The train image is already low-key. Use less white over the locomotive and trees.
-    val retainShadows = wallpaper == BuiltInWallpaper.VALLEY_TRAIN && !darkTheme
-    val bodyTarget = when {
-        retainShadows -> .50f
-        builtIn -> if (darkTheme) .39f else .70f
-        else -> Theme.Background.ImageTargetTone
-    }
-    val headerTarget = when {
-        retainShadows -> .67f
-        builtIn -> if (darkTheme) .34f else .78f
-        else -> Theme.Background.ImageHeaderTargetTone
-    }
+    val bodyTarget = if (builtIn) (if (darkTheme) .39f else .70f) else Theme.Background.ImageTargetTone
+    val headerTarget = if (builtIn) (if (darkTheme) .34f else .78f) else Theme.Background.ImageHeaderTargetTone
     val softnessFloor = wallpaperSoftness.coerceIn(0f, 1f) * if (darkTheme) .28f else .22f
     val baseAlpha = maxOf(
         softnessFloor,

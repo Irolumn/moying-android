@@ -202,7 +202,7 @@ internal fun rememberSliderTrailState(
     return state
 }
 
-/** 按滑块皮肤绘制进度已播轨道（支持霓虹/樱花/极光渐变与轻发光层）。 */
+/** 按滑块皮肤绘制进度已播轨道：支持霓虹/樱花/极光流转光带与按压发光层。 */
 internal fun DrawScope.drawSkinnedPlayedTrack(
     skin: SliderSkin,
     startX: Float,
@@ -211,21 +211,23 @@ internal fun DrawScope.drawSkinnedPlayedTrack(
     strokeWidth: Float,
     fallbackColor: Color,
     pressProgress: Float,
+    flowPhase: Float = 0f,
 ) {
     val minX = minOf(startX, endX)
     val maxX = maxOf(startX, endX)
     val span = (maxX - minX).coerceAtLeast(1f)
+    val waveCenter = minX + span * ((flowPhase * 1.4f) % 1.4f - 0.2f)
+    val waveHalf = (span * 0.28f).coerceAtLeast(28f * density)
     when (skin) {
         SliderSkin.SAKURA_PINWHEEL -> {
             val brush = Brush.horizontalGradient(
-                colors = listOf(Color(0xFFFF6CA8), Color(0xFFFFA5D4), Color(0xFFFFE1EE)),
+                colors = listOf(Color(0xFFFF66A6), Color(0xFFFFA5D4), Color(0xFFFFE5F1)),
                 startX = minX,
                 endX = minX + span,
             )
-            if (pressProgress > 0.05f) {
-                drawLine(Color(0xFFFF8EC7).copy(alpha = 0.28f * pressProgress), Offset(startX, trackY), Offset(endX, trackY), strokeWidth * 2.1f, StrokeCap.Round)
-            }
+            drawLine(Color(0xFFFF8EC7).copy(alpha = 0.16f + 0.26f * pressProgress), Offset(startX, trackY), Offset(endX, trackY), strokeWidth * 2.15f, StrokeCap.Round)
             drawLine(brush, Offset(startX, trackY), Offset(endX, trackY), strokeWidth, StrokeCap.Round)
+            drawFlowSheen(startX, endX, trackY, strokeWidth, waveCenter, waveHalf, Color(0xFFFFFFFF).copy(alpha = 0.62f))
         }
         SliderSkin.NEKO_EARS -> {
             val brush = Brush.horizontalGradient(
@@ -233,10 +235,9 @@ internal fun DrawScope.drawSkinnedPlayedTrack(
                 startX = minX,
                 endX = minX + span,
             )
-            if (pressProgress > 0.05f) {
-                drawLine(Color(0xFFFFE08A).copy(alpha = 0.26f * pressProgress), Offset(startX, trackY), Offset(endX, trackY), strokeWidth * 2.0f, StrokeCap.Round)
-            }
+            drawLine(Color(0xFFFFE08A).copy(alpha = 0.15f + 0.24f * pressProgress), Offset(startX, trackY), Offset(endX, trackY), strokeWidth * 2.1f, StrokeCap.Round)
             drawLine(brush, Offset(startX, trackY), Offset(endX, trackY), strokeWidth, StrokeCap.Round)
+            drawFlowSheen(startX, endX, trackY, strokeWidth, waveCenter, waveHalf, Color(0xFFFFF8D6).copy(alpha = 0.65f))
         }
         SliderSkin.STAR_COMET -> {
             val brush = Brush.horizontalGradient(
@@ -244,10 +245,9 @@ internal fun DrawScope.drawSkinnedPlayedTrack(
                 startX = minX,
                 endX = minX + span,
             )
-            if (pressProgress > 0.05f) {
-                drawLine(Color(0xFF4BF5D3).copy(alpha = 0.30f * pressProgress), Offset(startX, trackY), Offset(endX, trackY), strokeWidth * 2.2f, StrokeCap.Round)
-            }
+            drawLine(Color(0xFF4BF5D3).copy(alpha = 0.18f + 0.28f * pressProgress), Offset(startX, trackY), Offset(endX, trackY), strokeWidth * 2.25f, StrokeCap.Round)
             drawLine(brush, Offset(startX, trackY), Offset(endX, trackY), strokeWidth, StrokeCap.Round)
+            drawFlowSheen(startX, endX, trackY, strokeWidth, waveCenter, waveHalf, Color.White.copy(alpha = 0.72f))
         }
         SliderSkin.CYBER_PRISM -> {
             val brush = Brush.horizontalGradient(
@@ -255,11 +255,92 @@ internal fun DrawScope.drawSkinnedPlayedTrack(
                 startX = minX,
                 endX = minX + span,
             )
-            drawLine(Color(0xFF3BF5FF).copy(alpha = 0.22f + 0.22f * pressProgress), Offset(startX, trackY), Offset(endX, trackY), strokeWidth * 2.2f, StrokeCap.Round)
+            drawLine(Color(0xFF3BF5FF).copy(alpha = 0.24f + 0.24f * pressProgress), Offset(startX, trackY), Offset(endX, trackY), strokeWidth * 2.3f, StrokeCap.Round)
             drawLine(brush, Offset(startX, trackY), Offset(endX, trackY), strokeWidth, StrokeCap.Round)
+            drawFlowSheen(startX, endX, trackY, strokeWidth, waveCenter, waveHalf, Color(0xFFB5FFFF).copy(alpha = 0.75f))
         }
         else -> {
             drawLine(fallbackColor, Offset(startX, trackY), Offset(endX, trackY), strokeWidth, StrokeCap.Round)
+            if (span > 16f * density) {
+                drawFlowSheen(startX, endX, trackY, strokeWidth, waveCenter, waveHalf, Color.White.copy(alpha = 0.42f + 0.20f * pressProgress))
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawFlowSheen(
+    startX: Float,
+    endX: Float,
+    trackY: Float,
+    strokeWidth: Float,
+    waveCenter: Float,
+    waveHalf: Float,
+    sheenColor: Color,
+) {
+    val minX = minOf(startX, endX)
+    val maxX = maxOf(startX, endX)
+    if (maxX - minX < 8f) return
+    val segStart = (waveCenter - waveHalf).coerceIn(minX, maxX)
+    val segEnd = (waveCenter + waveHalf).coerceIn(minX, maxX)
+    if (segEnd - segStart < 3f) return
+    val sheenBrush = Brush.horizontalGradient(
+        colors = listOf(Color.Transparent, sheenColor, Color.Transparent),
+        startX = waveCenter - waveHalf,
+        endX = waveCenter + waveHalf,
+    )
+    drawLine(sheenBrush, Offset(segStart, trackY), Offset(segEnd, trackY), strokeWidth * 0.92f, StrokeCap.Round)
+}
+
+/** 进度条常驻流转微粒子：沿已播轨缓缓流向滑块并在滑块周边轻盈环绕闪烁（零分配）。 */
+internal fun DrawScope.drawSliderFlowParticles(
+    skin: SliderSkin,
+    startX: Float,
+    endX: Float,
+    trackY: Float,
+    thumbX: Float,
+    flowSeconds: Float,
+    accentColor: Color,
+) {
+    val span = abs(endX - startX)
+    val dir = if (endX >= startX) 1f else -1f
+    // 1. 沿已播轨向前流淌的 3 颗轻柔能量/花瓣/星尘粒
+    if (span > 24f * density) {
+        for (i in 0 until 3) {
+            val t = ((flowSeconds * (0.34f + i * 0.07f) + i * 0.33f) % 1f)
+            val px = startX + dir * span * t
+            val py = trackY + sin(flowSeconds * 3.1f + i * 2.1f) * (3.2f * density)
+            val edgeFade = sin(t * PI).toFloat().coerceIn(0f, 1f)
+            val r = (2.2f + (i % 2) * 0.85f) * density
+            when (skin) {
+                SliderSkin.SAKURA_PINWHEEL -> rotate(flowSeconds * 90f + i * 70f, Offset(px, py)) {
+                    drawSakuraPetal(Offset(px, py), r * 1.2f, Color(0xFFFFC2E2).copy(alpha = 0.78f * edgeFade))
+                }
+                SliderSkin.NEKO_EARS -> drawSparkleStar(Offset(px, py), r * 1.25f, (if (i % 2 == 0) Color(0xFFFFE599) else Color(0xFF7AF2CA)).copy(alpha = 0.85f * edgeFade))
+                SliderSkin.STAR_COMET -> drawSparkleStar(Offset(px, py), r * 1.3f, (if (i % 2 == 0) Color(0xFF4BF5D3) else Color.White).copy(alpha = 0.88f * edgeFade))
+                SliderSkin.CYBER_PRISM -> rotate(45f + flowSeconds * 120f, Offset(px, py)) {
+                    drawCyberDiamond(Offset(px, py), r * 1.1f, (if (i % 2 == 0) Color(0xFF3BF5FF) else Color(0xFFFF4FD8)).copy(alpha = 0.88f * edgeFade))
+                }
+                else -> drawCircle(accentColor.copy(alpha = 0.60f * edgeFade), r * 0.75f, Offset(px, py))
+            }
+        }
+    }
+    // 2. 滑块周身环绕轻闪的 2 颗伴星微尘
+    if (skin != SliderSkin.LIQUID_GLASS) {
+        val orbitR = 13.5f * density
+        for (k in 0 until 2) {
+            val angle = flowSeconds * (1.55f + k * 0.45f) + k * PI.toFloat()
+            val ox = thumbX + cos(angle) * orbitR
+            val oy = trackY + sin(angle) * (orbitR * 0.62f)
+            val twinkle = 0.45f + 0.55f * (0.5f + 0.5f * sin(flowSeconds * 4.2f + k * 2.4f))
+            val r = (2.1f + k * 0.5f) * density
+            val color = when (skin) {
+                SliderSkin.SAKURA_PINWHEEL -> if (k == 0) Color(0xFFFFB2DC) else Color(0xFFFFF0F7)
+                SliderSkin.NEKO_EARS -> if (k == 0) Color(0xFFFFE08A) else Color(0xFFFFA9D4)
+                SliderSkin.STAR_COMET -> if (k == 0) Color(0xFF4BF5D3) else Color(0xFFFFE58F)
+                SliderSkin.CYBER_PRISM -> if (k == 0) Color(0xFF3BF5FF) else Color(0xFFFF4FD8)
+                else -> accentColor
+            }
+            drawSparkleStar(Offset(ox, oy), r * 1.25f, color.copy(alpha = 0.78f * twinkle))
         }
     }
 }
@@ -538,11 +619,100 @@ private fun DrawScope.drawCyberDiamond(center: Offset, radius: Float, color: Col
     drawPath(path, color)
 }
 
+/** 动态光影实时流动光斑与光束（供「影院氛围」「时间主题」「汽水」「蜜桃」背景渲染）。 */
+internal fun DrawScope.drawDynamicLightBackdrop(
+    motif: AmbientMotif,
+    elapsedSeconds: Float,
+    isDark: Boolean,
+    accent: Color,
+    accentSurface: Color,
+) {
+    val w = size.width
+    val h = size.height
+    if (w <= 0f || h <= 0f) return
+    val maxD = size.maxDimension
+    when (motif) {
+        AmbientMotif.CINEMA_LIGHT -> {
+            // 3 团柔和呼吸并沿平滑利萨如轨迹流转的影院体积光晕 + 缓慢斜向放映机光束扫影
+            val p1 = Offset(w * (0.58f + 0.24f * sin(elapsedSeconds * 0.28f)), h * (0.18f + 0.12f * cos(elapsedSeconds * 0.21f)))
+            val p2 = Offset(w * (0.24f + 0.22f * cos(elapsedSeconds * 0.22f + 1.2f)), h * (0.72f + 0.14f * sin(elapsedSeconds * 0.25f)))
+            val p3 = Offset(w * (0.78f + 0.16f * sin(elapsedSeconds * 0.19f + 2.4f)), h * (0.54f + 0.18f * cos(elapsedSeconds * 0.17f)))
+            val breathe = 0.90f + 0.10f * sin(elapsedSeconds * 0.55f)
+            val companion = Color(
+                red = (accent.blue * 0.65f + accent.red * 0.35f).coerceIn(0f, 1f),
+                green = (accent.red * 0.45f + accent.green * 0.55f).coerceIn(0f, 1f),
+                blue = (accent.green * 0.35f + accent.blue * 0.65f).coerceIn(0f, 1f),
+            )
+            val a1 = (if (isDark) 0.32f else 0.24f) * breathe
+            val a2 = if (isDark) 0.30f else 0.22f
+            val a3 = if (isDark) 0.22f else 0.18f
+            drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = a1), Color.Transparent), p1, maxD * 0.78f), maxD * 0.78f, p1)
+            drawCircle(Brush.radialGradient(listOf(companion.copy(alpha = a2), Color.Transparent), p2, maxD * 0.76f), maxD * 0.76f, p2)
+            drawCircle(Brush.radialGradient(listOf(accentSurface.copy(alpha = a3 * 1.8f), Color.Transparent), p3, maxD * 0.68f), maxD * 0.68f, p3)
+            // 斜向柔光扫影
+            val sweep = ((elapsedSeconds * 0.08f) % 1.6f) - 0.3f
+            val beamStart = Offset(w * (sweep - 0.35f), 0f)
+            val beamEnd = Offset(w * (sweep + 0.55f), h)
+            drawRect(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        accent.copy(alpha = if (isDark) 0.11f else 0.09f),
+                        Color.White.copy(alpha = if (isDark) 0.06f else 0.12f),
+                        Color.Transparent,
+                    ),
+                    start = beamStart,
+                    end = beamEnd,
+                ),
+            )
+        }
+        AmbientMotif.TIME_LIGHT -> {
+            // 随时间变化的天空流光带 + 缓慢游弋的晨光/暮光/极光光晕
+            val bandShift = 0.08f * sin(elapsedSeconds * 0.24f)
+            val warmOrb = Offset(w * (0.74f + 0.18f * cos(elapsedSeconds * 0.20f)), h * (0.20f + 0.10f * sin(elapsedSeconds * 0.27f)))
+            val coolOrb = Offset(w * (0.22f + 0.20f * sin(elapsedSeconds * 0.18f + 1.0f)), h * (0.68f + 0.12f * cos(elapsedSeconds * 0.22f)))
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    (0.36f + bandShift).coerceIn(0.15f, 0.65f) to accentSurface.copy(alpha = if (isDark) 0.62f else 0.54f),
+                    (0.68f - bandShift).coerceIn(0.45f, 0.88f) to accent.copy(alpha = if (isDark) 0.16f else 0.13f),
+                    1f to Color.Transparent,
+                ),
+            )
+            drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = if (isDark) 0.28f else 0.22f), Color.Transparent), warmOrb, maxD * 0.72f), maxD * 0.72f, warmOrb)
+            drawCircle(Brush.radialGradient(listOf(accentSurface.copy(alpha = if (isDark) 0.50f else 0.42f), Color.Transparent), coolOrb, maxD * 0.78f), maxD * 0.78f, coolOrb)
+            // 柔和天光斜束
+            val sway = 0.12f * sin(elapsedSeconds * 0.31f)
+            drawRect(
+                Brush.linearGradient(
+                    colors = listOf(Color.Transparent, Color.White.copy(alpha = if (isDark) 0.06f else 0.14f), Color.Transparent),
+                    start = Offset(w * (0.15f + sway), 0f),
+                    end = Offset(w * (0.85f + sway), h * 0.85f),
+                ),
+            )
+        }
+        AmbientMotif.AURORA_BUBBLES -> {
+            val topRight = Offset(w * (0.76f + 0.12f * sin(elapsedSeconds * 0.22f)), h * (0.12f + 0.06f * cos(elapsedSeconds * 0.19f)))
+            val bottomLeft = Offset(w * (0.18f + 0.12f * cos(elapsedSeconds * 0.18f)), h * (0.82f + 0.06f * sin(elapsedSeconds * 0.21f)))
+            drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = if (isDark) 0.22f else 0.18f), Color.Transparent), topRight, maxD * 0.82f), maxD * 0.82f, topRight)
+            drawCircle(Brush.radialGradient(listOf(Color(0xFF62A8FF).copy(alpha = if (isDark) 0.18f else 0.15f), Color.Transparent), bottomLeft, maxD * 0.78f), maxD * 0.78f, bottomLeft)
+        }
+        AmbientMotif.SUNSET_ORBS -> {
+            val topRight = Offset(w * (0.78f + 0.12f * cos(elapsedSeconds * 0.20f)), h * (0.12f + 0.06f * sin(elapsedSeconds * 0.24f)))
+            val bottomLeft = Offset(w * (0.16f + 0.12f * sin(elapsedSeconds * 0.19f)), h * (0.82f + 0.06f * cos(elapsedSeconds * 0.22f)))
+            drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = if (isDark) 0.22f else 0.18f), Color.Transparent), topRight, maxD * 0.82f), maxD * 0.82f, topRight)
+            drawCircle(Brush.radialGradient(listOf(Color(0xFFFF7EB3).copy(alpha = if (isDark) 0.20f else 0.16f), Color.Transparent), bottomLeft, maxD * 0.78f), maxD * 0.78f, bottomLeft)
+        }
+        else -> Unit
+    }
+}
+
 /** 轻量级单层背景氛围粒子（最多 8 颗，30Hz 节流，全屏或减弱动画时零绘制）。 */
 internal fun DrawScope.drawAmbientMotifParticles(
     motif: AmbientMotif,
     elapsedSeconds: Float,
     isDark: Boolean,
+    accent: Color = Color.White,
 ) {
     if (motif == AmbientMotif.NONE) return
     val width = size.width
@@ -597,6 +767,43 @@ internal fun DrawScope.drawAmbientMotifParticles(
                 val r = (4.5f + (i % 3) * 2.2f) * density * (0.85f + 0.25f * twinkle)
                 val color = if (i % 3 == 0) Color(0xFF7AF2CA) else Color(0xFFFFE7A0)
                 drawSparkleStar(Offset(cx, cy), r, color.copy(alpha = (if (isDark) 0.42f else 0.28f) * twinkle))
+            }
+        }
+        AmbientMotif.CINEMA_LIGHT -> {
+            val count = 8
+            for (i in 0 until count) {
+                val seed = i * 1.73f
+                val speedY = 0.018f + (i % 3) * 0.006f
+                val yFrac = 1.06f - ((elapsedSeconds * speedY + seed * 0.27f) % 1.12f)
+                val xFrac = ((i * 0.193f + 0.08f) % 0.84f) + 0.08f
+                val drift = sin(elapsedSeconds * 0.65f + seed) * 18f * density
+                val cx = width * xFrac + drift
+                val cy = height * yFrac
+                val pulse = 0.55f + 0.45f * sin(elapsedSeconds * 1.3f + seed)
+                val r = (8f + (i % 4) * 5.5f) * density
+                val tint = if (i % 2 == 0) accent else Color.White
+                val alpha = (if (isDark) 0.18f else 0.22f) * pulse
+                drawCircle(
+                    Brush.radialGradient(listOf(tint.copy(alpha = alpha), Color.Transparent), Offset(cx, cy), r),
+                    r,
+                    Offset(cx, cy),
+                )
+            }
+        }
+        AmbientMotif.TIME_LIGHT -> {
+            val count = 8
+            for (i in 0 until count) {
+                val seed = i * 1.91f
+                val speedY = 0.022f + (i % 3) * 0.007f
+                val yFrac = 1.05f - ((elapsedSeconds * speedY + seed * 0.31f) % 1.10f)
+                val xFrac = ((i * 0.171f + 0.09f) % 0.82f) + 0.09f
+                val sway = cos(elapsedSeconds * 0.72f + seed) * 15f * density
+                val cx = width * xFrac + sway
+                val cy = height * yFrac
+                val twinkle = 0.40f + 0.60f * (0.5f + 0.5f * sin(elapsedSeconds * 1.6f + seed))
+                val r = (4.2f + (i % 3) * 2.2f) * density
+                val tint = if (i % 2 == 0) accent else Color.White
+                drawSparkleStar(Offset(cx, cy), r, tint.copy(alpha = (if (isDark) 0.34f else 0.28f) * twinkle))
             }
         }
         AmbientMotif.AURORA_BUBBLES -> {

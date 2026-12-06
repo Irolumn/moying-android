@@ -92,62 +92,46 @@ object Theme {
         Color(0xFFF3F0FF), Color(0xFFFFFFFF), Color(0xFFE8E2FC), Color(0xFFCFC4F5),
         Color(0xFF231E46), Color(0xFF4E477A), Color(0xFF645D91), Color(0xFF6A42C2), Color(0xFFE4D9FF),
     )
-    private val bunnyDark = Palette(
-        Color(0xFF20121C), Color(0xFF2C1A27), Color(0xFF3C2836), Color(0xFF59394E),
-        Color(0xFFFFF2F7), Color(0xFFEACAD9), Color(0xFFC3A4B5), Color(0xFFFFC2DE), Color(0xFF512941),
-    )
-    private val bunnyLight = Palette(
-        Color(0xFFFFF2F6), Color(0xFFFFF9FA), Color(0xFFF8DFEA), Color(0xFFEBC1D2),
-        Color(0xFF352032), Color(0xFF614258), Color(0xFF76556A), Color(0xFF943259), Color(0xFFF6D7E7),
-    )
-    private val silkDark = Palette(
+    // 时间主题 24 小时昼夜渐变锚点色板（仅内部时间插值使用）。
+    private val timeDuskDark = Palette(
         Color(0xFF1D1718), Color(0xFF2A2022), Color(0xFF392C2E), Color(0xFF524046),
         Color(0xFFFFF3EE), Color(0xFFE7CDC8), Color(0xFFBEA4A4), Color(0xFFEDB3AE), Color(0xFF4F3337),
     )
-    private val silkLight = Palette(
+    private val timeDuskLight = Palette(
         Color(0xFFF7EDE8), Color(0xFFFFF9F5), Color(0xFFEEDFD9), Color(0xFFE1C6BD),
         Color(0xFF372627), Color(0xFF62474B), Color(0xFF775A5B), Color(0xFF883E50), Color(0xFFF0D8D8),
     )
-    private val moonDark = Palette(
+    private val timeMidnightDark = Palette(
         Color(0xFF141423), Color(0xFF1D2030), Color(0xFF2C3046), Color(0xFF414967),
         Color(0xFFF4F0FF), Color(0xFFD3CFEB), Color(0xFFACAED0), Color(0xFFBEC4FF), Color(0xFF383B65),
     )
-    private val moonLight = Palette(
+    private val timeMidnightLight = Palette(
         Color(0xFFECEBFC), Color(0xFFF8F7FF), Color(0xFFE4E1F6), Color(0xFFD1CBEA),
         Color(0xFF252345), Color(0xFF4B4770), Color(0xFF625D80), Color(0xFF4D45A8), Color(0xFFE3DDFC),
     )
-
-    private val citrusDark = Palette(
+    private val timeDawnDark = Palette(
         Color(0xFF25150C), Color(0xFF342014), Color(0xFF442B1B), Color(0xFF684328),
         Color(0xFFFFF3DF), Color(0xFFF3D2B8), Color(0xFFDAB296), Color(0xFFFFB575), Color(0xFF593021),
     )
-    private val citrusLight = Palette(
+    private val timeDawnLight = Palette(
         Color(0xFFFFF2DC), Color(0xFFFFF9EB), Color(0xFFFBE5CB), Color(0xFFEDC8A6),
         Color(0xFF402316), Color(0xFF6C412B), Color(0xFF815136), Color(0xFFA43B17), Color(0xFFFFD7B4),
     )
-    private val mintDark = Palette(
+    private val timeNoonDark = Palette(
         Color(0xFF0D2421), Color(0xFF16312B), Color(0xFF21423A), Color(0xFF326457),
         Color(0xFFE8FFF5), Color(0xFFC3F0DF), Color(0xFF9DCCBA), Color(0xFF75F2C2), Color(0xFF1F5345),
     )
-    private val mintLight = Palette(
+    private val timeNoonLight = Palette(
         Color(0xFFE5FAEE), Color(0xFFF3FFF8), Color(0xFFD3F2E3), Color(0xFFAADCC8),
         Color(0xFF14352C), Color(0xFF2F5B4E), Color(0xFF456D5E), Color(0xFF05614F), Color(0xFFBAEEDB),
     )
-    private val berryDark = Palette(
+    private val timeEveningDark = Palette(
         Color(0xFF2B1026), Color(0xFF3C1733), Color(0xFF4A2041), Color(0xFF713161),
         Color(0xFFFFF1F8), Color(0xFFF7C9E4), Color(0xFFDFA5C9), Color(0xFFFFA1DB), Color(0xFF652656),
     )
-    private val berryLight = Palette(
+    private val timeEveningLight = Palette(
         Color(0xFFFFE7F3), Color(0xFFFFF5FB), Color(0xFFF8D4EA), Color(0xFFE8ACD2),
         Color(0xFF481B3A), Color(0xFF6D3159), Color(0xFF7F426C), Color(0xFF9B166B), Color(0xFFF6B9DF),
-    )
-    private val arcadeDark = Palette(
-        Color(0xFF131333), Color(0xFF1D1D46), Color(0xFF292853), Color(0xFF464578),
-        Color(0xFFF6F3FF), Color(0xFFD8D3FF), Color(0xFFB3ACEC), Color(0xFFB5B5FF), Color(0xFF3C347B),
-    )
-    private val arcadeLight = Palette(
-        Color(0xFFEFE7FF), Color(0xFFFAF5FF), Color(0xFFE4D8FF), Color(0xFFCBB9EF),
-        Color(0xFF2E1950), Color(0xFF4D3976), Color(0xFF635089), Color(0xFF5030B0), Color(0xFFD9CBFF),
     )
     private val goatAndWolfDark = Palette(
         Color(0xFF10232A), Color(0xFF18323A), Color(0xFF21414B), Color(0xFF4A7078),
@@ -157,26 +141,18 @@ object Theme {
         Color(0xFFE7F5FF), Color(0xFFF6FCFF), Color(0xFFD9EFF9), Color(0xFFAFD4E3),
         Color(0xFF153444), Color(0xFF305666), Color(0xFF406272), Color(0xFF14614D), Color(0xFFCCEDCE),
     )
-    private val valleyTrainDark = Palette(
-        Color(0xFF121D19), Color(0xFF203029), Color(0xFF2B3C34), Color(0xFF4B6556),
-        Color(0xFFF3F6EE), Color(0xFFD4E0D6), Color(0xFFABC0AF), Color(0xFFD9BD90), Color(0xFF4A4435),
-    )
-    private val valleyTrainLight = Palette(
-        Color(0xFFF3F3E8), Color(0xFFFBFAF1), Color(0xFFE2E9DB), Color(0xFFB8C9B8),
-        Color(0xFF23362C), Color(0xFF3D5547), Color(0xFF4D6457), Color(0xFF774827), Color(0xFFEBDDCA),
-    )
 
     private data class TimeAnchor(val hour: Int, val light: Palette, val dark: Palette)
 
     private val timeAnchors = listOf(
-        TimeAnchor(0, moonLight, moonDark),
+        TimeAnchor(0, timeMidnightLight, timeMidnightDark),
         TimeAnchor(4, originalLight, originalDark),
-        TimeAnchor(7, citrusLight, citrusDark),
-        TimeAnchor(12, mintLight, mintDark),
+        TimeAnchor(7, timeDawnLight, timeDawnDark),
+        TimeAnchor(12, timeNoonLight, timeNoonDark),
         TimeAnchor(16, originalLight, originalDark),
-        TimeAnchor(19, silkLight, silkDark),
-        TimeAnchor(21, berryLight, berryDark),
-        TimeAnchor(24, moonLight, moonDark),
+        TimeAnchor(19, timeDuskLight, timeDuskDark),
+        TimeAnchor(21, timeEveningLight, timeEveningDark),
+        TimeAnchor(24, timeMidnightLight, timeMidnightDark),
     )
 
     private fun paletteAtTime(dark: Boolean, minute: Int): Palette {
@@ -256,15 +232,7 @@ object Theme {
         AppStylePack.NEKO_STARLIGHT -> if (isDark) nekoStarlightDark else nekoStarlightLight
         AppStylePack.CINEMA -> appearance.cinemaPalette ?: cinemaPalette(isDark, appearance.cinemaSeed)
         AppStylePack.TIME -> checkNotNull(appearance.timePalette)
-        AppStylePack.BUNNY -> if (isDark) bunnyDark else bunnyLight
-        AppStylePack.SILK -> if (isDark) silkDark else silkLight
-        AppStylePack.MOON -> if (isDark) moonDark else moonLight
-        AppStylePack.CITRUS -> if (isDark) citrusDark else citrusLight
-        AppStylePack.MINT -> if (isDark) mintDark else mintLight
-        AppStylePack.BERRY -> if (isDark) berryDark else berryLight
-        AppStylePack.ARCADE -> if (isDark) arcadeDark else arcadeLight
         AppStylePack.GOAT_AND_WOLF -> if (isDark) goatAndWolfDark else goatAndWolfLight
-        AppStylePack.VALLEY_TRAIN -> if (isDark) valleyTrainDark else valleyTrainLight
     }
     private val palette: Palette get() = animatedPalette ?: targetPalette
 
