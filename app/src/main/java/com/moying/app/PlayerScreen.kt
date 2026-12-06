@@ -41,6 +41,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -67,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -296,7 +298,8 @@ fun PlayerScreen(
         controller.nextBufferedBytes > Playback.Start -> "下一集已缓存 ${formatCacheSize(controller.nextBufferedBytes)}"
         else -> controller.nextPreloadMessage ?: "下一集等待预缓冲"
     }
-    // 精准门控视频采样：仅当画面上方真实存在视频玻璃控件时才启用高帧 PixelCopy，竖屏轻点常驻底栏不空耗采样。
+    // 精准门控视频采样：仅当画面上方真实存在视频玻璃控件时才启用实时 PixelCopy；
+    // 浮层退出期间保留 420ms 实时采样宽限，且点击继续播放后立刻切入高帧采样，让按钮按压与淡出全程实时透出底层动态画面、绝不闪黑。
     val hasVideoGlassConsumer = (fullscreen && controlsVisible) ||
         panel != null ||
         feedback != null ||
@@ -309,10 +312,19 @@ fun PlayerScreen(
         resolving ||
         resolutionError != null ||
         controller.errorMessage != null
+    var keepBackdropAlive by remember { mutableStateOf(hasVideoGlassConsumer) }
+    LaunchedEffect(hasVideoGlassConsumer) {
+        if (hasVideoGlassConsumer) {
+            keepBackdropAlive = true
+        } else {
+            delay(420L)
+            keepBackdropAlive = false
+        }
+    }
     val backdrop = rememberVideoBackdrop(
-        enabled = surfaceVisible && !pipMode && hasVideoGlassConsumer,
+        enabled = surfaceVisible && !pipMode && (hasVideoGlassConsumer || keepBackdropAlive),
         ambientEnabled = surfaceVisible && active && !fullscreen && !pipMode && controller.isPlaying,
-        livePlayback = controller.isPlaying || controller.isBuffering,
+        livePlayback = controller.isPlaying || controller.isBuffering || controller.playbackRequested,
         refreshToken = position,
     )
     var posterGlowSeed by remember(movie.poster) { mutableStateOf(PosterColorExtractor.peek(movie.poster)) }
@@ -977,7 +989,6 @@ fun PlayerScreen(
                     }
                     if (message != null) {
                         GlassSurface(
-                            Modifier.appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 10.dp),
                             shape = RoundedCornerShape(Theme.Radius.Pill),
                             tint = Theme.Glass.VideoGlassTint,
                             lightResponse = false,
@@ -1035,7 +1046,7 @@ fun PlayerScreen(
                 exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) + scaleOut(targetScale = 0.86f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
             ) {
                 GlassSurface(
-                    Modifier.size(Theme.Size.CenterPlayButton).appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 14.dp),
+                    Modifier.size(Theme.Size.CenterPlayButton),
                     shape = RoundedCornerShape(Theme.Radius.Pill),
                     tint = Theme.Glass.VideoGlassTint,
                     style = CatalogGlassStyle.SCROLL,
@@ -1920,8 +1931,9 @@ private fun PlaybackControls(
     onIntroSettings: (() -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall)) {
-    // 按实际控件容器宽度与字号决定单排还是双排：平板宽容器走单排大间距释放视频高度，手机竖屏走双排对角隔离防误触。
+    // 按实际控件容器宽度与字号决定单排还是双排：平板宽容器走单排大间距释放视频高度，手机竖屏走双排布局。
     val wideSingleRow = !fullscreen && maxWidth >= 560.dp && LocalDensity.current.fontScale <= 1.15f
+    val portraitWindowGap = if (maxWidth >= 340.dp) Theme.Space.Medium else 9.dp
     Column(Modifier.fillMaxWidth()) {
         key(playbackKey) {
             SeekBar(
@@ -1935,7 +1947,7 @@ private fun PlaybackControls(
         }
         Row(Modifier.fillMaxWidth().height(Theme.Size.PlayerControlsRow), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(Theme.Size.Touch)
+                Modifier.size(if (fullscreen || wideSingleRow) Theme.Size.Touch else 44.dp)
                     .clip(RoundedCornerShape(Theme.Radius.Pill))
                     .hapticClickable(onClick = onPlayPause)
                     .semantics { contentDescription = if (playing) "暂停播放" else "开始播放" },
@@ -1947,8 +1959,26 @@ private fun PlaybackControls(
                     filled = !playing,
                 )
             }
-            IconAction("下一集", Theme.IconPaths.Next, onNext, enabled = canNext,
-                iconOffsetX = -Theme.Size.PlayerIconInset - Theme.Size.PlayerRowShift)
+            if (fullscreen || wideSingleRow) {
+                IconAction("下一集", Theme.IconPaths.Next, onNext, enabled = canNext,
+                    iconOffsetX = -Theme.Size.PlayerIconInset - Theme.Size.PlayerRowShift)
+            } else {
+                Box(
+                    Modifier.size(44.dp)
+                        .alpha(if (canNext) Theme.Size.FullFraction else Theme.Opacity.DisabledControl)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .hapticClickable(enabled = canNext, onClick = onNext)
+                        .semantics { contentDescription = "下一集" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppIcon(
+                        Theme.IconPaths.Next,
+                        modifier = Modifier.offset(x = -Theme.Size.PlayerIconInset - Theme.Size.PlayerRowShift),
+                        tint = Theme.Colors.Text,
+                        filled = true,
+                    )
+                }
+            }
             var showRemainingTime by rememberSaveable { mutableStateOf(false) }
             val remainingMillis = (knownDuration - position).coerceAtLeast(0L)
             val totalOrRemaining = if (showRemainingTime && knownDuration > Playback.Start) {
@@ -2001,17 +2031,36 @@ private fun PlaybackControls(
                 }
                 IconAction(if (fullscreen) "退出全屏" else "全屏播放", Theme.IconPaths.Fullscreen, onToggleFullscreen)
             } else {
-                // 竖屏主行最右侧独享全屏按钮，与下排左侧的小窗按钮形成大跨度空间隔离，杜绝误触。
+                // 竖屏主行右侧将小窗与全屏归组同侧并保留宽裕安全间距 + 细分割线，既符合操作直觉又杜绝误触。
+                onEnterPip?.let { enterPip ->
+                    Box(
+                        Modifier.size(40.dp)
+                            .clip(RoundedCornerShape(Theme.Radius.Pill))
+                            .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.34f else 0.50f))
+                            .hapticClickable(onClick = enterPip)
+                            .semantics { contentDescription = "小窗播放" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppIcon(Theme.IconPaths.Pip, Modifier.size(20.dp), tint = Theme.Colors.Secondary)
+                    }
+                    Spacer(Modifier.width(portraitWindowGap))
+                    Box(
+                        Modifier.width(Theme.Space.Hairline)
+                            .height(18.dp)
+                            .background(Theme.Colors.Border.copy(alpha = 0.55f)),
+                    )
+                    Spacer(Modifier.width(portraitWindowGap))
+                }
                 Box(
-                    Modifier.size(Theme.Size.Touch)
+                    Modifier.size(40.dp)
                         .clip(RoundedCornerShape(Theme.Radius.Pill))
-                        .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.56f else 0.72f))
-                        .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.65f), RoundedCornerShape(Theme.Radius.Pill))
+                        .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.60f else 0.78f))
+                        .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.70f), RoundedCornerShape(Theme.Radius.Pill))
                         .hapticClickable(onClick = onToggleFullscreen)
                         .semantics { contentDescription = "全屏播放" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    AppIcon(Theme.IconPaths.Fullscreen, tint = Theme.Colors.Text)
+                    AppIcon(Theme.IconPaths.Fullscreen, Modifier.size(20.dp), tint = Theme.Colors.Text)
                 }
             }
         }
@@ -2023,38 +2072,64 @@ private fun PlaybackControls(
                     .background(Theme.Colors.Border.copy(alpha = 0.45f)),
             )
             Row(
-                Modifier.fillMaxWidth().height(38.dp),
+                Modifier.fillMaxWidth().height(36.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
             ) {
-                onEnterPip?.let { enterPip ->
-                    Row(
-                        Modifier.heightIn(min = 36.dp)
-                            .clip(RoundedCornerShape(Theme.Radius.Pill))
-                            .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.44f else 0.62f))
-                            .hapticClickable(onClick = enterPip)
-                            .padding(horizontal = Theme.Space.Medium)
-                            .semantics { contentDescription = "小窗播放" },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        AppIcon(Theme.IconPaths.Pip, Modifier.size(16.dp), tint = Theme.Colors.Secondary)
-                        AppText("小窗", style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
-                    }
+                val speedSelected = abs(speed - 1f) > 0.01f
+                PortraitControlPill(
+                    text = "倍速 ${speed}×",
+                    selected = speedSelected,
+                    onClick = onSpeed,
+                    modifier = Modifier.weight(Theme.Size.Weight),
+                )
+                onIntroSettings?.let { introSettings ->
+                    PortraitControlPill(
+                        text = "片头",
+                        selected = false,
+                        onClick = introSettings,
+                        modifier = Modifier.weight(Theme.Size.Weight),
+                    )
                 }
-                Spacer(Modifier.weight(Theme.Size.Weight))
-                PlayerChip("${speed}×", onSpeed)
-                onIntroSettings?.let { PlayerChip("片头", it) }
-                onSleepTimer?.let {
-                    PlayerChip(
-                        sleepTimerLabel ?: "定时",
-                        it,
+                onSleepTimer?.let { sleepTimer ->
+                    PortraitControlPill(
+                        text = sleepTimerLabel ?: "定时",
                         selected = sleepTimerLabel != null,
+                        onClick = sleepTimer,
+                        modifier = Modifier.weight(Theme.Size.Weight),
                     )
                 }
             }
         }
     }
+    }
+}
+
+@Composable
+private fun PortraitControlPill(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(Theme.Radius.Pill))
+            .background(
+                if (selected) Theme.Colors.AccentSurface
+                else Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.34f else 0.50f),
+            )
+            .hapticClickable(onClick = onClick)
+            .padding(horizontal = Theme.Space.Small),
+        contentAlignment = Alignment.Center,
+    ) {
+        AppText(
+            text = text,
+            style = Theme.Type.Caption,
+            color = if (selected) Theme.Colors.Accent else Theme.Colors.Secondary,
+            maxLines = 1,
+        )
     }
 }
 

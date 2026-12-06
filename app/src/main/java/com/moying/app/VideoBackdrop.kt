@@ -29,7 +29,7 @@ data class VideoBackdropFrame(val bitmap: Bitmap, val videoBounds: Rect, val ver
 
 /** 采样领域的资源和时序限制；视觉强度仍由玻璃主题管理。 */
 private object VideoBackdropTuning {
-    const val FrameIntervalMillis = 42L
+    const val FrameIntervalMillis = 33L
     const val AmbientOnlyIntervalMillis = 720L
     const val AmbientSampleThrottleMillis = 650L
     const val RetryIntervalMillis = 160L
@@ -142,12 +142,19 @@ class VideoBackdrop internal constructor() {
         }
     }
 
-    /** 输入：开关；输出：重新开启立即采样，隐藏时停调度并撤下旧帧。 */
+    /** 输入：开关；输出：开启时立刻续采并复用既有有效帧，全部浮层淡出关闭后再释放旧帧，杜绝瞬黑与跨场景残帧。 */
     internal fun setEnabled(value: Boolean) {
         val next = value && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !disposed
         if (enabled == next) return
         enabled = next
-        invalidateGeometry()
+        handler.removeCallbacks(sample)
+        if (next) {
+            nextCaptureAt = 0L
+            schedule(0L)
+        } else {
+            frame = null
+            if (ambientEnabled) schedule(VideoBackdropTuning.AmbientOnlyIntervalMillis)
+        }
     }
 
     /** 输入：竖屏播放环境光开关；输出：在无折射采样时以超低分辨率缓慢取环境光色。 */
@@ -292,13 +299,16 @@ class VideoBackdrop internal constructor() {
                 version++
                 frame = VideoBackdropFrame(request.bitmap, request.bounds, version)
             }
-        } else if (matches && !request.ambientOnly) {
+        } else if (matches && !request.ambientOnly && frame?.videoBounds != bounds) {
             frame = null
         }
         val shouldContinue = livePlayback || (enabled && frame == null)
         if (shouldContinue) {
-            val delay = if (result == PixelCopy.SUCCESS) (nextCaptureAt - SystemClock.uptimeMillis()).coerceAtLeast(0L)
-                else VideoBackdropTuning.RetryIntervalMillis
+            val delay = when {
+                enabled && frame == null && result == PixelCopy.SUCCESS -> 0L
+                result == PixelCopy.SUCCESS -> (nextCaptureAt - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+                else -> VideoBackdropTuning.RetryIntervalMillis
+            }
             schedule(delay)
         }
     }

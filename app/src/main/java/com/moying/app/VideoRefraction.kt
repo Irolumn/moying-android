@@ -103,9 +103,10 @@ private class Api33VideoRefractionRenderer(private val density: Float, private v
             glassBounds.width <= 0f || glassBounds.height <= 0f
         ) return false
         val activeFrame = frame?.takeIf { !it.bitmap.isRecycled && it.videoBounds.width > 0f && it.videoBounds.height > 0f }
-        val bitmap = activeFrame?.bitmap
-        val frameVersion = activeFrame?.version ?: Long.MIN_VALUE
-        val videoBounds = activeFrame?.videoBounds ?: Rect.Zero
+            ?: return false
+        val bitmap = activeFrame.bitmap
+        val frameVersion = activeFrame.version
+        val videoBounds = activeFrame.videoBounds
         return try {
             if (boundBitmap !== bitmap || boundVersion != frameVersion || recordedSize != size ||
                 recordedGlassBounds != glassBounds || recordedVideoBounds != videoBounds
@@ -116,21 +117,19 @@ private class Api33VideoRefractionRenderer(private val density: Float, private v
                 val recording = node.beginRecording(width, height)
                 try {
                     recording.drawColor(AndroidColor.BLACK)
-                    if (bitmap != null) {
-                        // 输入视频 root 坐标；输出带采样边距的局部背景，位于视频旁黑边的按钮也可折射邻近视频边缘并保留完整玻璃光影。
-                        val scaleX = (glassBounds.width / size.width).coerceAtLeast(.01f)
-                        val scaleY = (glassBounds.height / size.height).coerceAtLeast(.01f)
-                        destination.set(
-                            padding + (videoBounds.left - glassBounds.left) / scaleX,
-                            padding + (videoBounds.top - glassBounds.top) / scaleY,
-                            padding + (videoBounds.right - glassBounds.left) / scaleX,
-                            padding + (videoBounds.bottom - glassBounds.top) / scaleY,
-                        )
-                        if (destination.right > 0f && destination.bottom > 0f &&
-                            destination.left < width.toFloat() && destination.top < height.toFloat()
-                        ) {
-                            recording.drawBitmap(bitmap, null, destination, bitmapPaint)
-                        }
+                    // 输入视频 root 坐标；输出带采样边距的局部背景，位于视频旁黑边的按钮也可折射邻近视频边缘并保留完整玻璃光影。
+                    val scaleX = (glassBounds.width / size.width).coerceAtLeast(.01f)
+                    val scaleY = (glassBounds.height / size.height).coerceAtLeast(.01f)
+                    destination.set(
+                        padding + (videoBounds.left - glassBounds.left) / scaleX,
+                        padding + (videoBounds.top - glassBounds.top) / scaleY,
+                        padding + (videoBounds.right - glassBounds.left) / scaleX,
+                        padding + (videoBounds.bottom - glassBounds.top) / scaleY,
+                    )
+                    if (destination.right > 0f && destination.bottom > 0f &&
+                        destination.left < width.toFloat() && destination.top < height.toFloat()
+                    ) {
+                        recording.drawBitmap(bitmap, null, destination, bitmapPaint)
                     }
                 } finally { node.endRecording() }
                 boundBitmap = bitmap

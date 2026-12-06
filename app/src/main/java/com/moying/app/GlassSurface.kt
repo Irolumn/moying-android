@@ -109,8 +109,9 @@ fun GlassSurface(
                     lightDirection = lightDirection)
             }
             if (!drewRefraction) {
-                val fill = if (style.isTunable) videoTint.copy(alpha = (.62f * tuning.translucentOpacity).coerceIn(.24f, .78f))
-                    else tint
+                // 首帧采样尚未到达或旧系统降级时使用与折射着色器一致的轻盈半透磨砂底，绝不涂黑遮挡底层实时视频画面。
+                val fill = if (style.isTunable) videoTint.copy(alpha = (tuning.tintStrength * .72f).coerceIn(.14f, .38f))
+                    else tint.copy(alpha = (tint.alpha * .50f).coerceIn(.14f, .38f))
                 drawOutline(outline, fill)
                 drawOutline(outline, innerEdge, style = Stroke(Theme.Glass.InnerEdge.toPx()))
                 drawOutline(outline, edge, style = Stroke(Theme.Glass.Edge.toPx()))
