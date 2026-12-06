@@ -53,9 +53,8 @@ internal class LiquidMorphGeometry {
 
 /**
  * 按钮 ↔ 面板「粘连拉丝」液态玻璃融桥渲染层：
- * - API 33+：使用 AGSL 多项式平滑并集（smin）在同一 GPU 纹理上合并源胶囊与展开面板的 SDF，
- *   让折射透镜、方向高光与微棱镜色散沿着拉伸出的凹面液柱完整包覆，随后平滑收细断丝。
- * - API 26–32：使用凹面贝塞尔液桥 Path 降级绘制半透磨砂融桥，保留一致的视觉过渡。
+ * 光学公式与 NavigationGlassEffect 的 SCROLL（顶栏按钮）和 OSHIN_PANEL（展开面板）严格对齐：
+ * 源按钮侧保持 SCROLL 光学、面板侧随展开进度平滑插值到 OSHIN_PANEL、液桥区无缝渐变过渡，杜绝大小变化与交接时的跳色/闪暗。
  */
 @Composable
 internal fun LiquidMorphGlassSurface(
@@ -90,7 +89,6 @@ internal fun LiquidMorphGlassSurface(
                 )
                 val fallbackPath = Path()
                 onDrawBehind {
-                    // 读取实时动画进度，确保即便合并包围盒尺寸未变也会逐帧触发绘制更新。
                     progressProvider()
                     if (!geometry.active) return@onDrawBehind
                     val curAnchor = geometry.anchorLocal
@@ -104,13 +102,13 @@ internal fun LiquidMorphGlassSurface(
                     val targetCoords = coordinates?.takeIf { it.isAttached }
                     val sameHierarchy = sourceCoords != null && targetCoords != null &&
                         sourceCoords.findRootCoordinates() === targetCoords.findRootCoordinates()
-                    val canSample = morphEffect != null && backdrop != null && backdrop.ready &&
-                        sameHierarchy && !hostBounds.isEmpty
+                    val activeBackdrop = backdrop?.takeIf { it.ready && sameHierarchy && !hostBounds.isEmpty }
+                    val activeEffect = morphEffect
 
-                    if (canSample && morphEffect != null && backdrop != null) {
+                    if (activeEffect != null && activeBackdrop != null && sourceCoords != null && targetCoords != null) {
                         val lightDir = if (tuning.highlight > 0f) light.value
                         else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY)
-                        morphEffect.update(
+                        activeEffect.update(
                             padding = padding,
                             anchor = curAnchor,
                             anchorRadius = curAnchorRadius,
@@ -122,39 +120,26 @@ internal fun LiquidMorphGlassSurface(
                             tuning = tuning,
                             lightDirection = lightDir,
                         )
-                        if (glassLayer.renderEffect !== morphEffect.effect) {
-                            glassLayer.renderEffect = morphEffect.effect
+                        if (glassLayer.renderEffect !== activeEffect.effect) {
+                            glassLayer.renderEffect = activeEffect.effect
                         }
-                        val origin = if (sourceCoords != null && targetCoords != null) {
-                            targetCoords.localPositionOf(sourceCoords, Offset.Zero)
-                        } else {
-                            Offset(backdrop.bounds.left - hostBounds.left, backdrop.bounds.top - hostBounds.top)
-                        }
-                        val endX = if (sourceCoords != null && targetCoords != null) {
-                            targetCoords.localPositionOf(sourceCoords, Offset(sourceCoords.size.width.toFloat(), 0f))
-                        } else {
-                            origin + Offset(backdrop.bounds.width, 0f)
-                        }
-                        val endY = if (sourceCoords != null && targetCoords != null) {
-                            targetCoords.localPositionOf(sourceCoords, Offset(0f, sourceCoords.size.height.toFloat()))
-                        } else {
-                            origin + Offset(0f, backdrop.bounds.height)
-                        }
-                        val sx = (endX.x - origin.x) / (sourceCoords?.size?.width?.toFloat() ?: backdrop.bounds.width).coerceAtLeast(1f)
-                        val sy = (endY.y - origin.y) / (sourceCoords?.size?.height?.toFloat() ?: backdrop.bounds.height).coerceAtLeast(1f)
+                        val origin = targetCoords.localPositionOf(sourceCoords, Offset.Zero)
+                        val endX = targetCoords.localPositionOf(sourceCoords, Offset(sourceCoords.size.width.toFloat(), 0f))
+                        val endY = targetCoords.localPositionOf(sourceCoords, Offset(0f, sourceCoords.size.height.toFloat()))
+                        val sx = (endX.x - origin.x) / sourceCoords.size.width.toFloat().coerceAtLeast(1f)
+                        val sy = (endY.y - origin.y) / sourceCoords.size.height.toFloat().coerceAtLeast(1f)
                         glassLayer.record(size = dimensions) {
                             clipRect(0f, 0f, dimensions.width.toFloat(), dimensions.height.toFloat()) {
                                 translate(padding + origin.x, padding + origin.y) {
-                                    scale(sx, sy, pivot = Offset.Zero) { drawLayer(backdrop.layer) }
+                                    scale(sx, sy, pivot = Offset.Zero) { drawLayer(activeBackdrop.layer) }
                                 }
                             }
                         }
                         translate(-padding, -padding) { drawLayer(glassLayer) }
                     } else {
-                        // 旧版系统或背景未就绪时的平滑半透融桥降级，确保粘连拉丝同样清晰可见。
-                        val fillAlpha = (tuning.translucentOpacity + 0.24f).coerceIn(0.42f, 0.86f)
-                        val fill = surfaceTint.copy(alpha = fillAlpha)
-                        val rim = Brush.verticalGradient(listOf(Theme.Glass.RimLight, Theme.Glass.RimQuiet, Theme.Glass.RimBottom))
+                        // API < 33 降级：透明度直接沿用 tuning.translucentOpacity，与 AmbientGlassSurface 完全一致无跳色。
+                        val fill = surfaceTint.copy(alpha = tuning.translucentOpacity)
+                        val rim = Brush.verticalGradient(listOf(Theme.NavGlass.TopRim, Theme.NavGlass.QuietRim, Theme.NavGlass.BottomRim))
                         val stroke = Theme.NavGlass.OuterStroke.toPx()
                         if (curFusion > 2f) {
                             buildFallbackBridgePath(fallbackPath, curAnchor, curPanel, curFusion)
@@ -247,31 +232,47 @@ private class Api33LiquidMorphEffect(private val density: Float) : LiquidMorphEf
         lightDirection: Offset,
     ) {
         val lensScale = tuning.refraction / GlassTuning.Default.refraction
+        val smoothExp = expansion * expansion * (3f - 2f * expansion)
         shader.setFloatUniform("padding", padding)
         shader.setFloatUniform("anchorRect", anchor.left, anchor.top, anchor.right, anchor.bottom)
         shader.setFloatUniform("anchorRadius", anchorRadius)
         shader.setFloatUniform("panelRect", panel.left, panel.top, panel.right, panel.bottom)
         shader.setFloatUniform("panelRadius", panelRadius)
         shader.setFloatUniform("fusionRadius", max(fusionRadius, 0f))
-        val refractionHeight = (14f + 10f * expansion) * density
-        val refractionAmount = (26f + 16f * expansion) * density * lensScale
-        shader.setFloatUniform("refractionHeight", refractionHeight)
-        shader.setFloatUniform("refractionAmount", refractionAmount)
-        val hasBridge = if (fusionRadius > 1f) (fusionRadius / (42f * density)).coerceIn(0f, 1f) else 0f
-        shader.setFloatUniform("dispersion", (0.25f + 0.65f * hasBridge).coerceIn(0f, 0.90f))
-        shader.setFloatUniform("highlightWidth", 1.35f * density)
-        val baseHighlight = Theme.CatalogGlass.PlainHighlight * (tuning.highlight * 2f)
-        shader.setFloatUniform("highlight", (baseHighlight + 0.22f * hasBridge).coerceIn(0f, 0.95f))
-        shader.setFloatUniform("neckSheen", (if (Theme.isDark) 0.16f else 0.24f) * hasBridge)
-        shader.setFloatUniform("saturation", 1.45f * (tuning.saturation * 2f))
-        shader.setFloatUniform("brightness", if (!Theme.isDark) 0.14f * expansion else 0.04f * hasBridge)
+        shader.setFloatUniform("expansion", smoothExp)
+
+        // 起点严格对齐顶栏 SCROLL 按钮光学，终点严格对齐展开态 OSHIN_PANEL 面板光学。
+        val scrollLensHeight = Theme.CatalogGlass.ScrollLensHeight.value * density
+        val panelLensHeight = 24f * density
+        val scrollRefraction = Theme.GlassTuning.MaxRefraction.value * density * tuning.refraction
+        val panelRefraction = 48f * density * lensScale
+        shader.setFloatUniform("scrollLensHeight", scrollLensHeight)
+        shader.setFloatUniform("panelLensHeight", panelLensHeight)
+        shader.setFloatUniform("scrollRefraction", scrollRefraction)
+        shader.setFloatUniform("panelRefraction", panelRefraction)
+
+        val hasBridge = if (fusionRadius > 1f) (fusionRadius / (46f * density)).coerceIn(0f, 1f) else 0f
+        shader.setFloatUniform("neckDispersion", 0.55f * hasBridge)
+        shader.setFloatUniform("highlightWidth", Theme.GlassTuning.HighlightWidth.value * density)
+        val scrollHighlight = Theme.GlassTuning.Highlight * (tuning.highlight * 2f)
+        val panelHighlight = Theme.CatalogGlass.PlainHighlight * (tuning.highlight * 2f)
+        shader.setFloatUniform("scrollHighlight", scrollHighlight)
+        shader.setFloatUniform("panelHighlight", panelHighlight)
+        shader.setFloatUniform("neckSheen", (if (Theme.isDark) 0.08f else 0.14f) * hasBridge)
+
+        val satScale = tuning.saturation * 2f
+        shader.setFloatUniform("scrollSaturation", Theme.NavGlass.Saturation * satScale)
+        shader.setFloatUniform("panelSaturation", 1.5f * satScale)
+        shader.setFloatUniform("panelBrightness", if (!Theme.isDark) 0.20f else 0f)
         shader.setFloatUniform("lightDirection", lightDirection.x, lightDirection.y)
-        val tintAlpha = max(tuning.tintStrength, if (Theme.isDark) 0.36f else 0.44f).coerceIn(0.24f, 0.78f)
-        shader.setFloatUniform("tintAlpha", tintAlpha)
+        // tintAlpha 与 AmbientGlassSurface 保持严格一致（tuning.tintStrength），起止零跳色。
+        shader.setFloatUniform("tintAlpha", tuning.tintStrength)
         shader.setColorUniform("tint", tint.toArgb())
 
-        val blurRadiusDp = catalogBlurRadius(CatalogGlassStyle.OSHIN_PANEL, 0f, tuning, expansion)
-        val blurPx = blurRadiusDp * density
+        // 模糊半径从按钮（SCROLL）连续平滑插值到面板（OSHIN_PANEL），消除首帧模糊跳变。
+        val scrollBlurDp = catalogBlurRadius(CatalogGlassStyle.SCROLL, 0f, tuning)
+        val panelBlurDp = catalogBlurRadius(CatalogGlassStyle.OSHIN_PANEL, 0f, tuning, panelExpansion = 1f)
+        val blurPx = (scrollBlurDp + (panelBlurDp - scrollBlurDp) * smoothExp) * density
         if (blurPx != previousBlurRadius) {
             blur = if (blurPx > 0.25f) RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP) else null
             previousBlurRadius = blurPx
@@ -283,9 +284,9 @@ private class Api33LiquidMorphEffect(private val density: Float) : LiquidMorphEf
 }
 
 /**
- * 真实液态玻璃 Metaball 融合着色器：
- * 通过多项式平滑最小值 smin(dAnchor, dPanel, fusionRadius) 生成曲面凹颈液桥，
- * 并用中心差分法线驱动整条粘连轮廓的圆弧透镜折射、三通道色散与边缘高光。
+ * 与 NavigationGlassEffect 同源光学公式的液态玻璃 Metaball 融合着色器：
+ * 通过 dA - dP 计算每个像素归属源按钮（SCROLL）还是展开面板（OSHIN_PANEL），
+ * 在融合液桥上平滑渐变光学参数，消除从小到大展开与交接时的任何色彩断层。
  */
 private const val LIQUID_MORPH_SHADER = """
 uniform shader content;
@@ -295,14 +296,19 @@ uniform float anchorRadius;
 uniform float4 panelRect;
 uniform float panelRadius;
 uniform float fusionRadius;
-uniform float refractionHeight;
-uniform float refractionAmount;
-uniform float dispersion;
+uniform float expansion;
+uniform float scrollLensHeight;
+uniform float panelLensHeight;
+uniform float scrollRefraction;
+uniform float panelRefraction;
+uniform float neckDispersion;
 uniform float highlightWidth;
-uniform float highlight;
+uniform float scrollHighlight;
+uniform float panelHighlight;
 uniform float neckSheen;
-uniform float saturation;
-uniform float brightness;
+uniform float scrollSaturation;
+uniform float panelSaturation;
+uniform float panelBrightness;
 uniform float2 lightDirection;
 uniform float tintAlpha;
 layout(color) uniform half4 tint;
@@ -349,25 +355,32 @@ half4 main(float2 coord) {
     float dA = sdAnchor(point);
     float dP = sdPanel(point);
     float sd = smin(dA, dP, fusionRadius);
-    float mask = 1.0 - smoothstep(-0.85, 0.85, sd);
+    float mask = 1.0 - smoothstep(-0.75, 0.75, sd);
     if (mask <= 0.0) return half4(0.0);
 
-    float2 grad = gradMorph(point);
+    // 逐像素归属权重：源按钮侧保持 0（SCROLL 按钮原色），面板侧随展开平滑升至 expansion（OSHIN_PANEL 目标色）。
+    float blendBand = max(fusionRadius * 0.45, 16.0);
+    float pixelPanelWeight = smoothstep(-blendBand, blendBand, dA - dP);
+    float panelMix = pixelPanelWeight * expansion;
+
     float neckFactor = 0.0;
     if (fusionRadius > 1.0) {
         neckFactor = exp(-abs(dA - dP) / max(fusionRadius * 0.34, 1.0));
     }
 
+    float2 grad = gradMorph(point);
+    float lensH = mix(scrollLensHeight, panelLensHeight, panelMix);
+    float lensAmt = mix(scrollRefraction, panelRefraction, panelMix);
     float2 disp = float2(0.0);
-    if (refractionHeight > 0.0 && refractionAmount > 0.0 && -sd < refractionHeight) {
-        float t = clamp(1.0 - max(-sd, 0.0) / refractionHeight, 0.0, 1.0);
+    if (lensH > 0.0 && lensAmt > 0.0 && -sd < lensH) {
+        float t = clamp(1.0 - max(-sd, 0.0) / lensH, 0.0, 1.0);
         float arc = 1.0 - sqrt(max(1.0 - t * t, 0.0));
-        disp = -arc * refractionAmount * (1.0 + 0.35 * neckFactor) * grad;
+        disp = -arc * lensAmt * (1.0 + 0.22 * neckFactor) * grad;
     }
 
     float2 sampleCoord = coord + disp;
     half4 source;
-    float dispScale = dispersion * (0.65 + 0.65 * neckFactor);
+    float dispScale = neckDispersion * neckFactor;
     if (dispScale > 0.001 && dot(disp, disp) > 0.04) {
         float2 split = disp * dispScale * 0.22;
         half r = content.eval(sampleCoord + split).r;
@@ -380,18 +393,26 @@ half4 main(float2 coord) {
 
     half3 color = source.rgb;
     half luma = dot(color, half3(0.2126, 0.7152, 0.0722));
-    color = mix(half3(luma), color, half(saturation));
-    color += half3(half(brightness));
-    color = mix(color, tint.rgb, half(tintAlpha * (1.0 - 0.16 * neckFactor)));
+    float sat = mix(scrollSaturation, panelSaturation, panelMix);
+    color = mix(half3(luma), color, half(sat));
+    color += half3(half(panelBrightness * panelMix));
+    color = mix(color, tint.rgb, half(tintAlpha));
 
-    float hw = max(highlightWidth, 0.75);
-    if (-sd < hw * 2.6) {
-        float edge = 1.0 - smoothstep(hw * 0.35, hw * 2.6, max(-sd, 0.0));
+    // 与 NavigationGlassEffect 完全一致的高光权重插值（SCROLL 环境方向高光 → OSHIN_PANEL 柔和包边高光）。
+    float hw = max(highlightWidth, 0.5);
+    if (-sd < hw * 1.6) {
+        float edge = 1.0 - smoothstep(hw * 0.5, hw * 1.5, max(-sd, 0.0));
         float2 light = normalize(lightDirection);
         float dLight = dot(grad, light);
-        float directional = edge * abs(dLight);
-        color = mix(color, half3(half(step(0.0, dLight))), half(directional * highlight));
-        color += half3(half(edge * (0.08 + neckSheen * (0.45 + 0.85 * neckFactor))));
+        float hl = mix(scrollHighlight, panelHighlight, panelMix);
+        float ambientWeight = 1.0 - panelMix;
+        float plainWeight = panelMix;
+        if (ambientWeight > 0.0) {
+            half3 ambient = mix(color, half3(half(step(0.0, dLight))), half(edge * abs(dLight) * hl));
+            color = mix(color, ambient, half(ambientWeight));
+        }
+        color += half3(half(edge * plainWeight * hl));
+        color += half3(half(edge * neckSheen * neckFactor));
     }
 
     color = clamp(color, half3(0.0), half3(1.0));

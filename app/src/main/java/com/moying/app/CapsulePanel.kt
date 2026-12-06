@@ -415,19 +415,17 @@ internal fun CapsulePanelHost(
             val anchorY = anchor.top.roundToInt().coerceIn(0, (height - anchorH).coerceAtLeast(0))
 
             layout(width, height) {
+                // 先在底层以完整不透明度绘制静止态按钮与面板，再在其上淡出完全同色的融桥层，彻底消除双半透叠乘导致的瞬间透暗/闪色。
+                if (restingBlend > 0.001f) {
+                    restingAnchorGlass.place(anchorX, anchorY)
+                    restingPanelGlass.placeWithLayer(x, y) {
+                        scaleX = bounceScaleX
+                        scaleY = bounceScaleY
+                    }
+                }
                 if (morphActive) {
                     morphGlass.placeWithLayer(unionLeft, unionTop) {
                         alpha = 1f - restingBlend
-                    }
-                }
-                if (restingBlend > 0.001f) {
-                    restingAnchorGlass.placeWithLayer(anchorX, anchorY) {
-                        alpha = restingBlend
-                    }
-                    restingPanelGlass.placeWithLayer(x, y) {
-                        alpha = restingBlend
-                        scaleX = bounceScaleX
-                        scaleY = bounceScaleY
                     }
                 }
                 body?.placeWithLayer(x, y) {
