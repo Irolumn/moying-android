@@ -41,6 +41,10 @@ internal data class OfflineRecord(
     val updatedAt: Long = 0L,
     val headers: Map<String, String> = emptyMap(),
     val sourceEpisode: Episode? = null,
+    /** 以下三项仅为运行期实时测速/并发状态，不写入磁盘 JSON。 */
+    val bytesPerSecond: Long = 0L,
+    val activeConnections: Int = 0,
+    val segmented: Boolean = false,
 ) {
     val downloadPercent: Int? get() = progress?.let { (it * 100f).toInt().coerceIn(0, 99) }
 }
@@ -174,7 +178,14 @@ internal class OfflineCacheManager internal constructor(
         val record = synchronized(lock) {
             val current = records[cacheKey] ?: return
             if (current.status == OfflineStatus.COMPLETED || current.status == OfflineStatus.PAUSED || current.status == OfflineStatus.FAILED) return
-            records[cacheKey] = current.copy(status = OfflineStatus.PAUSED, message = "已暂停", updatedAt = System.currentTimeMillis())
+            records[cacheKey] = current.copy(
+                status = OfflineStatus.PAUSED,
+                message = "已暂停",
+                bytesPerSecond = 0L,
+                activeConnections = 0,
+                segmented = false,
+                updatedAt = System.currentTimeMillis(),
+            )
             cancelledKeys += cacheKey
             current
         }
@@ -362,7 +373,15 @@ internal class OfflineCacheManager internal constructor(
             val current = records[key] ?: return
             if (current !== record) return
             if (current.status != OfflineStatus.QUEUED && current.status != OfflineStatus.WAITING) return
-            records[key] = current.copy(status = OfflineStatus.DOWNLOADING, progress = null, message = null, updatedAt = System.currentTimeMillis())
+            records[key] = current.copy(
+                status = OfflineStatus.DOWNLOADING,
+                progress = null,
+                message = null,
+                bytesPerSecond = 0L,
+                activeConnections = 0,
+                segmented = false,
+                updatedAt = System.currentTimeMillis(),
+            )
             cancelledKeys -= key
             activeDownload = record
         }
@@ -383,7 +402,13 @@ internal class OfflineCacheManager internal constructor(
                     synchronized(lock) {
                         val current = records[key]
                         if (current != null && current.status == OfflineStatus.DOWNLOADING) {
-                            records[key] = current.copy(progress = progress.fraction, bytes = progress.bytes)
+                            records[key] = current.copy(
+                                progress = progress.fraction,
+                                bytes = progress.bytes,
+                                bytesPerSecond = progress.bytesPerSecond,
+                                activeConnections = progress.activeConnections,
+                                segmented = progress.segmented,
+                            )
                         }
                     }
                     val now = SystemClock.uptimeMillis()
@@ -420,29 +445,47 @@ internal class OfflineCacheManager internal constructor(
             if (current != null && current.url == media.url && current.headers == media.headers) {
                 val bytes = savedBytes ?: current.bytes
                 records[key] = when {
-                    current.status != OfflineStatus.DOWNLOADING -> current.copy(bytes = bytes, updatedAt = now)
+                    current.status != OfflineStatus.DOWNLOADING -> current.copy(
+                        bytes = bytes,
+                        bytesPerSecond = 0L,
+                        activeConnections = 0,
+                        segmented = false,
+                        updatedAt = now,
+                    )
                     result.success -> current.copy(
                         status = OfflineStatus.COMPLETED,
                         progress = 1f,
                         bytes = bytes,
                         message = null,
+                        bytesPerSecond = 0L,
+                        activeConnections = 0,
+                        segmented = false,
                         updatedAt = now,
                     )
                     result.waitingForNetwork || !canDownloadNow() -> current.copy(
                         status = OfflineStatus.WAITING,
                         bytes = bytes,
                         message = waitMessage(),
+                        bytesPerSecond = 0L,
+                        activeConnections = 0,
+                        segmented = false,
                         updatedAt = now,
                     )
                     result.cancelled -> current.copy(
                         status = OfflineStatus.QUEUED,
                         bytes = bytes,
+                        bytesPerSecond = 0L,
+                        activeConnections = 0,
+                        segmented = false,
                         updatedAt = now,
                     )
                     else -> current.copy(
                         status = OfflineStatus.FAILED,
                         bytes = bytes,
                         message = result.error ?: "下载失败，请重试",
+                        bytesPerSecond = 0L,
+                        activeConnections = 0,
+                        segmented = false,
                         updatedAt = now,
                     )
                 }

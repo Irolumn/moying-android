@@ -111,6 +111,18 @@ enum class PlaybackEngine(val label: String, val subtitle: String) {
     SYSTEM("系统原生", "系统 MediaPlayer 兼容回退内核"),
 }
 
+/** 离线下载并行加速档位：同时作用于 MP4 多分段（IDM 动态窃取）与 HLS 多分片流水线。 */
+enum class DownloadConcurrencyMode(
+    val label: String,
+    val subtitle: String,
+    val initialConcurrency: Int,
+    val maxConcurrency: Int,
+) {
+    ADAPTIVE("自适应", "智能 6→8 路并行，遇 429/限流自动阶梯降档（推荐）", 6, 8),
+    FAST("极速 8路", "全速 8 路并发拉取，适合高速宽带与稳定源站", 8, 8),
+    STANDARD("标准 4路", "稳妥 4 路并行，低功耗低限流风险", 4, 4),
+}
+
 /** 输入：应用上下文；输出：播放缓存与预取的流量开关（设置页与缓存代理共用）。 */
 internal object PlaybackNetworkPreferences {
     private const val FileName = "moying-playback"
@@ -121,6 +133,7 @@ internal object PlaybackNetworkPreferences {
     private const val DoubleTapSeekKey = "double-tap-seek"
     private const val AutoPipOnLeaveKey = "auto-pip-on-leave"
     private const val PlaybackEngineKey = "playback-engine"
+    private const val DownloadConcurrencyKey = "download-concurrency"
 
     /** 默认仅 Wi-Fi 预缓存，移动数据下只按播放进度缓存当前集。 */
     fun read(context: Context): Boolean =
@@ -177,6 +190,15 @@ internal object PlaybackNetworkPreferences {
 
     fun writePlaybackEngine(context: Context, engine: PlaybackEngine) {
         context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putString(PlaybackEngineKey, engine.name).apply()
+    }
+
+    fun readDownloadConcurrency(context: Context): DownloadConcurrencyMode {
+        val raw = context.getSharedPreferences(FileName, Context.MODE_PRIVATE).getString(DownloadConcurrencyKey, null)
+        return DownloadConcurrencyMode.entries.firstOrNull { it.name == raw } ?: DownloadConcurrencyMode.ADAPTIVE
+    }
+
+    fun writeDownloadConcurrency(context: Context, mode: DownloadConcurrencyMode) {
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putString(DownloadConcurrencyKey, mode.name).apply()
     }
 }
 
@@ -324,6 +346,8 @@ class AppAppearanceState internal constructor(private val context: Context) {
     val autoPipOnLeave: Boolean get() = selectedAutoPipOnLeave
     private var selectedPlaybackEngine by mutableStateOf(PlaybackNetworkPreferences.readPlaybackEngine(context))
     val playbackEngine: PlaybackEngine get() = selectedPlaybackEngine
+    private var selectedDownloadConcurrency by mutableStateOf(PlaybackNetworkPreferences.readDownloadConcurrency(context))
+    val downloadConcurrency: DownloadConcurrencyMode get() = selectedDownloadConcurrency
     private var selectedWallpaperSoftness by mutableFloatStateOf(
         preferences.getFloat("wallpaper-softness", 0.25f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.25f,
     )
@@ -374,6 +398,12 @@ class AppAppearanceState internal constructor(private val context: Context) {
         if (selectedPlaybackEngine == engine) return
         selectedPlaybackEngine = engine
         PlaybackNetworkPreferences.writePlaybackEngine(context, engine)
+    }
+
+    fun setDownloadConcurrency(mode: DownloadConcurrencyMode) {
+        if (selectedDownloadConcurrency == mode) return
+        selectedDownloadConcurrency = mode
+        PlaybackNetworkPreferences.writeDownloadConcurrency(context, mode)
     }
 
     fun setWallpaperSoftness(value: Float) {

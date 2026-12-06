@@ -212,6 +212,8 @@ fun AppearancePanelContent(
                     onCheckedChange = appearance::setWifiOnlyPrecache,
                 )
                 SettingsDivider()
+                DownloadConcurrencySelector(appearance.downloadConcurrency, appearance::setDownloadConcurrency)
+                SettingsDivider()
                 MoyingSwitch(
                     label = "下一集预取",
                     subtitle = "Wi-Fi 且当前集缓冲充足时预加载下一集",
@@ -418,6 +420,51 @@ private fun WallpaperSoftnessSlider(appearance: AppAppearanceState) {
             describeValue = { "$it%" },
             onPreviewChange = { previewPercent = it },
         )
+    }
+}
+
+@Composable
+private fun DownloadConcurrencySelector(
+    selected: DownloadConcurrencyMode,
+    onSelect: (DownloadConcurrencyMode) -> Unit,
+) {
+    val feedback = LocalInteractionHaptics.current
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+    ) {
+        AppText("离线并行加速（IDM 多分段 + HLS 并行）", style = Theme.Type.Body)
+        AppText(selected.subtitle, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                .background(Theme.Colors.Elevated.copy(alpha = .7f))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            DownloadConcurrencyMode.entries.forEach { mode ->
+                val active = selected == mode
+                Box(
+                    Modifier.weight(1f)
+                        .heightIn(min = 36.dp)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
+                        .hapticClickable {
+                            if (!active) feedback.detent()
+                            onSelect(mode)
+                        }
+                        .padding(horizontal = Theme.Space.Small),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText(
+                        mode.label,
+                        style = Theme.Type.Caption,
+                        color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
     }
 }
 

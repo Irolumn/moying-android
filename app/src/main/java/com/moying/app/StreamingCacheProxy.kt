@@ -27,6 +27,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ConcurrentSkipListMap
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.PriorityBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -74,7 +75,13 @@ internal object StreamCacheTuning {
 
 internal data class StreamCacheStats(val durationMillis: Long = 0L, val totalDurationMillis: Long = 0L, val bytes: Long = 0L, val complete: Boolean = false)
 
-internal data class OfflineDownloadProgress(val fraction: Float?, val bytes: Long)
+internal data class OfflineDownloadProgress(
+    val fraction: Float?,
+    val bytes: Long,
+    val bytesPerSecond: Long = 0L,
+    val activeConnections: Int = 0,
+    val segmented: Boolean = false,
+)
 internal data class OfflineDownloadResult(val rootId: String = "", val success: Boolean = false, val cancelled: Boolean = false, val error: String? = null, val waitingForNetwork: Boolean = false)
 
 internal data class OfflineCacheOwner(val url: String, val contentKey: String, val headers: Map<String, String> = emptyMap())
@@ -98,6 +105,7 @@ internal class StreamingCacheProxy(
         @Volatile var requestHeaders = headers
         val file = File(directory, "$id.bin")
         val info = File(directory, "$id.properties")
+        val partsFile = File(directory, "$id.parts")
         val signal = Object()
         @Volatile var initialized = false
         @Volatile var available = 0L
@@ -129,6 +137,11 @@ internal class StreamingCacheProxy(
         /** 主动缓存任务正在运行；暂停/取消后为 false，磁盘前缀仍保留供续传。 */
         @Volatile var offlineRun = false
         @Volatile var offlineIssue: OfflineIssue? = null
+        @Volatile var segmentedMode = false
+        @Volatile var segmentedDownloadedBytes = 0L
+        @Volatile var segmentedActiveWorkers = 0
+        @Volatile var segmentedFallback = false
+        val segmentedConnections = ConcurrentHashMap.newKeySet<HttpURLConnection>()
         var fullRestartHighWater = 0L
         var stalledFullRestarts = 0
         @Volatile var deleteWhenUnused = false
@@ -174,6 +187,16 @@ internal class StreamingCacheProxy(
     private val offlineRoots = ConcurrentHashMap<String, Entry>()
     private val threads = java.util.concurrent.ThreadFactory { task -> Thread(task, "Moying-VideoCache").apply { isDaemon = true } }
     private val downloads = ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS, PriorityBlockingQueue(), threads)
+    /** 离线下载独立高并发池（与前台播放 4 线程池物理隔离，空闲 30s 自动回收零常驻线程）。 */
+    private val offlineDownloads = ThreadPoolExecutor(8, 8, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(), threads).apply {
+        allowCoreThreadTimeOut(true)
+    }
+    /** IDM 单文件多 Range 并行子工作池（与调度池隔离，彻底杜绝线程池自饥饿死锁）。 */
+    private val offlineRangePool = ThreadPoolExecutor(8, 8, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(), threads).apply {
+        allowCoreThreadTimeOut(true)
+    }
+    private val hostLimiter = HostConcurrencyLimiter()
+    private val offlineSpeedMeter = OfflineSpeedMeter()
     private val control = Executors.newSingleThreadExecutor(threads)
     private val controlPending = AtomicBoolean(false)
     private val sequence = AtomicLong()
@@ -681,7 +704,8 @@ internal class StreamingCacheProxy(
             value.limited = false
             value.downloading = true
             value.lastAttempt = now
-            runCatching { downloads.execute(DownloadTask(value, refresh, value.epoch)) }.onFailure { value.downloading = false }
+            val targetPool = if (offline && value.roles == 0 && value.requests == 0) offlineDownloads else downloads
+            runCatching { targetPool.execute(DownloadTask(value, refresh, value.epoch)) }.onFailure { value.downloading = false }
         }
     }
 
@@ -719,8 +743,23 @@ internal class StreamingCacheProxy(
                 value.mime = properties.getProperty("mime", value.mime)
                 value.resolvedBase = properties.getProperty("resolvedBase", value.url)
                 value.validator = properties.getProperty("validator")
-                value.available = value.file.length()
-                value.complete = properties.getProperty("complete") == "true" && value.available == value.length
+                val partsSnap = SegmentedPartsSnapshot.read(value.partsFile)
+                if (partsSnap != null) {
+                    // 稀疏分段模式恢复：available 严格只取已校验的连续前缀，绝不把预分配空洞当作可读数据。
+                    value.segmentedMode = true
+                    value.length = partsSnap.totalLength
+                    value.validator = partsSnap.validator
+                    value.mime = partsSnap.mime
+                    if (partsSnap.resolvedUrl.isNotBlank()) value.resolvedBase = partsSnap.resolvedUrl
+                    value.available = partsSnap.contiguousPrefix
+                    value.segmentedDownloadedBytes = partsSnap.downloadedBytes
+                    value.complete = false
+                } else {
+                    value.segmentedMode = false
+                    value.available = value.file.length()
+                    value.segmentedDownloadedBytes = value.available
+                    value.complete = properties.getProperty("complete") == "true" && value.available == value.length
+                }
                 if (properties.getProperty("manifest") == "true" && value.complete) {
                     value.manifest = parseManifest(value, value.file.readText(), value.resolvedBase)
                 }
@@ -730,6 +769,10 @@ internal class StreamingCacheProxy(
         if (!restored) {
             // 保鲜期已过/换片/旧格式：清空磁盘前缀与元数据，下一次请求重新回源。
             value.info.delete()
+            value.partsFile.delete()
+            value.segmentedMode = false
+            value.segmentedDownloadedBytes = 0L
+            value.segmentedFallback = false
             value.length = -1L
             value.mime = "application/octet-stream"
             value.manifest = null
@@ -761,15 +804,131 @@ internal class StreamingCacheProxy(
         else -> OfflineIssue("片源无法提供下载（HTTP $status），请换线路", terminal = true)
     }
 
+    private fun currentConcurrencyMode(): DownloadConcurrencyMode =
+        PlaybackNetworkPreferences.readDownloadConcurrency(appContext)
+
+    private fun isForegroundPlaybackBusy(): Boolean = current != null && foregroundBuffering
+
+    /**
+     * 对符合条件的大体量直链 MP4 启用 IDM 多 Range 动态分块下载；
+     * 返回 true 表示本轮已由多线程引擎接管结束（完成/暂停/终态/可重试错误），
+     * 返回 false 表示源站不支持 206 或非直链大文件，应无感回退现有单连接下载。
+     */
+    private fun trySegmentedOfflineDownload(value: Entry, epoch: Long): Boolean {
+        val result = SegmentedRangeDownloader.run(
+            targetFile = value.file,
+            partsFile = value.partsFile,
+            existingPrefix = value.available,
+            existingValidator = value.validator,
+            existingLength = value.length,
+            pool = offlineRangePool,
+            limiter = hostLimiter,
+            concurrencyMode = ::currentConcurrencyMode,
+            foregroundBusy = ::isForegroundPlaybackBusy,
+            shouldContinue = {
+                !closed && value.epoch == epoch && offlineDemand(value) &&
+                    value.roles == 0 && value.requests == 0 && online() && !Thread.currentThread().isInterrupted
+            },
+            hasDiskSpace = { neededBytes -> diskHasSpace(neededBytes.coerceAtLeast(0L)) },
+            openRange = { start, endInclusive, ifRange ->
+                open(
+                    value = value,
+                    start = start,
+                    end = endInclusive,
+                    validator = ifRange,
+                    onOpen = { conn ->
+                        value.segmentedConnections += conn
+                        if (closed || value.epoch != epoch || !offlineDemand(value)) {
+                            throw IOException("Segmented range cancelled")
+                        }
+                    },
+                    onClose = { conn -> value.segmentedConnections -= conn },
+                )
+            },
+            onProgress = { contiguousPrefix, totalDownloaded, totalLength, mime, validator, activeWorkers ->
+                synchronized(value.signal) {
+                    if (value.epoch != epoch) return@synchronized
+                    value.segmentedMode = true
+                    value.length = totalLength
+                    value.mime = mime
+                    value.validator = validator
+                    value.available = contiguousPrefix
+                    value.segmentedDownloadedBytes = totalDownloaded
+                    value.segmentedActiveWorkers = activeWorkers
+                    value.signal.notifyAll()
+                }
+            },
+            onBytesWritten = { count -> offlineSpeedMeter.recordBytes(count) },
+            onRegisterConnection = { conn -> value.segmentedConnections += conn },
+            onUnregisterConnection = { conn -> value.segmentedConnections -= conn },
+        )
+        synchronized(value.signal) { value.segmentedActiveWorkers = 0 }
+        when (result.outcome) {
+            SegmentedRangeDownloader.Outcome.COMPLETED -> {
+                synchronized(value.signal) {
+                    if (value.epoch == epoch) {
+                        value.segmentedMode = false
+                        value.complete = true
+                        value.available = value.length
+                        value.segmentedDownloadedBytes = value.length
+                        value.bypass = false
+                        value.offlineIssue = null
+                        value.signal.notifyAll()
+                    }
+                }
+                value.fetchedAt = System.currentTimeMillis()
+                saveInfo(value)
+                trim(value, offline = true)
+                return true
+            }
+            SegmentedRangeDownloader.Outcome.PAUSED_OR_CANCELLED -> {
+                saveInfo(value)
+                return true
+            }
+            SegmentedRangeDownloader.Outcome.FAILED_TERMINAL -> {
+                recordOfflineIssue(value, epoch, OfflineIssue(result.errorMessage ?: "片源下载失败，请换线路", terminal = true))
+                saveInfo(value)
+                return true
+            }
+            SegmentedRangeDownloader.Outcome.FAILED_RETRYABLE -> {
+                recordOfflineIssue(value, epoch, OfflineIssue(result.errorMessage ?: "多线程下载暂时中断，请重试"))
+                saveInfo(value)
+                return true
+            }
+            SegmentedRangeDownloader.Outcome.FALLBACK_SINGLE -> {
+                synchronized(value.signal) {
+                    if (value.segmentedMode) {
+                        // 回退顺序下载前截断至已验证连续前缀，避免顺序追加落在预分配稀疏洞之后。
+                        val safePrefix = value.available.coerceAtLeast(0L)
+                        runCatching { RandomAccessFile(value.file, "rw").use { it.setLength(safePrefix) } }
+                        value.partsFile.delete()
+                        value.segmentedMode = false
+                        value.segmentedDownloadedBytes = safePrefix
+                    }
+                    value.segmentedFallback = true
+                }
+                return false
+            }
+        }
+    }
+
     private fun download(value: Entry, refresh: Boolean, epoch: Long) {
         var connection: HttpURLConnection? = null
         val offline = offlineDemand(value)
+        val requestHost = hostLimiter.hostOf(value.resolvedBase.ifBlank { value.url })
         try {
             initialize(value)
             if (value.epoch != epoch || !needed(value) || (value.roles == 2 && value.requests == 0 && !offlineDemand(value) && !allowedNext()) ||
                 (value.prefixSuppressed && !offlineDemand(value))) return
             if (value.complete && !refresh) return
             if (!online()) return
+            // 离线大文件直链优先进入 IDM 多 Range 并行动态分块引擎；不满足条件或播放介入时无缝退回单连接。
+            if (offline && !refresh && value.manifest == null && !value.auxiliary && !value.segmentedFallback &&
+                value.roles == 0 && value.requests == 0 &&
+                !value.url.contains(".m3u", ignoreCase = true) && !value.mime.contains("mpegurl", ignoreCase = true)) {
+                if (trySegmentedOfflineDownload(value, epoch)) return
+                if (value.epoch != epoch || !needed(value) || value.complete) return
+            }
             val prefix = if (refresh) 0L else value.available
             // 播放预取沿用 Range 探测，主动缓存也接受从头发送的完整响应。
             val probeRange = prefix == 0L && !refresh && value.manifest == null && !value.auxiliary
@@ -796,7 +955,13 @@ internal class StreamingCacheProxy(
                 return
             }
             if (status !in 200..299 || offline && status != HttpURLConnection.HTTP_OK && status != HttpURLConnection.HTTP_PARTIAL) {
-                if (offline) recordOfflineIssue(value, epoch, httpOfflineIssue(status))
+                if (offline) {
+                    if (status == 429 || status == 503) {
+                        val retryAfter = connection.getHeaderField("Retry-After")?.toLongOrNull()
+                        hostLimiter.onThrottled(requestHost, retryAfter)
+                    }
+                    recordOfflineIssue(value, epoch, httpOfflineIssue(status))
+                }
                 return
             }
             if (!offline) {
@@ -1000,10 +1165,12 @@ internal class StreamingCacheProxy(
                                     throw failure
                                 }
                                 value.available += count
+                                if (offline) value.segmentedDownloadedBytes = value.available
                                 value.signal.notifyAll()
                                 true
                             }
                             if (!written) break
+                            if (offline) offlineSpeedMeter.recordBytes(bytes)
                         }
                     }
                 }
@@ -1011,6 +1178,7 @@ internal class StreamingCacheProxy(
             if (offline && value.complete && value.epoch == epoch) {
                 value.bypass = false
                 value.offlineIssue = null
+                hostLimiter.onSuccess(requestHost, currentConcurrencyMode())
             }
             value.fetchedAt = System.currentTimeMillis()
             if (value.complete && value.manifest == null && (value === current || value === next)) {
@@ -1025,6 +1193,7 @@ internal class StreamingCacheProxy(
             trim(value, offline)
         } catch (error: Exception) {
             if (offline) {
+                if (error is SocketTimeoutException) hostLimiter.onTimeout(requestHost)
                 if (error is IOException && !diskHasSpace(1L)) value.limited = true
                 val issue = when (error) {
                     is OfflineResponseException -> OfflineIssue(error.message.orEmpty(), terminal = true)
@@ -1207,6 +1376,7 @@ internal class StreamingCacheProxy(
         }
         var lastBytes = -1L
         var idleSince = SystemClock.elapsedRealtime()
+        offlineSpeedMeter.reset()
         try {
             initialize(root)
             while (!closed) {
@@ -1245,6 +1415,7 @@ internal class StreamingCacheProxy(
         } catch (_: IOException) {
             return offlineFailure(root, "无法读写缓存文件，请检查设备存储后重试")
         } finally {
+            offlineSpeedMeter.reset()
             stopOfflineTree(root)
             saveInfoSafely(root)
         }
@@ -1298,7 +1469,7 @@ internal class StreamingCacheProxy(
         val tree = restoreTree(root)
         if (!offlineTreeComplete(root)) return false
         fun diskOk(value: Entry, depth: Int): Boolean {
-            if (depth > 6 || !value.file.isFile) return false
+            if (depth > 6 || !value.file.isFile || value.partsFile.exists()) return false
             if (value.length >= 0L && value.file.length() < value.length) return false
             val manifest = value.manifest ?: return value.file.length() > 0L
             if (manifest.variants.isNotEmpty()) {
@@ -1327,6 +1498,8 @@ internal class StreamingCacheProxy(
                 if (value.requests == 0) {
                     value.epoch++
                     runCatching { value.connection?.disconnect() }
+                    value.segmentedConnections.forEach { runCatching { it.disconnect() } }
+                    value.segmentedConnections.clear()
                 }
             }
             saveInfoSafely(value)
@@ -1353,6 +1526,7 @@ internal class StreamingCacheProxy(
                         value.requests > 0 || value.roles != 0) return@reclaim
                     val files = directory.listFiles()?.filter { it.nameWithoutExtension.substringBefore("-range-") == value.id }.orEmpty()
                     if (files.any { (activeRangeFiles[it.absolutePath]?.get() ?: 0L) > 0L }) return@reclaim
+                    value.partsFile.delete()
                     var removedAll = true
                     files.forEach { file ->
                         val size = if (file.extension == "bin") file.length() else 0L
@@ -1442,6 +1616,12 @@ internal class StreamingCacheProxy(
             return null
         }
         if (manifest.segments.isEmpty()) return "片源的播放列表没有可下载的分片，请换线路"
+        val segmentHost = hostLimiter.hostOf(value.resolvedBase.ifBlank { value.url })
+        val parallelSegments = hostLimiter.allowedConcurrency(
+            host = segmentHost,
+            mode = currentConcurrencyMode(),
+            foregroundBusy = isForegroundPlaybackBusy(),
+        ).coerceIn(1, 8)
         var submitted = 0
         for (segment in manifest.segments) {
             if (segmentReady(segment)) {
@@ -1449,7 +1629,7 @@ internal class StreamingCacheProxy(
                 retainReadyOfflineEntry(segment.entry)
                 continue
             }
-            if (submitted >= StreamCacheTuning.SegmentsPerTrack) break
+            if (submitted >= parallelSegments) break
             segment.dependencies.forEach { dependency -> driveOffline(dependency, depth + 1)?.let { return it } }
             driveOffline(segment.entry, depth + 1)?.let { return it }
             submitted++
@@ -1494,14 +1674,16 @@ internal class StreamingCacheProxy(
     private fun offlineProgress(root: Entry): OfflineDownloadProgress {
         val length = root.length
         val complete = offlineTreeComplete(root)
+        val speed = if (complete) 0L else offlineSpeedMeter.sampleBytesPerSecond()
         if (root.manifest == null) {
-            val bytes = root.available
+            val bytes = if (root.segmentedMode) maxOf(root.available, root.segmentedDownloadedBytes) else root.available
+            val activeConns = if (complete) 0 else if (root.segmentedMode) root.segmentedActiveWorkers else if (root.downloading) 1 else 0
             val fraction = when {
                 complete -> 1f
                 length > 0L -> (bytes.toFloat() / length).coerceIn(0f, 0.99f)
                 else -> null
             }
-            return OfflineDownloadProgress(fraction, bytes)
+            return OfflineDownloadProgress(fraction, bytes, speed, activeConns, segmented = root.segmentedMode)
         }
 
         val entries = mutableSetOf<Entry>()
@@ -1550,7 +1732,8 @@ internal class StreamingCacheProxy(
             inventoryKnown && total > 0 -> (ready.toFloat() / total).coerceAtMost(0.99f)
             else -> null
         }
-        return OfflineDownloadProgress(fraction, entries.sumOf { it.available })
+        val activeConns = if (complete) 0 else entries.count { it.downloading }
+        return OfflineDownloadProgress(fraction, entries.sumOf { it.available }, speed, activeConns, segmented = false)
     }
 
     private fun collectTree(root: Entry): List<Entry> {
@@ -1578,6 +1761,9 @@ internal class StreamingCacheProxy(
                 value.epoch++
                 runCatching { value.connection?.disconnect() }
             }
+            value.segmentedConnections.forEach { conn -> runCatching { conn.disconnect() } }
+            value.segmentedConnections.clear()
+            value.segmentedActiveWorkers = 0
             synchronized(value.signal) { value.signal.notifyAll() }
         }
     }
@@ -2087,6 +2273,8 @@ internal class StreamingCacheProxy(
         runCatching { server.close() }
         entries.values.forEach { entry -> synchronized(entry.signal) { entry.signal.notifyAll() } }
         downloads.shutdownNow()
+        offlineDownloads.shutdownNow()
+        offlineRangePool.shutdownNow()
         jobs.shutdownNow()
         acceptor.shutdownNow()
         clients.shutdownNow()
@@ -2097,6 +2285,7 @@ internal class StreamingCacheProxy(
             acceptedSockets.clear()
             entries.values.forEach { entry ->
                 runCatching { entry.connection?.disconnect() }
+                entry.segmentedConnections.forEach { runCatching { it.disconnect() } }
                 entry.relays.forEach { runCatching { it.disconnect() } }
                 entry.sockets.forEach { runCatching { it.close() } }
             }

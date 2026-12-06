@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 /** 输入：主动缓存队列；输出：按影片分组的液态玻璃大卡列表，与历史记录同材质并支持独立高级调试。 */
@@ -74,9 +75,21 @@ internal fun OfflineCacheContent(
                         }
                     }
                 }
-                val storageHint = state.availableBytes?.let { "手机可用空间 ${formatSize(it)}" }
-                    ?: "下载容量取决于手机可用空间"
-                WallpaperText(storageHint, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                val context = LocalContext.current
+                val activeDownload = state.records.firstOrNull { it.status == OfflineStatus.DOWNLOADING }
+                val concurrencyLabel = remember(state.records) {
+                    PlaybackNetworkPreferences.readDownloadConcurrency(context).label
+                }
+                val storageHint = buildString {
+                    append(state.availableBytes?.let { "手机可用空间 ${formatSize(it)}" } ?: "下载容量取决于手机可用空间")
+                    append(" · 并行加速：")
+                    append(concurrencyLabel)
+                    if (activeDownload != null && activeDownload.bytesPerSecond > 0L) {
+                        append(" · ")
+                        append(formatSpeed(activeDownload.bytesPerSecond))
+                    }
+                }
+                WallpaperText(storageHint, style = Theme.Type.NumericCaption, color = Theme.Colors.Secondary)
             }
         }
 
@@ -200,10 +213,11 @@ private fun OfflineRecordRow(record: OfflineRecord, cache: OfflineCacheManager, 
             )
             WallpaperText(
                 offlineStatusLine(record),
-                style = Theme.Type.Micro,
+                style = Theme.Type.NumericMicro,
                 color = when {
                     playable -> Theme.Colors.Accent
                     record.status == OfflineStatus.FAILED -> Theme.Colors.BatteryLow
+                    record.status == OfflineStatus.DOWNLOADING && record.bytesPerSecond > 0L -> Theme.Colors.Accent
                     else -> Theme.Colors.Muted
                 },
                 maxLines = Theme.Size.SingleLine,
@@ -262,7 +276,13 @@ private fun offlineStatusLine(record: OfflineRecord): String = when (record.stat
     OfflineStatus.WAITING -> record.message ?: "等待网络"
     OfflineStatus.DOWNLOADING -> {
         val percent = record.downloadPercent?.let { " $it%" }.orEmpty()
-        "下载中$percent · ${formatSize(record.bytes)}"
+        val speedPart = if (record.bytesPerSecond > 0L) " · ${formatSpeed(record.bytesPerSecond)}" else ""
+        val connPart = when {
+            record.segmented && record.activeConnections > 1 -> " · IDM ${record.activeConnections}路"
+            record.activeConnections > 1 -> " · ${record.activeConnections}路并行"
+            else -> ""
+        }
+        "下载中$percent$speedPart$connPart · ${formatSize(record.bytes)}"
     }
     OfflineStatus.PAUSED -> "已暂停 · ${formatSize(record.bytes)}"
     OfflineStatus.COMPLETED -> "已缓存 · ${formatSize(record.bytes)}"
@@ -274,4 +294,10 @@ internal fun formatSize(bytes: Long): String = when {
     bytes >= 1024L * 1024L -> "%.1f MB".format(bytes.toDouble() / (1024.0 * 1024.0))
     bytes >= 1024L -> "%.0f KB".format(bytes.toDouble() / 1024.0)
     else -> "${bytes} B"
+}
+
+internal fun formatSpeed(bytesPerSecond: Long): String = when {
+    bytesPerSecond >= 1_000_000L -> "%.1f MB/s".format(bytesPerSecond.toDouble() / 1_000_000.0)
+    bytesPerSecond >= 1_000L -> "%.0f KB/s".format(bytesPerSecond.toDouble() / 1_000.0)
+    else -> "${bytesPerSecond} B/s"
 }
