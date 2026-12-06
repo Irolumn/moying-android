@@ -347,8 +347,9 @@ internal fun TabletNavigationRail(
     val latestOnDragCancel by rememberUpdatedState(onPagerDragCancel)
     val visualPosition = remember {
         derivedStateOf {
+            // 拖动时 1:1 跟手，点击与松手由独立欠阻尼弹簧驱动，不被 Pager 边界锁死，确保过冲回弹肉眼清晰可见。
             val linked = latestLinkedPosition?.value
-            val base = if (linked != null && (dragging || abs(selection.value - linked) <= 0.35f)) linked else selection.value
+            val base = if (dragging && linked != null) linked else selection.value
             base + dragOvershoot
         }
     }
@@ -357,8 +358,8 @@ internal fun TabletNavigationRail(
             if (abs(selection.value - selectedIndex.toFloat()) > 0.05f && !reducedMotion) {
                 launch {
                     travelPulse.stop()
-                    travelPulse.animateTo(0.90f, spring(dampingRatio = 0.60f, stiffness = 720f))
-                    travelPulse.animateTo(0f, spring(dampingRatio = 0.46f, stiffness = 260f))
+                    travelPulse.animateTo(1.0f, spring(dampingRatio = 0.56f, stiffness = 780f))
+                    travelPulse.animateTo(0f, spring(dampingRatio = 0.38f, stiffness = 240f))
                 }
             }
             selection.animateTo(
@@ -380,7 +381,7 @@ internal fun TabletNavigationRail(
             linkedVelocity += (boundedVelocity - linkedVelocity) * Theme.NavGlass.TetherFollow
             previous = currentPosition
             previousAt = now
-            if (dragging || abs(delta) <= 0.35f) {
+            if (dragging) {
                 selection.snapTo(currentPosition)
             }
             delay(Theme.BottomTabsGlass.VelocityResetMillis)
@@ -398,6 +399,16 @@ internal fun TabletNavigationRail(
     AmbientGlassSurface(
         modifier = modifier
             .width(76.dp)
+            .graphicsLayer {
+                // 胶囊冲撞首尾页签时驱动整根悬浮侧轨产生轻盈纵向惯性跟冲与果冻微压。
+                val lastIdx = (itemCount - 1).toFloat()
+                val raw = visualPosition.value
+                val edgeOver = if (reducedMotion) 0f else (raw - raw.coerceIn(0f, lastIdx))
+                val squash = abs(edgeOver).coerceAtMost(0.35f)
+                translationY = edgeOver * 22.dp.toPx()
+                scaleY = 1f + squash * 0.14f
+                scaleX = 1f - squash * 0.08f
+            }
             .appleFloatingShadow(railShape, elevation = 20.dp)
             .border(Theme.Space.Hairline, rimBrush, railShape),
         shape = railShape,
@@ -526,8 +537,12 @@ internal fun TabletNavigationRail(
                         .fillMaxWidth()
                         .height(itemHeight)
                         .graphicsLayer {
-                            val pos = visualPosition.value
-                            val pulse = travelPulse.value.coerceIn(0f, 1.2f)
+                            val rawPos = visualPosition.value
+                            val lastIdx = (itemCount - 1).toFloat()
+                            val clamped = rawPos.coerceIn(0f, lastIdx)
+                            val over = rawPos - clamped
+                            val pos = clamped + 0.30f * tanh(over * 2.2f)
+                            val pulse = travelPulse.value.coerceIn(0f, 1.25f)
                             val rawVel = if (dragging) abs(dragVelocity) else maxOf(abs(linkedVelocity), abs(selection.velocity))
                             val velNorm = (rawVel / ((itemCount - 1).coerceAtLeast(1) * Theme.BottomTabsGlass.VelocityDivisor))
                                 .coerceIn(0f, 1f)
@@ -535,10 +550,10 @@ internal fun TabletNavigationRail(
                                 .coerceAtMost(Theme.BottomTabsGlass.MaxVelocityDistortion)
                             val squashX = (velNorm * Theme.BottomTabsGlass.VelocitySquashY)
                                 .coerceAtMost(Theme.BottomTabsGlass.MaxVelocityDistortion)
-                            val swell = if (reducedMotion) 1f else 1f + 0.09f * pulse
+                            val swell = if (reducedMotion) 1f else 1f + 0.14f * pulse
                             translationY = pos * pitchPx
-                            scaleX = (swell * (1f - squashX)).coerceIn(0.86f, 1.18f)
-                            scaleY = (swell / (1f - stretchY)).coerceIn(0.88f, 1.28f)
+                            scaleX = (swell * (1f - squashX)).coerceIn(0.82f, 1.22f)
+                            scaleY = (swell / (1f - stretchY)).coerceIn(0.86f, 1.36f)
                         }
                         .clip(itemShape)
                         .background(activeFill)

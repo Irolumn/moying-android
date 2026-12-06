@@ -180,8 +180,8 @@ internal fun bindNavigationGlassUniforms(
     shader.setFloatUniform("capsuleStrength", capsuleStrength)
     val dynamicDispersion = when (style) {
         CatalogGlassStyle.SLIDER_THUMB -> Theme.NavGlass.ChromaticSplit
-        CatalogGlassStyle.BOTTOM_TABS -> (0.18f * capsuleStrength + 0.56f * pressure).coerceIn(0f, 0.85f)
-        CatalogGlassStyle.SCROLL, CatalogGlassStyle.OSHIN_CONTROL, CatalogGlassStyle.OSHIN_PANEL -> (0.50f * pressure).coerceIn(0f, 0.60f)
+        CatalogGlassStyle.BOTTOM_TABS -> (0.28f * capsuleStrength + 0.72f * pressure).coerceIn(0f, 1.0f)
+        CatalogGlassStyle.SCROLL, CatalogGlassStyle.OSHIN_CONTROL, CatalogGlassStyle.OSHIN_PANEL -> (0.78f * pressure).coerceIn(0f, 0.85f)
         else -> 0f
     }
     shader.setFloatUniform("dispersion", dynamicDispersion)

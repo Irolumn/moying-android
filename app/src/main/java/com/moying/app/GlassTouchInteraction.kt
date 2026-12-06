@@ -33,6 +33,7 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
     var touch by mutableStateOf<Offset?>(null)
         private set
     private var pressOrigin = Offset.Zero
+    private var pressStartedAt = 0L
     private var pressed = false
     private var accepting = false
     private var pressure by mutableStateOf(Animatable(0f))
@@ -66,13 +67,14 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
             return
         }
         pressed = true
+        pressStartedAt = android.os.SystemClock.uptimeMillis()
         pressOrigin = point
         releaseJob?.cancel()
         release = Animatable(0f)
         offsetJob?.cancel()
         offsetJob = scope.launch { offset.snapTo(Offset.Zero) }
         animatePressure(1f, damping = Theme.NavGlass.PressDownDamping, stiffness = Theme.NavGlass.PressDownStiffness)
-        animateJellyScale(targetX = 1.075f, targetY = 1.045f, pressDown = true)
+        animateJellyScale(targetX = 1.14f, targetY = 1.08f, pressDown = true, quickTapImpulse = false)
     }
 
     fun moveTouch(point: Offset) {
@@ -88,8 +90,10 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
     fun end(ripple: Boolean) {
         if (!pressed) return
         pressed = false
+        val heldMillis = android.os.SystemClock.uptimeMillis() - pressStartedAt
+        val quickTap = heldMillis < 120L
         animatePressure(0f, damping = Theme.NavGlass.PressDamping, stiffness = Theme.NavGlass.PressStiffness)
-        animateJellyScale(targetX = 1f, targetY = 1f, pressDown = false)
+        animateJellyScale(targetX = 1f, targetY = 1f, pressDown = false, quickTapImpulse = quickTap)
         offsetJob?.cancel()
         val currentOffset = offset
         offsetJob = scope.launch {
@@ -116,20 +120,20 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
         }
     }
 
-    private fun animateJellyScale(targetX: Float, targetY: Float, pressDown: Boolean) {
+    private fun animateJellyScale(targetX: Float, targetY: Float, pressDown: Boolean, quickTapImpulse: Boolean) {
         val ax = scaleXAnim
         val ay = scaleYAnim
-        val vx = ax.velocity
-        val vy = ay.velocity
         scaleXJob?.cancel()
         scaleYJob?.cancel()
-        // X/Y 故意采用错开阻尼与刚度的双弹簧，模拟受压液滴松手时的体积守恒果冻抖动。
-        val dampingX = if (pressDown) 0.60f else Theme.NavGlass.JellyScaleXDamping
-        val stiffnessX = if (pressDown) 520f else Theme.NavGlass.JellyScaleXStiffness
-        val dampingY = if (pressDown) 0.68f else Theme.NavGlass.JellyScaleYDamping
-        val stiffnessY = if (pressDown) 460f else Theme.NavGlass.JellyScaleYStiffness
-        scaleXJob = scope.launch { ax.animateTo(targetX, spring(dampingX, stiffnessX), initialVelocity = vx) }
-        scaleYJob = scope.launch { ay.animateTo(targetY, spring(dampingY, stiffnessY), initialVelocity = vy) }
+        // X/Y 故意采用错相欠阻尼双弹簧；快速轻点松手时注入反向初速度，确保短按也有肉眼可见的水滴果冻回弹。
+        val dampingX = if (pressDown) 0.56f else Theme.NavGlass.JellyScaleXDamping
+        val stiffnessX = if (pressDown) 780f else Theme.NavGlass.JellyScaleXStiffness
+        val dampingY = if (pressDown) 0.64f else Theme.NavGlass.JellyScaleYDamping
+        val stiffnessY = if (pressDown) 680f else Theme.NavGlass.JellyScaleYStiffness
+        val initVx = if (!pressDown && quickTapImpulse) -2.2f else ax.velocity
+        val initVy = if (!pressDown && quickTapImpulse) -1.35f else ay.velocity
+        scaleXJob = scope.launch { ax.animateTo(targetX, spring(dampingX, stiffnessX), initialVelocity = initVx) }
+        scaleYJob = scope.launch { ay.animateTo(targetY, spring(dampingY, stiffnessY), initialVelocity = initVy) }
     }
 
     /** 输入：停止/销毁；输出：立即归零并取消任务，后台不会保留帧动画。 */
@@ -169,16 +173,16 @@ internal fun Modifier.liquidGlassJelly(
     val maxOffset = minOf(w, h)
     val maxDim = maxOf(w, h)
     val offset = interaction.dragOffset
-    translationX = maxOffset * tanh(0.085f * offset.x / maxOffset)
-    translationY = maxOffset * tanh(0.085f * offset.y / maxOffset)
-    val maxDragStretch = (5.5.dp.toPx() / h).coerceIn(0.03f, 0.13f) * swellScale
+    translationX = maxOffset * tanh(0.135f * offset.x / maxOffset)
+    translationY = maxOffset * tanh(0.135f * offset.y / maxOffset)
+    val maxDragStretch = (9.dp.toPx() / h).coerceIn(0.05f, 0.18f) * swellScale
     val angle = atan2(offset.y, offset.x)
     val stretchX = maxDragStretch * abs(cos(angle) * offset.x / maxDim) * (w / h).coerceAtMost(1f)
     val stretchY = maxDragStretch * abs(sin(angle) * offset.y / maxDim) * (h / w).coerceAtMost(1f)
     val baseX = 1f + (interaction.jellyScaleX - 1f) * swellScale
     val baseY = 1f + (interaction.jellyScaleY - 1f) * swellScale
-    scaleX = (baseX + stretchX - stretchY * 0.36f).coerceIn(0.88f, 1.22f)
-    scaleY = (baseY + stretchY - stretchX * 0.36f).coerceIn(0.88f, 1.22f)
+    scaleX = (baseX + stretchX - stretchY * 0.42f).coerceIn(0.84f, 1.26f)
+    scaleY = (baseY + stretchY - stretchX * 0.42f).coerceIn(0.84f, 1.26f)
 }
 
 /** 输入：响应开关；输出：随页面与既有窗口 Lifecycle 清理的共享触摸状态，无新依赖。 */

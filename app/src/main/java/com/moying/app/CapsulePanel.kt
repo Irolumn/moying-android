@@ -133,16 +133,16 @@ internal fun CapsulePanelHost(
     LaunchedEffect(state.active, reducedMotion) {
         val opening = state.active != null
         val target = if (opening) 1f else 0f
-        // 打开时宽高错相 Q 弹水滴式展开，关闭时干脆回吸进顶栏胶囊；反转始终从当前屏幕实时位置无缝接力。
+        // 打开时宽高错相明显欠阻尼水滴膨胀（配合 graphicsLayer 释放真实过冲）；关闭时干脆回吸进顶栏胶囊。
         val widthSpec = if (reducedMotion) snap<Float>() else if (opening) {
-            spring(0.68f, 460f, Theme.PanelMotion.SettleThreshold)
+            spring(0.52f, 380f, Theme.PanelMotion.SettleThreshold)
         } else {
-            spring(0.84f, 540f, Theme.PanelMotion.SettleThreshold)
+            spring(0.84f, 560f, Theme.PanelMotion.SettleThreshold)
         }
         val heightSpec = if (reducedMotion) snap<Float>() else if (opening) {
-            spring(0.62f, 350f, Theme.PanelMotion.SettleThreshold)
+            spring(0.48f, 300f, Theme.PanelMotion.SettleThreshold)
         } else {
-            spring(0.80f, 480f, Theme.PanelMotion.SettleThreshold)
+            spring(0.80f, 500f, Theme.PanelMotion.SettleThreshold)
         }
         coroutineScope {
             launch { state.widthProgress.animateTo(target, widthSpec) }
@@ -316,9 +316,14 @@ internal fun CapsulePanelHost(
                 ?.let { lastGeometry.anchor = it }
             val anchor = lastGeometry.anchor
                 ?: Rect(width - Theme.Size.Touch.toPx(), 0f, width.toFloat(), Theme.Size.Touch.toPx())
-            val horizontal = state.widthProgress.value.coerceIn(0f, 1.045f)
-            val vertical = state.progress.value.coerceIn(0f, 1.045f)
-            val visibility = vertical.coerceAtMost(1f)
+            val rawHorizontal = state.widthProgress.value
+            val rawVertical = state.progress.value
+            val horizontal = rawHorizontal.coerceIn(0f, 1f)
+            val vertical = rawVertical.coerceIn(0f, 1f)
+            val visibility = vertical
+            // 布局尺寸保持稳定不折行，超过 1.0 的 Q 弹水泡过冲通过 graphicsLayer 无裁切释放（手机端也能完整看见横向果冻弹跳）。
+            val bounceScaleX = if (reducedMotion) 1f else (1f + (rawHorizontal - 1f).coerceIn(-0.04f, 0.10f) * 0.52f)
+            val bounceScaleY = if (reducedMotion) 1f else (1f + (rawVertical - 1f).coerceIn(-0.04f, 0.12f) * 0.58f)
             val frameWidth = interpolate(anchor.width, targetWidth.toFloat(), horizontal).roundToInt().coerceIn(1, width.coerceAtLeast(1))
             val frameHeight = interpolate(anchor.height, bodyHeight.toFloat(), vertical).roundToInt().coerceIn(1, height.coerceAtLeast(1))
             val x = interpolate(anchor.left, targetX, horizontal).roundToInt().coerceIn(0, (width - frameWidth).coerceAtLeast(0))
@@ -327,9 +332,14 @@ internal fun CapsulePanelHost(
             val glass = measurables[0].measure(Constraints.fixed(frameWidth, frameHeight))
             val glyph = measurables.last().measure(Constraints.fixed(anchor.width.roundToInt().coerceAtLeast(1), anchor.height.roundToInt().coerceAtLeast(1)))
             layout(width, height) {
-                glass.place(x, y)
+                glass.placeWithLayer(x, y) {
+                    scaleX = bounceScaleX
+                    scaleY = bounceScaleY
+                }
                 body?.placeWithLayer(x, y) {
                     alpha = ((visibility - Theme.PanelMotion.ContentStart) / (1f - Theme.PanelMotion.ContentStart)).coerceIn(0f, 1f)
+                    scaleX = bounceScaleX
+                    scaleY = bounceScaleY
                     shape = PanelRevealShape(frameWidth.toFloat(), frameHeight.toFloat(), radius)
                     clip = true
                 }

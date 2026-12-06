@@ -108,7 +108,7 @@ internal fun PlaygroundMovieCard(
             } else {
                 val staggerMillis = minOf(staggerIndex.coerceAtLeast(0), 8) * 24L
                 if (staggerMillis > 0L) delay(staggerMillis)
-                entrance.animateTo(Theme.Size.FullFraction, AppleMotion.smooth())
+                entrance.animateTo(Theme.Size.FullFraction, AppleMotion.snappy())
             }
         }
     }
@@ -153,11 +153,13 @@ internal fun PlaygroundMovieCard(
                     ((contact.y / cardSize.height - Theme.Size.CenterFraction) / Theme.Size.CenterFraction)
                         .coerceIn(-Theme.Size.FullFraction, Theme.Size.FullFraction)
                 else Theme.Size.EmptyFraction
-                val scale = (Theme.PlaygroundGlass.EnterScale +
-                    (Theme.Size.FullFraction - Theme.PlaygroundGlass.EnterScale) * entry) *
-                    (Theme.Size.FullFraction - Theme.PlaygroundGlass.PressScale * pressure)
-                scaleX = scale
-                scaleY = scale
+                val entryScale = Theme.PlaygroundGlass.EnterScale +
+                    (Theme.Size.FullFraction - Theme.PlaygroundGlass.EnterScale) * entry
+                // 海报卡片接入与玻璃按钮同源的 Q 弹双轴果冻形变（按下软陷、松手回弹过冲）
+                val jellyX = if (reducedMotion) 1f else (1f - (interaction.jellyScaleX - 1f) * 0.42f)
+                val jellyY = if (reducedMotion) 1f else (1f - (interaction.jellyScaleY - 1f) * 0.62f)
+                scaleX = (entryScale * jellyX).coerceIn(0.90f, 1.07f)
+                scaleY = (entryScale * jellyY).coerceIn(0.88f, 1.07f)
                 rotationX = -normalizedY * Theme.PlaygroundGlass.TiltDegrees * pressure
                 rotationY = normalizedX * Theme.PlaygroundGlass.TiltDegrees * pressure
                 translationY = (Theme.Size.FullFraction - entry) * Theme.PlaygroundGlass.EnterLift.toPx()

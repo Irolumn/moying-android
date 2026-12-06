@@ -30,15 +30,9 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
     private var settleJob: Job? = null
 
     val isTransitioning: Boolean get() = navDragging || settling || pager.isScrollInProgress
-    // userScrollEnabled=false 时仅由显式拖动或切换动画触发换页；
-    // 点击或松手锁定播放页后立即激活 PlayerPage，让视频初始化与滑页并行，彻底避免平板切播放页停留数秒。
-    val activePage: Int? get() = when {
-        navDragging -> null
-        !settling -> committedPage
-        targetPage == Theme.PagerMotion.PlayerPage -> targetPage
-        else -> pager.currentPage.takeIf {
-            !isTransitioning && abs(pager.currentPageOffsetFraction) < Theme.PagerMotion.SettledEpsilon
-        }
+    // 滑页动画期间（约 220ms）保持非活跃，避免首帧在主线程同步创建 ExoPlayer/SurfaceView 卡住滑页；落地即刻激活播放。
+    val activePage: Int? get() = if (!navDragging && !settling) committedPage else pager.currentPage.takeIf {
+        !isTransitioning && abs(pager.currentPageOffsetFraction) < Theme.PagerMotion.SettledEpsilon
     }
 
     /** 输入：开始拖动；输出：取消旧吸附，停止自动滚动后接管实际分页位置。 */

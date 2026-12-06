@@ -344,14 +344,12 @@ class MainActivity : ComponentActivity() {
         val playerSurfaceVisible = remember(pageNavigation) {
             derivedStateOf(structuralEqualityPolicy()) {
                 val playerPage = Theme.PagerMotion.PlayerPage
+                // 仅在播放页落位后或从播放页滑出前半程挂载 SurfaceView，避免切入播放页中途同步打洞重建画布拖慢平板滑页。
                 if (!pageNavigation.navDragging && !pageNavigation.isTransitioning) {
                     pageNavigation.committedPage == playerPage
-                } else if (!pageNavigation.navDragging && pageNavigation.targetPage == playerPage) {
-                    // 显式切往播放页时尽早挂载画布，避免滑到一半才同步创建 SurfaceView 造成卡顿。
-                    kotlin.math.abs(pageNavigation.position.value - playerPage) < .92f
                 } else {
-                    (pageNavigation.committedPage == playerPage || pager.targetPage == playerPage) &&
-                        kotlin.math.abs(pageNavigation.position.value - playerPage) < .5f
+                    pageNavigation.committedPage == playerPage &&
+                        kotlin.math.abs(pageNavigation.position.value - playerPage) < .45f
                 }
             }
         }
@@ -577,7 +575,8 @@ class MainActivity : ComponentActivity() {
                 playbackSession.selection, controller.getPosition(), repository.history,
                 repository::getMovie, offlineCache::movieFor, offlineCache::routesFor, repository.fallbackMovie,
             ) ?: return
-            if (playbackSession.selection?.movieId != target.movie.id || offlineMode != target.offline ||
+            // 仅在影片或离线线路实际变更时才重置播放页组合键，保留 HorizontalPager 预组合好的 PlayerScreen，切入零重建卡顿。
+            if (movieId != target.movie.id || offlineMode != target.offline ||
                 (target.offline && offlineRouteId != target.offlineRouteId)) playbackRequestId++
             offlineMode = target.offline
             offlineRouteId = target.offlineRouteId.orEmpty()

@@ -417,18 +417,18 @@ object Theme {
         const val TouchBulge = .085f
         val ReleaseAmplitude = 3.2.dp
         val ReleaseRadius = 72.dp
-        const val SelectionDamping = .54f
-        const val SelectionStiffness = 320f
-        const val PressDownDamping = .56f
-        const val PressDownStiffness = 460f
-        const val PressDamping = .46f
-        const val PressStiffness = 340f
-        const val JellyScaleXDamping = .46f
-        const val JellyScaleXStiffness = 320f
-        const val JellyScaleYDamping = .56f
-        const val JellyScaleYStiffness = 270f
-        const val JellyOffsetDamping = .48f
-        const val JellyOffsetStiffness = 300f
+        const val SelectionDamping = .42f
+        const val SelectionStiffness = 280f
+        const val PressDownDamping = .54f
+        const val PressDownStiffness = 720f
+        const val PressDamping = .38f
+        const val PressStiffness = 300f
+        const val JellyScaleXDamping = .34f
+        const val JellyScaleXStiffness = 280f
+        const val JellyScaleYDamping = .42f
+        const val JellyScaleYStiffness = 230f
+        const val JellyOffsetDamping = .40f
+        const val JellyOffsetStiffness = 280f
         const val PressStretch = .035f
         const val PressSquash = .11f
         const val VelocityStretch = .06f
@@ -460,10 +460,10 @@ object Theme {
         const val AdjacentPages = 1
         const val SettledEpsilon = .001f
         const val VisibleEpsilon = .001f
-        const val SettleDamping = .72f
-        const val SettleStiffness = 460f
-        const val VelocityStiffness = 26f
-        const val SettleVisibilityThresholdPx = 4f
+        const val SettleDamping = .78f
+        const val SettleStiffness = 620f
+        const val VelocityStiffness = 30f
+        const val SettleVisibilityThresholdPx = 8f
     }
     object CatalogGlass {
         val ScrollLensHeight = 16.dp
@@ -484,19 +484,19 @@ object Theme {
         val Highlight get() = if (isDark) .39f else .47f
     }
     object BottomTabsGlass {
-        const val RestLensStrength = .48f
+        const val RestLensStrength = .52f
         val SideInset = 40.dp
         val IconSize = 24.dp
         val LabelSize = 12.sp
         val LabelLineHeight = 16.sp
         val ContentGap = 2.dp
-        val PressExpansion = 18.dp
+        val PressExpansion = 22.dp
         const val LensRestScale = 1f
-        const val LensPressedScale = 82f / 56f
-        const val VelocityDivisor = 8.5f
-        const val VelocityStretchX = .95f
-        const val VelocitySquashY = .32f
-        const val MaxVelocityDistortion = .26f
+        const val LensPressedScale = 86f / 56f
+        const val VelocityDivisor = 5.5f
+        const val VelocityStretchX = 1.15f
+        const val VelocitySquashY = .42f
+        const val MaxVelocityDistortion = .32f
         const val FlingProjectionSeconds = .12f
         const val VelocityResetMillis = 64L
     }
@@ -738,12 +738,12 @@ object Theme {
         const val ImageSizeBucket = 64
     }
     object Motion {
-        const val ButtonPressedScale = .945f
-        const val ButtonPressedScaleX = .968f
-        const val ButtonPressedScaleY = .925f
-        const val ButtonSpringDamping = .48f
-        const val ButtonSpringStiffness = 400f
-        const val GlassReleaseMillis = 480
+        const val ButtonPressedScale = .92f
+        const val ButtonPressedScaleX = 1.055f
+        const val ButtonPressedScaleY = .86f
+        const val ButtonSpringDamping = .38f
+        const val ButtonSpringStiffness = 360f
+        const val GlassReleaseMillis = 500
         const val NavigationSlideMillis = 200
         const val FadeMillis = 180
         const val PlayerPollMillis = 500L
