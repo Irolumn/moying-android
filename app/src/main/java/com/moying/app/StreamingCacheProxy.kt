@@ -137,6 +137,8 @@ internal class StreamingCacheProxy(
         /** 主动缓存任务正在运行；暂停/取消后为 false，磁盘前缀仍保留供续传。 */
         @Volatile var offlineRun = false
         @Volatile var offlineIssue: OfflineIssue? = null
+        /** HLS 播放列表子分片标记：避免对几百个 .ts 分片重复触发单文件多 Range 探测。 */
+        @Volatile var isPlaylistSegment = false
         @Volatile var segmentedMode = false
         @Volatile var segmentedDownloadedBytes = 0L
         @Volatile var segmentedActiveWorkers = 0
@@ -188,13 +190,14 @@ internal class StreamingCacheProxy(
     private val threads = java.util.concurrent.ThreadFactory { task -> Thread(task, "Moying-VideoCache").apply { isDaemon = true } }
     private val downloads = ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS, PriorityBlockingQueue(), threads)
     /** 离线下载独立高并发池（与前台播放 4 线程池物理隔离，空闲 30s 自动回收零常驻线程）。 */
-    private val offlineDownloads = ThreadPoolExecutor(8, 8, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(), threads).apply {
+    private val offlineDownloads = ThreadPoolExecutor(12, 12, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(), threads).apply {
         allowCoreThreadTimeOut(true)
     }
     /** IDM 单文件多 Range 并行子工作池（与调度池隔离，彻底杜绝线程池自饥饿死锁）。 */
-    private val offlineRangePool = ThreadPoolExecutor(8, 8, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(), threads).apply {
+    private val offlineRangePool = ThreadPoolExecutor(12, 12, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(), threads).apply {
         allowCoreThreadTimeOut(true)
     }
+    private val offlineWakeSignal = Object()
     private val hostLimiter = HostConcurrencyLimiter()
     private val offlineSpeedMeter = OfflineSpeedMeter()
     private val control = Executors.newSingleThreadExecutor(threads)
@@ -223,7 +226,7 @@ internal class StreamingCacheProxy(
     @Volatile var positionMillis = 0L
     @Volatile var nativeBufferedPosition = 0L
     @Volatile var playbackSpeed = 1f
-    @Volatile var foregroundBuffering = true
+    @Volatile var foregroundBuffering = false
         set(value) { field = value; requestPriorityUpdate() }
     @Volatile private var restrictedNetworkCache = false
     @Volatile private var restrictedNetworkCheckedAt = 0L
@@ -236,6 +239,11 @@ internal class StreamingCacheProxy(
     private var nextJob: Future<*>? = null
 
     init {
+        // 放宽 Android HttpURLConnection 默认每 Host 仅 5 条 Keep-Alive 连接上限，释放 8~12 路并行吞吐。
+        runCatching {
+            System.setProperty("http.keepAlive", "true")
+            System.setProperty("http.maxConnections", "24")
+        }
         control.execute {
             try {
                 directory.mkdirs()
@@ -694,9 +702,10 @@ internal class StreamingCacheProxy(
             val now = System.currentTimeMillis()
             val refresh = value.manifest?.live == true && now - value.fetchedAt >= StreamCacheTuning.ManifestRefreshMillis
             val offline = offlineDemand(value)
+            val retryCooldown = if (offline) 800L else StreamCacheTuning.RetryMillis
             if ((!offline && value.bypass) || (offline && value.offlineIssue?.terminal == true) ||
                 value.downloading || (value.initialized && value.complete && !refresh) ||
-                now - value.lastAttempt < StreamCacheTuning.RetryMillis || !needed(value) || !online()) return
+                now - value.lastAttempt < retryCooldown || !needed(value) || !online()) return
             if ((value.roles == 2 && value.requests == 0 && !offline && !allowedNext()) ||
                 (value.prefixSuppressed && value.manifest == null && !offline)) return
             if (!offline && value.initialized && value.manifest == null && prefetchBudgetExhausted(value)) return
@@ -704,7 +713,8 @@ internal class StreamingCacheProxy(
             value.limited = false
             value.downloading = true
             value.lastAttempt = now
-            val targetPool = if (offline && value.roles == 0 && value.requests == 0) offlineDownloads else downloads
+            // 只要当前没有播放器读流占用，所有离线任务（含刚暂停的当前集）全部走 12 路离线独立高并发池。
+            val targetPool = if (offline && value.requests == 0) offlineDownloads else downloads
             runCatching { targetPool.execute(DownloadTask(value, refresh, value.epoch)) }.onFailure { value.downloading = false }
         }
     }
@@ -827,7 +837,7 @@ internal class StreamingCacheProxy(
             foregroundBusy = ::isForegroundPlaybackBusy,
             shouldContinue = {
                 !closed && value.epoch == epoch && offlineDemand(value) &&
-                    value.roles == 0 && value.requests == 0 && online() && !Thread.currentThread().isInterrupted
+                    value.requests == 0 && online() && !Thread.currentThread().isInterrupted
             },
             hasDiskSpace = { neededBytes -> diskHasSpace(neededBytes.coerceAtLeast(0L)) },
             openRange = { start, endInclusive, ifRange ->
@@ -922,16 +932,16 @@ internal class StreamingCacheProxy(
                 (value.prefixSuppressed && !offlineDemand(value))) return
             if (value.complete && !refresh) return
             if (!online()) return
-            // 离线大文件直链优先进入 IDM 多 Range 并行动态分块引擎；不满足条件或播放介入时无缝退回单连接。
-            if (offline && !refresh && value.manifest == null && !value.auxiliary && !value.segmentedFallback &&
-                value.roles == 0 && value.requests == 0 &&
+            // 仅对独立直链大文件启用 IDM 多 Range 并行分块；严禁对 HLS 子分片（.ts 等）做额外 0-0 探测造成双倍请求！
+            if (offline && !refresh && !value.isPlaylistSegment && value.manifest == null && !value.auxiliary &&
+                !value.segmentedFallback && value.requests == 0 && !isForegroundPlaybackBusy() &&
                 !value.url.contains(".m3u", ignoreCase = true) && !value.mime.contains("mpegurl", ignoreCase = true)) {
                 if (trySegmentedOfflineDownload(value, epoch)) return
                 if (value.epoch != epoch || !needed(value) || value.complete) return
             }
             val prefix = if (refresh) 0L else value.available
-            // 播放预取沿用 Range 探测，主动缓存也接受从头发送的完整响应。
-            val probeRange = prefix == 0L && !refresh && value.manifest == null && !value.auxiliary
+            // HLS 子分片直接发起普通 GET（零 Range 探测回源惩罚，最大化命中 CDN 边缘缓存）；断点续传才带 Range。
+            val probeRange = prefix == 0L && !refresh && value.manifest == null && !value.auxiliary && !value.isPlaylistSegment
             connection = open(value, when {
                 prefix > 0L -> prefix
                 probeRange -> 0L
@@ -1210,6 +1220,7 @@ internal class StreamingCacheProxy(
             value.connection = null
             value.downloading = false
             synchronized(value.signal) { value.signal.notifyAll() }
+            if (offline) synchronized(offlineWakeSignal) { offlineWakeSignal.notifyAll() }
             scheduleDeletedCleanup()
         }
     }
@@ -1311,6 +1322,7 @@ internal class StreamingCacheProxy(
                     } else {
                         val rangeEnd = pendingRangeLength?.let { (pendingRangeOffset ?: previousRangeEnd) + it }
                         if (rangeEnd != null) previousRangeEnd = rangeEnd
+                        child.isPlaylistSegment = true
                         val segment = Segment(child, elapsed, pendingDuration, rangeEnd, listOfNotNull(currentKey, currentMap))
                         segments += segment
                         child.timelineStart = min(child.timelineStart, elapsed)
@@ -1406,7 +1418,9 @@ internal class StreamingCacheProxy(
                     }
                     return offlineFailure(root, issue?.message ?: "下载超时，请重试或换线路")
                 }
-                Thread.sleep(StreamCacheTuning.WaitMillis)
+                synchronized(offlineWakeSignal) {
+                    offlineWakeSignal.wait(StreamCacheTuning.WaitMillis)
+                }
             }
             return OfflineDownloadResult(root.id, false, true)
         } catch (interrupted: InterruptedException) {
@@ -1621,18 +1635,24 @@ internal class StreamingCacheProxy(
             host = segmentHost,
             mode = currentConcurrencyMode(),
             foregroundBusy = isForegroundPlaybackBusy(),
-        ).coerceIn(1, 8)
-        var submitted = 0
+        ).coerceIn(1, 12)
+        // 只把真实在途 downloading 的分片计入并发槽，处于失败冷却期的分片绝不占坑卡死整条 8~12 路流水线。
+        var inFlight = manifest.segments.count { seg -> !segmentReady(seg) && seg.entry.downloading }
         for (segment in manifest.segments) {
             if (segmentReady(segment)) {
                 segment.dependencies.forEach(::retainReadyOfflineEntry)
                 retainReadyOfflineEntry(segment.entry)
                 continue
             }
-            if (submitted >= parallelSegments) break
-            segment.dependencies.forEach { dependency -> driveOffline(dependency, depth + 1)?.let { return it } }
+            segment.entry.isPlaylistSegment = true
+            if (segment.entry.downloading) continue
+            if (inFlight >= parallelSegments) break
+            segment.dependencies.forEach { dependency ->
+                dependency.isPlaylistSegment = true
+                driveOffline(dependency, depth + 1)?.let { return it }
+            }
             driveOffline(segment.entry, depth + 1)?.let { return it }
-            submitted++
+            if (segment.entry.downloading) inFlight++
         }
         return null
     }
@@ -1766,6 +1786,7 @@ internal class StreamingCacheProxy(
             value.segmentedActiveWorkers = 0
             synchronized(value.signal) { value.signal.notifyAll() }
         }
+        synchronized(offlineWakeSignal) { offlineWakeSignal.notifyAll() }
     }
 
     /** 输入：主动缓存的 master 清单；输出：只含已下载变体与音轨的本地清单，断网也能被播放器解析。 */

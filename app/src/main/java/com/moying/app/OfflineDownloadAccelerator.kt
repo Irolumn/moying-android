@@ -236,8 +236,8 @@ internal data class SegmentedPartsSnapshot(
  * - 随时暂停/强杀后可基于 `.parts` 精准断点续传；不满足条件时优雅返回 FALLBACK 走原单连接路径。
  */
 internal object SegmentedRangeDownloader {
-    const val MinSegmentedBytes = 6L * 1_024L * 1_024L
-    const val MinSplitPieceBytes = 1L * 1_024L * 1_024L
+    const val MinSegmentedBytes = 4L * 1_024L * 1_024L
+    const val MinSplitPieceBytes = 512L * 1_024L
     private const val BufferSize = 64 * 1_024
     private const val CheckpointIntervalMs = 1_500L
 
@@ -266,6 +266,7 @@ internal object SegmentedRangeDownloader {
     private data class ProbeInfo(
         val totalLength: Long,
         val validator: String,
+        val httpIfRange: String?,
         val mime: String,
         val resolvedUrl: String,
     )
@@ -338,7 +339,7 @@ internal object SegmentedRangeDownloader {
 
         val host = limiter.hostOf(probe.resolvedUrl)
         val initialWorkers = limiter.allowedConcurrency(host, concurrencyMode(), foregroundBusy())
-            .coerceIn(2, 8)
+            .coerceIn(2, 12)
         val tasks = ArrayList<SegmentTask>()
         val initialSegments = partitionGaps(gaps, initialWorkers)
         for ((s, e) in initialSegments) {
@@ -402,7 +403,7 @@ internal object SegmentedRangeDownloader {
         }
 
         val channel: FileChannel = raf.channel
-        val workerCount = concurrencyMode().maxConcurrency.coerceIn(2, 8)
+        val workerCount = concurrencyMode().maxConcurrency.coerceIn(2, 12)
         val doneLatch = CountDownLatch(workerCount)
 
         try {
@@ -435,7 +436,7 @@ internal object SegmentedRangeDownloader {
                                     completedCleanly = true
                                     continue
                                 }
-                                conn = openRange(reqStart, reqEnd, probe.validator)
+                                conn = openRange(reqStart, reqEnd, probe.httpIfRange)
                                 onRegisterConnection(conn)
                                 if (stopSignal.get() || !shouldContinue()) break
 
@@ -457,9 +458,9 @@ internal object SegmentedRangeDownloader {
                                     }
                                     break
                                 }
-                                // 若源站忽略 Range 返回 200 或拒绝分段 416，或校验器变化，立即优雅退回单连接。
+                                // 若源站忽略 Range 返回 200 或拒绝分段 416，或真实校验器变化，立即优雅退回单连接。
                                 val respValidator = strongValidator(conn)
-                                val validatorChanged = respValidator != null && respValidator != probe.validator
+                                val validatorChanged = probe.httpIfRange != null && respValidator != null && respValidator != probe.httpIfRange
                                 val encoding = conn.contentEncoding.orEmpty().trim()
                                 val badEncoding = encoding.isNotEmpty() && !encoding.equals("identity", ignoreCase = true)
                                 if (status != HttpURLConnection.HTTP_PARTIAL || validatorChanged || badEncoding) {
@@ -648,16 +649,19 @@ internal object SegmentedRangeDownloader {
             if (mime.equals("text/html", true) || mime.contains("json", true) || mime.contains("mpegurl", true)) return null
             val encoding = conn.contentEncoding.orEmpty().trim()
             if (encoding.isNotEmpty() && !encoding.equals("identity", ignoreCase = true)) return null
-            val validator = strongValidator(conn) ?: return null
             val cr = ContentRangeRegex.matchEntire(conn.getHeaderField("Content-Range").orEmpty().trim()) ?: return null
             val start = cr.groupValues[1].toLongOrNull() ?: return null
             val end = cr.groupValues[2].toLongOrNull() ?: return null
             val total = cr.groupValues[3].toLongOrNull() ?: return null
             if (start != 0L || end != 0L || total < MinSegmentedBytes) return null
+            // 优先使用强 ETag / Last-Modified；对于省略校验头但正确支持 206 的直链 CDN，以声明总长作为回退指纹。
+            val httpIfRange = strongValidator(conn)
+            val weakEtag = conn.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+            val validator = httpIfRange ?: weakEtag ?: "len:$total"
             // 读取并排空单字节响应体，确保底层 Keep-Alive 连接可被系统复用。
             val firstByte = conn.inputStream.use { it.read() }
             if (firstByte < 0 || firstByte == '#'.code || firstByte == '<'.code) return null
-            ProbeInfo(total, validator, mime.ifBlank { "video/mp4" }, conn.url.toString())
+            ProbeInfo(total, validator, httpIfRange, mime.ifBlank { "video/mp4" }, conn.url.toString())
         } catch (_: Exception) {
             null
         } finally {

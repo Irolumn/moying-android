@@ -709,7 +709,8 @@ class Media3PlayerController(context: Context) : PlayerController {
         cache.positionMillis = resumePosition
         cache.nativeBufferedPosition = bufferedPosition
         cache.playbackSpeed = playbackSpeed
-        cache.foregroundBuffering = isBuffering || !isPlaying
+        // 仅在用户主动播放且正在缓冲时标记前台占用，暂停或切离播放页时绝不拖慢后台离线并行下载。
+        cache.foregroundBuffering = playRequested && isBuffering
     }
 
     private fun ensureNetworkCallback() {
