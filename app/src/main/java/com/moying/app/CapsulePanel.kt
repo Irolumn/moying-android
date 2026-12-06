@@ -131,10 +131,19 @@ internal fun CapsulePanelHost(
     val dismissFadeRangePx = with(density) { 280.dp.toPx() }
     val sheetDragOffset = remember { Animatable(0f) }
     LaunchedEffect(state.active, reducedMotion) {
-        val target = if (state.active == null) 0f else 1f
-        val widthSpec = if (reducedMotion) snap<Float>() else spring(0.95f, 520f, Theme.PanelMotion.SettleThreshold)
-        val heightSpec = if (reducedMotion) snap<Float>() else spring(0.94f, 410f, Theme.PanelMotion.SettleThreshold)
-        // 临界阻尼附近开合干脆无晃动；反转从屏幕当前实际位置继续，同时将手势拖拽偏移平滑归零。
+        val opening = state.active != null
+        val target = if (opening) 1f else 0f
+        // 打开时宽高错相 Q 弹水滴式展开，关闭时干脆回吸进顶栏胶囊；反转始终从当前屏幕实时位置无缝接力。
+        val widthSpec = if (reducedMotion) snap<Float>() else if (opening) {
+            spring(0.68f, 460f, Theme.PanelMotion.SettleThreshold)
+        } else {
+            spring(0.84f, 540f, Theme.PanelMotion.SettleThreshold)
+        }
+        val heightSpec = if (reducedMotion) snap<Float>() else if (opening) {
+            spring(0.62f, 350f, Theme.PanelMotion.SettleThreshold)
+        } else {
+            spring(0.80f, 480f, Theme.PanelMotion.SettleThreshold)
+        }
         coroutineScope {
             launch { state.widthProgress.animateTo(target, widthSpec) }
             launch { sheetDragOffset.animateTo(0f, heightSpec) }
@@ -307,13 +316,13 @@ internal fun CapsulePanelHost(
                 ?.let { lastGeometry.anchor = it }
             val anchor = lastGeometry.anchor
                 ?: Rect(width - Theme.Size.Touch.toPx(), 0f, width.toFloat(), Theme.Size.Touch.toPx())
-            val horizontal = state.widthProgress.value.coerceIn(0f, 1.02f)
-            val vertical = state.progress.value.coerceIn(0f, 1.02f)
+            val horizontal = state.widthProgress.value.coerceIn(0f, 1.045f)
+            val vertical = state.progress.value.coerceIn(0f, 1.045f)
             val visibility = vertical.coerceAtMost(1f)
-            val x = interpolate(anchor.left, targetX, horizontal).roundToInt()
-            val y = (interpolate(anchor.top, targetY, vertical) + sheetDragOffset.value).roundToInt()
-            val frameWidth = interpolate(anchor.width, targetWidth.toFloat(), horizontal).roundToInt().coerceAtLeast(1)
-            val frameHeight = interpolate(anchor.height, bodyHeight.toFloat(), vertical).roundToInt().coerceAtLeast(1)
+            val frameWidth = interpolate(anchor.width, targetWidth.toFloat(), horizontal).roundToInt().coerceIn(1, width.coerceAtLeast(1))
+            val frameHeight = interpolate(anchor.height, bodyHeight.toFloat(), vertical).roundToInt().coerceIn(1, height.coerceAtLeast(1))
+            val x = interpolate(anchor.left, targetX, horizontal).roundToInt().coerceIn(0, (width - frameWidth).coerceAtLeast(0))
+            val y = (interpolate(anchor.top, targetY, vertical) + sheetDragOffset.value).roundToInt().coerceAtLeast(0)
             val radius = interpolate(anchor.height / 2f, Theme.Appearance.PanelRadius.toPx(), visibility)
             val glass = measurables[0].measure(Constraints.fixed(frameWidth, frameHeight))
             val glyph = measurables.last().measure(Constraints.fixed(anchor.width.roundToInt().coerceAtLeast(1), anchor.height.roundToInt().coerceAtLeast(1)))

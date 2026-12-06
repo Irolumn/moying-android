@@ -1,5 +1,6 @@
 package com.moying.app
 
+import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -13,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -22,17 +24,31 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.tanh
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -281,21 +297,31 @@ fun BottomNavigation(
 
 /**
  * 平板横屏专属左侧悬浮液态玻璃导航栏（对标 iPadOS / visionOS 悬浮胶囊侧轨）：
- * 释放全部纵向视口高度给片单网格、片库与分栏播放舞台，并严格位于系统 safeDrawing 区域内。
+ * 同步关联 pager 连续位置，支持点击 Q 弹液滴滑行与纵向跟手拖拽无缝切页，与手机底栏体验完全一致。
  */
 @Composable
 internal fun TabletNavigationRail(
     selected: String,
     onNavigate: (String) -> Unit,
     modifier: Modifier = Modifier,
+    linkedPosition: State<Float>? = null,
+    onPagerDragStart: () -> Unit = {},
+    onPagerDragPosition: (Float) -> Unit = {},
+    onPagerDragEnd: (Int, Float) -> Unit = { _, _ -> },
+    onPagerDragCancel: () -> Unit = {},
 ) {
     val destinations = listOf(
         "首页" to Theme.IconPaths.Home,
         "播放" to Theme.IconPaths.Play,
         "片库" to Theme.IconPaths.Library,
     )
+    val itemCount = destinations.size
+    val selectedIndex = destinations.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     val railShape = RoundedCornerShape(28.dp)
     val itemShape = RoundedCornerShape(20.dp)
+    val itemHeight = 60.dp
+    val itemGap = 10.dp
+    val pitchDp = itemHeight + itemGap
     val rimBrush = Brush.verticalGradient(
         listOf(
             Theme.Glass.RimLight,
@@ -304,14 +330,80 @@ internal fun TabletNavigationRail(
         ),
     )
     val feedback = LocalInteractionHaptics.current
+    val reducedMotion = LocalReducedMotion.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val selection = remember { Animatable(selectedIndex.toFloat()) }
+    val travelPulse = remember { Animatable(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragVelocity by remember { mutableFloatStateOf(0f) }
+    var linkedVelocity by remember { mutableFloatStateOf(0f) }
+    var dragOvershoot by remember { mutableFloatStateOf(0f) }
+    val latestLinkedPosition by rememberUpdatedState(linkedPosition)
+    val latestSelected by rememberUpdatedState(selectedIndex)
+    val latestOnDragStart by rememberUpdatedState(onPagerDragStart)
+    val latestOnDragPosition by rememberUpdatedState(onPagerDragPosition)
+    val latestOnDragEnd by rememberUpdatedState(onPagerDragEnd)
+    val latestOnDragCancel by rememberUpdatedState(onPagerDragCancel)
+    val visualPosition = remember {
+        derivedStateOf {
+            val linked = latestLinkedPosition?.value
+            val base = if (linked != null && (dragging || abs(selection.value - linked) <= 0.35f)) linked else selection.value
+            base + dragOvershoot
+        }
+    }
+    LaunchedEffect(selectedIndex, dragging, reducedMotion) {
+        if (!dragging) {
+            if (abs(selection.value - selectedIndex.toFloat()) > 0.05f && !reducedMotion) {
+                launch {
+                    travelPulse.stop()
+                    travelPulse.animateTo(0.90f, spring(dampingRatio = 0.60f, stiffness = 720f))
+                    travelPulse.animateTo(0f, spring(dampingRatio = 0.46f, stiffness = 260f))
+                }
+            }
+            selection.animateTo(
+                selectedIndex.toFloat(),
+                if (reducedMotion) spring(1f, 1000f) else spring(Theme.NavGlass.SelectionDamping, Theme.NavGlass.SelectionStiffness),
+            )
+        }
+    }
+    LaunchedEffect(linkedPosition) {
+        val position = linkedPosition ?: return@LaunchedEffect
+        linkedVelocity = 0f
+        var previous = position.value
+        var previousAt = SystemClock.uptimeMillis()
+        snapshotFlow { position.value }.drop(1).collectLatest { currentPosition ->
+            val delta = currentPosition - previous
+            val now = SystemClock.uptimeMillis()
+            val sample = delta / (now - previousAt).coerceAtLeast(1L) * 1_000f
+            val boundedVelocity = sample.coerceIn(-Theme.NavGlass.MaxSwipeVelocity, Theme.NavGlass.MaxSwipeVelocity)
+            linkedVelocity += (boundedVelocity - linkedVelocity) * Theme.NavGlass.TetherFollow
+            previous = currentPosition
+            previousAt = now
+            if (dragging || abs(delta) <= 0.35f) {
+                selection.snapTo(currentPosition)
+            }
+            delay(Theme.BottomTabsGlass.VelocityResetMillis)
+            Animatable(linkedVelocity).animateTo(
+                0f, spring(Theme.NavGlass.TetherDamping, Theme.NavGlass.TetherStiffness),
+            ) { linkedVelocity = this.value }
+            linkedVelocity = 0f
+        }
+    }
+    val pitchPx = with(density) { pitchDp.toPx() }.coerceAtLeast(1f)
+    val labelStyle = Theme.Type.Caption.copy(
+        fontSize = Theme.BottomTabsGlass.LabelSize,
+        lineHeight = Theme.BottomTabsGlass.LabelLineHeight,
+    )
     AmbientGlassSurface(
         modifier = modifier
             .width(76.dp)
             .appleFloatingShadow(railShape, elevation = 20.dp)
             .border(Theme.Space.Hairline, rimBrush, railShape),
         shape = railShape,
-        lightResponse = false,
+        lightResponse = true,
         style = CatalogGlassStyle.SCROLL,
+        pressDeformation = true,
     ) {
         Column(
             modifier = Modifier
@@ -327,51 +419,207 @@ internal fun TabletNavigationRail(
                     .height(Theme.Space.Hairline)
                     .background(Theme.Colors.Border.copy(alpha = 0.55f)),
             )
-            destinations.forEach { (label, path) ->
-                val isSelected = selected == label
-                val fill = if (isSelected) {
-                    Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.86f else 0.94f)
-                } else {
-                    Color.Transparent
-                }
-                val contentColor = if (isSelected) Theme.Colors.Accent else Theme.NavGlass.InactiveText
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(60.dp)
-                        .clip(itemShape)
-                        .background(fill)
-                        .then(
-                            if (isSelected) {
-                                Modifier.border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.42f), itemShape)
-                            } else Modifier,
-                        )
-                        .hapticClickable {
-                            if (!isSelected) feedback.detent()
-                            onNavigate(label)
+            // 纵向液态胶囊滑轨区：支持 1:1 上下滑动切换三页，带边界橡皮筋阻尼、速度拉丝与落点 Q 弹回弹。
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(itemHeight * itemCount + itemGap * (itemCount - 1))
+                    .pointerInput(itemCount, pitchPx) {
+                        var startPos = 0f
+                        var startIndex = 0
+                        var distance = 0f
+                        var lastBounded = 0f
+                        var lastMoveAt = 0L
+                        var lastDetent = 0
+                        var boundarySent = false
+                        var dragInProgress = false
+                        val tracker = VelocityTracker()
+                        fun cancelRailDrag() {
+                            if (!dragInProgress) return
+                            dragInProgress = false
+                            dragging = false
+                            dragVelocity = 0f
+                            dragOvershoot = 0f
+                            latestOnDragCancel()
                         }
-                        .semantics {
-                            contentDescription = label
-                            role = Role.Tab
-                            this.selected = isSelected
-                        },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                        try {
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    dragInProgress = true
+                                    dragging = true
+                                    latestOnDragStart()
+                                    startPos = visualPosition.value.coerceIn(0f, (itemCount - 1).toFloat())
+                                    startIndex = startPos.roundToInt().coerceIn(0, itemCount - 1)
+                                    distance = 0f
+                                    lastBounded = startPos
+                                    lastMoveAt = SystemClock.uptimeMillis()
+                                    lastDetent = startIndex
+                                    boundarySent = false
+                                    dragVelocity = 0f
+                                    dragOvershoot = 0f
+                                    tracker.resetTracking()
+                                    tracker.addPosition(lastMoveAt, Offset.Zero)
+                                    feedback.tap()
+                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        travelPulse.animateTo(1f, spring(dampingRatio = 0.58f, stiffness = 540f))
+                                    }
+                                },
+                                onDragEnd = {
+                                    val lastIndex = (itemCount - 1).coerceAtLeast(0)
+                                    tracker.addPosition(SystemClock.uptimeMillis(), Offset(0f, distance))
+                                    val velocity = (tracker.calculateVelocity().y / pitchPx)
+                                        .coerceIn(-Theme.NavGlass.MaxSwipeVelocity, Theme.NavGlass.MaxSwipeVelocity)
+                                    val target = (lastBounded + velocity * Theme.BottomTabsGlass.FlingProjectionSeconds)
+                                        .roundToInt().coerceIn(0, lastIndex)
+                                    dragInProgress = false
+                                    dragging = false
+                                    dragVelocity = 0f
+                                    scope.launch {
+                                        Animatable(dragOvershoot).animateTo(
+                                            0f, spring(Theme.NavGlass.TetherDamping, Theme.NavGlass.TetherStiffness),
+                                        ) { dragOvershoot = value }
+                                    }
+                                    scope.launch {
+                                        travelPulse.animateTo(0f, spring(dampingRatio = 0.46f, stiffness = 260f))
+                                    }
+                                    if (target != startIndex) feedback.confirm()
+                                    latestOnDragEnd(target, velocity)
+                                },
+                                onDragCancel = ::cancelRailDrag,
+                            ) { change, dragAmount ->
+                                change.consume()
+                                distance += dragAmount
+                                val now = SystemClock.uptimeMillis()
+                                val elapsed = if (lastMoveAt == 0L) 16L else (now - lastMoveAt).coerceAtLeast(1L)
+                                lastMoveAt = now
+                                val lastIndex = (itemCount - 1).toFloat()
+                                val raw = startPos + distance / pitchPx
+                                val bounded = raw.coerceIn(0f, lastIndex)
+                                lastBounded = bounded
+                                val overshoot = raw - bounded
+                                dragOvershoot = Theme.NavGlass.SwipeRubber * tanh(overshoot)
+                                val vel = (dragAmount / pitchPx / elapsed * 1_000f)
+                                    .coerceIn(-Theme.NavGlass.MaxSwipeVelocity, Theme.NavGlass.MaxSwipeVelocity)
+                                dragVelocity += (vel - dragVelocity) * Theme.NavGlass.TetherFollow
+                                tracker.addPosition(change.uptimeMillis, Offset(0f, distance))
+                                latestOnDragPosition(bounded)
+                                val detent = bounded.roundToInt()
+                                if (detent != lastDetent) {
+                                    feedback.detent()
+                                    lastDetent = detent
+                                }
+                                if (raw !in 0f..lastIndex && !boundarySent) {
+                                    feedback.boundary()
+                                    boundarySent = true
+                                }
+                            }
+                        } finally {
+                            cancelRailDrag()
+                        }
+                    },
+            ) {
+                // 实时滑行的液态指示胶囊：随速度纵向拉丝、横向微收，松手带 Q 弹果冻回弹。
+                val activeFill = Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.88f else 0.96f)
+                val activeBorder = Theme.Colors.Accent.copy(alpha = if (Theme.isDark) 0.50f else 0.42f)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(itemHeight)
+                        .graphicsLayer {
+                            val pos = visualPosition.value
+                            val pulse = travelPulse.value.coerceIn(0f, 1.2f)
+                            val rawVel = if (dragging) abs(dragVelocity) else maxOf(abs(linkedVelocity), abs(selection.velocity))
+                            val velNorm = (rawVel / ((itemCount - 1).coerceAtLeast(1) * Theme.BottomTabsGlass.VelocityDivisor))
+                                .coerceIn(0f, 1f)
+                            val stretchY = (velNorm * Theme.BottomTabsGlass.VelocityStretchX)
+                                .coerceAtMost(Theme.BottomTabsGlass.MaxVelocityDistortion)
+                            val squashX = (velNorm * Theme.BottomTabsGlass.VelocitySquashY)
+                                .coerceAtMost(Theme.BottomTabsGlass.MaxVelocityDistortion)
+                            val swell = if (reducedMotion) 1f else 1f + 0.09f * pulse
+                            translationY = pos * pitchPx
+                            scaleX = (swell * (1f - squashX)).coerceIn(0.86f, 1.18f)
+                            scaleY = (swell / (1f - stretchY)).coerceIn(0.88f, 1.28f)
+                        }
+                        .clip(itemShape)
+                        .background(activeFill)
+                        .border(Theme.Space.Hairline, activeBorder, itemShape),
+                )
+                Column(
+                    Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(itemGap),
                 ) {
-                    AppIcon(
-                        path,
-                        Modifier.size(Theme.BottomTabsGlass.IconSize),
-                        tint = contentColor,
-                    )
-                    AppText(
-                        label,
-                        style = Theme.Type.Caption.copy(
-                            fontSize = Theme.BottomTabsGlass.LabelSize,
-                            lineHeight = Theme.BottomTabsGlass.LabelLineHeight,
-                        ),
-                        color = contentColor,
-                        maxLines = 1,
-                    )
+                    destinations.forEachIndexed { index, (label, path) ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(itemHeight)
+                                .clip(itemShape)
+                                .hapticClickable {
+                                    if (latestSelected != index) feedback.detent()
+                                    onNavigate(label)
+                                }
+                                .semantics {
+                                    contentDescription = label
+                                    role = Role.Tab
+                                    this.selected = selectedIndex == index
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(Theme.BottomTabsGlass.IconSize)
+                                    .graphicsLayer {
+                                        val distance = abs(visualPosition.value - index)
+                                        val proximity = (1f - distance / Theme.NavGlass.IconInfluenceRadius).coerceIn(0f, 1f)
+                                        val iconScale = Theme.NavGlass.IconScaleRest +
+                                            (Theme.NavGlass.IconScalePeak - Theme.NavGlass.IconScaleRest) * proximity
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AppIcon(
+                                    path,
+                                    Modifier.fillMaxSize().graphicsLayer {
+                                        val distance = abs(visualPosition.value - index)
+                                        alpha = 1f - (1f - distance / Theme.NavGlass.IconInfluenceRadius).coerceIn(0f, 1f)
+                                    },
+                                    tint = Theme.NavGlass.InactiveText,
+                                )
+                                AppIcon(
+                                    path,
+                                    Modifier.fillMaxSize().graphicsLayer {
+                                        val distance = abs(visualPosition.value - index)
+                                        alpha = (1f - distance / Theme.NavGlass.IconInfluenceRadius).coerceIn(0f, 1f)
+                                    },
+                                    tint = Theme.Colors.Accent,
+                                )
+                            }
+                            Box(contentAlignment = Alignment.Center) {
+                                AppText(
+                                    label,
+                                    style = labelStyle,
+                                    color = Theme.NavGlass.InactiveText,
+                                    maxLines = 1,
+                                    modifier = Modifier.graphicsLayer {
+                                        val distance = abs(visualPosition.value - index)
+                                        alpha = 1f - (1f - distance / Theme.NavGlass.IconInfluenceRadius).coerceIn(0f, 1f)
+                                    },
+                                )
+                                AppText(
+                                    label,
+                                    style = labelStyle,
+                                    color = Theme.Colors.Accent,
+                                    maxLines = 1,
+                                    modifier = Modifier.graphicsLayer {
+                                        val distance = abs(visualPosition.value - index)
+                                        alpha = (1f - distance / Theme.NavGlass.IconInfluenceRadius).coerceIn(0f, 1f)
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

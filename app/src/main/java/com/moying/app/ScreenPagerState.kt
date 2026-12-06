@@ -17,6 +17,9 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
     val position: State<Float> = derivedStateOf { pager.currentPage + pager.currentPageOffsetFraction }
     var committedPage by mutableIntStateOf(pager.currentPage)
         private set
+    /** 用户已锁定/即将抵达的目标页；点击导航瞬间立刻更新，消除侧栏/底栏延迟高亮。 */
+    var targetPage by mutableIntStateOf(pager.currentPage)
+        private set
     var navDragging by mutableStateOf(false)
         private set
     private var settling by mutableStateOf(false)
@@ -27,9 +30,15 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
     private var settleJob: Job? = null
 
     val isTransitioning: Boolean get() = navDragging || settling || pager.isScrollInProgress
-    // userScrollEnabled=false 时仅由显式拖动或切换动画触发换页；旋转重测期间保持 committedPage 稳定，避免误失活播放页。
-    val activePage: Int? get() = if (!navDragging && !settling) committedPage else pager.currentPage.takeIf {
-        !isTransitioning && abs(pager.currentPageOffsetFraction) < Theme.PagerMotion.SettledEpsilon
+    // userScrollEnabled=false 时仅由显式拖动或切换动画触发换页；
+    // 点击或松手锁定播放页后立即激活 PlayerPage，让视频初始化与滑页并行，彻底避免平板切播放页停留数秒。
+    val activePage: Int? get() = when {
+        navDragging -> null
+        !settling -> committedPage
+        targetPage == Theme.PagerMotion.PlayerPage -> targetPage
+        else -> pager.currentPage.takeIf {
+            !isTransitioning && abs(pager.currentPageOffsetFraction) < Theme.PagerMotion.SettledEpsilon
+        }
     }
 
     /** 输入：开始拖动；输出：取消旧吸附，停止自动滚动后接管实际分页位置。 */
@@ -48,7 +57,7 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
         }
     }
 
-    /** 输入：底栏的连续逻辑页码；输出：同一帧移动页面，不为每个 MOVE 排协程。 */
+    /** 输入：底栏/侧栏的连续逻辑页码；输出：同一帧移动页面，不为每个 MOVE 排协程。 */
     fun dragTo(value: Float) {
         if (!navDragging || !value.isFinite()) return
         latestDesired = value.coerceIn(Theme.PagerMotion.HomePage.toFloat(), Theme.PagerMotion.HistoryPage.toFloat())
@@ -67,13 +76,14 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
     }
     fun navigateTo(page: Int) = settleTo(page, Theme.Size.EmptyFraction)
 
-    // A tap to a list lands before the next gesture can hit the outgoing page.
+    // 跨过播放页直达列表页（首页↔片库）时不唤醒中间播放页画布。
     fun showListPage(page: Int) = settleTo(page, Theme.Size.EmptyFraction, animate = false)
 
     private fun settleTo(page: Int, velocity: Float, animate: Boolean = true) {
         val target = page.coerceIn(Theme.PagerMotion.HomePage, Theme.PagerMotion.HistoryPage)
         val token = ++generation
         navDragging = false
+        targetPage = target
         beginJob?.cancel()
         settleJob?.cancel()
         settling = true
@@ -81,9 +91,11 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
             try {
                 if (animate) {
                     val speed = abs(velocity).takeIf { it.isFinite() }?.coerceAtMost(Theme.NavGlass.MaxSwipeVelocity) ?: 0f
+                    // 显式指定 4px 收敛阈值，裁掉 2560px 宽屏平板上肉眼不可见但耗时的亚像素长尾，同时保持 Q 弹手感。
                     pager.animateScrollToPage(target, animationSpec = spring(
                         dampingRatio = Theme.PagerMotion.SettleDamping,
                         stiffness = Theme.PagerMotion.SettleStiffness + speed * Theme.PagerMotion.VelocityStiffness,
+                        visibilityThreshold = Theme.PagerMotion.SettleVisibilityThresholdPx,
                     ))
                 } else {
                     pager.scrollToPage(target)

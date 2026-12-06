@@ -82,24 +82,31 @@ private fun readReducedMotion(context: Context): Boolean = runCatching {
 }.getOrDefault(false)
 
 /**
- * 全应用统一的苹果式物理弹簧体系（遵循 WWDC Designing Fluid Interfaces 阻尼分级）：
- * - Smooth：临界阻尼零过冲（damping 1.0），用于大面积位移、菜单/浮层/面板进出、顶栏折叠。
- * - Snappy：轻弹性（damping 0.80），仅用于带物理动量的拖拽松手、滑块切页与控件切换。
- * - Bouncy：灵动回弹（damping 0.62），用于按压松手回弹、收藏/播放图标弹性切换。
- * - PressDown：极快无过冲（damping 1.0, stiffness 1400），用于两段式按压的第一段。
+ * 全应用统一的 iOS 26 灵动 Q 弹液态物理弹簧体系：
+ * - Smooth：轻润顺滑（damping 0.86），用于大面积位移与浮层过渡，兼顾克制与弹性呼吸感。
+ * - Snappy：灵动回弹（damping 0.68），用于面板切入、控件显隐与拖拽松手。
+ * - Bouncy：Q 弹果冻（damping 0.50），用于液态玻璃按钮弹出、图标切换、选中胶囊跳动。
+ * - JellyX / JellyY：错相异步双轴果冻弹簧，松手瞬间呈现体积守恒的水滴弹性晃动。
+ * - PressDown：瞬时轻软压感（damping 0.72, stiffness 960），触指即有肉感反馈。
  */
 internal object AppleMotion {
     fun <T> smooth(visibilityThreshold: T? = null): SpringSpec<T> =
-        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f, visibilityThreshold = visibilityThreshold)
+        spring(dampingRatio = 0.86f, stiffness = 400f, visibilityThreshold = visibilityThreshold)
 
     fun <T> snappy(visibilityThreshold: T? = null): SpringSpec<T> =
-        spring(dampingRatio = 0.80f, stiffness = 480f, visibilityThreshold = visibilityThreshold)
+        spring(dampingRatio = 0.68f, stiffness = 460f, visibilityThreshold = visibilityThreshold)
 
     fun <T> bouncy(visibilityThreshold: T? = null): SpringSpec<T> =
-        spring(dampingRatio = 0.62f, stiffness = 420f, visibilityThreshold = visibilityThreshold)
+        spring(dampingRatio = 0.50f, stiffness = 360f, visibilityThreshold = visibilityThreshold)
+
+    fun <T> jellyX(visibilityThreshold: T? = null): SpringSpec<T> =
+        spring(dampingRatio = 0.48f, stiffness = 320f, visibilityThreshold = visibilityThreshold)
+
+    fun <T> jellyY(visibilityThreshold: T? = null): SpringSpec<T> =
+        spring(dampingRatio = 0.56f, stiffness = 280f, visibilityThreshold = visibilityThreshold)
 
     fun <T> pressDown(visibilityThreshold: T? = null): SpringSpec<T> =
-        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1400f, visibilityThreshold = visibilityThreshold)
+        spring(dampingRatio = 0.72f, stiffness = 960f, visibilityThreshold = visibilityThreshold)
 
     /** 苹果指数衰减动量投射：根据松手瞬时速度（px/s）预测惯性停驻位移。 */
     fun projectMomentum(velocityPxPerSec: Float, decelerationRate: Float = 0.996f): Float =

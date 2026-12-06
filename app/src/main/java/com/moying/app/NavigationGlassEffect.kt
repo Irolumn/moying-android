@@ -176,8 +176,15 @@ internal fun bindNavigationGlassUniforms(
     })
     shader.setFloatUniform("capsuleRefraction", if (selectionLens) Theme.NavGlass.CapsuleRefraction.value * density * lensScale else 0f)
     shader.setFloatUniform("capsuleLensHeight", Theme.NavGlass.CapsuleLensEdge.value * density)
-    shader.setFloatUniform("capsuleStrength", if (isBottomTabs) maxOf(Theme.BottomTabsGlass.RestLensStrength, pressure) else pressure)
-    shader.setFloatUniform("dispersion", if (style == CatalogGlassStyle.SLIDER_THUMB) Theme.NavGlass.ChromaticSplit else 0f)
+    val capsuleStrength = if (isBottomTabs) maxOf(Theme.BottomTabsGlass.RestLensStrength, pressure) else pressure
+    shader.setFloatUniform("capsuleStrength", capsuleStrength)
+    val dynamicDispersion = when (style) {
+        CatalogGlassStyle.SLIDER_THUMB -> Theme.NavGlass.ChromaticSplit
+        CatalogGlassStyle.BOTTOM_TABS -> (0.18f * capsuleStrength + 0.56f * pressure).coerceIn(0f, 0.85f)
+        CatalogGlassStyle.SCROLL, CatalogGlassStyle.OSHIN_CONTROL, CatalogGlassStyle.OSHIN_PANEL -> (0.50f * pressure).coerceIn(0f, 0.60f)
+        else -> 0f
+    }
+    shader.setFloatUniform("dispersion", dynamicDispersion)
     val highlightWidth = if (tunable) Theme.GlassTuning.HighlightWidth else Theme.NavGlass.SpecularWidth
     shader.setFloatUniform("highlightWidth", highlightWidth.value * density)
     shader.setFloatUniform("highlight", when (style) {

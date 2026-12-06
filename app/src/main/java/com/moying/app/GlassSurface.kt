@@ -60,12 +60,10 @@ fun GlassSurface(
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
     val touchInteraction = rememberGlassTouchInteraction(lightResponse)
 
+    val reducedMotion = LocalReducedMotion.current
     val response = if (lightResponse) Modifier.observeGlassTouch(touchInteraction) else Modifier
-    val deformation = if (pressDeformation) Modifier.graphicsLayer {
-        val pressure = touchInteraction.pressProgress.coerceIn(-.2f, 1.1f)
-        val scale = 1f + .06f * pressure
-        scaleX = scale
-        scaleY = scale
+    val deformation = if (pressDeformation) {
+        Modifier.liquidGlassJelly(touchInteraction, swellScale = 1.08f, reducedMotion = reducedMotion)
     } else Modifier
     Box(modifier.then(response).then(deformation).onGloballyPositioned {
         coordinates = it

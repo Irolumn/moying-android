@@ -35,36 +35,50 @@ fun rememberInteractionHaptics(): InteractionHaptics {
     return remember(view) { InteractionHaptics(view) }
 }
 
-/** 输入：按键是否可用及动作；输出：苹果两段式按压反馈（按下极快无回弹、松开弹簧回弹），并遵守减弱动画设置。 */
+/** 输入：按键是否可用及动作；输出：仿 iOS 26 液态双轴 Q 弹按压反馈（按下微扁聚力、松手 X/Y 异步果冻回弹），遵守减弱动画设置。 */
 @Composable
 fun Modifier.hapticClickable(enabled: Boolean = true, onClick: () -> Unit): Modifier {
     val feedback = LocalInteractionHaptics.current
     val reduced = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val targetScale = when {
+    val targetScaleX = when {
         !enabled -> 1f
         !pressed -> 1f
         reduced -> .985f
-        else -> Theme.Motion.ButtonPressedScale
+        else -> Theme.Motion.ButtonPressedScaleX
     }
-    val scale = animateFloatAsState(
-        targetValue = targetScale,
+    val targetScaleY = when {
+        !enabled -> 1f
+        !pressed -> 1f
+        reduced -> .985f
+        else -> Theme.Motion.ButtonPressedScaleY
+    }
+    val scaleXAnim = animateFloatAsState(
+        targetValue = targetScaleX,
         animationSpec = when {
             reduced -> AppleMotion.floatSmooth(reduced = true)
             pressed -> AppleMotion.pressDown()
-            else -> AppleMotion.bouncy()
+            else -> AppleMotion.jellyX()
         },
-        label = "button-press-rebound",
+        label = "button-press-rebound-x",
     )
-    // 只缩放当前控件前景，外层玻璃/背景不变；同一 source 同步点击与回弹，禁用不形变。
+    val scaleYAnim = animateFloatAsState(
+        targetValue = targetScaleY,
+        animationSpec = when {
+            reduced -> AppleMotion.floatSmooth(reduced = true)
+            pressed -> AppleMotion.pressDown()
+            else -> AppleMotion.jellyY()
+        },
+        label = "button-press-rebound-y",
+    )
+    // 只缩放当前控件前景，外层玻璃/背景不变；同一 source 同步点击与双轴果冻回弹，禁用不形变。
     return clickable(interactionSource = interactionSource, indication = null, enabled = enabled) {
         feedback.tap()
         onClick()
     }.graphicsLayer {
-        val value = if (enabled) scale.value else 1f
-        scaleX = value
-        scaleY = value
+        scaleX = if (enabled) scaleXAnim.value else 1f
+        scaleY = if (enabled) scaleYAnim.value else 1f
     }
 }
 

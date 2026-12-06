@@ -2,36 +2,54 @@ package com.moying.app
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.tanh
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** 输入：同一玻璃的按下、移动与释放；输出：仅在交互后短时活动的压力与局部余波。 */
+/** 输入：同一玻璃的按下、移动与释放；输出：仿 iOS 26 液态玻璃的按压膨胀、跟手橡皮筋位移与 X/Y 异步果冻回弹。 */
 @Stable
 internal class GlassTouchInteraction(private val scope: CoroutineScope) {
     var touch by mutableStateOf<Offset?>(null)
         private set
+    private var pressOrigin = Offset.Zero
     private var pressed = false
     private var accepting = false
     private var pressure by mutableStateOf(Animatable(0f))
     private var release by mutableStateOf(Animatable(0f))
+    private var offset by mutableStateOf(Animatable(Offset.Zero, Offset.VectorConverter))
+    private var scaleXAnim by mutableStateOf(Animatable(1f))
+    private var scaleYAnim by mutableStateOf(Animatable(1f))
     private var pressureJob: Job? = null
     private var releaseJob: Job? = null
+    private var offsetJob: Job? = null
+    private var scaleXJob: Job? = null
+    private var scaleYJob: Job? = null
     val pressProgress: Float get() = pressure.value
     val releaseProgress: Float get() = release.value
+    val dragOffset: Offset get() = offset.value
+    val jellyScaleX: Float get() = scaleXAnim.value
+    val jellyScaleY: Float get() = scaleYAnim.value
 
     fun setActive(value: Boolean) {
         accepting = value
@@ -41,21 +59,45 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
     fun contact(point: Offset) {
         if (!accepting) return
         touch = point
-        if (pressed) return
+        if (pressed) {
+            val delta = point - pressOrigin
+            offsetJob?.cancel()
+            offsetJob = scope.launch { offset.snapTo(delta) }
+            return
+        }
         pressed = true
+        pressOrigin = point
         releaseJob?.cancel()
         release = Animatable(0f)
-        animatePressure(1f)
+        offsetJob?.cancel()
+        offsetJob = scope.launch { offset.snapTo(Offset.Zero) }
+        animatePressure(1f, damping = Theme.NavGlass.PressDownDamping, stiffness = Theme.NavGlass.PressDownStiffness)
+        animateJellyScale(targetX = 1.075f, targetY = 1.045f, pressDown = true)
     }
 
     fun moveTouch(point: Offset) {
-        if (accepting) touch = point
+        if (!accepting) return
+        touch = point
+        if (pressed) {
+            val delta = point - pressOrigin
+            offsetJob?.cancel()
+            offsetJob = scope.launch { offset.snapTo(delta) }
+        }
     }
 
     fun end(ripple: Boolean) {
         if (!pressed) return
         pressed = false
-        animatePressure(0f)
+        animatePressure(0f, damping = Theme.NavGlass.PressDamping, stiffness = Theme.NavGlass.PressStiffness)
+        animateJellyScale(targetX = 1f, targetY = 1f, pressDown = false)
+        offsetJob?.cancel()
+        val currentOffset = offset
+        offsetJob = scope.launch {
+            currentOffset.animateTo(
+                Offset.Zero,
+                spring(dampingRatio = Theme.NavGlass.JellyOffsetDamping, stiffness = Theme.NavGlass.JellyOffsetStiffness),
+            )
+        }
         releaseJob?.cancel()
         val animation = Animatable(0f)
         release = animation
@@ -65,26 +107,78 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
         }
     }
 
-    private fun animatePressure(target: Float) {
+    private fun animatePressure(target: Float, damping: Float, stiffness: Float) {
         val animation = pressure
         val velocity = animation.velocity
         pressureJob?.cancel()
         pressureJob = scope.launch {
-            animation.animateTo(target, spring(Theme.NavGlass.PressDamping, Theme.NavGlass.PressStiffness), initialVelocity = velocity)
+            animation.animateTo(target, spring(damping, stiffness), initialVelocity = velocity)
         }
+    }
+
+    private fun animateJellyScale(targetX: Float, targetY: Float, pressDown: Boolean) {
+        val ax = scaleXAnim
+        val ay = scaleYAnim
+        val vx = ax.velocity
+        val vy = ay.velocity
+        scaleXJob?.cancel()
+        scaleYJob?.cancel()
+        // X/Y 故意采用错开阻尼与刚度的双弹簧，模拟受压液滴松手时的体积守恒果冻抖动。
+        val dampingX = if (pressDown) 0.60f else Theme.NavGlass.JellyScaleXDamping
+        val stiffnessX = if (pressDown) 520f else Theme.NavGlass.JellyScaleXStiffness
+        val dampingY = if (pressDown) 0.68f else Theme.NavGlass.JellyScaleYDamping
+        val stiffnessY = if (pressDown) 460f else Theme.NavGlass.JellyScaleYStiffness
+        scaleXJob = scope.launch { ax.animateTo(targetX, spring(dampingX, stiffnessX), initialVelocity = vx) }
+        scaleYJob = scope.launch { ay.animateTo(targetY, spring(dampingY, stiffnessY), initialVelocity = vy) }
     }
 
     /** 输入：停止/销毁；输出：立即归零并取消任务，后台不会保留帧动画。 */
     fun reset() {
         pressureJob?.cancel()
         releaseJob?.cancel()
+        offsetJob?.cancel()
+        scaleXJob?.cancel()
+        scaleYJob?.cancel()
         pressureJob = null
         releaseJob = null
+        offsetJob = null
+        scaleXJob = null
+        scaleYJob = null
         pressed = false
+        pressOrigin = Offset.Zero
         touch = null
         pressure = Animatable(0f)
         release = Animatable(0f)
+        offset = Animatable(Offset.Zero, Offset.VectorConverter)
+        scaleXAnim = Animatable(1f)
+        scaleYAnim = Animatable(1f)
     }
+}
+
+/**
+ * 仿 Kyant0/AndroidLiquidGlass LiquidButton 与 iOS 26 液态玻璃的 Q 弹形变层：
+ * 按下水滴微胀、跟手微拖按角度定向拉伸（tanh 橡皮筋位移 + 交叉轴体积守恒压缩）、松手 X/Y 异步果冻回弹。
+ */
+internal fun Modifier.liquidGlassJelly(
+    interaction: GlassTouchInteraction,
+    swellScale: Float = 1f,
+    reducedMotion: Boolean = false,
+): Modifier = if (reducedMotion) this else graphicsLayer {
+    val w = size.width.coerceAtLeast(1f)
+    val h = size.height.coerceAtLeast(1f)
+    val maxOffset = minOf(w, h)
+    val maxDim = maxOf(w, h)
+    val offset = interaction.dragOffset
+    translationX = maxOffset * tanh(0.085f * offset.x / maxOffset)
+    translationY = maxOffset * tanh(0.085f * offset.y / maxOffset)
+    val maxDragStretch = (5.5.dp.toPx() / h).coerceIn(0.03f, 0.13f) * swellScale
+    val angle = atan2(offset.y, offset.x)
+    val stretchX = maxDragStretch * abs(cos(angle) * offset.x / maxDim) * (w / h).coerceAtMost(1f)
+    val stretchY = maxDragStretch * abs(sin(angle) * offset.y / maxDim) * (h / w).coerceAtMost(1f)
+    val baseX = 1f + (interaction.jellyScaleX - 1f) * swellScale
+    val baseY = 1f + (interaction.jellyScaleY - 1f) * swellScale
+    scaleX = (baseX + stretchX - stretchY * 0.36f).coerceIn(0.88f, 1.22f)
+    scaleY = (baseY + stretchY - stretchX * 0.36f).coerceIn(0.88f, 1.22f)
 }
 
 /** 输入：响应开关；输出：随页面与既有窗口 Lifecycle 清理的共享触摸状态，无新依赖。 */

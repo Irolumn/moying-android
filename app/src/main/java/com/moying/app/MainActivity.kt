@@ -339,13 +339,16 @@ class MainActivity : ComponentActivity() {
         var historyReturnIndex by rememberSaveable { mutableIntStateOf(0) }
         var historyReturnOffset by rememberSaveable { mutableIntStateOf(0) }
         var historyReturnOrder by remember { mutableStateOf<List<String>?>(null) }
-        val screen = Theme.PagerMotion.PageNames[pageNavigation.committedPage]
+        val screen = Theme.PagerMotion.PageNames[pageNavigation.targetPage]
         val playerActive = pageNavigation.activePage == Theme.PagerMotion.PlayerPage
         val playerSurfaceVisible = remember(pageNavigation) {
             derivedStateOf(structuralEqualityPolicy()) {
                 val playerPage = Theme.PagerMotion.PlayerPage
                 if (!pageNavigation.navDragging && !pageNavigation.isTransitioning) {
                     pageNavigation.committedPage == playerPage
+                } else if (!pageNavigation.navDragging && pageNavigation.targetPage == playerPage) {
+                    // 显式切往播放页时尽早挂载画布，避免滑到一半才同步创建 SurfaceView 造成卡顿。
+                    kotlin.math.abs(pageNavigation.position.value - playerPage) < .92f
                 } else {
                     (pageNavigation.committedPage == playerPage || pager.targetPage == playerPage) &&
                         kotlin.math.abs(pageNavigation.position.value - playerPage) < .5f
@@ -458,8 +461,13 @@ class MainActivity : ComponentActivity() {
                 historyGridState.isScrollInProgress || pageNavigation.isTransitioning
         }
         val navigationGlassEnabled = appearance.navigationGlassEnabled
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val navigationContentPadding = Theme.Size.NavHeight + Theme.Space.Large + Theme.NavGlass.TetherUp + navBarBottom
+        val showTabletRail = windowLayout.useTabletSideRail && !fullscreen && !inPipMode
+        val pageBottomPadding = if (showTabletRail) navBarBottom + Theme.Space.Large else navigationContentPadding
+        // 平板端使用左侧 AmbientGlass 悬浮侧轨，无需为隐藏底栏录制整屏 2560px Offscreen PageBackdrop，彻底释放切页 GPU 带宽。
         val pageBackdrop = rememberPageBackdrop(
-            enabled = navigationGlassEnabled && !fullscreen && !inPipMode,
+            enabled = navigationGlassEnabled && !fullscreen && !inPipMode && !showTabletRail,
             page = screen,
             shareRenderedPage = pageNavigation.activePage != Theme.PagerMotion.PlayerPage,
         )
@@ -467,10 +475,6 @@ class MainActivity : ComponentActivity() {
         val solidFlatBackground = background == AppBackgroundStyle.SOLID && !timeTheme && !cinemaTheme && stylePack.ambientMotif == AmbientMotif.NONE
         SideEffect { ambientBackdrop.flatSolid = solidFlatBackground }
         val interactionHaptics = rememberInteractionHaptics()
-        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val navigationContentPadding = Theme.Size.NavHeight + Theme.Space.Large + Theme.NavGlass.TetherUp + navBarBottom
-        val showTabletRail = windowLayout.useTabletSideRail && !fullscreen && !inPipMode
-        val pageBottomPadding = if (showTabletRail) navBarBottom + Theme.Space.Large else navigationContentPadding
         PlaybackWindowBridge(
             controller = controller,
             playerActive = playerActive,
@@ -602,12 +606,18 @@ class MainActivity : ComponentActivity() {
                 }
                 return
             }
+            val currentOrigin = pageNavigation.targetPage
             if (index == Theme.PagerMotion.PlayerPage) {
                 preparePlayerPage()
                 pageNavigation.navigateTo(index)
             } else {
                 historyReturnOrder = null
-                pageNavigation.showListPage(index)
+                // 与播放页相邻的切出（播放→首页 / 播放→片库）走连续滑动；首页↔片库跨页直达跳过中间播放页。
+                if (kotlin.math.abs(index - currentOrigin) == 1) {
+                    pageNavigation.navigateTo(index)
+                } else {
+                    pageNavigation.showListPage(index)
+                }
             }
         }
 
@@ -799,6 +809,15 @@ class MainActivity : ComponentActivity() {
                             onNavigate = { destination ->
                                 navigateToPage(Theme.PagerMotion.PageNames.indexOf(destination).coerceAtLeast(Theme.PagerMotion.HomePage))
                             },
+                            linkedPosition = pageNavigation.position,
+                            onPagerDragStart = pageNavigation::beginDrag,
+                            onPagerDragPosition = pageNavigation::dragTo,
+                            onPagerDragEnd = { target, velocity ->
+                                if (target == Theme.PagerMotion.PlayerPage) preparePlayerPage()
+                                else if (target != pageNavigation.committedPage) historyReturnOrder = null
+                                pageNavigation.finishDrag(target, velocity)
+                            },
+                            onPagerDragCancel = pageNavigation::cancelDrag,
                         )
                     }
                 }

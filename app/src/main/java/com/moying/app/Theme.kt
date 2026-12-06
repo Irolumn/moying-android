@@ -413,34 +413,42 @@ object Theme {
         const val Saturation = 1.14f
         const val LightX = .70710678f
         const val LightY = .70710678f
-        const val MaxPress = 1.15f
-        const val TouchBulge = .055f
-        val ReleaseAmplitude = 2.dp
-        val ReleaseRadius = 64.dp
-        const val SelectionDamping = .72f
-        const val SelectionStiffness = 340f
-        const val PressDamping = .58f
-        const val PressStiffness = 380f
-        const val PressStretch = .025f
-        const val PressSquash = .09f
-        const val VelocityStretch = .045f
-        const val MaxVelocityStretch = .13f
+        const val MaxPress = 1.22f
+        const val TouchBulge = .085f
+        val ReleaseAmplitude = 3.2.dp
+        val ReleaseRadius = 72.dp
+        const val SelectionDamping = .54f
+        const val SelectionStiffness = 320f
+        const val PressDownDamping = .56f
+        const val PressDownStiffness = 460f
+        const val PressDamping = .46f
+        const val PressStiffness = 340f
+        const val JellyScaleXDamping = .46f
+        const val JellyScaleXStiffness = 320f
+        const val JellyScaleYDamping = .56f
+        const val JellyScaleYStiffness = 270f
+        const val JellyOffsetDamping = .48f
+        const val JellyOffsetStiffness = 300f
+        const val PressStretch = .035f
+        const val PressSquash = .11f
+        const val VelocityStretch = .06f
+        const val MaxVelocityStretch = .18f
         const val TouchFollow = 0f
         const val CapsuleTintAlpha = .10f
-        const val TouchRadius = .75f
+        const val TouchRadius = .82f
         const val PressMillis = 130
-        val TetherUp = 12.dp
-        val TetherDown = 4.dp
-        val HorizontalTether = 4.dp
+        val TetherUp = 14.dp
+        val TetherDown = 5.dp
+        val HorizontalTether = 6.dp
         val SwipeSlop = 8.dp
-        const val TetherStiffness = 340f
-        const val TetherDamping = .68f
-        const val TetherFollow = .34f
+        const val TetherStiffness = 320f
+        const val TetherDamping = .52f
+        const val TetherFollow = .36f
         const val TetherSpeed = 1400f
-        const val TetherScaleX = .018f
-        const val TetherScaleY = .035f
+        const val TetherScaleX = .028f
+        const val TetherScaleY = .048f
         const val SwipeCommitFraction = .18f
-        const val SwipeRubber = .22f
+        const val SwipeRubber = .26f
         const val MaxSwipeVelocity = 10f
     }
     object PagerMotion {
@@ -452,9 +460,10 @@ object Theme {
         const val AdjacentPages = 1
         const val SettledEpsilon = .001f
         const val VisibleEpsilon = .001f
-        const val SettleDamping = .86f
-        const val SettleStiffness = 380f
-        const val VelocityStiffness = 20f
+        const val SettleDamping = .72f
+        const val SettleStiffness = 460f
+        const val VelocityStiffness = 26f
+        const val SettleVisibilityThresholdPx = 4f
     }
     object CatalogGlass {
         val ScrollLensHeight = 16.dp
@@ -475,19 +484,19 @@ object Theme {
         val Highlight get() = if (isDark) .39f else .47f
     }
     object BottomTabsGlass {
-        const val RestLensStrength = .42f
+        const val RestLensStrength = .48f
         val SideInset = 40.dp
         val IconSize = 24.dp
         val LabelSize = 12.sp
         val LabelLineHeight = 16.sp
         val ContentGap = 2.dp
-        val PressExpansion = 16.dp
+        val PressExpansion = 18.dp
         const val LensRestScale = 1f
-        const val LensPressedScale = 78f / 56f
-        const val VelocityDivisor = 10f
-        const val VelocityStretchX = .75f
-        const val VelocitySquashY = .25f
-        const val MaxVelocityDistortion = .2f
+        const val LensPressedScale = 82f / 56f
+        const val VelocityDivisor = 8.5f
+        const val VelocityStretchX = .95f
+        const val VelocitySquashY = .32f
+        const val MaxVelocityDistortion = .26f
         const val FlingProjectionSeconds = .12f
         const val VelocityResetMillis = 64L
     }
@@ -729,10 +738,12 @@ object Theme {
         const val ImageSizeBucket = 64
     }
     object Motion {
-        const val ButtonPressedScale = .96f
-        const val ButtonSpringDamping = .52f
-        const val ButtonSpringStiffness = 480f
-        const val GlassReleaseMillis = 450
+        const val ButtonPressedScale = .945f
+        const val ButtonPressedScaleX = .968f
+        const val ButtonPressedScaleY = .925f
+        const val ButtonSpringDamping = .48f
+        const val ButtonSpringStiffness = 400f
+        const val GlassReleaseMillis = 480
         const val NavigationSlideMillis = 200
         const val FadeMillis = 180
         const val PlayerPollMillis = 500L

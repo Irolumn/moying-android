@@ -252,12 +252,9 @@ internal fun AmbientGlassSurface(
                 if (contentLayer != null && (material == null || !canSample)) drawContent()
             }
     }
-    val deformation = if (pressDeformation) Modifier.graphicsLayer {
-        val pressure = touchInteraction.pressProgress.coerceIn(-.2f, 1.1f)
-        scaleX = 1f + .055f * pressure
-        scaleY = 1f - .075f * pressure
-        val contact = touchInteraction.touch ?: Offset(size.width / 2f, size.height / 2f)
-        translationX = 3.dp.toPx() * tanh((contact.x - size.width / 2f) / size.width.coerceAtLeast(1f)) * pressure
+    val reducedMotion = LocalReducedMotion.current
+    val deformation = if (pressDeformation) {
+        Modifier.liquidGlassJelly(touchInteraction, swellScale = 1.0f, reducedMotion = reducedMotion)
     } else Modifier
     val surface = modifier.then(touchModifier).then(deformation).then(projection).clip(shape)
     if (refractContent) {
