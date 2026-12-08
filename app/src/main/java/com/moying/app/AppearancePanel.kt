@@ -123,12 +123,13 @@ fun AppearancePanelContent(
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth()
+                .then(LocalSheetHeaderDrag.current)
                 .padding(start = if (subpage != null) Theme.Space.Small else Theme.Space.Page, end = Theme.Space.Medium, top = Theme.Space.Medium),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
         ) {
             if (subpage != null) {
-                IconAction("返回设置", Theme.IconPaths.Back, { subpage = null }, cancelOnDrag = false)
+                IconAction("返回设置", Theme.IconPaths.Back, { subpage = null }, cancelOnDrag = true)
             }
             AppText(
                 subpage?.title ?: "设置",

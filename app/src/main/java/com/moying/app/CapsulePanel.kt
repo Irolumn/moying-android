@@ -34,9 +34,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -47,7 +45,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -59,8 +56,11 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal enum class HomePanel(val title: String) {
-    SOURCES("片源与导入"), SEARCH("搜索影片"), APPEARANCE("主题与背景"), CACHE("离线缓存"), FAVORITES("我的收藏"),
+    SOURCES("片源与导入"), SEARCH("搜索影片"), APPEARANCE("设置"), CACHE("离线缓存"), FAVORITES("我的收藏"),
 }
+
+/** 底部设置面板顶部标题栏专用的下拉收起修饰符，避免正文滚动/滑块拖动误触关闭。 */
+internal val LocalSheetHeaderDrag = compositionLocalOf<Modifier> { Modifier }
 
 @Stable
 internal class CapsulePanelState(initial: HomePanel? = null) {
@@ -132,9 +132,12 @@ internal fun CapsulePanelHost(
     val reducedMotion = LocalReducedMotion.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val dismissThresholdPx = with(density) { 120.dp.toPx() }
+    val dismissThresholdPx = with(density) { 150.dp.toPx() }
+    val flickMinDistancePx = with(density) { 56.dp.toPx() }
+    val flickVelocityThresholdPx = with(density) { 950.dp.toPx() }
     val dismissFadeRangePx = with(density) { 280.dp.toPx() }
     val sheetDragOffset = remember { Animatable(0f) }
+    var rawDragOffset by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(state.active, reducedMotion) {
         val opening = state.active != null
         val target = if (opening) 1f else 0f
@@ -155,6 +158,7 @@ internal fun CapsulePanelHost(
             state.progress.animateTo(target, heightSpec)
         }
         if (state.active == null) {
+            rawDragOffset = 0f
             sheetDragOffset.snapTo(0f)
             state.presented = null
         }
@@ -174,10 +178,12 @@ internal fun CapsulePanelHost(
     var containerOrigin by remember { mutableStateOf(Offset.Zero) }
     val latestOnDismiss by rememberUpdatedState(onDismiss)
 
-    fun settleSheetDrag(velocityY: Float) {
-        val current = sheetDragOffset.value
-        val projected = current + AppleMotion.projectMomentum(velocityY)
-        if (projected >= dismissThresholdPx) {
+    fun settleSheetDrag(currentDrag: Float, velocityY: Float) {
+        val minDistanceDismissPx = max(dismissThresholdPx, lastGeometry.bodyHeight * 0.30f)
+        val shouldDismiss = currentDrag >= minDistanceDismissPx ||
+            (currentDrag >= flickMinDistancePx && velocityY >= flickVelocityThresholdPx)
+        rawDragOffset = 0f
+        if (shouldDismiss) {
             latestOnDismiss()
         } else {
             scope.launch {
@@ -190,42 +196,40 @@ internal fun CapsulePanelHost(
         }
     }
 
-    val sheetNestedScroll = remember(bottomSheetDraggable, dismissThresholdPx, reducedMotion) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (!bottomSheetDraggable || source != NestedScrollSource.UserInput) return Offset.Zero
-                val current = sheetDragOffset.value
-                if (current > 0f && available.y < 0f) {
-                    val consumedY = maxOf(available.y, -current)
-                    scope.launch { sheetDragOffset.snapTo((current + consumedY).coerceAtLeast(0f)) }
-                    return Offset(0f, consumedY)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (!bottomSheetDraggable || source != NestedScrollSource.UserInput) return Offset.Zero
-                if (available.y > 0f) {
-                    val next = (sheetDragOffset.value + available.y).coerceAtLeast(0f)
-                    scope.launch { sheetDragOffset.snapTo(next) }
-                    return Offset(0f, available.y)
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (!bottomSheetDraggable || sheetDragOffset.value <= 0f) return Velocity.Zero
-                settleSheetDrag(available.y)
-                return available
-            }
-        }
+    val grabberState = rememberDraggableState { delta ->
+        rawDragOffset += delta
+        val display = if (rawDragOffset >= 0f) rawDragOffset
+        else AppleMotion.rubberBand(rawDragOffset, dismissFadeRangePx * 0.35f, 0.35f)
+        scope.launch { sheetDragOffset.snapTo(display) }
     }
+    // 仅在顶部抓手与标题栏区响应下拉收起，设置正文滚动与滑块拖动不再误触发关闭。
+    val headerDragModifier = if (bottomSheetDraggable) {
+        Modifier.draggable(
+            state = grabberState,
+            orientation = Orientation.Vertical,
+            onDragStarted = { rawDragOffset = sheetDragOffset.value },
+            onDragStopped = { velocity -> settleSheetDrag(rawDragOffset.coerceAtLeast(0f), velocity) },
+        )
+    } else Modifier
 
     BackHandler(enabled = isActive, onBack = onDismiss)
     val panelSemantics = if (isActive) Modifier.semantics { paneTitle = panel.title } else Modifier
     val scrimAction = if (isActive) Modifier.clickable(
         interactionSource = dismissInteraction, indication = null, onClick = onDismiss,
     ) else Modifier
+    // 吸收面板空白处的误点释放事件，防止穿透到底层遮罩导致意外关闭；不消费按下/移动，零干扰滚动与按钮。
+    val absorbPanelTap = if (isActive) Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent()
+                for (change in event.changes) {
+                    if (!change.pressed && change.previousPressed && !change.isConsumed) {
+                        change.consume()
+                    }
+                }
+            }
+        }
+    } else Modifier
     Box(Modifier.fillMaxSize().then(panelSemantics)) {
         Box(Modifier.matchParentSize().graphicsLayer {
             val dragFade = (1f - (sheetDragOffset.value / dismissFadeRangePx).coerceIn(0f, 0.72f))
@@ -241,7 +245,7 @@ internal fun CapsulePanelHost(
                     progressProvider = { state.progress.value },
                 )
                 AmbientGlassSurface(
-                    modifier = Modifier.appleFloatingShadow(movingShape, elevation = 24.dp),
+                    modifier = Modifier.appleFloatingShadow(movingShape, elevation = 24.dp).then(absorbPanelTap),
                     shape = movingShape,
                     lightResponse = false,
                     style = CatalogGlassStyle.OSHIN_PANEL,
@@ -257,26 +261,16 @@ internal fun CapsulePanelHost(
                         HomePanel.APPEARANCE, HomePanel.FAVORITES -> Modifier
                         else -> Modifier.verticalScroll(rememberScrollState())
                     }
-                    val dragWrapper = if (bottomSheetDraggable) Modifier.nestedScroll(sheetNestedScroll) else Modifier
                     Column(
                         Modifier.drawWithContent {
                             contentLayer.record { this@drawWithContent.drawContent() }
                             drawLayer(contentLayer)
-                        }.then(dragWrapper).then(scroll).then(if (ready) Modifier else Modifier.clearAndSetSemantics { }),
+                        }.then(scroll).then(if (ready) Modifier else Modifier.clearAndSetSemantics { }),
                     ) {
                         if (bottomSheetDraggable) {
-                            val grabberState = rememberDraggableState { delta ->
-                                val raw = sheetDragOffset.value + delta
-                                val next = if (raw >= 0f) raw else AppleMotion.rubberBand(raw, dismissFadeRangePx * 0.35f, 0.35f)
-                                scope.launch { sheetDragOffset.snapTo(next) }
-                            }
                             Box(
                                 Modifier.fillMaxWidth()
-                                    .draggable(
-                                        state = grabberState,
-                                        orientation = Orientation.Vertical,
-                                        onDragStopped = { velocity -> settleSheetDrag(velocity) },
-                                    )
+                                    .then(headerDragModifier)
                                     .padding(top = Theme.Space.Small, bottom = Theme.Space.Tiny),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -288,7 +282,9 @@ internal fun CapsulePanelHost(
                             }
                         }
                         Box(Modifier.fillMaxWidth()) {
-                            content(panel, ready)
+                            CompositionLocalProvider(LocalSheetHeaderDrag provides headerDragModifier) {
+                                content(panel, ready)
+                            }
                         }
                     }
                 } else if (bodyVisible) {
