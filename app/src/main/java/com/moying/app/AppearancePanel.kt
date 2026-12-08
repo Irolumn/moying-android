@@ -19,9 +19,13 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -227,6 +231,71 @@ fun AppearancePanelContent(
                     checked = appearance.nextEpisodePrefetch,
                     onCheckedChange = appearance::setNextEpisodePrefetch,
                 )
+            }
+            AppearanceSection("存储与缓存") {
+                val appContext = LocalContext.current.applicationContext
+                val scope = rememberCoroutineScope()
+                var cacheUsage by remember { mutableStateOf<AppCacheUsage?>(null) }
+                var clearingCache by remember { mutableStateOf(false) }
+                var clearNotice by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(appContext) {
+                    cacheUsage = withContext(Dispatchers.IO) { AppStorageCleaner.measure(appContext) }
+                }
+                val usage = cacheUsage
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = Theme.Space.Small),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                ) {
+                    Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+                        AppText("临时播放与海报缓存", style = Theme.Type.Label)
+                        AppText(
+                            if (usage == null) "正在统计缓存占用…"
+                            else "播放 ${formatSize(usage.playbackBytes)} · 海报与临时 ${formatSize(usage.posterBytes + usage.tempBytes)}（上限 256 MB）",
+                            style = Theme.Type.NumericCaption,
+                            color = Theme.Colors.Secondary,
+                        )
+                        AppText(
+                            clearNotice ?: "位于系统缓存目录，不影响离线下载、片源与观看记录",
+                            style = Theme.Type.Caption,
+                            color = if (clearNotice != null) Theme.Colors.Accent else Theme.Colors.Muted,
+                        )
+                    }
+                    val canClear = !clearingCache && (usage == null || usage.clearableBytes > 0L)
+                    Box(
+                        Modifier.heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(Theme.Radius.Pill))
+                            .background(
+                                if (canClear) Theme.Colors.Accent.copy(alpha = .16f)
+                                else Theme.Colors.Muted.copy(alpha = .12f),
+                            )
+                            .hapticClickable(enabled = canClear) {
+                                clearingCache = true
+                                clearNotice = null
+                                scope.launch {
+                                    val freed = withContext(Dispatchers.IO) {
+                                        AppStorageCleaner.clearTemporaryCaches(appContext)
+                                    }
+                                    cacheUsage = withContext(Dispatchers.IO) { AppStorageCleaner.measure(appContext) }
+                                    OfflineCacheManager.get(appContext).refreshAvailableSpace()
+                                    clearNotice = if (freed > 0L) "已释放 ${formatSize(freed)} 临时缓存" else "当前已无待清理缓存"
+                                    clearingCache = false
+                                }
+                            }
+                            .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.XSmall),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppText(
+                            when {
+                                clearingCache -> "清理中"
+                                usage != null && usage.clearableBytes == 0L -> "已清理"
+                                else -> "清理缓存"
+                            },
+                            style = Theme.Type.Label,
+                            color = if (canClear) Theme.Colors.Accent else Theme.Colors.Muted,
+                        )
+                    }
+                }
             }
             message?.let { AppText(it, style = Theme.Type.Caption, color = Theme.Colors.Accent) }
             AmbientGlassSurface(

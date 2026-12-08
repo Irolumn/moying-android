@@ -95,6 +95,7 @@ internal class OfflineCacheManager internal constructor(
         private set
 
     @Volatile private var running = true
+    @Volatile private var recordsLoadedCleanly = true
     @Volatile private var lastUiPublish = 0L
     @Volatile private var lastPersist = 0L
     private var dirty = false
@@ -276,15 +277,22 @@ internal class OfflineCacheManager internal constructor(
     fun movieFor(movieId: String): Movie? = state.records.firstOrNull { it.movie.id == movieId }?.movie
 
     private fun workerLoop() {
-        // JSON is the logical ownership source of truth. In old cache files two
-        // records may share a URL/root and different masters may share HLS data.
+        // JSON is the logical ownership source of truth. Reconcile all disk files in filesDir/video-stream-cache
+        // against the loaded records so historical leaked pinned=true orphans are automatically reaped on startup.
         val owners = synchronized(lock) {
             records.values
-                .filter { it.sourceEpisode?.url != it.url || it.bytes > 0L || it.status == OfflineStatus.COMPLETED }
+                .filter { it.url.isNotBlank() }
                 .map { OfflineCacheOwner(it.url, it.cacheKey, it.headers) }
         }
-        for (owner in owners) {
-            runCacheMaintenance("Restore offline cache") { cache.restoreOfflineOwnersWithHeaders(listOf(owner)) }
+        if (recordsLoadedCleanly) {
+            runCacheMaintenance("Reconcile offline cache") {
+                val freed = cache.reconcileOfflineOwners(owners)
+                if (freed > 0L) refreshAvailableSpace()
+            }
+        } else {
+            for (owner in owners) {
+                runCacheMaintenance("Restore offline cache") { cache.restoreOfflineOwnersWithHeaders(listOf(owner)) }
+            }
         }
         // 启动后后台校验已标记完成的离线缓存树，若磁盘分片或 HLS 音轨缺失则自动标出「修复下载」入口。
         val completedToCheck = synchronized(lock) {
@@ -603,10 +611,10 @@ internal class OfflineCacheManager internal constructor(
     }
 
     private fun loadRecords() {
-        runCatching {
-            if (!stateFile.exists()) return
+        recordsLoadedCleanly = runCatching {
+            if (!stateFile.exists()) return@runCatching true
             val root = JSONObject(stateFile.readText())
-            val array = root.optJSONArray("records") ?: return
+            val array = root.optJSONArray("records") ?: return@runCatching true
             for (index in 0 until array.length()) {
                 val record = array.optJSONObject(index)?.toRecord() ?: continue
                 // 进程被杀时记录仍是“下载中”，重启后回到队列继续断点续传。
@@ -614,7 +622,8 @@ internal class OfflineCacheManager internal constructor(
                     record.copy(status = OfflineStatus.QUEUED, message = null)
                 } else record
             }
-        }
+            true
+        }.getOrDefault(false)
     }
 
     private fun persistLocked() {

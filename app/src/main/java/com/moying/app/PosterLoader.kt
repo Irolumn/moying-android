@@ -294,4 +294,29 @@ internal object PosterLoader {
             if (diskSize <= TRIM_DISK_BYTES) break
         }
     }
+
+    /** 统计海报缩略图磁盘缓存占用，不触发目录创建。 */
+    fun diskCacheBytes(context: Context): Long = synchronized(diskLock) {
+        val dir = File(context.applicationContext.cacheDir, "poster-thumbnails-v2")
+        if (!dir.isDirectory) return@synchronized 0L
+        dir.listFiles().orEmpty().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    /** 清理海报缩略图磁盘缓存并返回释放字节数；保留当前内存已解码图像避免界面闪空。 */
+    fun clearDiskCache(context: Context): Long = synchronized(diskLock) {
+        val dir = File(context.applicationContext.cacheDir, "poster-thumbnails-v2")
+        if (!dir.isDirectory) {
+            diskSize = 0L
+            return@synchronized 0L
+        }
+        var freed = 0L
+        dir.listFiles().orEmpty().forEach { file ->
+            if (!file.isFile) return@forEach
+            val size = file.length()
+            if (file.delete()) freed += size
+        }
+        diskSize = dir.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".jpg") }.sumOf { it.length() }
+        encodedMemory.evictAll()
+        freed
+    }
 }

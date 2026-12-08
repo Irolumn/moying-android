@@ -138,12 +138,18 @@ internal class IntroAudioExtractor(context: Context) {
         val playlist = probe.playlist
         if (playlist != null) {
             val file = File.createTempFile("intro-audio-", ".media", app.cacheDir)
+            val partsDir = File(file.parentFile, "${file.name}.parts")
+            activeTempFiles += file.absolutePath
+            activeTempFiles += partsDir.absolutePath
             try {
                 val coverage = downloadHlsPrefix(probe.url, playlist, probe.headers, file, network, budget)
                 decodeFile(file, budget, true, onPcm)
                 return coverage
             } finally {
                 file.delete()
+                partsDir.deleteRecursively()
+                activeTempFiles -= file.absolutePath
+                activeTempFiles -= partsDir.absolutePath
             }
         } else {
             val totalBytes = probe.totalBytes ?: throw IntroAudioScanException("片源不支持分段读取，无法在限额内识别片头。")
@@ -676,7 +682,8 @@ internal class IntroAudioExtractor(context: Context) {
         override fun close() = blocks.clear()
     }
 
-    private companion object {
+    internal companion object {
+        private val activeTempFiles = ConcurrentHashMap.newKeySet<String>()
         const val ScanDurationUs = 180_000_000L
         const val ManifestBytes = 512 * 1024
         const val ProbeBytes = 4 * 1024
@@ -685,5 +692,30 @@ internal class IntroAudioExtractor(context: Context) {
         const val ConnectTimeoutMillis = 6_000
         const val ReadTimeoutMillis = 10_000
         val ContentRange = Regex("bytes (\\d+)-(\\d+)/(\\d+|\\*)", RegexOption.IGNORE_CASE)
+
+        /** 统计被强退/中断遗留在 cacheDir 中的片头识别临时文件占用。 */
+        fun orphanTempBytes(context: Context): Long =
+            context.applicationContext.cacheDir.listFiles().orEmpty()
+                .filter { it.name.startsWith("intro-audio-") && it.absolutePath !in activeTempFiles }
+                .sumOf(::fileTreeBytes)
+
+        /** 清理所有未在扫描中的片头识别临时文件与 .parts 目录，防止杀后台泄漏累积。 */
+        fun purgeOrphanTempFiles(context: Context): Long {
+            var freed = 0L
+            context.applicationContext.cacheDir.listFiles().orEmpty()
+                .filter { it.name.startsWith("intro-audio-") && it.absolutePath !in activeTempFiles }
+                .forEach { target ->
+                    val size = fileTreeBytes(target)
+                    val deleted = if (target.isDirectory) target.deleteRecursively() else target.delete()
+                    if (deleted) freed += size
+                }
+            return freed
+        }
+
+        private fun fileTreeBytes(file: File): Long = when {
+            !file.exists() -> 0L
+            file.isFile -> file.length()
+            else -> file.listFiles().orEmpty().sumOf(::fileTreeBytes)
+        }
     }
 }

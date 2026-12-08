@@ -340,7 +340,7 @@ object StreamingCacheRegression {
         private val isolated = File(parent, "stream-regression-${UUID.randomUUID()}").apply { check(mkdirs()) }
         private val preferenceNames = mutableSetOf<String>()
         private val isolatedFiles = File(isolated, "files").apply { check(mkdirs()) }
-        val streamDirectory = File(isolatedFiles, "video-stream-cache").apply { check(mkdirs()) }
+        val streamDirectory = File(isolated, "video-playback-cache").apply { check(mkdirs()) }
         init {
             // These suites exercise the enabled-prefetch contract, independent
             // of the real user's defaults (next prefetch is off by default).
