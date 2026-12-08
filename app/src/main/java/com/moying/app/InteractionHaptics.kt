@@ -40,14 +40,42 @@ fun rememberInteractionHaptics(): InteractionHaptics {
 }
 
 /**
- * 输入：按键是否可用及动作；输出：肉眼可感的双轴果冻按压回弹：
- * 按下微宽压扁（X 略展 1.055 / Y 压软 0.86），松手 X/Y 错相欠阻尼回弹；即使 50ms 轻点也会注入回弹冲量，不丢 Q 弹感。
+ * 输入：按键是否可用与是否启用内层按压缩放；
+ * 若外层已由液态玻璃或 dampedJellyClickable 统一承接形变，自动切为纯点击模式（避免双重形变并同步越阈取消点击）。
  */
 @Composable
-fun Modifier.hapticClickable(enabled: Boolean = true, onClick: () -> Unit): Modifier {
+fun Modifier.hapticClickable(
+    enabled: Boolean = true,
+    pressScale: Boolean = true,
+    onClick: () -> Unit,
+): Modifier = hapticClickableInternal(enabled = enabled, pressScale = pressScale, touchOwner = null, onClick = onClick)
+
+@Composable
+internal fun Modifier.hapticClickableWithTouch(
+    enabled: Boolean = true,
+    touchOwner: GlassTouchInteraction?,
+    onClick: () -> Unit,
+): Modifier = hapticClickableInternal(enabled = enabled, pressScale = false, touchOwner = touchOwner, onClick = onClick)
+
+@Composable
+private fun Modifier.hapticClickableInternal(
+    enabled: Boolean,
+    pressScale: Boolean,
+    touchOwner: GlassTouchInteraction?,
+    onClick: () -> Unit,
+): Modifier {
     val feedback = LocalInteractionHaptics.current
-    val reduced = LocalReducedMotion.current
+    val externalTouch = touchOwner ?: LocalGlassTouchInteraction.current
+    val useInternalScale = pressScale && externalTouch == null
     val interactionSource = remember { MutableInteractionSource() }
+    val clickModifier = clickable(interactionSource = interactionSource, indication = null, enabled = enabled) {
+        if (externalTouch == null || externalTouch.consumeClickAllowed()) {
+            feedback.tap()
+            onClick()
+        }
+    }
+    if (!useInternalScale) return clickModifier
+    val reduced = LocalReducedMotion.current
     val pressed by interactionSource.collectIsPressedAsState()
     val scaleXAnim = remember { Animatable(1f) }
     val scaleYAnim = remember { Animatable(1f) }
@@ -70,18 +98,13 @@ fun Modifier.hapticClickable(enabled: Boolean = true, onClick: () -> Unit): Modi
             launch { scaleYAnim.animateTo(Theme.Motion.ButtonPressedScaleY, spring(dampingRatio = 0.56f, stiffness = 920f)) }
         } else if (pressedAt != 0L) {
             val quickTap = (SystemClock.uptimeMillis() - pressedAt) < 110L
-            // 克制灵动的轻弹回位，短按有清脆肉感而不浮夸。
             val vx = if (quickTap) -0.68f else scaleXAnim.velocity
             val vy = if (quickTap) 1.08f else scaleYAnim.velocity
             launch { scaleXAnim.animateTo(1f, spring(dampingRatio = 0.54f, stiffness = 400f), initialVelocity = vx) }
             launch { scaleYAnim.animateTo(1f, spring(dampingRatio = 0.60f, stiffness = 360f), initialVelocity = vy) }
         }
     }
-    // 只缩放当前控件前景，外层玻璃/背景不变；同一 source 同步点击与双轴果冻回弹，禁用不形变。
-    return clickable(interactionSource = interactionSource, indication = null, enabled = enabled) {
-        feedback.tap()
-        onClick()
-    }.graphicsLayer {
+    return clickModifier.graphicsLayer {
         scaleX = if (enabled) scaleXAnim.value else 1f
         scaleY = if (enabled) scaleYAnim.value else 1f
     }

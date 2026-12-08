@@ -76,6 +76,7 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
                     tint = if (active) Theme.Colors.AccentSurface else Theme.Glass.Fill,
                     style = CatalogGlassStyle.SCROLL,
                     pressDeformation = true,
+                    pressTier = JellyPressTier.LIGHT,
                 ) {
                     Row(
                         Modifier.heightIn(min = 52.dp)

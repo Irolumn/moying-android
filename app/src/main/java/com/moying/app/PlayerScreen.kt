@@ -1279,7 +1279,7 @@ fun PlayerScreen(
                         tint = Theme.Glass.VideoGlassTint,
                         style = CatalogGlassStyle.SCROLL,
                         pressDeformation = true,
-                    ) { PlayerChip(IntroSettingsPanel, { togglePanel(IntroSettingsPanel) }) }
+                    ) { PlayerChip(IntroSettingsPanel, { togglePanel(IntroSettingsPanel) }, jelly = false) }
                 }
             }
             androidx.compose.animation.AnimatedVisibility(
@@ -1949,8 +1949,7 @@ private fun PlaybackControls(
         Row(Modifier.fillMaxWidth().height(Theme.Size.PlayerControlsRow), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(if (fullscreen || wideSingleRow) Theme.Size.Touch else 44.dp)
-                    .clip(RoundedCornerShape(Theme.Radius.Pill))
-                    .hapticClickable(onClick = onPlayPause)
+                    .dampedJellyClickable(tier = JellyPressTier.LIGHT, cancelOnDrag = false, shape = RoundedCornerShape(Theme.Radius.Pill), onClick = onPlayPause)
                     .semantics { contentDescription = if (playing) "暂停播放" else "开始播放" },
                 contentAlignment = Alignment.Center,
             ) {
@@ -1962,13 +1961,12 @@ private fun PlaybackControls(
             }
             if (fullscreen || wideSingleRow) {
                 IconAction("下一集", Theme.IconPaths.Next, onNext, enabled = canNext,
-                    iconOffsetX = -Theme.Size.PlayerIconInset - Theme.Size.PlayerRowShift)
+                    iconOffsetX = -Theme.Size.PlayerIconInset - Theme.Size.PlayerRowShift, cancelOnDrag = false)
             } else {
                 Box(
                     Modifier.size(44.dp)
                         .alpha(if (canNext) Theme.Size.FullFraction else Theme.Opacity.DisabledControl)
-                        .clip(RoundedCornerShape(Theme.Radius.Pill))
-                        .hapticClickable(enabled = canNext, onClick = onNext)
+                        .dampedJellyClickable(tier = JellyPressTier.LIGHT, enabled = canNext, cancelOnDrag = false, shape = RoundedCornerShape(Theme.Radius.Pill), onClick = onNext)
                         .semantics { contentDescription = "下一集" },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -2021,7 +2019,7 @@ private fun PlaybackControls(
                 }
                 onEnterPip?.let {
                     Spacer(Modifier.width(Theme.Space.XSmall))
-                    IconAction("小窗播放", Theme.IconPaths.Pip, it, tint = Theme.Colors.Secondary)
+                    IconAction("小窗播放", Theme.IconPaths.Pip, it, tint = Theme.Colors.Secondary, cancelOnDrag = false)
                     Spacer(Modifier.width(Theme.Space.Medium))
                     Box(
                         Modifier.width(Theme.Space.Hairline)
@@ -2030,15 +2028,19 @@ private fun PlaybackControls(
                     )
                     Spacer(Modifier.width(Theme.Space.Medium))
                 }
-                IconAction(if (fullscreen) "退出全屏" else "全屏播放", Theme.IconPaths.Fullscreen, onToggleFullscreen)
+                IconAction(if (fullscreen) "退出全屏" else "全屏播放", Theme.IconPaths.Fullscreen, onToggleFullscreen, cancelOnDrag = false)
             } else {
                 // 竖屏主行右侧将小窗与全屏归组同侧并保留宽裕安全间距 + 细分割线，既符合操作直觉又杜绝误触。
                 onEnterPip?.let { enterPip ->
+                    val pipTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
+                    val reducedMotion = LocalReducedMotion.current
                     Box(
                         Modifier.size(40.dp)
+                            .observeGlassTouch(pipTouch, cancelOnDrag = false)
+                            .liquidGlassJelly(pipTouch, tier = JellyPressTier.LIGHT, reducedMotion = reducedMotion)
                             .clip(RoundedCornerShape(Theme.Radius.Pill))
                             .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.34f else 0.50f))
-                            .hapticClickable(onClick = enterPip)
+                            .hapticClickableWithTouch(touchOwner = pipTouch, onClick = enterPip)
                             .semantics { contentDescription = "小窗播放" },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -2052,12 +2054,16 @@ private fun PlaybackControls(
                     )
                     Spacer(Modifier.width(portraitWindowGap))
                 }
+                val fsTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
+                val reducedMotion = LocalReducedMotion.current
                 Box(
                     Modifier.size(40.dp)
+                        .observeGlassTouch(fsTouch, cancelOnDrag = false)
+                        .liquidGlassJelly(fsTouch, tier = JellyPressTier.LIGHT, reducedMotion = reducedMotion)
                         .clip(RoundedCornerShape(Theme.Radius.Pill))
                         .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.60f else 0.78f))
                         .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.70f), RoundedCornerShape(Theme.Radius.Pill))
-                        .hapticClickable(onClick = onToggleFullscreen)
+                        .hapticClickableWithTouch(touchOwner = fsTouch, onClick = onToggleFullscreen)
                         .semantics { contentDescription = "全屏播放" },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -2113,15 +2119,19 @@ private fun PortraitControlPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val pillTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
+    val reducedMotion = LocalReducedMotion.current
     Box(
         modifier
             .height(32.dp)
+            .observeGlassTouch(pillTouch, cancelOnDrag = false)
+            .liquidGlassJelly(pillTouch, tier = JellyPressTier.LIGHT, reducedMotion = reducedMotion)
             .clip(RoundedCornerShape(Theme.Radius.Pill))
             .background(
                 if (selected) Theme.Colors.AccentSurface
                 else Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.34f else 0.50f),
             )
-            .hapticClickable(onClick = onClick)
+            .hapticClickableWithTouch(touchOwner = pillTouch, onClick = onClick)
             .padding(horizontal = Theme.Space.Small),
         contentAlignment = Alignment.Center,
     ) {
@@ -2135,8 +2145,23 @@ private fun PortraitControlPill(
 }
 
 @Composable
-private fun PlayerChip(text: String, onClick: () -> Unit, selected: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    Box(modifier.heightIn(min = Theme.Size.Touch).clip(RoundedCornerShape(Theme.Radius.Pill)).background(if (selected) Theme.Colors.AccentSurface else Theme.Colors.Transparent).hapticClickable(enabled = enabled, onClick = onClick).padding(horizontal = Theme.Space.Medium), contentAlignment = Alignment.Center) {
+private fun PlayerChip(text: String, onClick: () -> Unit, selected: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, jelly: Boolean = true) {
+    val reducedMotion = LocalReducedMotion.current
+    val chipTouch = if (jelly) rememberGlassTouchInteraction(enabled = enabled, tier = JellyPressTier.LIGHT) else null
+    Box(
+        modifier
+            .heightIn(min = Theme.Size.Touch)
+            .then(if (chipTouch != null && enabled) Modifier.observeGlassTouch(chipTouch, cancelOnDrag = true) else Modifier)
+            .then(if (chipTouch != null && enabled && !reducedMotion) Modifier.liquidGlassJelly(chipTouch, tier = JellyPressTier.LIGHT) else Modifier)
+            .clip(RoundedCornerShape(Theme.Radius.Pill))
+            .background(if (selected) Theme.Colors.AccentSurface else Theme.Colors.Transparent)
+            .then(
+                if (chipTouch != null) Modifier.hapticClickableWithTouch(enabled = enabled, touchOwner = chipTouch, onClick = onClick)
+                else Modifier.hapticClickable(enabled = enabled, pressScale = false, onClick = onClick),
+            )
+            .padding(horizontal = Theme.Space.Medium),
+        contentAlignment = Alignment.Center,
+    ) {
         AppText(text, style = Theme.Type.Caption, color = if (selected) Theme.Colors.Accent else if (enabled) Theme.Colors.Secondary else Theme.Colors.Muted,
             maxLines = if (enabled) 1 else 2)
     }
@@ -2230,12 +2255,16 @@ private fun EpisodeCacheTile(
         downloadMode -> Theme.IconPaths.Download
         else -> null
     }
+    val tileTouch = rememberGlassTouchInteraction(enabled = available, tier = JellyPressTier.LIGHT)
+    val reducedMotion = LocalReducedMotion.current
     Column(
         modifier
+            .then(if (available) Modifier.observeGlassTouch(tileTouch, cancelOnDrag = true) else Modifier)
+            .then(if (available && !reducedMotion) Modifier.liquidGlassJelly(tileTouch, tier = JellyPressTier.LIGHT) else Modifier)
             .clip(shape)
             .background(tileBackground)
             .border(Theme.Space.Hairline, tileBorder, shape)
-            .hapticClickable(enabled = available, onClick = tileAction)
+            .hapticClickableWithTouch(enabled = available, touchOwner = tileTouch, onClick = tileAction)
             .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

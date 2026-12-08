@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -27,15 +28,66 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** 输入：同一玻璃的按下、移动与释放；输出：仿 iOS 26 液态玻璃的按压膨胀、跟手橡皮筋位移与 X/Y 异步果冻回弹。 */
+/** 液态阻尼果冻三级触控档位：仅形变视觉层，不改变命中区和相邻布局。 */
+enum class JellyPressTier(
+    val swellX: Float,
+    val swellY: Float,
+    val dragScale: Float,
+    val maxTranslationDp: Float,
+    val directionalStretch: Boolean,
+    val asyncRebound: Boolean,
+    val quickTapImpulseX: Float,
+    val quickTapImpulseY: Float,
+) {
+    /** A 级：完整液态橡皮筋阻尼果冻（首页片源/搜索/外观键，播放器中央播放/锁屏/片头浮钮）。 */
+    FULL(
+        swellX = 1.085f,
+        swellY = 1.050f,
+        dragScale = 1.0f,
+        maxTranslationDp = 12f,
+        directionalStretch = true,
+        asyncRebound = true,
+        quickTapImpulseX = -1.05f,
+        quickTapImpulseY = -0.72f,
+    ),
+    /** A-compact：吸顶折叠栏子键（保持完整阻尼拉伸但收敛膨胀与位移，避免撞边）。 */
+    COMPACT_FULL(
+        swellX = 1.050f,
+        swellY = 1.030f,
+        dragScale = 0.60f,
+        maxTranslationDp = 6f,
+        directionalStretch = true,
+        asyncRebound = true,
+        quickTapImpulseX = -0.78f,
+        quickTapImpulseY = -0.54f,
+    ),
+    /** B 级：轻阻尼微压与同步回弹（筛选、播放底栏/选集、片库操作、弹窗按钮）。 */
+    LIGHT(
+        swellX = 1.028f,
+        swellY = 1.018f,
+        dragScale = 0.22f,
+        maxTranslationDp = 2.0f,
+        directionalStretch = false,
+        asyncRebound = false,
+        quickTapImpulseX = -0.45f,
+        quickTapImpulseY = -0.45f,
+    ),
+}
+
+/** 输入：同一玻璃的按下、移动与释放；输出：仿 iOS 26 液态玻璃的按压膨胀、跟手橡皮筋位移与果冻回弹。 */
 @Stable
-internal class GlassTouchInteraction(private val scope: CoroutineScope) {
+internal class GlassTouchInteraction(
+    private val scope: CoroutineScope,
+    private val tier: JellyPressTier = JellyPressTier.FULL,
+) {
     var touch by mutableStateOf<Offset?>(null)
         private set
     private var pressOrigin = Offset.Zero
     private var pressStartedAt = 0L
     private var pressed = false
     private var accepting = false
+    @Volatile var clickCancelled: Boolean = false
+        private set
     private var pressure by mutableStateOf(Animatable(0f))
     private var release by mutableStateOf(Animatable(0f))
     private var offset by mutableStateOf(Animatable(Offset.Zero, Offset.VectorConverter))
@@ -67,6 +119,7 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
             return
         }
         pressed = true
+        clickCancelled = false
         pressStartedAt = android.os.SystemClock.uptimeMillis()
         pressOrigin = point
         releaseJob?.cancel()
@@ -74,7 +127,7 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
         offsetJob?.cancel()
         offsetJob = scope.launch { offset.snapTo(Offset.Zero) }
         animatePressure(1f, damping = Theme.NavGlass.PressDownDamping, stiffness = Theme.NavGlass.PressDownStiffness)
-        animateJellyScale(targetX = 1.085f, targetY = 1.05f, pressDown = true, quickTapImpulse = false)
+        animateJellyScale(targetX = tier.swellX, targetY = tier.swellY, pressDown = true, quickTapImpulse = false)
     }
 
     fun moveTouch(point: Offset) {
@@ -87,11 +140,25 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
         }
     }
 
-    fun end(ripple: Boolean) {
+    /** 本轮触摸未被滚动接管或越阈取消时返回 true 并复位；键盘/无障碍点击（无前置触摸取消）始终返回 true。 */
+    fun consumeClickAllowed(): Boolean {
+        val allowed = !clickCancelled
+        clickCancelled = false
+        return allowed
+    }
+
+    fun clearClickCancelled() {
+        clickCancelled = false
+    }
+
+    fun cancel() = end(ripple = false, cancelled = true)
+
+    fun end(ripple: Boolean, cancelled: Boolean = false) {
+        if (cancelled) clickCancelled = true
         if (!pressed) return
         pressed = false
         val heldMillis = android.os.SystemClock.uptimeMillis() - pressStartedAt
-        val quickTap = heldMillis < 120L
+        val quickTap = !cancelled && heldMillis < 120L
         animatePressure(0f, damping = Theme.NavGlass.PressDamping, stiffness = Theme.NavGlass.PressStiffness)
         animateJellyScale(targetX = 1f, targetY = 1f, pressDown = false, quickTapImpulse = quickTap)
         offsetJob?.cancel()
@@ -105,7 +172,7 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
         releaseJob?.cancel()
         val animation = Animatable(0f)
         release = animation
-        if (ripple && accepting) releaseJob = scope.launch {
+        if (ripple && !cancelled && accepting) releaseJob = scope.launch {
             animation.animateTo(1f, tween(Theme.Motion.GlassReleaseMillis, easing = LinearEasing))
             animation.snapTo(0f)
         }
@@ -125,13 +192,27 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
         val ay = scaleYAnim
         scaleXJob?.cancel()
         scaleYJob?.cancel()
-        // X/Y 故意采用错相欠阻尼双弹簧；快速轻点松手时注入反向初速度，确保短按也有肉眼可见的水滴果冻回弹。
-        val dampingX = if (pressDown) 0.56f else Theme.NavGlass.JellyScaleXDamping
-        val stiffnessX = if (pressDown) 780f else Theme.NavGlass.JellyScaleXStiffness
-        val dampingY = if (pressDown) 0.64f else Theme.NavGlass.JellyScaleYDamping
-        val stiffnessY = if (pressDown) 680f else Theme.NavGlass.JellyScaleYStiffness
-        val initVx = if (!pressDown && quickTapImpulse) -1.05f else ax.velocity
-        val initVy = if (!pressDown && quickTapImpulse) -0.72f else ay.velocity
+        // A 级采用 X/Y 错相欠阻尼双弹簧；B 级轻阻尼采用同步克制回弹，手感干脆不晃眼。
+        val dampingX = if (pressDown) {
+            if (tier.asyncRebound) 0.56f else 0.72f
+        } else {
+            if (tier.asyncRebound) Theme.NavGlass.JellyScaleXDamping else 0.72f
+        }
+        val stiffnessX = if (pressDown) 780f else {
+            if (tier.asyncRebound) Theme.NavGlass.JellyScaleXStiffness else 520f
+        }
+        val dampingY = if (pressDown) {
+            if (tier.asyncRebound) 0.64f else 0.72f
+        } else {
+            if (tier.asyncRebound) Theme.NavGlass.JellyScaleYDamping else 0.72f
+        }
+        val stiffnessY = if (pressDown) {
+            if (tier.asyncRebound) 680f else 780f
+        } else {
+            if (tier.asyncRebound) Theme.NavGlass.JellyScaleYStiffness else 520f
+        }
+        val initVx = if (!pressDown && quickTapImpulse) tier.quickTapImpulseX else ax.velocity
+        val initVy = if (!pressDown && quickTapImpulse) tier.quickTapImpulseY else ay.velocity
         scaleXJob = scope.launch { ax.animateTo(targetX, spring(dampingX, stiffnessX), initialVelocity = initVx) }
         scaleYJob = scope.launch { ay.animateTo(targetY, spring(dampingY, stiffnessY), initialVelocity = initVy) }
     }
@@ -149,6 +230,7 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
         scaleXJob = null
         scaleYJob = null
         pressed = false
+        clickCancelled = false
         pressOrigin = Offset.Zero
         touch = null
         pressure = Animatable(0f)
@@ -161,10 +243,11 @@ internal class GlassTouchInteraction(private val scope: CoroutineScope) {
 
 /**
  * 仿 Kyant0/AndroidLiquidGlass LiquidButton 与 iOS 26 液态玻璃的 Q 弹形变层：
- * 按下水滴微胀、跟手微拖按角度定向拉伸（tanh 橡皮筋位移 + 交叉轴体积守恒压缩）、松手 X/Y 异步果冻回弹。
+ * 按档位施加按压微胀、跟手 tanh 橡皮筋位移、定向拉伸（A 级）与阻尼果冻回弹。
  */
 internal fun Modifier.liquidGlassJelly(
     interaction: GlassTouchInteraction,
+    tier: JellyPressTier = JellyPressTier.FULL,
     swellScale: Float = 1f,
     reducedMotion: Boolean = false,
 ): Modifier = if (reducedMotion) this else graphicsLayer {
@@ -172,24 +255,74 @@ internal fun Modifier.liquidGlassJelly(
     val h = size.height.coerceAtLeast(1f)
     val maxOffset = minOf(w, h)
     val maxDim = maxOf(w, h)
+    val maxTranslatePx = tier.maxTranslationDp.dp.toPx()
     val offset = interaction.dragOffset
-    translationX = maxOffset * tanh(0.135f * offset.x / maxOffset)
-    translationY = maxOffset * tanh(0.135f * offset.y / maxOffset)
-    val maxDragStretch = (9.dp.toPx() / h).coerceIn(0.05f, 0.18f) * swellScale
-    val angle = atan2(offset.y, offset.x)
-    val stretchX = maxDragStretch * abs(cos(angle) * offset.x / maxDim) * (w / h).coerceAtMost(1f)
-    val stretchY = maxDragStretch * abs(sin(angle) * offset.y / maxDim) * (h / w).coerceAtMost(1f)
+    val rawTx = maxOffset * tanh(0.135f * tier.dragScale * offset.x / maxOffset)
+    val rawTy = maxOffset * tanh(0.135f * tier.dragScale * offset.y / maxOffset)
+    translationX = rawTx.coerceIn(-maxTranslatePx, maxTranslatePx)
+    translationY = rawTy.coerceIn(-maxTranslatePx, maxTranslatePx)
     val baseX = 1f + (interaction.jellyScaleX - 1f) * swellScale
     val baseY = 1f + (interaction.jellyScaleY - 1f) * swellScale
-    scaleX = (baseX + stretchX - stretchY * 0.42f).coerceIn(0.84f, 1.26f)
-    scaleY = (baseY + stretchY - stretchX * 0.42f).coerceIn(0.84f, 1.26f)
+    if (tier.directionalStretch) {
+        val maxDragStretch = (9.dp.toPx() / h).coerceIn(0.05f, 0.18f) * swellScale * tier.dragScale
+        val angle = atan2(offset.y, offset.x)
+        val stretchX = maxDragStretch * abs(cos(angle) * offset.x / maxDim) * (w / h).coerceAtMost(1f)
+        val stretchY = maxDragStretch * abs(sin(angle) * offset.y / maxDim) * (h / w).coerceAtMost(1f)
+        scaleX = (baseX + stretchX - stretchY * 0.42f).coerceIn(0.84f, 1.26f)
+        scaleY = (baseY + stretchY - stretchX * 0.42f).coerceIn(0.84f, 1.26f)
+    } else {
+        scaleX = baseX.coerceIn(0.94f, 1.08f)
+        scaleY = baseY.coerceIn(0.94f, 1.08f)
+    }
 }
 
-/** 输入：响应开关；输出：随页面与既有窗口 Lifecycle 清理的共享触摸状态，无新依赖。 */
+/** 当前子树是否已由外层液态玻璃容器统一承接按压形变与手势取消（避免内层 hapticClickable 二次压扁）。 */
+internal val LocalGlassTouchInteraction = compositionLocalOf<GlassTouchInteraction?> { null }
+
+/** 面向非玻璃容器按钮的轻量阻尼果冻修饰符（纯图形层形变，零着色器开销，不改变命中区）。 */
 @Composable
-internal fun rememberGlassTouchInteraction(enabled: Boolean = true): GlassTouchInteraction {
+internal fun Modifier.dampedJellyPress(
+    tier: JellyPressTier = JellyPressTier.LIGHT,
+    enabled: Boolean = true,
+    cancelOnDrag: Boolean = true,
+): Modifier {
+    val reducedMotion = LocalReducedMotion.current
+    if (!enabled || reducedMotion) return this
+    val interaction = rememberGlassTouchInteraction(enabled = true, tier = tier)
+    return this
+        .observeGlassTouch(interaction, cancelOnDrag = cancelOnDrag)
+        .liquidGlassJelly(interaction, tier = tier, swellScale = 1f, reducedMotion = false)
+}
+
+/** 阻尼果冻形变与点击同源绑定：单一形变来源、无内层二次压扁，越阈拖动或滚动接管后自动同步取消点击。 */
+@Composable
+internal fun Modifier.dampedJellyClickable(
+    tier: JellyPressTier = JellyPressTier.LIGHT,
+    enabled: Boolean = true,
+    cancelOnDrag: Boolean = true,
+    shape: androidx.compose.ui.graphics.Shape? = null,
+    onClick: () -> Unit,
+): Modifier {
+    val reducedMotion = LocalReducedMotion.current
+    val interaction = rememberGlassTouchInteraction(enabled = enabled, tier = tier)
+    val base = this
+        .then(if (enabled) Modifier.observeGlassTouch(interaction, cancelOnDrag = cancelOnDrag) else Modifier)
+        .then(
+            if (enabled && !reducedMotion) Modifier.liquidGlassJelly(interaction, tier = tier, swellScale = 1f, reducedMotion = false)
+            else Modifier,
+        )
+        .then(if (shape != null) Modifier.clip(shape) else Modifier)
+    return base.hapticClickableWithTouch(enabled = enabled, touchOwner = interaction, onClick = onClick)
+}
+
+/** 输入：响应开关与阻尼档位；输出：随页面与既有窗口 Lifecycle 清理的共享触摸状态，无新依赖。 */
+@Composable
+internal fun rememberGlassTouchInteraction(
+    enabled: Boolean = true,
+    tier: JellyPressTier = JellyPressTier.FULL,
+): GlassTouchInteraction {
     val scope = rememberCoroutineScope()
-    val state = remember(scope) { GlassTouchInteraction(scope) }
+    val state = remember(scope, tier) { GlassTouchInteraction(scope, tier) }
     val view = LocalView.current
     DisposableEffect(state, view, enabled) {
         val lifecycle = view.findViewTreeLifecycleOwner()?.lifecycle
@@ -232,22 +365,36 @@ internal fun Modifier.observeGlassTouch(
                 } else {
                     val contact = event.changes.firstOrNull { it.id == id }
                     if (contact == null || !contact.pressed) {
-                        state.end(ripple = !dragCancelled && contact?.previousPressed == true)
+                        if (!dragCancelled) {
+                            state.end(ripple = contact?.previousPressed == true, cancelled = false)
+                        } else {
+                            // Final 阶段晚于 clickable 的 Main 阶段；若用户拖出按钮外抬手未触发点击，顺手复位以免影响后续键盘/无障碍点击。
+                            state.clearClickCancelled()
+                        }
                         tracked = null
                     } else if (!cancelOnDrag) {
-                        state.contact(contact.position)
+                        state.moveTouch(contact.position)
                     } else if (!dragCancelled) {
                         val consumedMovement = contact.isConsumed && contact.position != contact.previousPosition
-                        if (consumedMovement || (contact.position - pressOrigin).getDistanceSquared() > touchSlopSquared) {
-                            // Keep tracking until UP, but stop rebinding the press shader during a drag.
+                        val distSq = (contact.position - pressOrigin).getDistanceSquared()
+                        if (consumedMovement) {
+                            // 父滚动容器已接管滑屏：无冲量柔和回弹并同步取消本轮点击，绝不生硬 reset 闪跳。
                             dragCancelled = true
-                            state.reset()
+                            state.cancel()
+                        } else {
+                            // 未被滚动接管前每帧更新跟手阻尼位移，让滚动容器内的顶栏按钮也能享受完整阻尼果冻感。
+                            state.moveTouch(contact.position)
+                            if (distSq > touchSlopSquared * 3.2f) {
+                                dragCancelled = true
+                                state.cancel()
+                            }
                         }
                     }
                 }
             }
         }
     } finally {
-        state.end(ripple = false)
+        state.end(ripple = false, cancelled = true)
+        state.clearClickCancelled()
     }
 }

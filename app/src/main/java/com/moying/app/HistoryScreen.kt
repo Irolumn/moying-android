@@ -199,6 +199,7 @@ internal fun HistoryScreen(
                             shape = RoundedCornerShape(Theme.Radius.Pill),
                             style = CatalogGlassStyle.SCROLL,
                             pressDeformation = true,
+                            pressTier = JellyPressTier.LIGHT,
                         ) {
                             Box(
                                 Modifier.height(Theme.Size.Touch)
@@ -248,6 +249,7 @@ internal fun HistoryScreen(
                             shape = RoundedCornerShape(Theme.Radius.Pill),
                             style = CatalogGlassStyle.SCROLL,
                             pressDeformation = true,
+                            pressTier = JellyPressTier.LIGHT,
                         ) {
                             Box(
                                 Modifier.height(Theme.Size.Touch)

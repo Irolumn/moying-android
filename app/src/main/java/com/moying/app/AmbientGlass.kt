@@ -106,6 +106,7 @@ internal fun AmbientGlassSurface(
     posterMaterial: NavigationGlassEffect? = null,
     refractContent: Boolean = false,
     pressDeformation: Boolean = false,
+    pressTier: JellyPressTier = JellyPressTier.FULL,
     panelExpansionProvider: (() -> Float)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -135,7 +136,7 @@ internal fun AmbientGlassSurface(
     }
     var bounds by remember { mutableStateOf(Rect.Zero) }
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
-    val touchInteraction = rememberGlassTouchInteraction(lightResponse)
+    val touchInteraction = rememberGlassTouchInteraction(lightResponse, tier = pressTier)
 
     val touchModifier = if (lightResponse) {
         Modifier.observeGlassTouch(touchInteraction, cancelOnDrag = pressDeformation || style == CatalogGlassStyle.SCROLL)
@@ -253,16 +254,24 @@ internal fun AmbientGlassSurface(
             }
     }
     val reducedMotion = LocalReducedMotion.current
+    val swellScale = if (pressTier == JellyPressTier.FULL) 1.06f else 1.0f
     val deformation = if (pressDeformation) {
-        Modifier.liquidGlassJelly(touchInteraction, swellScale = 1.0f, reducedMotion = reducedMotion)
+        Modifier.liquidGlassJelly(touchInteraction, tier = pressTier, swellScale = swellScale, reducedMotion = reducedMotion)
     } else Modifier
     val surface = modifier.then(touchModifier).then(deformation).then(projection).clip(shape)
+    val providedContent: @Composable BoxScope.() -> Unit = if (pressDeformation) {
+        {
+            CompositionLocalProvider(LocalGlassTouchInteraction provides touchInteraction) {
+                content()
+            }
+        }
+    } else content
     if (refractContent) {
-        Box(surface.then(glassDrawing), content = content)
+        Box(surface.then(glassDrawing), content = providedContent)
     } else {
         Box(surface) {
             Box(Modifier.matchParentSize().then(glassDrawing))
-            Box(Modifier.zIndex(Theme.NavGlass.ForegroundZ), content = content)
+            Box(Modifier.zIndex(Theme.NavGlass.ForegroundZ), content = providedContent)
         }
     }
 }

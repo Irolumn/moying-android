@@ -37,12 +37,14 @@ fun GlassSurface(
     style: CatalogGlassStyle = CatalogGlassStyle.DEFAULT,
     materialProgress: Float? = null,
     pressDeformation: Boolean = false,
+    pressTier: JellyPressTier = JellyPressTier.FULL,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val backdrop = LocalVideoBackdrop.current
     if (backdrop == null) {
         AmbientGlassSurface(modifier = modifier, shape = shape, tint = tint, lightResponse = lightResponse,
-            style = style, materialProgress = materialProgress, pressDeformation = pressDeformation, content = content)
+            style = style, materialProgress = materialProgress, pressDeformation = pressDeformation,
+            pressTier = pressTier, content = content)
         return
     }
     val density = LocalDensity.current.density
@@ -58,12 +60,12 @@ fun GlassSurface(
     }
     var surfaceBounds by remember { mutableStateOf(Rect.Zero) }
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
-    val touchInteraction = rememberGlassTouchInteraction(lightResponse)
+    val touchInteraction = rememberGlassTouchInteraction(lightResponse, tier = pressTier)
 
     val reducedMotion = LocalReducedMotion.current
     val response = if (lightResponse) Modifier.observeGlassTouch(touchInteraction) else Modifier
     val deformation = if (pressDeformation) {
-        Modifier.liquidGlassJelly(touchInteraction, swellScale = 1.08f, reducedMotion = reducedMotion)
+        Modifier.liquidGlassJelly(touchInteraction, tier = pressTier, swellScale = 1.08f, reducedMotion = reducedMotion)
     } else Modifier
     Box(modifier.then(response).then(deformation).onGloballyPositioned {
         coordinates = it
@@ -124,5 +126,11 @@ fun GlassSurface(
             // 所有材质和光线先画；最后才绘制按钮、进度与文字，防止被玻璃盖住。
             drawContent()
         }
-    }, content = content)
+    }, content = if (pressDeformation) {
+        {
+            androidx.compose.runtime.CompositionLocalProvider(LocalGlassTouchInteraction provides touchInteraction) {
+                content()
+            }
+        }
+    } else content)
 }

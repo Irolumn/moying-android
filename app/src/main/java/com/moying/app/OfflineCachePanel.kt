@@ -66,11 +66,15 @@ internal fun OfflineCacheContent(
                         )
                     }
                     if (state.records.isNotEmpty()) {
+                        val clearTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
+                        val reduced = LocalReducedMotion.current
                         Box(
                             Modifier.heightIn(min = 38.dp)
+                                .observeGlassTouch(clearTouch, cancelOnDrag = true)
+                                .liquidGlassJelly(clearTouch, tier = JellyPressTier.LIGHT, reducedMotion = reduced)
                                 .clip(RoundedCornerShape(Theme.Radius.Pill))
                                 .background(Theme.Colors.BatteryLow.copy(alpha = .16f))
-                                .hapticClickable { confirmClear = true }
+                                .hapticClickableWithTouch(touchOwner = clearTouch) { confirmClear = true }
                                 .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.XSmall),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -122,14 +126,18 @@ internal fun OfflineCacheContent(
                         )
                     }
                     val canClearTemp = !clearingTemp && (tempUsage == null || tempUsage!!.clearableBytes > 0L)
+                    val tempTouch = rememberGlassTouchInteraction(enabled = canClearTemp, tier = JellyPressTier.LIGHT)
+                    val reduced = LocalReducedMotion.current
                     Box(
                         Modifier.heightIn(min = 34.dp)
+                            .then(if (canClearTemp) Modifier.observeGlassTouch(tempTouch, cancelOnDrag = true) else Modifier)
+                            .then(if (canClearTemp && !reduced) Modifier.liquidGlassJelly(tempTouch, tier = JellyPressTier.LIGHT) else Modifier)
                             .clip(RoundedCornerShape(Theme.Radius.Pill))
                             .background(
                                 if (canClearTemp) Theme.Colors.Accent.copy(alpha = .16f)
                                 else Theme.Colors.Muted.copy(alpha = .12f),
                             )
-                            .hapticClickable(enabled = canClearTemp) {
+                            .hapticClickableWithTouch(enabled = canClearTemp, touchOwner = tempTouch) {
                                 clearingTemp = true
                                 tempNotice = null
                                 scope.launch {
@@ -279,11 +287,15 @@ private fun OfflineGroupCard(
                         maxLines = 1,
                     )
                 }
+                val delMovieTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
+                val reduced = LocalReducedMotion.current
                 Box(
                     Modifier.heightIn(min = 38.dp)
+                        .observeGlassTouch(delMovieTouch, cancelOnDrag = true)
+                        .liquidGlassJelly(delMovieTouch, tier = JellyPressTier.LIGHT, reducedMotion = reduced)
                         .clip(RoundedCornerShape(Theme.Radius.Pill))
                         .background(Theme.Colors.AccentSurface.copy(alpha = .76f))
-                        .hapticClickable(onClick = onDeleteMovie)
+                        .hapticClickableWithTouch(touchOwner = delMovieTouch, onClick = onDeleteMovie)
                         .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -347,11 +359,15 @@ private fun OfflineRecordRow(record: OfflineRecord, cache: OfflineCacheManager, 
                 }
             }
         }
+        val actionTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
+        val reduced = LocalReducedMotion.current
         Box(
             Modifier.heightIn(min = 36.dp)
+                .observeGlassTouch(actionTouch, cancelOnDrag = true)
+                .liquidGlassJelly(actionTouch, tier = JellyPressTier.LIGHT, reducedMotion = reduced)
                 .clip(RoundedCornerShape(Theme.Radius.Pill))
                 .background(Theme.Colors.AccentSurface.copy(alpha = if (playable) .84f else .56f))
-                .hapticClickable {
+                .hapticClickableWithTouch(touchOwner = actionTouch) {
                     when (record.status) {
                         OfflineStatus.QUEUED, OfflineStatus.WAITING, OfflineStatus.DOWNLOADING -> cache.pause(record.cacheKey)
                         OfflineStatus.PAUSED, OfflineStatus.FAILED -> cache.resume(record.cacheKey)

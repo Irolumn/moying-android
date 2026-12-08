@@ -96,8 +96,8 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
             GlassPreview(preview, compareOriginal, appearance.navigationGlassEnabled, previewLight)
         }
 
-        // 前置直觉场景预设，降低普通用户理解 30 项光学参数的门槛。
-        AppearanceSection("场景预设") {
+        // 前置直觉场景预设，标题实时标明作用范围，且不越权修改底栏玻璃折射开关。
+        AppearanceSection(if (current == null) "全局预设" else "${current.label}预设") {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -105,17 +105,14 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
             ) {
                 SettingsTextButton("清透") {
                     draft.value = null
-                    appearance.setNavigationGlassEnabled(true)
                     appearance.setGlassTuning(GlassTuning(transparency = .91f, blur = .08f, refraction = .76f, highlight = .36f), current)
                 }
                 SettingsTextButton("均衡") {
                     draft.value = null
-                    appearance.setNavigationGlassEnabled(true)
                     appearance.setGlassTuning(current?.inheritedTuning(GlassTuning.Default) ?: GlassTuning.Default, current)
                 }
                 SettingsTextButton("护眼雾面") {
                     draft.value = null
-                    appearance.setNavigationGlassEnabled(true)
                     appearance.setGlassTuning(GlassTuning(transparency = .45f, blur = .65f, refraction = .34f,
                         highlight = .28f, saturation = .40f), current)
                 }
@@ -137,7 +134,7 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
             SettingsDivider()
             Row(
                 Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
-                    .hapticClickable { showAdvanced = !showAdvanced }
+                    .hapticClickable(pressScale = false) { showAdvanced = !showAdvanced }
                     .semantics { stateDescription = if (showAdvanced) "已展开" else "已收起" }
                     .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
                 verticalAlignment = Alignment.CenterVertically,
@@ -162,7 +159,12 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
                                 Box(
                                     Modifier.weight(1f).heightIn(min = Theme.Size.Touch).clip(pill)
                                         .background(if (selected) Theme.Colors.AccentSurface else Color.Transparent)
-                                        .selectable(selected = selected, role = Role.RadioButton) {
+                                        .selectable(
+                                            selected = selected,
+                                            role = Role.RadioButton,
+                                            interactionSource = null,
+                                            indication = null,
+                                        ) {
                                             area = option
                                             compareOriginal = false
                                         },
@@ -241,16 +243,23 @@ private fun GlassTextButton(label: String, onClick: () -> Unit) {
         shape = RoundedCornerShape(Theme.Radius.Pill),
         style = CatalogGlassStyle.SCROLL,
         pressDeformation = true,
+        pressTier = JellyPressTier.LIGHT,
     ) {
-        SettingsTextButton(label, onClick)
+        SettingsTextButton(label, jelly = false, onClick = onClick)
     }
 }
 
 @Composable
-private fun SettingsTextButton(label: String, onClick: () -> Unit) {
+private fun SettingsTextButton(label: String, jelly: Boolean = true, onClick: () -> Unit) {
+    val pill = RoundedCornerShape(Theme.Radius.Pill)
+    val base = Modifier.heightIn(min = Theme.Size.Touch)
+    val interactive = if (jelly) {
+        base.dampedJellyClickable(tier = JellyPressTier.LIGHT, shape = pill, onClick = onClick)
+    } else {
+        base.clip(pill).hapticClickable(pressScale = false, onClick = onClick)
+    }
     Box(
-        Modifier.heightIn(min = Theme.Size.Touch).hapticClickable(onClick = onClick)
-            .padding(horizontal = Theme.Space.Small),
+        interactive.padding(horizontal = Theme.Space.Small),
         contentAlignment = Alignment.Center,
     ) {
         AppText(label, style = Theme.Type.Label, color = Theme.Colors.Accent)

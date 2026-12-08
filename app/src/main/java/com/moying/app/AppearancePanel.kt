@@ -1,8 +1,13 @@
 package com.moying.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,6 +52,20 @@ import kotlin.math.roundToLong
 
 private data class StylePackGroup(val title: String, val packs: List<AppStylePack>)
 
+private enum class SettingsTab(val label: String) {
+    APPEARANCE("外观"),
+    PLAYBACK("播放"),
+    NETWORK_STORAGE("网络与存储"),
+}
+
+private enum class SettingsSubpage(val title: String) {
+    STYLE_PACKS("主题套装"),
+    BACKGROUND("背景与壁纸"),
+    SKIN("滑块与图标"),
+    GLASS("液态玻璃"),
+    ENGINE("播放内核"),
+}
+
 private val StylePackGroups = listOf(
     StylePackGroup(
         "二次元与动画",
@@ -59,7 +78,7 @@ private val StylePackGroups = listOf(
     StylePackGroup("纯色", listOf(AppStylePack.ORIGINAL, AppStylePack.OBSIDIAN, AppStylePack.WARM_PAPER)),
 )
 
-/** 统一的外观与播放体验设置面板：分组主题套装、壁纸柔化、液态玻璃、播放习惯与防误触恢复默认。 */
+/** 分栏式设置面板：顶部「外观｜播放｜网络与存储」固定胶囊导航 + 最多一层子页渐进披露，清晰易找。 */
 @Composable
 fun AppearancePanelContent(
     appearance: AppAppearanceState,
@@ -69,247 +88,111 @@ fun AppearancePanelContent(
     onReset: () -> Unit,
     ready: Boolean = true,
 ) {
-    var showGlassSettings by rememberSaveable { mutableStateOf(false) }
-    var showBuiltInWallpapers by rememberSaveable { mutableStateOf(false) }
+    var activeTab by rememberSaveable { mutableStateOf(SettingsTab.APPEARANCE) }
+    var subpage by rememberSaveable { mutableStateOf<SettingsSubpage?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
     val appearanceScroll = rememberScrollState()
-    BackHandler(enabled = ready && showGlassSettings) { showGlassSettings = false }
+    val playbackScroll = rememberScrollState()
+    val storageScroll = rememberScrollState()
+    val reducedMotion = LocalReducedMotion.current
+    // 将临时缓存统计与清理任务提升至整个设置面板生命周期，切换 Tab 时不会取消正在执行的清理或丢失释放提示。
+    val appContext = LocalContext.current.applicationContext
+    val panelScope = rememberCoroutineScope()
+    var cacheUsage by remember { mutableStateOf<AppCacheUsage?>(null) }
+    var clearingCache by remember { mutableStateOf(false) }
+    var clearNotice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(appContext, activeTab) {
+        if (activeTab == SettingsTab.NETWORK_STORAGE && !clearingCache) {
+            cacheUsage = withContext(Dispatchers.IO) { AppStorageCleaner.measure(appContext) }
+        }
+    }
+    fun triggerClearCache() {
+        if (clearingCache) return
+        clearingCache = true
+        clearNotice = null
+        panelScope.launch {
+            val freed = withContext(Dispatchers.IO) { AppStorageCleaner.clearTemporaryCaches(appContext) }
+            cacheUsage = withContext(Dispatchers.IO) { AppStorageCleaner.measure(appContext) }
+            OfflineCacheManager.get(appContext).refreshAvailableSpace()
+            clearNotice = if (freed > 0L) "已释放 ${formatSize(freed)} 临时缓存" else "当前已无待清理缓存"
+            clearingCache = false
+        }
+    }
+    BackHandler(enabled = ready && subpage != null) { subpage = null }
 
     Column(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = Theme.Space.Page, end = Theme.Space.Medium, top = Theme.Space.Medium),
+            Modifier.fillMaxWidth()
+                .padding(start = if (subpage != null) Theme.Space.Small else Theme.Space.Page, end = Theme.Space.Medium, top = Theme.Space.Medium),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
         ) {
-            if (showGlassSettings) {
-                IconAction("返回设置", Theme.IconPaths.Back, { showGlassSettings = false })
+            if (subpage != null) {
+                IconAction("返回设置", Theme.IconPaths.Back, { subpage = null }, cancelOnDrag = false)
             }
             AppText(
-                if (showGlassSettings) "液态玻璃设置" else "外观与设置",
-                style = Theme.Type.PageTitle, modifier = Modifier.weight(1f),
+                subpage?.title ?: "设置",
+                style = Theme.Type.PageTitle,
+                modifier = Modifier.weight(1f),
             )
             AmbientGlassSurface(
                 shape = RoundedCornerShape(Theme.Radius.Pill),
                 style = CatalogGlassStyle.SCROLL,
                 pressDeformation = true,
+                pressTier = JellyPressTier.LIGHT,
             ) {
-                IconAction("关闭设置", Theme.IconPaths.Close, onDismiss)
+                IconAction("关闭设置", Theme.IconPaths.Close, onDismiss, jelly = false, cancelOnDrag = false)
             }
         }
-        if (showGlassSettings) {
-            GlassSettingsContent(appearance)
+
+        val currentSubpage = subpage
+        if (currentSubpage != null) {
+            when (currentSubpage) {
+                SettingsSubpage.GLASS -> GlassSettingsContent(appearance)
+                SettingsSubpage.STYLE_PACKS -> StylePacksSubpage(appearance)
+                SettingsSubpage.BACKGROUND -> BackgroundSubpage(appearance, onChooseImage)
+                SettingsSubpage.SKIN -> SkinSubpage(appearance)
+                SettingsSubpage.ENGINE -> PlaybackEngineSubpage(appearance)
+            }
             return@Column
         }
 
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(appearanceScroll).padding(Theme.Space.Large),
-            verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
-        ) {
-            AppearanceSection("主题套装") {
-                Column(
-                    Modifier.fillMaxWidth().padding(Theme.Space.Medium),
-                    verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
-                ) {
-                    StylePackGroups.forEach { group ->
-                        Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                            AppText(group.title, style = Theme.Type.Micro, color = Theme.Colors.Muted, modifier = Modifier.padding(start = Theme.Space.XSmall))
-                            StylePackChoices(group.packs, appearance.stylePack, appearance::setStylePack)
-                        }
-                    }
-                }
-            }
-            AppearanceSection("滑块与图标皮肤") {
-                SliderAndIconSkinPanel(appearance)
-            }
-            AppearanceSection("显示模式") {
-                ThemeSelector(appearance.themeMode, appearance::setThemeMode)
-            }
-            AppearanceSection("背景") {
-                BackgroundChoices(appearance.background, onSelect = { style ->
-                    if (style == AppBackgroundStyle.CUSTOM && appearance.customImageUri.isBlank()) onChooseImage()
-                    else appearance.setBackground(style)
-                })
-                if (appearance.background == AppBackgroundStyle.BUILT_IN || appearance.background == AppBackgroundStyle.CUSTOM) {
-                    SettingsDivider()
-                    WallpaperSoftnessSlider(appearance)
-                }
-                SettingsDivider()
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
-                        .hapticClickable { showBuiltInWallpapers = !showBuiltInWallpapers }
-                        .semantics { stateDescription = if (showBuiltInWallpapers) "已展开" else "已收起" }
-                        .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                ) {
-                    AppText("内置壁纸", style = Theme.Type.Body, modifier = Modifier.weight(1f))
-                    appearance.builtInWallpaper?.let {
-                        AppText(it.label, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-                    }
-                    AppIcon(Theme.IconPaths.Chevron, Modifier.size(16.dp).rotate(if (showBuiltInWallpapers) -90f else 90f),
-                        tint = Theme.Colors.Secondary)
-                }
-                if (showBuiltInWallpapers) {
-                    BuiltInWallpaperChoices(appearance.builtInWallpaper, appearance::setBuiltInWallpaper)
-                }
-                SettingsDivider()
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch).hapticClickable(onClick = onChooseImage)
-                        .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AppText(
-                        if (appearance.customImageUri.isBlank()) "选择背景图片" else "更换背景图片",
-                        style = Theme.Type.Body, modifier = Modifier.weight(1f),
-                    )
-                    AppIcon(Theme.IconPaths.Chevron, Modifier.size(16.dp), tint = Theme.Colors.Secondary)
-                }
-            }
-            AppearanceSection("液态玻璃") {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 68.dp)
-                        .hapticClickable { showGlassSettings = true }
-                        .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Large),
-                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        AppText("材质预设与光学微调", style = Theme.Type.Body)
-                        AppText("场景预设、底栏折射与分区参数", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-                    }
-                    AppIcon(Theme.IconPaths.Chevron, Modifier.size(16.dp), tint = Theme.Colors.Secondary)
-                }
-            }
-            AppearanceSection("播放与习惯") {
-                val appContext = LocalContext.current
-                PlaybackEngineSelector(appearance.playbackEngine) { engine ->
-                    appearance.setPlaybackEngine(engine)
-                    PlaybackSession.get(appContext).controller.switchEngine(engine, persist = true)
-                }
-                SettingsDivider()
-                MoyingSwitch(
-                    label = "播完自动连播下一集",
-                    subtitle = "剧集播完或跳过片尾时倒计时切至下一集",
-                    checked = appearance.autoPlayNext,
-                    onCheckedChange = appearance::setAutoPlayNext,
+        SettingsTabBar(
+            selected = activeTab,
+            onSelect = { activeTab = it },
+            reducedMotion = reducedMotion,
+            modifier = Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
+        )
+
+        AnimatedContent(
+            targetState = activeTab,
+            transitionSpec = {
+                if (reducedMotion) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                else fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+            },
+            label = "settings-tab-content",
+        ) { tab ->
+            when (tab) {
+                SettingsTab.APPEARANCE -> AppearanceTabBody(
+                    appearance = appearance,
+                    scrollState = appearanceScroll,
+                    message = message,
+                    onOpenSubpage = { subpage = it },
+                    onRequestReset = { confirmReset = true },
                 )
-                SettingsDivider()
-                HoldSpeedSelector(appearance.holdSpeed, appearance::setHoldSpeed)
-                SettingsDivider()
-                MoyingSwitch(
-                    label = "切回桌面自动小窗",
-                    subtitle = "关闭时切回桌面仅暂停播放；开启后播放中切回桌面自动打开小窗",
-                    checked = appearance.autoPipOnLeave,
-                    onCheckedChange = appearance::setAutoPipOnLeave,
+                SettingsTab.PLAYBACK -> PlaybackTabBody(
+                    appearance = appearance,
+                    scrollState = playbackScroll,
+                    onOpenEngine = { subpage = SettingsSubpage.ENGINE },
                 )
-                SettingsDivider()
-                MoyingSwitch(
-                    label = "左右侧双击快退 / 快进 10 秒",
-                    subtitle = "开启后画面中间双击仍为暂停/播放",
-                    checked = appearance.doubleTapSeekEnabled,
-                    onCheckedChange = appearance::setDoubleTapSeekEnabled,
+                SettingsTab.NETWORK_STORAGE -> NetworkStorageTabBody(
+                    appearance = appearance,
+                    scrollState = storageScroll,
+                    cacheUsage = cacheUsage,
+                    clearingCache = clearingCache,
+                    clearNotice = clearNotice,
+                    onClearCache = ::triggerClearCache,
                 )
-                SettingsDivider()
-                MoyingSwitch(
-                    label = "仅 Wi-Fi 预缓存",
-                    subtitle = "移动数据下仅按当前播放进度缓存",
-                    checked = appearance.wifiOnlyPrecache,
-                    onCheckedChange = appearance::setWifiOnlyPrecache,
-                )
-                SettingsDivider()
-                MoyingSwitch(
-                    label = "多路并行缓冲",
-                    subtitle = "Wi-Fi 播放时 6 路并发预缓冲 HLS 分片与 MP4 分块，减少卡顿与拖进度等待",
-                    checked = appearance.multiStreamBuffer,
-                    onCheckedChange = appearance::setMultiStreamBuffer,
-                )
-                SettingsDivider()
-                DownloadConcurrencySelector(appearance.downloadConcurrency, appearance::setDownloadConcurrency)
-                SettingsDivider()
-                MoyingSwitch(
-                    label = "下一集预取",
-                    subtitle = "Wi-Fi 且当前集缓冲充足时预加载下一集",
-                    checked = appearance.nextEpisodePrefetch,
-                    onCheckedChange = appearance::setNextEpisodePrefetch,
-                )
-            }
-            AppearanceSection("存储与缓存") {
-                val appContext = LocalContext.current.applicationContext
-                val scope = rememberCoroutineScope()
-                var cacheUsage by remember { mutableStateOf<AppCacheUsage?>(null) }
-                var clearingCache by remember { mutableStateOf(false) }
-                var clearNotice by remember { mutableStateOf<String?>(null) }
-                LaunchedEffect(appContext) {
-                    cacheUsage = withContext(Dispatchers.IO) { AppStorageCleaner.measure(appContext) }
-                }
-                val usage = cacheUsage
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = Theme.Space.Small),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
-                ) {
-                    Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
-                        AppText("临时播放与海报缓存", style = Theme.Type.Label)
-                        AppText(
-                            if (usage == null) "正在统计缓存占用…"
-                            else "播放 ${formatSize(usage.playbackBytes)} · 海报与临时 ${formatSize(usage.posterBytes + usage.tempBytes)}（上限 256 MB）",
-                            style = Theme.Type.NumericCaption,
-                            color = Theme.Colors.Secondary,
-                        )
-                        AppText(
-                            clearNotice ?: "位于系统缓存目录，不影响离线下载、片源与观看记录",
-                            style = Theme.Type.Caption,
-                            color = if (clearNotice != null) Theme.Colors.Accent else Theme.Colors.Muted,
-                        )
-                    }
-                    val canClear = !clearingCache && (usage == null || usage.clearableBytes > 0L)
-                    Box(
-                        Modifier.heightIn(min = 38.dp)
-                            .clip(RoundedCornerShape(Theme.Radius.Pill))
-                            .background(
-                                if (canClear) Theme.Colors.Accent.copy(alpha = .16f)
-                                else Theme.Colors.Muted.copy(alpha = .12f),
-                            )
-                            .hapticClickable(enabled = canClear) {
-                                clearingCache = true
-                                clearNotice = null
-                                scope.launch {
-                                    val freed = withContext(Dispatchers.IO) {
-                                        AppStorageCleaner.clearTemporaryCaches(appContext)
-                                    }
-                                    cacheUsage = withContext(Dispatchers.IO) { AppStorageCleaner.measure(appContext) }
-                                    OfflineCacheManager.get(appContext).refreshAvailableSpace()
-                                    clearNotice = if (freed > 0L) "已释放 ${formatSize(freed)} 临时缓存" else "当前已无待清理缓存"
-                                    clearingCache = false
-                                }
-                            }
-                            .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.XSmall),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AppText(
-                            when {
-                                clearingCache -> "清理中"
-                                usage != null && usage.clearableBytes == 0L -> "已清理"
-                                else -> "清理缓存"
-                            },
-                            style = Theme.Type.Label,
-                            color = if (canClear) Theme.Colors.Accent else Theme.Colors.Muted,
-                        )
-                    }
-                }
-            }
-            message?.let { AppText(it, style = Theme.Type.Caption, color = Theme.Colors.Accent) }
-            AmbientGlassSurface(
-                Modifier.align(Alignment.End), shape = RoundedCornerShape(Theme.Radius.Pill),
-                style = CatalogGlassStyle.SCROLL,
-                pressDeformation = true,
-            ) {
-                Box(
-                    Modifier.heightIn(min = Theme.Size.Touch).hapticClickable { confirmReset = true }
-                        .padding(horizontal = Theme.Space.Large),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AppText("恢复默认外观", style = Theme.Type.Label, color = Theme.Colors.Secondary)
-                }
             }
         }
     }
@@ -317,7 +200,7 @@ fun AppearancePanelContent(
     if (confirmReset) {
         GlassConfirmDialog(
             title = "恢复默认外观？",
-            body = "将重置深浅模式、主题套装、自选壁纸及所有液态玻璃微调参数为默认状态。观看历史、收藏、片源与播放习惯不受影响。",
+            body = "仅重置深浅模式、主题套装、壁纸、皮肤及液态玻璃参数，不影响观看历史、收藏、片源、离线下载与播放设置。",
             confirmLabel = "确认恢复",
             onDismiss = { confirmReset = false },
             onConfirm = {
@@ -326,6 +209,434 @@ fun AppearancePanelContent(
             },
         )
     }
+}
+
+@Composable
+private fun SettingsTabBar(
+    selected: SettingsTab,
+    onSelect: (SettingsTab) -> Unit,
+    reducedMotion: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val feedback = LocalInteractionHaptics.current
+    val pill = RoundedCornerShape(Theme.Radius.Pill)
+    val trackHeight = 40.dp
+    val trackInset = 3.dp
+    BoxWithConstraints(
+        modifier.fillMaxWidth().height(48.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val count = SettingsTab.entries.size
+        val segmentWidth = (maxWidth - trackInset * 2) / count
+        val thumbOffset by animateDpAsState(
+            targetValue = trackInset + segmentWidth * selected.ordinal,
+            animationSpec = if (reducedMotion) tween(0) else tween(180),
+            label = "settings-tab-thumb",
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(trackHeight)
+                .clip(pill)
+                .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.56f else 0.72f)),
+        )
+        Box(
+            Modifier
+                .align(Alignment.CenterStart)
+                .offset(x = thumbOffset)
+                .width(segmentWidth)
+                .height(trackHeight - trackInset * 2)
+                .clip(pill)
+                .background(Theme.Colors.AccentSurface),
+        )
+        Row(Modifier.fillMaxSize().padding(horizontal = trackInset).selectableGroup()) {
+            SettingsTab.entries.forEach { tab ->
+                val active = tab == selected
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(pill)
+                        .selectable(
+                            selected = active,
+                            role = Role.Tab,
+                            interactionSource = null,
+                            indication = null,
+                        ) {
+                            if (!active) {
+                                feedback.detent()
+                                onSelect(tab)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText(
+                        tab.label,
+                        style = Theme.Type.Label,
+                        color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppearanceTabBody(
+    appearance: AppAppearanceState,
+    scrollState: androidx.compose.foundation.ScrollState,
+    message: String?,
+    onOpenSubpage: (SettingsSubpage) -> Unit,
+    onRequestReset: () -> Unit,
+) {
+    val swatch = Theme.previewSwatchFor(appearance.stylePack)
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(scrollState).padding(Theme.Space.Large),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+    ) {
+        AppearanceSection("显示模式") {
+            ThemeSelector(appearance.themeMode, appearance::setThemeMode)
+        }
+        AppearanceSection("主题套装") {
+            Row(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 66.dp)
+                    .hapticClickable(pressScale = false) { onOpenSubpage(SettingsSubpage.STYLE_PACKS) }
+                    .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+            ) {
+                val packAsset = appearance.stylePack.wallpaperAsset
+                val swatchColors = if (swatch != null) {
+                    if (Theme.isDark) listOf(swatch.darkBg, swatch.darkAccent.copy(alpha = 0.72f), swatch.darkCard)
+                    else listOf(swatch.lightBg, swatch.lightAccent.copy(alpha = 0.72f), swatch.lightCard)
+                } else {
+                    listOf(Theme.Colors.Background, Theme.Colors.Accent.copy(alpha = 0.72f), Theme.Colors.Elevated)
+                }
+                Box(
+                    Modifier.size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brush.linearGradient(swatchColors))
+                        .border(Theme.Space.Hairline, Theme.Glass.RimLight, RoundedCornerShape(12.dp)),
+                ) {
+                    if (packAsset != null) {
+                        AssetImage(packAsset, appearance.stylePack.label, Modifier.fillMaxSize())
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    AppText(appearance.stylePack.label, style = Theme.Type.Body)
+                    AppText("共 ${AppStylePack.entries.size} 款套装 · 二次元、动态光影与纯色", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                }
+                AppText("更换", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                AppIcon(Theme.IconPaths.Chevron, Modifier.size(16.dp), tint = Theme.Colors.Secondary)
+            }
+        }
+        AppearanceSection("个性化定制") {
+            SettingsNavigationRow(
+                title = "背景与壁纸",
+                subtitle = "样式、内置壁纸与柔化暗角",
+                value = backgroundSummary(appearance),
+                onClick = { onOpenSubpage(SettingsSubpage.BACKGROUND) },
+            )
+            SettingsDivider()
+            SettingsNavigationRow(
+                title = "滑块与图标",
+                subtitle = "播放进度条皮肤与图标风格",
+                value = "${appearance.sliderSkin.label} · ${appearance.iconPack.label}",
+                onClick = { onOpenSubpage(SettingsSubpage.SKIN) },
+            )
+            SettingsDivider()
+            SettingsNavigationRow(
+                title = "液态玻璃",
+                subtitle = "场景预设、底栏折射与分区参数",
+                value = if (appearance.navigationGlassEnabled) "底栏折射已开" else "底栏折射已关",
+                onClick = { onOpenSubpage(SettingsSubpage.GLASS) },
+            )
+        }
+        message?.let { AppText(it, style = Theme.Type.Caption, color = Theme.Colors.Accent) }
+        AmbientGlassSurface(
+            Modifier.align(Alignment.End),
+            shape = RoundedCornerShape(Theme.Radius.Pill),
+            style = CatalogGlassStyle.SCROLL,
+            pressDeformation = true,
+            pressTier = JellyPressTier.LIGHT,
+        ) {
+            Box(
+                Modifier.heightIn(min = Theme.Size.Touch)
+                    .hapticClickable(onClick = onRequestReset)
+                    .padding(horizontal = Theme.Space.Large),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppText("恢复默认外观", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackTabBody(
+    appearance: AppAppearanceState,
+    scrollState: androidx.compose.foundation.ScrollState,
+    onOpenEngine: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(scrollState).padding(Theme.Space.Large),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+    ) {
+        AppearanceSection("播放行为") {
+            MoyingSwitch(
+                label = "播完自动连播下一集",
+                subtitle = "剧集播完或跳过片尾时自动倒计时切集",
+                checked = appearance.autoPlayNext,
+                onCheckedChange = appearance::setAutoPlayNext,
+            )
+            SettingsDivider()
+            MoyingSwitch(
+                label = "切回桌面自动小窗",
+                subtitle = "播放中退回桌面自动打开悬浮小窗",
+                checked = appearance.autoPipOnLeave,
+                onCheckedChange = appearance::setAutoPipOnLeave,
+            )
+        }
+        AppearanceSection("手势操控") {
+            HoldSpeedSelector(appearance.holdSpeed, appearance::setHoldSpeed)
+            SettingsDivider()
+            MoyingSwitch(
+                label = "左右侧双击快退 / 快进 10 秒",
+                subtitle = "开启后画面中间双击仍为暂停/播放",
+                checked = appearance.doubleTapSeekEnabled,
+                onCheckedChange = appearance::setDoubleTapSeekEnabled,
+            )
+        }
+        AppearanceSection("解码与内核") {
+            SettingsNavigationRow(
+                title = "播放内核",
+                subtitle = "支持热切换并保留当前播放进度",
+                value = appearance.playbackEngine.label,
+                onClick = onOpenEngine,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NetworkStorageTabBody(
+    appearance: AppAppearanceState,
+    scrollState: androidx.compose.foundation.ScrollState,
+    cacheUsage: AppCacheUsage?,
+    clearingCache: Boolean,
+    clearNotice: String?,
+    onClearCache: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(scrollState).padding(Theme.Space.Large),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+    ) {
+        AppearanceSection("临时缓存") {
+            val usage = cacheUsage
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+            ) {
+                Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+                    AppText("清理临时缓存", style = Theme.Type.Body)
+                    AppText(
+                        if (usage == null) "正在统计缓存占用…"
+                        else "播放缓存 ${formatSize(usage.playbackBytes)} · 海报与临时 ${formatSize(usage.posterBytes + usage.tempBytes)}",
+                        style = Theme.Type.NumericCaption,
+                        color = Theme.Colors.Secondary,
+                    )
+                    AppText(
+                        clearNotice ?: "自动限额 256 MB，不影响离线剧集、片源与观看记录",
+                        style = Theme.Type.Caption,
+                        color = if (clearNotice != null) Theme.Colors.Accent else Theme.Colors.Muted,
+                    )
+                }
+                val canClear = !clearingCache && (usage == null || usage.clearableBytes > 0L)
+                val clearTouch = rememberGlassTouchInteraction(enabled = canClear, tier = JellyPressTier.LIGHT)
+                val reduced = LocalReducedMotion.current
+                Box(
+                    Modifier.heightIn(min = 38.dp)
+                        .then(if (canClear) Modifier.observeGlassTouch(clearTouch, cancelOnDrag = true) else Modifier)
+                        .then(if (canClear && !reduced) Modifier.liquidGlassJelly(clearTouch, tier = JellyPressTier.LIGHT) else Modifier)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(
+                            if (canClear) Theme.Colors.Accent.copy(alpha = .16f)
+                            else Theme.Colors.Muted.copy(alpha = .12f),
+                        )
+                        .hapticClickableWithTouch(enabled = canClear, touchOwner = clearTouch, onClick = onClearCache)
+                        .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.XSmall),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText(
+                        when {
+                            clearingCache -> "清理中"
+                            usage != null && usage.clearableBytes == 0L -> "已清理"
+                            else -> "清理"
+                        },
+                        style = Theme.Type.Label,
+                        color = if (canClear) Theme.Colors.Accent else Theme.Colors.Muted,
+                    )
+                }
+            }
+        }
+        AppearanceSection("在线播放") {
+            MoyingSwitch(
+                label = "仅 Wi-Fi 预缓存",
+                subtitle = "移动数据下仅按当前播放进度缓存",
+                checked = appearance.wifiOnlyPrecache,
+                onCheckedChange = appearance::setWifiOnlyPrecache,
+            )
+            SettingsDivider()
+            MoyingSwitch(
+                label = "多路并行缓冲",
+                subtitle = "Wi-Fi 播放时 6 路并发预缓冲，减少卡顿与拖进度等待",
+                checked = appearance.multiStreamBuffer,
+                onCheckedChange = appearance::setMultiStreamBuffer,
+            )
+            SettingsDivider()
+            MoyingSwitch(
+                label = "下一集预取",
+                subtitle = "Wi-Fi 且当前集缓冲充足时提前准备下一集",
+                checked = appearance.nextEpisodePrefetch,
+                onCheckedChange = appearance::setNextEpisodePrefetch,
+            )
+        }
+        AppearanceSection("离线下载") {
+            DownloadConcurrencySelector(appearance.downloadConcurrency, appearance::setDownloadConcurrency)
+        }
+    }
+}
+
+@Composable
+private fun StylePacksSubpage(appearance: AppAppearanceState) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Large),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+    ) {
+        StylePackGroups.forEach { group ->
+            AppearanceSection(group.title) {
+                Box(Modifier.fillMaxWidth().padding(Theme.Space.Medium)) {
+                    StylePackChoices(group.packs, appearance.stylePack, appearance::setStylePack)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackgroundSubpage(appearance: AppAppearanceState, onChooseImage: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Large),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+    ) {
+        AppearanceSection("背景样式") {
+            BackgroundChoices(appearance.background, onSelect = { style ->
+                if (style == AppBackgroundStyle.CUSTOM && appearance.customImageUri.isBlank()) onChooseImage()
+                else appearance.setBackground(style)
+            })
+            if (appearance.background == AppBackgroundStyle.BUILT_IN || appearance.background == AppBackgroundStyle.CUSTOM) {
+                SettingsDivider()
+                WallpaperSoftnessSlider(appearance)
+            }
+        }
+        AppearanceSection("内置壁纸") {
+            Box(Modifier.fillMaxWidth().padding(top = Theme.Space.Medium)) {
+                BuiltInWallpaperChoices(appearance.builtInWallpaper, appearance::setBuiltInWallpaper)
+            }
+        }
+        AppearanceSection("自定义图片") {
+            SettingsNavigationRow(
+                title = if (appearance.customImageUri.isBlank()) "选择相册图片" else "更换背景图片",
+                subtitle = if (appearance.customImageUri.isBlank()) "导入本机壁纸作为应用背景" else "已设置自定义背景，点击重新选择",
+                value = if (appearance.customImageUri.isBlank()) null else "已选",
+                onClick = onChooseImage,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SkinSubpage(appearance: AppAppearanceState) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Large),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+    ) {
+        AppearanceSection("进度条与图标风格") {
+            SliderAndIconSkinPanel(appearance)
+        }
+    }
+}
+
+@Composable
+private fun PlaybackEngineSubpage(appearance: AppAppearanceState) {
+    val appContext = LocalContext.current.applicationContext
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Large),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+    ) {
+        AppearanceSection("解码内核") {
+            PlaybackEngineSelector(appearance.playbackEngine) { engine ->
+                appearance.setPlaybackEngine(engine)
+                PlaybackSession.get(appContext).controller.switchEngine(engine, persist = true)
+            }
+        }
+        AppText(
+            "切换后立即生效并保留当前集进度与画布；如个别旧片源出现音画不同步，可随时切回系统内核。",
+            Modifier.padding(horizontal = Theme.Space.Small),
+            style = Theme.Type.Caption,
+            color = Theme.Colors.Secondary,
+        )
+    }
+}
+
+@Composable
+private fun SettingsNavigationRow(
+    title: String,
+    subtitle: String,
+    value: String?,
+    onClick: () -> Unit,
+) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 340.dp || fontScale > 1.15f
+        Row(
+            Modifier.fillMaxWidth()
+                .heightIn(min = 60.dp)
+                .hapticClickable(pressScale = false, onClick = onClick)
+                .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                AppText(title, style = Theme.Type.Body)
+                if (compact && !value.isNullOrBlank()) {
+                    // 窄屏或大字号下将当前值放在标题下方优先保完整，避免左右互相挤压截断。
+                    AppText(value, style = Theme.Type.Caption, color = Theme.Colors.Accent, maxLines = 2)
+                } else {
+                    AppText(subtitle, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
+                }
+            }
+            if (!compact && !value.isNullOrBlank()) {
+                AppText(
+                    value,
+                    style = Theme.Type.Caption,
+                    color = Theme.Colors.Secondary,
+                    maxLines = 1,
+                    modifier = Modifier.widthIn(max = 156.dp),
+                )
+            }
+            AppIcon(Theme.IconPaths.Chevron, Modifier.size(16.dp), tint = Theme.Colors.Secondary)
+        }
+    }
+}
+
+private fun backgroundSummary(appearance: AppAppearanceState): String = when (appearance.background) {
+    AppBackgroundStyle.BUILT_IN -> appearance.builtInWallpaper?.label ?: appearance.background.label
+    AppBackgroundStyle.CUSTOM, AppBackgroundStyle.SOLID, AppBackgroundStyle.BLUE, AppBackgroundStyle.SAND ->
+        appearance.background.label
 }
 
 @Composable
@@ -375,62 +686,66 @@ private fun SliderAndIconSkinPanel(appearance: AppAppearanceState) {
 
         Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
             AppText("进度条滑块皮肤", style = Theme.Type.Label, color = Theme.Colors.Secondary)
-            val rows = SliderSkin.entries.chunked(3)
-            Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                rows.forEach { rowItems ->
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                    ) {
-                        rowItems.forEach { skin ->
-                            val selected = appearance.sliderSkin == skin
-                            val previewRenderSkin = if (skin == SliderSkin.FOLLOW_THEME) appearance.stylePack.defaultSliderSkin else skin
-                            val chipShape = RoundedCornerShape(14.dp)
-                            Row(
-                                Modifier.weight(1f)
-                                    .heightIn(min = 42.dp)
-                                    .clip(chipShape)
-                                    .background(
-                                        if (selected) Theme.Colors.AccentSurface
-                                        else Theme.Colors.Elevated.copy(alpha = 0.55f),
-                                    )
-                                    .border(
-                                        if (selected) 1.25.dp else Theme.Space.Hairline,
-                                        if (selected) Theme.Colors.Accent else Theme.Colors.Border.copy(alpha = 0.65f),
-                                        chipShape,
-                                    )
-                                    .hapticClickable {
-                                        if (!selected) feedback.detent()
-                                        appearance.setSliderSkin(skin)
-                                    }
-                                    .padding(horizontal = Theme.Space.Small),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                            ) {
-                                if (previewRenderSkin != SliderSkin.LIQUID_GLASS) {
-                                    val chipSprite = rememberSliderThumbSprite(previewRenderSkin)
-                                    Canvas(Modifier.size(20.dp)) {
-                                        drawAnimatedSliderThumb(
-                                            skin = previewRenderSkin,
-                                            center = Offset(size.width * 0.5f, size.height * 0.5f),
-                                            baseRadius = size.minDimension * 0.36f,
-                                            fraction = 0.25f,
-                                            pressProgress = 0f,
-                                            velocity = 0f,
-                                            reducedMotion = true,
-                                            sprite = chipSprite,
+            val fontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val columns = if (maxWidth >= 320.dp && fontScale <= 1.15f) 3 else 2
+                val rows = SliderSkin.entries.chunked(columns)
+                Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                    rows.forEach { rowItems ->
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                        ) {
+                            rowItems.forEach { skin ->
+                                val selected = appearance.sliderSkin == skin
+                                val previewRenderSkin = if (skin == SliderSkin.FOLLOW_THEME) appearance.stylePack.defaultSliderSkin else skin
+                                val chipShape = RoundedCornerShape(14.dp)
+                                Row(
+                                    Modifier.weight(1f)
+                                        .heightIn(min = 42.dp)
+                                        .clip(chipShape)
+                                        .background(
+                                            if (selected) Theme.Colors.AccentSurface
+                                            else Theme.Colors.Elevated.copy(alpha = 0.55f),
                                         )
+                                        .border(
+                                            if (selected) 1.25.dp else Theme.Space.Hairline,
+                                            if (selected) Theme.Colors.Accent else Theme.Colors.Border.copy(alpha = 0.65f),
+                                            chipShape,
+                                        )
+                                        .hapticClickable(pressScale = false) {
+                                            if (!selected) feedback.detent()
+                                            appearance.setSliderSkin(skin)
+                                        }
+                                        .padding(horizontal = Theme.Space.Small),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                ) {
+                                    if (previewRenderSkin != SliderSkin.LIQUID_GLASS) {
+                                        val chipSprite = rememberSliderThumbSprite(previewRenderSkin)
+                                        Canvas(Modifier.size(20.dp)) {
+                                            drawAnimatedSliderThumb(
+                                                skin = previewRenderSkin,
+                                                center = Offset(size.width * 0.5f, size.height * 0.5f),
+                                                baseRadius = size.minDimension * 0.36f,
+                                                fraction = 0.25f,
+                                                pressProgress = 0f,
+                                                velocity = 0f,
+                                                reducedMotion = true,
+                                                sprite = chipSprite,
+                                            )
+                                        }
                                     }
+                                    AppText(
+                                        skin.label,
+                                        style = Theme.Type.Caption,
+                                        color = if (selected) Theme.Colors.Accent else Theme.Colors.Text,
+                                        maxLines = 1,
+                                    )
                                 }
-                                AppText(
-                                    skin.label,
-                                    style = Theme.Type.Caption,
-                                    color = if (selected) Theme.Colors.Accent else Theme.Colors.Text,
-                                    maxLines = 1,
-                                )
                             }
+                            repeat(columns - rowItems.size) { Spacer(Modifier.weight(1f)) }
                         }
-                        repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -452,7 +767,7 @@ private fun SliderAndIconSkinPanel(appearance: AppAppearanceState) {
                             .heightIn(min = 38.dp)
                             .clip(RoundedCornerShape(Theme.Radius.Pill))
                             .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
-                            .hapticClickable {
+                            .hapticClickable(pressScale = false) {
                                 if (!active) feedback.detent()
                                 appearance.setIconPack(pack)
                             }
@@ -525,7 +840,7 @@ private fun DownloadConcurrencySelector(
                         .heightIn(min = 36.dp)
                         .clip(RoundedCornerShape(Theme.Radius.Pill))
                         .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
-                        .hapticClickable {
+                        .hapticClickable(pressScale = false) {
                             if (!active) feedback.detent()
                             onSelect(mode)
                         }
@@ -572,7 +887,7 @@ private fun PlaybackEngineSelector(selected: PlaybackEngine, onSelect: (Playback
                         Modifier.heightIn(min = 34.dp)
                             .clip(RoundedCornerShape(Theme.Radius.Pill))
                             .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
-                            .hapticClickable {
+                            .hapticClickable(pressScale = false) {
                                 if (!active) feedback.detent()
                                 onSelect(engine)
                             }
@@ -615,7 +930,7 @@ private fun HoldSpeedSelector(selected: Float, onSelect: (Float) -> Unit) {
                     Modifier.heightIn(min = 34.dp).widthIn(min = 48.dp)
                         .clip(RoundedCornerShape(Theme.Radius.Pill))
                         .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
-                        .hapticClickable {
+                        .hapticClickable(pressScale = false) {
                             if (!active) feedback.detent()
                             onSelect(speed)
                         }

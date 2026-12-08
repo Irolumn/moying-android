@@ -138,8 +138,26 @@ fun AppIcon(pathData: String, modifier: Modifier = Modifier, tint: Color = Theme
 }
 
 @Composable
-fun IconAction(label: String, path: String, onClick: () -> Unit, tint: Color = Theme.Colors.Text, enabled: Boolean = true, iconOffsetX: Dp = Theme.Space.None) {
-    Box(Modifier.size(Theme.Size.Touch).alpha(if (enabled) Theme.Size.FullFraction else Theme.Opacity.DisabledControl).clip(RoundedCornerShape(Theme.Radius.Pill)).hapticClickable(enabled = enabled, onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+fun IconAction(
+    label: String,
+    path: String,
+    onClick: () -> Unit,
+    tint: Color = Theme.Colors.Text,
+    enabled: Boolean = true,
+    iconOffsetX: Dp = Theme.Space.None,
+    jelly: Boolean = true,
+    jellyTier: JellyPressTier = JellyPressTier.LIGHT,
+    cancelOnDrag: Boolean = true,
+) {
+    val pill = RoundedCornerShape(Theme.Radius.Pill)
+    val base = Modifier.size(Theme.Size.Touch)
+        .alpha(if (enabled) Theme.Size.FullFraction else Theme.Opacity.DisabledControl)
+    val interactive = if (jelly) {
+        base.dampedJellyClickable(tier = jellyTier, enabled = enabled, cancelOnDrag = cancelOnDrag, shape = pill, onClick = onClick)
+    } else {
+        base.clip(pill).hapticClickable(enabled = enabled, pressScale = false, onClick = onClick)
+    }
+    Box(interactive.semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         AppIcon(path, modifier = Modifier.offset(x = iconOffsetX), tint = tint, filled = path == Theme.IconPaths.Play || path == Theme.IconPaths.Next)
     }
 }
@@ -147,7 +165,21 @@ fun IconAction(label: String, path: String, onClick: () -> Unit, tint: Color = T
 @Composable
 fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = true, enabled: Boolean = true) {
     val media = LocalVideoBackdrop.current != null
-    Box(modifier.alpha(if (enabled) 1f else .45f).heightIn(min = Theme.Size.Touch).clip(RoundedCornerShape(Theme.Radius.Pill)).background(if (primary) Theme.Colors.Accent else if (media) Theme.Glass.RefractedTint else Theme.Colors.Elevated).hapticClickable(enabled = enabled, onClick = onClick).padding(horizontal = Theme.Space.XLarge, vertical = Theme.Space.Medium), contentAlignment = Alignment.Center) {
+    val pill = RoundedCornerShape(Theme.Radius.Pill)
+    val interaction = rememberGlassTouchInteraction(enabled = enabled, tier = JellyPressTier.LIGHT)
+    val reducedMotion = LocalReducedMotion.current
+    Box(
+        modifier
+            .alpha(if (enabled) 1f else .45f)
+            .then(if (enabled) Modifier.observeGlassTouch(interaction, cancelOnDrag = true) else Modifier)
+            .then(if (enabled && !reducedMotion) Modifier.liquidGlassJelly(interaction, tier = JellyPressTier.LIGHT) else Modifier)
+            .heightIn(min = Theme.Size.Touch)
+            .clip(pill)
+            .background(if (primary) Theme.Colors.Accent else if (media) Theme.Glass.RefractedTint else Theme.Colors.Elevated)
+            .hapticClickableWithTouch(enabled = enabled, touchOwner = interaction, onClick = onClick)
+            .padding(horizontal = Theme.Space.XLarge, vertical = Theme.Space.Medium),
+        contentAlignment = Alignment.Center,
+    ) {
         AppText(label, style = Theme.Type.Label, color = if (primary) Theme.Colors.OnAccent else Theme.Colors.Text)
     }
 }
@@ -414,7 +446,6 @@ internal fun TabletNavigationRail(
         shape = railShape,
         lightResponse = true,
         style = CatalogGlassStyle.SCROLL,
-        pressDeformation = true,
     ) {
         Column(
             modifier = Modifier

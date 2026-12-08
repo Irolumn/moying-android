@@ -177,16 +177,16 @@ internal fun HomeScreen(
                     CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
                         AmbientGlassSurface(Modifier.capsuleAnchor(panels, HomePanel.SOURCES), shape = RoundedCornerShape(Theme.Radius.Pill),
-                            style = CatalogGlassStyle.SCROLL, pressDeformation = true) {
+                            style = CatalogGlassStyle.SCROLL, pressDeformation = true, pressTier = JellyPressTier.FULL) {
                             SourceCapsuleLabel(currentSourceName, onClick = { panels.open(HomePanel.SOURCES) })
                         }
                         AmbientGlassSurface(Modifier.capsuleAnchor(panels, HomePanel.SEARCH), shape = RoundedCornerShape(Theme.Radius.Pill),
-                            style = CatalogGlassStyle.SCROLL, pressDeformation = true) {
-                            IconAction("搜索影片", Theme.IconPaths.Search, { panels.open(HomePanel.SEARCH) })
+                            style = CatalogGlassStyle.SCROLL, pressDeformation = true, pressTier = JellyPressTier.FULL) {
+                            IconAction("搜索影片", Theme.IconPaths.Search, { panels.open(HomePanel.SEARCH) }, jelly = false)
                         }
                         AmbientGlassSurface(Modifier.capsuleAnchor(panels, HomePanel.APPEARANCE), shape = RoundedCornerShape(Theme.Radius.Pill),
-                            style = CatalogGlassStyle.SCROLL, pressDeformation = true) {
-                            IconAction("外观与设置", Theme.IconPaths.Appearance, { panels.open(HomePanel.APPEARANCE) })
+                            style = CatalogGlassStyle.SCROLL, pressDeformation = true, pressTier = JellyPressTier.FULL) {
+                            IconAction("外观与设置", Theme.IconPaths.Appearance, { panels.open(HomePanel.APPEARANCE) }, jelly = false)
                         }
                     }
                     }
@@ -335,6 +335,7 @@ internal fun HomeScreen(
                                 shape = RoundedCornerShape(Theme.Radius.Pill),
                                 style = CatalogGlassStyle.SCROLL,
                                 pressDeformation = true,
+                                pressTier = JellyPressTier.LIGHT,
                             ) {
                                 Box(
                                     Modifier.heightIn(min = 40.dp)
@@ -457,8 +458,9 @@ internal fun HomeScreen(
                     Row(
                         Modifier.heightIn(min = Theme.Size.Touch)
                             .widthIn(max = 116.dp)
-                            .clip(pillShape)
-                            .hapticClickable { panels.open(HomePanel.SOURCES) }
+                            .dampedJellyClickable(tier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true, shape = pillShape) {
+                                panels.open(HomePanel.SOURCES)
+                            }
                             .padding(horizontal = Theme.Space.Small),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
@@ -473,7 +475,7 @@ internal fun HomeScreen(
                             maxLines = 1,
                         )
                     }
-                    IconAction("搜索影片", Theme.IconPaths.Search, { panels.open(HomePanel.SEARCH) })
+                    IconAction("搜索影片", Theme.IconPaths.Search, { panels.open(HomePanel.SEARCH) }, jellyTier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true)
                 }
             }
         }
