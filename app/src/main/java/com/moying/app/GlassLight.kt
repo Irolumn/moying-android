@@ -7,6 +7,7 @@ import android.hardware.SensorManager
 import android.view.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -14,21 +15,29 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlinx.coroutines.channels.Channel
 
-private const val SamplePeriodMicros = 40_000
-private const val SamplePeriodNanos = SamplePeriodMicros * 1_000L
-private const val MinimumTilt = SensorManager.GRAVITY_EARTH * .12f
-private const val DirectionThreshold = .045f
-private const val AccelerationWeight = .20f
-private const val GravityWeight = .35f
+private const val SamplePeriodMicros = 20_000
+private const val GravityFilterWeight = 0.62f
+private const val AccelerationFilterWeight = 0.24f
+private const val BaseLightWeight = 0.30f
+private const val TiltLightWeight = 0.85f
+private const val VirtualLightZ = 0.80f
+private const val SmoothingTauSeconds = 0.075f
+private const val WakeThreshold = 0.004f
+private const val SettleThreshold = 0.0015f
+private const val SettleHoldNanos = 100_000_000L
+private const val MaxFrameDeltaSeconds = 0.05f
 private val DefaultLightDirection = Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY)
 private val DefaultGlassLight = mutableStateOf(DefaultLightDirection)
 
@@ -40,7 +49,16 @@ internal fun glassLightDirection(angle: Float): Offset {
     return Offset(cos(radians).toFloat(), sin(radians).toFloat())
 }
 
-/** The sensor updates a draw-only state while the activity is in the foreground. */
+/**
+ * 3D 虚拟光源向屏幕 XY 平面的连续投影：保留 Z 分量压制，
+ * 手机跨过平放或与基准光反向时投影长度自然趋零再向另一侧平滑展开，彻底消除 180° 翻转奇点。
+ */
+private fun projectTiltVectorToLight(v: Offset): Offset {
+    val len = sqrt(v.x * v.x + v.y * v.y + VirtualLightZ * VirtualLightZ)
+    return if (len > 1e-4f) Offset(v.x / len, v.y / len) else Offset.Zero
+}
+
+/** 仅在前台监听重力传感器，并以屏幕刷新率连续平滑输出无奇点 3D 投影光向量；静止收敛后自动休眠停帧。 */
 @Composable
 internal fun rememberGlassLight(
     followTilt: Boolean,
@@ -51,7 +69,59 @@ internal fun rememberGlassLight(
     val enabled by rememberUpdatedState(followTilt)
     val fixedDirection by rememberUpdatedState(glassLightDirection(fixedAngle))
     val paused by rememberUpdatedState(updatesPaused)
-    val tiltDirection = remember { mutableStateOf<Offset?>(null) }
+    val initialV = remember { fixedDirection * 0.95f }
+    val tiltDirection = remember { mutableStateOf(projectTiltVectorToLight(initialV)) }
+    val wakeChannel = remember { Channel<Unit>(Channel.CONFLATED) }
+    val tracker = remember {
+        object {
+            @Volatile var targetV: Offset = initialV
+            @Volatile var currentV: Offset = initialV
+            @Volatile var resetClock: Boolean = true
+        }
+    }
+
+    LaunchedEffect(view, followTilt) {
+        if (!followTilt) return@LaunchedEffect
+        tracker.resetClock = true
+        wakeChannel.trySend(Unit)
+        while (true) {
+            wakeChannel.receive()
+            var lastFrameNanos = 0L
+            var settledNanos = 0L
+            while (true) {
+                val frameNanos = withFrameNanos { it }
+                if (paused()) {
+                    lastFrameNanos = 0L
+                    settledNanos = 0L
+                    continue
+                }
+                if (tracker.resetClock) {
+                    tracker.resetClock = false
+                    lastFrameNanos = frameNanos
+                    continue
+                }
+                val dtNanos = if (lastFrameNanos == 0L) 0L else (frameNanos - lastFrameNanos).coerceAtLeast(0L)
+                lastFrameNanos = frameNanos
+                val dtSeconds = (dtNanos / 1_000_000_000f).coerceIn(0f, MaxFrameDeltaSeconds)
+                val target = tracker.targetV
+                val current = tracker.currentV
+                val next = if (dtSeconds > 0f) {
+                    val alpha = 1f - exp(-dtSeconds / SmoothingTauSeconds)
+                    current + (target - current) * alpha
+                } else current
+                tracker.currentV = next
+                tiltDirection.value = projectTiltVectorToLight(next)
+                val errSq = (target - next).getDistanceSquared()
+                if (errSq < SettleThreshold * SettleThreshold) {
+                    settledNanos += dtNanos
+                    if (settledNanos >= SettleHoldNanos) break
+                } else {
+                    settledNanos = 0L
+                }
+            }
+        }
+    }
+
     DisposableEffect(view, followTilt) {
         if (!followTilt) return@DisposableEffect onDispose { }
         val lifecycle = view.findViewTreeLifecycleOwner()?.lifecycle
@@ -63,32 +133,32 @@ internal fun rememberGlassLight(
             manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER),
         )
         var listening = false
-        var lastSampleAt = Long.MIN_VALUE
-        var smoothedGravity: Offset? = null
+        var smoothedQ: Offset? = null
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
-                if (!listening || paused()) return
-                if (lastSampleAt != Long.MIN_VALUE && event.timestamp - lastSampleAt < SamplePeriodNanos) return
-                lastSampleAt = event.timestamp
+                if (!listening) return
                 val x = event.values[0]
                 val y = event.values[1]
-                if (!x.isFinite() || !y.isFinite()) return
-                val reading = Offset(x, y)
-                val weight = if (event.sensor.type == Sensor.TYPE_GRAVITY) GravityWeight else AccelerationWeight
-                val filtered = smoothedGravity?.let { it + (reading - it) * weight } ?: reading
-                smoothedGravity = filtered
-                if (filtered.getDistanceSquared() < MinimumTilt * MinimumTilt) return
-                // Sensors use the device's natural axes, with y up. Compose uses display axes, with y down.
-                val displayDirection = when (view.display?.rotation) {
-                    Surface.ROTATION_90 -> Offset(filtered.y, filtered.x)
-                    Surface.ROTATION_180 -> Offset(-filtered.x, filtered.y)
-                    Surface.ROTATION_270 -> Offset(-filtered.y, -filtered.x)
-                    else -> Offset(filtered.x, -filtered.y)
+                val z = event.values[2]
+                if (!x.isFinite() || !y.isFinite() || !z.isFinite()) return
+                val mag = sqrt(x * x + y * y + z * z)
+                if (mag < 1f) return
+                val gx = x / mag
+                val gy = y / mag
+                // 传感器基于设备自然坐标系（Y 向上），先映射到当前屏幕显示坐标系（Y 向下）再平滑。
+                val displayQ = when (view.display?.rotation) {
+                    Surface.ROTATION_90 -> Offset(gy, gx)
+                    Surface.ROTATION_180 -> Offset(-gx, gy)
+                    Surface.ROTATION_270 -> Offset(-gy, -gx)
+                    else -> Offset(gx, -gy)
                 }
-                val direction = displayDirection / sqrt(displayDirection.getDistanceSquared())
-                val previous = tiltDirection.value
-                if (previous == null || (direction - previous).getDistanceSquared() >= DirectionThreshold * DirectionThreshold) {
-                    tiltDirection.value = direction
+                val weight = if (event.sensor.type == Sensor.TYPE_GRAVITY) GravityFilterWeight else AccelerationFilterWeight
+                val filtered = smoothedQ?.let { it + (displayQ - it) * weight } ?: displayQ
+                smoothedQ = filtered
+                val nextTarget = fixedDirection * BaseLightWeight + filtered * TiltLightWeight
+                tracker.targetV = nextTarget
+                if ((nextTarget - tracker.currentV).getDistanceSquared() >= WakeThreshold * WakeThreshold) {
+                    wakeChannel.trySend(Unit)
                 }
             }
 
@@ -97,12 +167,15 @@ internal fun rememberGlassLight(
         fun stop() {
             if (listening) manager.unregisterListener(listener)
             listening = false
-            smoothedGravity = null
-            lastSampleAt = Long.MIN_VALUE
+            smoothedQ = null
+            tracker.resetClock = true
         }
         fun updateRegistration() {
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                if (!listening) listening = sensors.any { manager.registerListener(listener, it, SamplePeriodMicros) }
+                if (!listening) {
+                    tracker.resetClock = true
+                    listening = sensors.any { manager.registerListener(listener, it, SamplePeriodMicros) }
+                }
             } else stop()
         }
         val observer = LifecycleEventObserver { _, _ -> updateRegistration() }
@@ -111,10 +184,10 @@ internal fun rememberGlassLight(
         onDispose {
             lifecycle.removeObserver(observer)
             stop()
-            tiltDirection.value = null
         }
     }
+
     return remember {
-        derivedStateOf { if (enabled) tiltDirection.value ?: fixedDirection else fixedDirection }
+        derivedStateOf { if (enabled) tiltDirection.value else fixedDirection }
     }
 }

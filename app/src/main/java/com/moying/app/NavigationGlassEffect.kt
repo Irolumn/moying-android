@@ -427,7 +427,7 @@ half4 catalogSample(float2 refractedCoord, float2 dispersedCoord) {
     return color;
 }
 
-// 输入原 APK 解析法线；输出同一方向高光（45 度、线性 falloff）。
+// 输入原 APK 解析法线；输出连续双边高光（亮瓣/暗瓣柔切，消除直边过零突变）。
 float3 catalogHighlight(float2 point, float2 halfSize, float radius, float sd, float2 light) {
     float width = max(highlightWidth, 0.5);
     if (-sd >= width * 1.5) return float3(0.0);
@@ -435,7 +435,13 @@ float3 catalogHighlight(float2 point, float2 halfSize, float radius, float sd, f
     float2 grad = gradSdRoundedRect(point, halfSize, gradRadius);
     float d = dot(grad, light);
     float edge = 1.0 - smoothstep(width * 0.5, width * 1.5, max(-sd, 0.0));
-    return float3(step(0.0, d), edge * pow(abs(d), highlightFalloff), edge);
+    float bright = smoothstep(0.0, 0.45, d);
+    float dark = smoothstep(0.0, 0.55, -d) * 0.38;
+    float lobe = bright + dark;
+    float tone = lobe > 0.0001 ? (bright / lobe) : 0.5;
+    float clampedLobe = clamp(lobe, 0.0, 1.0);
+    float falloff = clampedLobe > 0.0001 ? pow(clampedLobe, highlightFalloff) : 0.0;
+    return float3(tone, edge * falloff, edge);
 }
 
 half4 main(float2 coord) {
@@ -451,7 +457,10 @@ half4 main(float2 coord) {
     float mappedSd = sd;
     float2 dispersedCoord = float2(0.0);
     float3 capsuleLight = float3(0.0);
-    float2 light = normalize(lightDirection + (touch / max(size, float2(1.0)) - 0.5) * press);
+    // 保留 3D 投影光向量在 XY 平面内的长度（<=1），平放过零时高光自然柔和衰减，不因强制归一化制造 180° 跳变。
+    float2 rawLight = lightDirection + (touch / max(size, float2(1.0)) - 0.5) * press;
+    float rawLightLen = length(rawLight);
+    float2 light = rawLightLen > 1.0 ? (rawLight / rawLightLen) : rawLight;
     if (capsuleRefraction > 0.0) {
         float2 capsuleHalf = (capsule.zw - capsule.xy) * 0.5;
         float2 capsulePoint = point - (capsule.xy + capsule.zw) * 0.5;
@@ -506,6 +515,8 @@ half4 main(float2 coord) {
     if (ambientHighlightWeight > 0.0) {
         half3 ambient = mix(color, half3(half(shellLight.x)), half(shellLight.y * highlight));
         ambient = mix(ambient, half3(half(capsuleLight.x)), half(capsuleLight.y * highlight));
+        // 常驻微弱玻璃边底光，确保手机平放方向光趋零时边缘仍保持通透轮廓。
+        ambient += half3(half(shellLight.z * 0.10 * highlight));
         color = mix(color, ambient, half(ambientHighlightWeight));
     }
     float directionalAdd = 1.0 - ambientHighlightWeight - plainHighlightWeight;

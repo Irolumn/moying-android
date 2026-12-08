@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -363,37 +364,89 @@ internal fun CapsulePanelHost(
             val frameWidth = interpolate(anchor.width, targetWidth.toFloat(), horizontal).roundToInt().coerceIn(1, width.coerceAtLeast(1))
             val frameHeight = interpolate(anchor.height, bodyHeight.toFloat(), vertical).roundToInt().coerceIn(1, height.coerceAtLeast(1))
             val x = interpolate(anchor.left, targetX, horizontal).roundToInt().coerceIn(0, (width - frameWidth).coerceAtLeast(0))
-            // 顶部弹窗纵向略先脱离源按钮，在展开中后段留出完整的悬空拉丝水桥与收细断丝视野。
-            val travelY = if (isTopPopover) (1f - (1f - vertical) * (1f - vertical)).coerceIn(0f, 1f) else vertical
+            // 统一线性纵向轨迹：展开初期紧贴源按钮拉出规整悬链面液桥，中后段干脆收细断丝，绝不提前弹出乱块。
+            val travelY = vertical
             val y = (interpolate(anchor.top, targetY, travelY) + sheetDragOffset.value).roundToInt().coerceAtLeast(0)
             val radius = interpolate(anchor.height / 2f, Theme.Appearance.PanelRadius.toPx(), visibility)
             val panelRect = Rect(x.toFloat(), y.toFloat(), (x + frameWidth).toFloat(), (y + frameHeight).toFloat())
             val dxGap = max(0f, max(panelRect.left - anchor.right, anchor.left - panelRect.right))
             val dyGap = max(0f, max(panelRect.top - anchor.bottom, anchor.top - panelRect.bottom))
             val gapPx = hypot(dxGap, dyGap)
-            // 数学融桥条件：k > 2 * gap 时形成曲面液柱，随后随 phaseEnvelope 收细至 k < 2 * gap 干净断丝。
-            val phaseEnvelope = when {
-                reducedMotion -> 0f
-                visibility <= 0.01f -> 0f
-                visibility < 0.68f -> (visibility / 0.12f).coerceIn(0f, 1f)
-                visibility < 0.93f -> {
-                    val u = (visibility - 0.68f) / 0.25f
-                    (1f - u * u * (3f - 2f * u)).coerceIn(0f, 1f)
-                }
-                else -> 0f
+
+            val anchorR = min(anchor.width, anchor.height) * 0.5f
+            val maxBridgeGap = min(anchorR * 2.2f, 52.dp.toPx()).coerceAtLeast(12.dp.toPx())
+            val thinStartGap = anchorR * 0.45f
+            val gapStretch = ((gapPx - thinStartGap) / (maxBridgeGap - thinStartGap).coerceAtLeast(1f)).coerceIn(0f, 1f)
+            if (!isActive || visibility < 0.08f) lastGeometry.openBridgeBroken = false
+            val rawStretch = if (isActive) {
+                val openPhaseStretch = ((visibility - 0.34f) / (0.76f - 0.34f)).coerceIn(0f, 1f)
+                max(gapStretch, openPhaseStretch)
+            } else {
+                // 关闭时大面板先收缩靠近，仅在最后一段接近按钮时重建规整液桥吸入按钮，绝不在满宽卡片上鼓包。
+                val closePhaseStretch = ((visibility - 0.14f) / (0.60f - 0.14f)).coerceIn(0f, 1f)
+                max(gapStretch, closePhaseStretch)
             }
-            val bridgeReachPx = 92.dp.toPx()
-            val bridgeFadePx = 56.dp.toPx()
-            val distanceGate = 1f - ((gapPx - bridgeReachPx).coerceAtLeast(0f) / bridgeFadePx).coerceIn(0f, 1f)
-            val targetK = (gapPx * 2.35f + 46.dp.toPx()).coerceAtMost(240.dp.toPx())
-            val fusionRadiusPx = targetK * phaseEnvelope * distanceGate
+            if (isActive && rawStretch >= 0.995f) lastGeometry.openBridgeBroken = true
+            val stretch = if (reducedMotion || (isActive && lastGeometry.openBridgeBroken)) 1f else rawStretch
+            val smoothS = stretch * stretch * (3f - 2f * stretch)
+
+            // 端部半宽与小润湿倒角（按按钮半径 R 尺度约束：4–7dp，保证按钮与面板轮廓规整不鼓包）。
+            val neckEndA = anchorR * 0.54f
+            val neckEndP = anchorR * 0.68f
+            val maxEnd = max(neckEndA, neckEndP)
+            val fullWaist = anchorR * 0.40f
+            val anchorFilletBase = 5.5.dp.toPx()
+            val panelFilletBase = 7.0.dp.toPx()
+            val neckWaist: Float
+            val anchorFilletPx: Float
+            val panelFilletPx: Float
+            if (smoothS <= 0.68f) {
+                val u = smoothS / 0.68f
+                neckWaist = fullWaist * (1f - u)
+                anchorFilletPx = anchorFilletBase * (1f - 0.25f * u)
+                panelFilletPx = panelFilletBase * (1f - 0.25f * u)
+            } else {
+                // 过零后腰径平滑转负，自动分裂为两端对称液滴尖端回缩入按钮与面板，零跳变断丝。
+                val retract = ((smoothS - 0.68f) / 0.32f).coerceIn(0f, 1f)
+                neckWaist = -(maxEnd + 2.dp.toPx()) * retract
+                anchorFilletPx = anchorFilletBase * 0.75f * (1f - retract)
+                panelFilletPx = panelFilletBase * 0.75f * (1f - retract)
+            }
+
+            // 按本趟目标路径锁定连接边，避免中途方向切换；面板端附着点安全钳在直边内，绝不拉歪圆角。
+            val anchorAbove = (targetY + bodyHeight * 0.5f) >= anchor.center.y
+            val pAx = anchor.center.x
+            val pAy = if (anchorAbove) anchor.bottom - anchorR * 0.35f else anchor.top + anchorR * 0.35f
+            val safeInset = min(radius + neckEndP + panelFilletBase, panelRect.width * 0.5f)
+            val pPx = pAx.coerceIn(panelRect.left + safeInset, panelRect.right - safeInset)
+            val pPy = if (anchorAbove) panelRect.top + min(radius * 0.32f, 7.dp.toPx()) else panelRect.bottom - min(radius * 0.32f, 7.dp.toPx())
+            val hasStraightEdge = panelRect.width >= anchor.width * 1.12f
+            val bridgeActive = !reducedMotion && visibility > 0.015f && stretch < 0.995f &&
+                abs(pPy - pAy) >= 6.dp.toPx() && hasStraightEdge
+            // 刚从按钮萌出且仍有重合时用克制的小融合圆角维持单一胶囊平滑过渡。
+            val overlapFactor = (1f - (gapPx / 6.dp.toPx()).coerceIn(0f, 1f)) * (1f - smoothS)
+            val overlapFilletPx = if (!reducedMotion && visibility > 0.01f && overlapFactor > 0.01f) {
+                8.dp.toPx() * overlapFactor
+            } else 0f
+            val neckVisualStrength = if (bridgeActive) {
+                val rampIn = ((smoothS - 0.04f) / 0.18f).coerceIn(0f, 1f)
+                val rampOut = (1f - ((smoothS - 0.62f) / 0.28f).coerceIn(0f, 1f))
+                rampIn * rampOut
+            } else 0f
+
             val restingBlend = if (reducedMotion) 1f else ((visibility - 0.91f) / 0.07f).coerceIn(0f, 1f)
             val morphActive = !reducedMotion && restingBlend < 0.999f
 
-            val unionLeft = floor(min(anchor.left, panelRect.left)).toInt().coerceIn(0, (width - 1).coerceAtLeast(0))
-            val unionTop = floor(min(anchor.top, panelRect.top)).toInt().coerceIn(0, (height - 1).coerceAtLeast(0))
-            val unionRight = ceil(max(anchor.right, panelRect.right)).toInt().coerceIn(unionLeft + 1, width.coerceAtLeast(unionLeft + 1))
-            val unionBottom = ceil(max(anchor.bottom, panelRect.bottom)).toInt().coerceIn(unionTop + 1, height.coerceAtLeast(unionTop + 1))
+            // 外扩绘制边界留白（含倒角、桥肩、描边与抗锯齿余量），彻底消除边缘被裁成平边直线的穿帮。
+            val bleedPx = ceil(max(max(anchorFilletPx, panelFilletPx), overlapFilletPx) + 12.dp.toPx()).toInt()
+            val bridgeMinX = if (bridgeActive) min(pAx - neckEndA, pPx - neckEndP) else anchor.left
+            val bridgeMaxX = if (bridgeActive) max(pAx + neckEndA, pPx + neckEndP) else anchor.right
+            val bridgeMinY = if (bridgeActive) min(pAy, pPy) else anchor.top
+            val bridgeMaxY = if (bridgeActive) max(pAy, pPy) else anchor.bottom
+            val unionLeft = (floor(min(min(anchor.left, panelRect.left), bridgeMinX)).toInt() - bleedPx).coerceIn(0, (width - 1).coerceAtLeast(0))
+            val unionTop = (floor(min(min(anchor.top, panelRect.top), bridgeMinY)).toInt() - bleedPx).coerceIn(0, (height - 1).coerceAtLeast(0))
+            val unionRight = (ceil(max(max(anchor.right, panelRect.right), bridgeMaxX)).toInt() + bleedPx).coerceIn(unionLeft + 1, width.coerceAtLeast(unionLeft + 1))
+            val unionBottom = (ceil(max(max(anchor.bottom, panelRect.bottom), bridgeMaxY)).toInt() + bleedPx).coerceIn(unionTop + 1, height.coerceAtLeast(unionTop + 1))
             val unionW = (unionRight - unionLeft).coerceAtLeast(1)
             val unionH = (unionBottom - unionTop).coerceAtLeast(1)
 
@@ -402,7 +455,16 @@ internal fun CapsulePanelHost(
             morphGeometry.anchorRadiusPx = anchor.height / 2f
             morphGeometry.panelLocal = panelRect.translate(-unionLeft.toFloat(), -unionTop.toFloat())
             morphGeometry.panelRadiusPx = radius
-            morphGeometry.fusionRadiusPx = fusionRadiusPx
+            morphGeometry.bridgePointA = Offset(pAx - unionLeft.toFloat(), pAy - unionTop.toFloat())
+            morphGeometry.bridgePointP = Offset(pPx - unionLeft.toFloat(), pPy - unionTop.toFloat())
+            morphGeometry.neckEndA = neckEndA
+            morphGeometry.neckEndP = neckEndP
+            morphGeometry.neckWaist = neckWaist
+            morphGeometry.bridgeActive = bridgeActive
+            morphGeometry.anchorFilletPx = anchorFilletPx
+            morphGeometry.panelFilletPx = panelFilletPx
+            morphGeometry.overlapFilletPx = overlapFilletPx
+            morphGeometry.neckVisualStrength = neckVisualStrength
             morphGeometry.expansion = visibility
 
             val morphGlass = measurables[0].measure(
@@ -430,12 +492,20 @@ internal fun CapsulePanelHost(
                         alpha = 1f - restingBlend
                     }
                 }
-                body?.placeWithLayer(x, y) {
-                    alpha = ((visibility - Theme.PanelMotion.ContentStart) / (1f - Theme.PanelMotion.ContentStart)).coerceIn(0f, 1f)
-                    scaleX = bounceScaleX
-                    scaleY = bounceScaleY
-                    shape = PanelRevealShape(frameWidth.toFloat(), frameHeight.toFloat(), radius)
-                    clip = true
+                // 仅当面板展开宽度与高度足够完整容纳正文时才渐显，收起时先干净淡出再缩窄，杜绝半截文字裁切穿帮。
+                val widthFit = ((frameWidth / targetWidth.toFloat()) - 0.76f) / 0.21f
+                val heightFit = ((frameHeight / bodyHeight.toFloat()) - 0.68f) / 0.26f
+                val rawContentAlpha = if (reducedMotion) visibility else min(widthFit, heightFit).coerceIn(0f, 1f)
+                val contentAlpha = rawContentAlpha * rawContentAlpha * (3f - 2f * rawContentAlpha)
+                val contentScale = if (reducedMotion) 1f else (0.965f + 0.035f * contentAlpha)
+                if (contentAlpha > 0.002f) {
+                    body?.placeWithLayer(x, y) {
+                        alpha = contentAlpha
+                        scaleX = bounceScaleX * contentScale
+                        scaleY = bounceScaleY * contentScale
+                        shape = PanelRevealShape(frameWidth.toFloat(), frameHeight.toFloat(), radius)
+                        clip = true
+                    }
                 }
                 // 源胶囊图标始终留在原按钮位，展开期间清晰展示“面板从这枚按钮里拉丝扯出”，点击也可顺滑吸回关闭。
                 glyph.place(anchorX, anchorY)
@@ -448,6 +518,7 @@ internal fun CapsulePanelHost(
 private class PanelGeometry {
     var bodyHeight = 1
     var anchor: Rect? = null
+    var openBridgeBroken = false
 }
 
 private fun interpolate(start: Float, end: Float, fraction: Float) = start + (end - start) * fraction

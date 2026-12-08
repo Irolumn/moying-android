@@ -39,22 +39,31 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
-/** 同帧由 CapsulePanelHost 的 Layout 写入、由 LiquidMorphGlassSurface 的 Draw 阶段零重组读取的几何快照。 */
+/** 同帧由 CapsulePanelHost 的 Layout 写入、由 LiquidMorphGlassSurface 的 Draw 阶段零重组读取的三体几何快照。 */
 @Stable
 internal class LiquidMorphGeometry {
     var anchorLocal: Rect = Rect.Zero
     var anchorRadiusPx: Float = 0f
     var panelLocal: Rect = Rect.Zero
     var panelRadiusPx: Float = 0f
-    var fusionRadiusPx: Float = 0f
+    var bridgePointA: Offset = Offset.Zero
+    var bridgePointP: Offset = Offset.Zero
+    var neckEndA: Float = 0f
+    var neckEndP: Float = 0f
+    var neckWaist: Float = 0f
+    var bridgeActive: Boolean = false
+    var anchorFilletPx: Float = 0f
+    var panelFilletPx: Float = 0f
+    var overlapFilletPx: Float = 0f
+    var neckVisualStrength: Float = 0f
     var expansion: Float = 0f
     var active: Boolean = false
 }
 
 /**
- * 按钮 ↔ 面板「粘连拉丝」液态玻璃融桥渲染层：
- * 光学公式与 NavigationGlassEffect 的 SCROLL（顶栏按钮）和 OSHIN_PANEL（展开面板）严格对齐：
- * 源按钮侧保持 SCROLL 光学、面板侧随展开进度平滑插值到 OSHIN_PANEL、液桥区无缝渐变过渡，杜绝大小变化与交接时的跳色/闪暗。
+ * 按钮 ↔ 面板「悬链面细颈液桥」液态玻璃渲染层：
+ * 保持源按钮与展开面板各自轮廓规整，通过对称悬链面液桥与局部小润湿倒角连接并自然收细断丝，
+ * 光学与 NavigationGlassEffect 的 SCROLL / OSHIN_PANEL 及 3D 连续光效严格对齐。
  */
 @Composable
 internal fun LiquidMorphGlassSurface(
@@ -95,7 +104,6 @@ internal fun LiquidMorphGlassSurface(
                     val curAnchorRadius = geometry.anchorRadiusPx
                     val curPanel = geometry.panelLocal
                     val curPanelRadius = geometry.panelRadiusPx
-                    val curFusion = geometry.fusionRadiusPx
                     val tuning = tuningState.value
                     val clampedExpansion = geometry.expansion.coerceIn(0f, 1f)
                     val sourceCoords = backdrop?.coordinates?.takeIf { it.isAttached }
@@ -110,11 +118,7 @@ internal fun LiquidMorphGlassSurface(
                         else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY)
                         activeEffect.update(
                             padding = padding,
-                            anchor = curAnchor,
-                            anchorRadius = curAnchorRadius,
-                            panel = curPanel,
-                            panelRadius = curPanelRadius,
-                            fusionRadius = curFusion,
+                            geometry = geometry,
                             expansion = clampedExpansion,
                             tint = surfaceTint,
                             tuning = tuning,
@@ -137,12 +141,12 @@ internal fun LiquidMorphGlassSurface(
                         }
                         translate(-padding, -padding) { drawLayer(glassLayer) }
                     } else {
-                        // API < 33 降级：透明度直接沿用 tuning.translucentOpacity，与 AmbientGlassSurface 完全一致无跳色。
+                        // API < 33 降级：透明度与 AmbientGlassSurface 一致，仅在液桥未断丝时绘制对称凹面路径。
                         val fill = surfaceTint.copy(alpha = tuning.translucentOpacity)
                         val rim = Brush.verticalGradient(listOf(Theme.NavGlass.TopRim, Theme.NavGlass.QuietRim, Theme.NavGlass.BottomRim))
                         val stroke = Theme.NavGlass.OuterStroke.toPx()
-                        if (curFusion > 2f) {
-                            buildFallbackBridgePath(fallbackPath, curAnchor, curPanel, curFusion)
+                        if (geometry.bridgeActive && geometry.neckWaist > 1f) {
+                            buildFallbackBridgePath(fallbackPath, geometry)
                             drawPath(fallbackPath, fill)
                             drawPath(fallbackPath, rim, style = Stroke(stroke))
                         }
@@ -156,31 +160,20 @@ internal fun LiquidMorphGlassSurface(
     )
 }
 
-/** 构造凹面贝塞尔液桥轮廓，供 API < 33 降级时呈现按钮向面板拉伸的液态粘连感。 */
-private fun buildFallbackBridgePath(path: Path, anchor: Rect, panel: Rect, fusionRadius: Float) {
+/** 构造对称凹面贝塞尔液桥轮廓，供 API < 33 降级渲染。 */
+private fun buildFallbackBridgePath(path: Path, geometry: LiquidMorphGeometry) {
     path.reset()
-    val topRect = if (anchor.center.y <= panel.center.y) anchor else panel
-    val bottomRect = if (anchor.center.y <= panel.center.y) panel else anchor
-    val gap = (bottomRect.top - topRect.bottom).coerceAtLeast(0f)
-    if (fusionRadius <= gap * 1.6f) return
-    val neckStrength = ((fusionRadius - gap * 1.6f) / fusionRadius.coerceAtLeast(1f)).coerceIn(0f, 1f)
-    val ax = topRect.center.x
-    val px = bottomRect.center.x.coerceIn(
-        topRect.left - topRect.width * 0.5f,
-        topRect.right + topRect.width * 0.5f,
-    )
-    val halfTop = (topRect.width * 0.38f * (0.45f + 0.55f * neckStrength)).coerceAtLeast(4f)
-    val halfBottom = (min(bottomRect.width * 0.34f, topRect.width * 0.72f) * (0.45f + 0.55f * neckStrength)).coerceAtLeast(5f)
-    val startY = topRect.bottom - topRect.height * 0.25f
-    val endY = bottomRect.top + bottomRect.height * 0.22f
-    val midY = (startY + endY) * 0.5f
-    val pinch = (0.36f + 0.30f * (1f - neckStrength)).coerceIn(0.25f, 0.72f)
-    val midCenterX = (ax + px) * 0.5f
-    val waistHalf = min(halfTop, halfBottom) * (1f - pinch)
-    path.moveTo(ax - halfTop, startY)
-    path.quadraticTo(midCenterX - waistHalf, midY, px - halfBottom, endY)
-    path.lineTo(px + halfBottom, endY)
-    path.quadraticTo(midCenterX + waistHalf, midY, ax + halfTop, startY)
+    val pA = geometry.bridgePointA
+    val pP = geometry.bridgePointP
+    val rA = geometry.neckEndA.coerceAtLeast(2f)
+    val rP = geometry.neckEndP.coerceAtLeast(2f)
+    val rW = geometry.neckWaist.coerceIn(1f, min(rA, rP))
+    val midX = (pA.x + pP.x) * 0.5f
+    val midY = (pA.y + pP.y) * 0.5f
+    path.moveTo(pA.x - rA, pA.y)
+    path.quadraticTo(midX - rW, midY, pP.x - rP, pP.y)
+    path.lineTo(pP.x + rP, pP.y)
+    path.quadraticTo(midX + rW, midY, pA.x + rA, pA.y)
     path.close()
 }
 
@@ -189,11 +182,7 @@ internal interface LiquidMorphEffect {
 
     fun update(
         padding: Float,
-        anchor: Rect,
-        anchorRadius: Float,
-        panel: Rect,
-        panelRadius: Float,
-        fusionRadius: Float,
+        geometry: LiquidMorphGeometry,
         expansion: Float,
         tint: Color,
         tuning: GlassTuning,
@@ -221,24 +210,42 @@ private class Api33LiquidMorphEffect(private val density: Float) : LiquidMorphEf
 
     override fun update(
         padding: Float,
-        anchor: Rect,
-        anchorRadius: Float,
-        panel: Rect,
-        panelRadius: Float,
-        fusionRadius: Float,
+        geometry: LiquidMorphGeometry,
         expansion: Float,
         tint: Color,
         tuning: GlassTuning,
         lightDirection: Offset,
     ) {
+        val anchor = geometry.anchorLocal
+        val panel = geometry.panelLocal
         val lensScale = tuning.refraction / GlassTuning.Default.refraction
         val smoothExp = expansion * expansion * (3f - 2f * expansion)
         shader.setFloatUniform("padding", padding)
         shader.setFloatUniform("anchorRect", anchor.left, anchor.top, anchor.right, anchor.bottom)
-        shader.setFloatUniform("anchorRadius", anchorRadius)
+        shader.setFloatUniform("anchorRadius", geometry.anchorRadiusPx)
         shader.setFloatUniform("panelRect", panel.left, panel.top, panel.right, panel.bottom)
-        shader.setFloatUniform("panelRadius", panelRadius)
-        shader.setFloatUniform("fusionRadius", max(fusionRadius, 0f))
+        shader.setFloatUniform("panelRadius", geometry.panelRadiusPx)
+        shader.setFloatUniform(
+            "bridgePoints",
+            geometry.bridgePointA.x,
+            geometry.bridgePointA.y,
+            geometry.bridgePointP.x,
+            geometry.bridgePointP.y,
+        )
+        shader.setFloatUniform(
+            "bridgeProfile",
+            max(geometry.neckEndA, 0.5f),
+            max(geometry.neckEndP, 0.5f),
+            geometry.neckWaist,
+            if (geometry.bridgeActive) 1f else 0f,
+        )
+        shader.setFloatUniform(
+            "bridgeFillets",
+            max(geometry.anchorFilletPx, 0f),
+            max(geometry.panelFilletPx, 0f),
+            max(geometry.overlapFilletPx, 0f),
+            geometry.neckVisualStrength.coerceIn(0f, 1f),
+        )
         shader.setFloatUniform("expansion", smoothExp)
 
         // 起点严格对齐顶栏 SCROLL 按钮光学，终点严格对齐展开态 OSHIN_PANEL 面板光学。
@@ -251,25 +258,23 @@ private class Api33LiquidMorphEffect(private val density: Float) : LiquidMorphEf
         shader.setFloatUniform("scrollRefraction", scrollRefraction)
         shader.setFloatUniform("panelRefraction", panelRefraction)
 
-        val hasBridge = if (fusionRadius > 1f) (fusionRadius / (46f * density)).coerceIn(0f, 1f) else 0f
-        shader.setFloatUniform("neckDispersion", 0.55f * hasBridge)
+        val bridgeStrength = geometry.neckVisualStrength.coerceIn(0f, 1f)
+        shader.setFloatUniform("neckDispersion", 0.42f * bridgeStrength)
         shader.setFloatUniform("highlightWidth", Theme.GlassTuning.HighlightWidth.value * density)
         val scrollHighlight = Theme.GlassTuning.Highlight * (tuning.highlight * 2f)
         val panelHighlight = Theme.CatalogGlass.PlainHighlight * (tuning.highlight * 2f)
         shader.setFloatUniform("scrollHighlight", scrollHighlight)
         shader.setFloatUniform("panelHighlight", panelHighlight)
-        shader.setFloatUniform("neckSheen", (if (Theme.isDark) 0.08f else 0.14f) * hasBridge)
+        shader.setFloatUniform("neckSheen", (if (Theme.isDark) 0.06f else 0.11f) * bridgeStrength)
 
         val satScale = tuning.saturation * 2f
         shader.setFloatUniform("scrollSaturation", Theme.NavGlass.Saturation * satScale)
         shader.setFloatUniform("panelSaturation", 1.5f * satScale)
         shader.setFloatUniform("panelBrightness", if (!Theme.isDark) 0.20f else 0f)
         shader.setFloatUniform("lightDirection", lightDirection.x, lightDirection.y)
-        // tintAlpha 与 AmbientGlassSurface 保持严格一致（tuning.tintStrength），起止零跳色。
         shader.setFloatUniform("tintAlpha", tuning.tintStrength)
         shader.setColorUniform("tint", tint.toArgb())
 
-        // 模糊半径从按钮（SCROLL）连续平滑插值到面板（OSHIN_PANEL），消除首帧模糊跳变。
         val scrollBlurDp = catalogBlurRadius(CatalogGlassStyle.SCROLL, 0f, tuning)
         val panelBlurDp = catalogBlurRadius(CatalogGlassStyle.OSHIN_PANEL, 0f, tuning, panelExpansion = 1f)
         val blurPx = (scrollBlurDp + (panelBlurDp - scrollBlurDp) * smoothExp) * density
@@ -284,9 +289,10 @@ private class Api33LiquidMorphEffect(private val density: Float) : LiquidMorphEf
 }
 
 /**
- * 与 NavigationGlassEffect 同源光学公式的液态玻璃 Metaball 融合着色器：
- * 通过 dA - dP 计算每个像素归属源按钮（SCROLL）还是展开面板（OSHIN_PANEL），
- * 在融合液桥上平滑渐变光学参数，消除从小到大展开与交接时的任何色彩断层。
+ * 三体悬链面液桥着色器：
+ * 1) 源按钮与面板保持规整圆角矩形轮廓；
+ * 2) 液桥采用三次 Hermite 垂直切入中心线 + 悬链面 cosh(1.6s) 沙漏剖面 + 局部梯度长度校正；
+ * 3) 腰径平滑过零转负自动形成双尖端对称断丝回缩，配合局部小润湿倒角（4–7dp），无大包块与裁平穿帮。
  */
 private const val LIQUID_MORPH_SHADER = """
 uniform shader content;
@@ -295,7 +301,9 @@ uniform float4 anchorRect;
 uniform float anchorRadius;
 uniform float4 panelRect;
 uniform float panelRadius;
-uniform float fusionRadius;
+uniform float4 bridgePoints;
+uniform float4 bridgeProfile;
+uniform float4 bridgeFillets;
 uniform float expansion;
 uniform float scrollLensHeight;
 uniform float panelLensHeight;
@@ -338,12 +346,53 @@ float sdPanel(float2 p) {
     return sdRoundedRect(p - c, h, r);
 }
 
+float sdNeck(float2 p) {
+    float2 pA = bridgePoints.xy;
+    float2 pP = bridgePoints.zw;
+    float spanY = pP.y - pA.y;
+    if (abs(spanY) < 1.0) return 1e5;
+    float u = clamp((p.y - pA.y) / spanY, 0.0, 1.0);
+    // 三次 Hermite S 曲线中心线，在按钮与面板两端均垂直切入（导数为 0）。
+    float h = u * u * (3.0 - 2.0 * u);
+    float cx = mix(pA.x, pP.x, h);
+    float dcx_dy = ((pP.x - pA.x) * 6.0 * u * (1.0 - u)) / spanY;
+    // 悬链面剖面：(cosh(1.6 * s) - 1) / (cosh(1.6) - 1)，s=0 在腰部（导数为 0，左右无缝 C1 衔接）。
+    float s = abs(2.0 * u - 1.0);
+    float ePos = exp(1.6 * s);
+    float eNeg = exp(-1.6 * s);
+    float coshNorm = (0.5 * (ePos + eNeg) - 1.0) / 1.5774645;
+    float sinhNorm = (0.5 * (ePos - eNeg) * 1.6) / 1.5774645;
+    float rEnd = u < 0.5 ? bridgeProfile.x : bridgeProfile.y;
+    float rWaist = bridgeProfile.z;
+    float rHalf = rWaist + (rEnd - rWaist) * coshNorm;
+    float ds_du = u < 0.5 ? -2.0 : 2.0;
+    float dr_dy = ((rEnd - rWaist) * sinhNorm * ds_du) / spanY;
+    float dx = p.x - cx;
+    float side = dx >= 0.0 ? 1.0 : -1.0;
+    float slope = dcx_dy + side * dr_dy;
+    float latDist = (abs(dx) - rHalf) / sqrt(1.0 + slope * slope);
+    float yMin = min(pA.y, pP.y);
+    float yMax = max(pA.y, pP.y);
+    float midY = 0.5 * (yMin + yMax);
+    float halfSpanY = 0.5 * (yMax - yMin);
+    float dY = abs(p.y - midY) - halfSpanY;
+    return length(max(float2(latDist, dY), 0.0)) + min(max(latDist, dY), 0.0);
+}
+
 float sdMorph(float2 p) {
-    return smin(sdAnchor(p), sdPanel(p), fusionRadius);
+    float dA = sdAnchor(p);
+    float dP = sdPanel(p);
+    if (bridgeProfile.w > 0.5) {
+        float dN = sdNeck(p);
+        float dAB = smin(dA, dN, bridgeFillets.x);
+        float dAll = smin(dAB, dP, bridgeFillets.y);
+        return bridgeFillets.z > 0.1 ? smin(dAll, smin(dA, dP, bridgeFillets.z), 1.5) : dAll;
+    }
+    return bridgeFillets.z > 0.1 ? smin(dA, dP, bridgeFillets.z) : min(dA, dP);
 }
 
 float2 gradMorph(float2 p) {
-    float eps = 1.5;
+    float eps = 1.25;
     float gx = sdMorph(p + float2(eps, 0.0)) - sdMorph(p - float2(eps, 0.0));
     float gy = sdMorph(p + float2(0.0, eps)) - sdMorph(p - float2(0.0, eps));
     float2 g = float2(gx, gy);
@@ -354,18 +403,21 @@ half4 main(float2 coord) {
     float2 point = coord - padding;
     float dA = sdAnchor(point);
     float dP = sdPanel(point);
-    float sd = smin(dA, dP, fusionRadius);
+    float dN = bridgeProfile.w > 0.5 ? sdNeck(point) : 1e5;
+    float sd = sdMorph(point);
     float mask = 1.0 - smoothstep(-0.75, 0.75, sd);
     if (mask <= 0.0) return half4(0.0);
 
-    // 逐像素归属权重：源按钮侧保持 0（SCROLL 按钮原色），面板侧随展开平滑升至 expansion（OSHIN_PANEL 目标色）。
-    float blendBand = max(fusionRadius * 0.45, 16.0);
+    // 逐像素归属权重：源按钮保持 SCROLL 原色，面板侧平滑升至 OSHIN_PANEL，液桥区自然线性过渡。
+    float blendBand = max(max(bridgeFillets.x, bridgeFillets.y) * 2.2, 16.0);
     float pixelPanelWeight = smoothstep(-blendBand, blendBand, dA - dP);
     float panelMix = pixelPanelWeight * expansion;
 
     float neckFactor = 0.0;
-    if (fusionRadius > 1.0) {
-        neckFactor = exp(-abs(dA - dP) / max(fusionRadius * 0.34, 1.0));
+    if (bridgeProfile.w > 0.5 && bridgeFillets.w > 0.001) {
+        float nearNeck = 1.0 - smoothstep(0.0, max(bridgeFillets.y * 2.5, 10.0), max(dN, 0.0));
+        float awayFromBodies = smoothstep(-2.0, 6.0, min(dA, dP));
+        neckFactor = nearNeck * awayFromBodies * bridgeFillets.w;
     }
 
     float2 grad = gradMorph(point);
@@ -375,7 +427,7 @@ half4 main(float2 coord) {
     if (lensH > 0.0 && lensAmt > 0.0 && -sd < lensH) {
         float t = clamp(1.0 - max(-sd, 0.0) / lensH, 0.0, 1.0);
         float arc = 1.0 - sqrt(max(1.0 - t * t, 0.0));
-        disp = -arc * lensAmt * (1.0 + 0.22 * neckFactor) * grad;
+        disp = -arc * lensAmt * (1.0 + 0.16 * neckFactor) * grad;
     }
 
     float2 sampleCoord = coord + disp;
@@ -398,17 +450,23 @@ half4 main(float2 coord) {
     color += half3(half(panelBrightness * panelMix));
     color = mix(color, tint.rgb, half(tintAlpha));
 
-    // 与 NavigationGlassEffect 完全一致的高光权重插值（SCROLL 环境方向高光 → OSHIN_PANEL 柔和包边高光）。
+    // 与 NavigationGlassEffect 严格对齐：保留 3D 投影光长度与双边柔光瓣，零过零突变、零交接色差。
     float hw = max(highlightWidth, 0.5);
     if (-sd < hw * 1.6) {
         float edge = 1.0 - smoothstep(hw * 0.5, hw * 1.5, max(-sd, 0.0));
-        float2 light = normalize(lightDirection);
+        float lightLen = length(lightDirection);
+        float2 light = lightLen > 1.0 ? (lightDirection / lightLen) : lightDirection;
         float dLight = dot(grad, light);
+        float bright = smoothstep(0.0, 0.45, dLight);
+        float dark = smoothstep(0.0, 0.55, -dLight) * 0.38;
+        float lobe = bright + dark;
+        float tone = lobe > 0.0001 ? (bright / lobe) : 0.5;
         float hl = mix(scrollHighlight, panelHighlight, panelMix);
         float ambientWeight = 1.0 - panelMix;
         float plainWeight = panelMix;
         if (ambientWeight > 0.0) {
-            half3 ambient = mix(color, half3(half(step(0.0, dLight))), half(edge * abs(dLight) * hl));
+            half3 ambient = mix(color, half3(half(tone)), half(edge * clamp(lobe, 0.0, 1.0) * hl));
+            ambient += half3(half(edge * 0.10 * hl));
             color = mix(color, ambient, half(ambientWeight));
         }
         color += half3(half(edge * plainWeight * hl));
