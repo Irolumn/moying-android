@@ -169,16 +169,31 @@ private fun BackgroundReadabilityScrim(
     val scrim = Theme.Background.ImageScrim
     val scrimTone = Theme.Background.ImageScrimTone
     val builtIn = wallpaper != null
-    val bodyTarget = if (builtIn) (if (darkTheme) .39f else .70f) else Theme.Background.ImageTargetTone
-    val headerTarget = if (builtIn) (if (darkTheme) .34f else .78f) else Theme.Background.ImageHeaderTargetTone
-    val softnessFloor = wallpaperSoftness.coerceIn(0f, 1f) * if (darkTheme) .28f else .22f
+    // 浅色模式大幅收敛白膜滤镜，保留壁纸原本色彩与通透感；仅在极暗壁纸或顶部文字区做克制提亮，柔化归零时可完全无白膜。
+    val bodyTarget = when {
+        darkTheme -> if (builtIn) .39f else Theme.Background.ImageTargetTone
+        else -> .48f
+    }
+    val headerTarget = when {
+        darkTheme -> if (builtIn) .34f else Theme.Background.ImageHeaderTargetTone
+        else -> .58f
+    }
+    val maxBodyAlpha = when {
+        darkTheme -> if (builtIn) .72f else Theme.Background.ImageMaxScrimAlpha
+        else -> .12f
+    }
+    val maxHeaderAlpha = when {
+        darkTheme -> if (builtIn) .80f else Theme.Background.ImageHeaderMaxAlpha
+        else -> .22f
+    }
+    val softnessFloor = wallpaperSoftness.coerceIn(0f, 1f) * if (darkTheme) .28f else .10f
     val baseAlpha = maxOf(
         softnessFloor,
-        backgroundScrimAlpha(tone, bodyTarget, scrimTone, 0f, if (builtIn) .72f else Theme.Background.ImageMaxScrimAlpha),
+        backgroundScrimAlpha(tone, bodyTarget, scrimTone, 0f, maxBodyAlpha),
     )
     val headerAlpha = maxOf(
         baseAlpha,
-        backgroundScrimAlpha(topTone, headerTarget, scrimTone, baseAlpha, if (builtIn) .80f else Theme.Background.ImageHeaderMaxAlpha),
+        backgroundScrimAlpha(topTone, headerTarget, scrimTone, baseAlpha, maxHeaderAlpha),
     )
     if (headerAlpha == 0f) return
 

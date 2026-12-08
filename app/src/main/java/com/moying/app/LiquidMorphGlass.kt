@@ -270,7 +270,7 @@ private class Api33LiquidMorphEffect(private val density: Float) : LiquidMorphEf
         val satScale = tuning.saturation * 2f
         shader.setFloatUniform("scrollSaturation", Theme.NavGlass.Saturation * satScale)
         shader.setFloatUniform("panelSaturation", 1.5f * satScale)
-        shader.setFloatUniform("panelBrightness", if (!Theme.isDark) 0.20f else 0f)
+        shader.setFloatUniform("panelBrightness", if (!Theme.isDark) 0.03f else 0f)
         shader.setFloatUniform("lightDirection", lightDirection.x, lightDirection.y)
         shader.setFloatUniform("tintAlpha", tuning.tintStrength)
         shader.setColorUniform("tint", tint.toArgb())

@@ -239,7 +239,7 @@ private fun SettingsTabBar(
                 .fillMaxWidth()
                 .height(trackHeight)
                 .clip(pill)
-                .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.56f else 0.72f)),
+                .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.56f else 0.48f)),
         )
         Box(
             Modifier
@@ -655,7 +655,7 @@ private fun SliderAndIconSkinPanel(appearance: AppAppearanceState) {
         Column(
             Modifier.fillMaxWidth()
                 .clip(previewShape)
-                .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.56f else 0.72f))
+                .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.56f else 0.48f))
                 .border(Theme.Space.Hairline, Theme.Glass.RimLight, previewShape)
                 .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
             verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),

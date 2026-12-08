@@ -213,7 +213,7 @@ internal fun bindNavigationGlassUniforms(
         else -> Theme.NavGlass.Saturation
     }
     shader.setFloatUniform("saturation", if (tunable) baseSaturation * (tuning.saturation * 2f) else baseSaturation)
-    shader.setFloatUniform("brightness", if (style == CatalogGlassStyle.OSHIN_PANEL && !Theme.isDark) .2f * panelExpansion else 0f)
+    shader.setFloatUniform("brightness", if (style == CatalogGlassStyle.OSHIN_PANEL && !Theme.isDark) .03f * panelExpansion else 0f)
     shader.setFloatUniform("touchRadius", size.height * Theme.NavGlass.TouchRadius)
     shader.setFloatUniform("touchBulge", Theme.NavGlass.TouchBulge * lensScale)
     shader.setFloatUniform("lightDirection", lightDirection.x, lightDirection.y)

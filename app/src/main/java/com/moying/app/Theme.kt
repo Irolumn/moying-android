@@ -407,8 +407,8 @@ object Theme {
         val CapsuleStroke = .5.dp
         const val TintAlpha = .4f
         const val ChromaticSplit = 1f
-        // 暗色下 shader 的方向高光是边缘发白的来源（白色加色），压到约四分之一。
-        val Highlight get() = if (isDark) .14f else .5f
+        // 暗色压暗白边，浅色同样克制高光加白，避免浅色卡片与胶囊显得惨白刺眼。
+        val Highlight get() = if (isDark) .14f else .34f
         const val HighlightFalloff = 1f
         const val Saturation = 1.14f
         const val LightX = .70710678f
@@ -473,15 +473,15 @@ object Theme {
         val SliderNominalHeight = 24.dp
         const val PlaygroundLensFraction = .1f
         const val PlaygroundRefractionFraction = .2f
-        // 暗色下整圈边缘的白色加色是海报卡白边的根源，大幅压暗。
-        val PlainHighlight get() = if (isDark) .10f else .38f
-        val AmbientHighlight get() = if (isDark) .10f else .38f
+        // 暗色与浅色均克制边缘白色加色，保留玻璃通透质感而不发白。
+        val PlainHighlight get() = if (isDark) .10f else .24f
+        val AmbientHighlight get() = if (isDark) .10f else .26f
     }
     object GlassTuning {
         val MaxBlur = 20.dp
         val MaxRefraction = 44.dp
         val HighlightWidth = 1.dp
-        val Highlight get() = if (isDark) .39f else .47f
+        val Highlight get() = if (isDark) .39f else .34f
     }
     object BottomTabsGlass {
         const val RestLensStrength = .46f
@@ -717,9 +717,9 @@ object Theme {
         val SandShade get() = if (isDark) Color(0xFF15171D) else Color(0xFFFAF7F0)
         val ImageScrim get() = if (isDark) Color.Black else Color.White
         val ImageScrimTone get() = if (isDark) 0f else 1f
-        val ImageTargetTone get() = if (isDark) .46f else .62f
+        val ImageTargetTone get() = if (isDark) .46f else .48f
         const val ImageMaxScrimAlpha = .18f
-        val ImageHeaderTargetTone get() = if (isDark) .19f else .92f
+        val ImageHeaderTargetTone get() = if (isDark) .19f else .58f
         const val ImageHeaderMaxAlpha = .35f
         const val ImageHeaderMidAlpha = .35f
         const val ImageHeaderFraction = .30f
