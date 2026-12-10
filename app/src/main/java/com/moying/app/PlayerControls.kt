@@ -1,0 +1,535 @@
+package com.moying.app
+
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+
+internal val PlaybackToggleIconOffset = Theme.Size.PlayerIconInset - Theme.Size.PlayerRowShift
+internal const val NextIntroWindowMillis = 120_000L
+internal const val EpisodeRangeSize = 50
+
+internal data class PendingEpisodeSwitch(
+    val targetName: String,
+    val episodes: List<Episode>,
+    val suggestedNumber: Int,
+    val onConfirm: (episodeNumber: Int, inheritPosition: Boolean) -> Unit,
+)
+
+internal enum class VideoScaleMode(val label: String) {
+    FIT("适应"),
+    FILL("铺满"),
+    RATIO_16_9("16:9"),
+    STRETCH("拉伸");
+
+    fun next(): VideoScaleMode = entries[(ordinal + 1) % entries.size]
+}
+
+internal fun isNearEpisodeEnd(positionMillis: Long, durationMillis: Long): Boolean =
+    positionMillis > 0L && positionMillis < durationMillis &&
+        durationMillis - positionMillis <= minOf(NextIntroWindowMillis, durationMillis / 4L)
+
+internal fun formatCacheSize(bytes: Long): String =
+    java.lang.String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024f * 1024f))
+
+@Composable
+internal fun fullscreenBackStartPadding(top: Dp): Dp {
+    val controlInset = Theme.Space.Small + Theme.Space.Medium
+    val direction = LocalLayoutDirection.current
+    val safeStart = WindowInsets.displayCutout.asPaddingValues().calculateStartPadding(direction)
+    if (safeStart <= controlInset || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        return maxOf(controlInset, safeStart)
+    }
+    val cutout = LocalView.current.rootWindowInsets?.displayCutout ?: return safeStart
+    val left = direction == LayoutDirection.Ltr
+    val sideCutout = if (left) cutout.boundingRectLeft else cutout.boundingRectRight
+    return with(LocalDensity.current) {
+        if (!sideCutout.isEmpty && sideCutout.bottom > top.roundToPx() &&
+            sideCutout.top < (top + Theme.Size.Touch).roundToPx()) {
+            safeStart
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val waterfall = cutout.waterfallInsets
+            maxOf(controlInset, (if (left) waterfall.left else waterfall.right).toDp())
+        } else controlInset
+    }
+}
+
+@Composable
+internal fun EpisodeRangeTabs(
+    ranges: List<List<Episode>>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+    ) {
+        ranges.forEachIndexed { index, chunk ->
+            val first = chunk.firstOrNull()?.number ?: (index * EpisodeRangeSize + 1)
+            val last = chunk.lastOrNull()?.number ?: first
+            val label = if (first == last) "$first" else "$first–$last"
+            val active = index == selectedIndex
+            Box(
+                Modifier.heightIn(min = 34.dp)
+                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                    .background(if (active) Theme.Colors.AccentSurface else Theme.Glass.FieldFill.copy(alpha = .55f))
+                    .hapticClickable { onSelect(index) }
+                    .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppText(label, style = Theme.Type.Caption, color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SleepTimerPanelContent(
+    selectedMinutes: Int?,
+    activeLabel: String?,
+    onSelect: (Int?) -> Unit,
+) {
+    val options = listOf(
+        null to "关闭定时",
+        0 to "播完本集自动暂停",
+        15 to "15 分钟后暂停",
+        30 to "30 分钟后暂停",
+        60 to "60 分钟后暂停",
+    )
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Small),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+    ) {
+        if (!activeLabel.isNullOrBlank()) {
+            AppText("当前定时：$activeLabel", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+        } else {
+            AppText("到点后将自动暂停播放并保存当前进度。", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+        }
+        options.forEach { (minutes, title) ->
+            val active = selectedMinutes == minutes
+            PlayerChip(
+                text = title,
+                onClick = { onSelect(minutes) },
+                selected = active,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun PlaybackControls(
+    fullscreen: Boolean,
+    playbackKey: String,
+    position: Long,
+    knownDuration: Long,
+    bufferedPosition: Long,
+    playing: Boolean,
+    canNext: Boolean,
+    speed: Float,
+    scaleModeLabel: String?,
+    sleepTimerLabel: String?,
+    detentFractions: List<Float> = emptyList(),
+    markerFractions: List<Float> = emptyList(),
+    onSeek: (Long) -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onSpeed: () -> Unit,
+    onCycleScale: (() -> Unit)?,
+    onSleepTimer: (() -> Unit)?,
+    onEnterPip: (() -> Unit)?,
+    onPanel: (String) -> Unit,
+    onToggleFullscreen: () -> Unit,
+    modifier: Modifier = Modifier,
+    onIntroSettings: (() -> Unit)? = null,
+) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall)) {
+        // 按实际控件容器宽度与字号决定单排还是双排：平板宽容器走单排大间距释放视频高度，手机竖屏走双排布局。
+        val wideSingleRow = !fullscreen && maxWidth >= 560.dp && LocalDensity.current.fontScale <= 1.15f
+        val portraitWindowGap = if (maxWidth >= 340.dp) Theme.Space.Medium else 9.dp
+        Column(Modifier.fillMaxWidth()) {
+            key(playbackKey) {
+                SeekBar(
+                    position, knownDuration, onSeek,
+                    modifier = Modifier.height(Theme.Size.PlayerSeekHeight),
+                    bufferedPosition = bufferedPosition,
+                    trackOffset = Theme.Size.PlayerSeekLowerOffset,
+                    detentFractions = detentFractions,
+                    markerFractions = markerFractions,
+                )
+            }
+            Row(Modifier.fillMaxWidth().height(Theme.Size.PlayerControlsRow), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(if (fullscreen || wideSingleRow) Theme.Size.Touch else 44.dp)
+                        .dampedJellyClickable(tier = JellyPressTier.LIGHT, cancelOnDrag = false, shape = RoundedCornerShape(Theme.Radius.Pill), onClick = onPlayPause)
+                        .semantics { contentDescription = if (playing) "暂停播放" else "开始播放" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AnimatedSymbolIcon(
+                        pathData = if (playing) Theme.IconPaths.Pause else Theme.IconPaths.Play,
+                        modifier = Modifier.offset(x = PlaybackToggleIconOffset),
+                        filled = !playing,
+                    )
+                }
+                if (fullscreen || wideSingleRow) {
+                    IconAction("下一集", Theme.IconPaths.Next, onNext, enabled = canNext,
+                        iconOffsetX = -Theme.Size.PlayerIconInset - Theme.Size.PlayerRowShift, cancelOnDrag = false)
+                } else {
+                    Box(
+                        Modifier.size(44.dp)
+                            .alpha(if (canNext) Theme.Size.FullFraction else Theme.Opacity.DisabledControl)
+                            .dampedJellyClickable(tier = JellyPressTier.LIGHT, enabled = canNext, cancelOnDrag = false, shape = RoundedCornerShape(Theme.Radius.Pill), onClick = onNext)
+                            .semantics { contentDescription = "下一集" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppIcon(
+                            Theme.IconPaths.Next,
+                            modifier = Modifier.offset(x = -Theme.Size.PlayerIconInset - Theme.Size.PlayerRowShift),
+                            tint = Theme.Colors.Text,
+                            filled = true,
+                        )
+                    }
+                }
+                var showRemainingTime by rememberSaveable { mutableStateOf(false) }
+                val remainingMillis = (knownDuration - position).coerceAtLeast(0L)
+                val totalOrRemaining = if (showRemainingTime && knownDuration > Playback.Start) {
+                    "-${formatTime(remainingMillis)}"
+                } else {
+                    formatTime(knownDuration)
+                }
+                Box(
+                    Modifier.weight(Theme.Size.Weight)
+                        .heightIn(min = Theme.Size.Touch)
+                        .clip(RoundedCornerShape(Theme.Radius.Control))
+                        .hapticClickable { showRemainingTime = !showRemainingTime }
+                        .semantics {
+                            contentDescription = if (showRemainingTime) {
+                                "已播放 ${formatTime(position)}，剩余 ${formatTime(remainingMillis)}，点按切换总时长"
+                            } else {
+                                "已播放 ${formatTime(position)}，总时长 ${formatTime(knownDuration)}，点按切换剩余时长"
+                            }
+                        },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    AppText(
+                        "${formatTime(position)} / $totalOrRemaining",
+                        style = Theme.Type.NumericCaption,
+                        color = Theme.Colors.Secondary,
+                        maxLines = 1,
+                    )
+                }
+                if (fullscreen || wideSingleRow) {
+                    PlayerChip("${speed}×", onSpeed)
+                    onIntroSettings?.let { PlayerChip("片头", it) }
+                    if (fullscreen) {
+                        scaleModeLabel?.let { label -> onCycleScale?.let { PlayerChip(label, it) } }
+                        onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null) }
+                        PlayerChip("选集", { onPanel("选集") })
+                        PlayerChip("换源", { onPanel("换源") })
+                    } else {
+                        onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null) }
+                    }
+                    onEnterPip?.let {
+                        Spacer(Modifier.width(Theme.Space.XSmall))
+                        IconAction("小窗播放", Theme.IconPaths.Pip, it, tint = Theme.Colors.Secondary, cancelOnDrag = false)
+                        Spacer(Modifier.width(Theme.Space.Medium))
+                        Box(
+                            Modifier.width(Theme.Space.Hairline)
+                                .height(18.dp)
+                                .background(Theme.Colors.Border.copy(alpha = 0.65f)),
+                        )
+                        Spacer(Modifier.width(Theme.Space.Medium))
+                    }
+                    IconAction(if (fullscreen) "退出全屏" else "全屏播放", Theme.IconPaths.Fullscreen, onToggleFullscreen, cancelOnDrag = false)
+                } else {
+                    // 竖屏主行右侧将小窗与全屏归组同侧并保留宽裕安全间距 + 细分割线，既符合操作直觉又杜绝误触。
+                    onEnterPip?.let { enterPip ->
+                        val pipTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
+                        val reducedMotion = LocalReducedMotion.current
+                        Box(
+                            Modifier.size(40.dp)
+                                .observeGlassTouch(pipTouch, cancelOnDrag = false)
+                                .liquidGlassJelly(pipTouch, tier = JellyPressTier.LIGHT, reducedMotion = reducedMotion)
+                                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.34f else 0.50f))
+                                .hapticClickableWithTouch(touchOwner = pipTouch, onClick = enterPip)
+                                .semantics { contentDescription = "小窗播放" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AppIcon(Theme.IconPaths.Pip, Modifier.size(20.dp), tint = Theme.Colors.Secondary)
+                        }
+                        Spacer(Modifier.width(portraitWindowGap))
+                        Box(
+                            Modifier.width(Theme.Space.Hairline)
+                                .height(18.dp)
+                                .background(Theme.Colors.Border.copy(alpha = 0.55f)),
+                        )
+                        Spacer(Modifier.width(portraitWindowGap))
+                    }
+                    val fsTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
+                    val reducedMotion = LocalReducedMotion.current
+                    Box(
+                        Modifier.size(40.dp)
+                            .observeGlassTouch(fsTouch, cancelOnDrag = false)
+                            .liquidGlassJelly(fsTouch, tier = JellyPressTier.LIGHT, reducedMotion = reducedMotion)
+                            .clip(RoundedCornerShape(Theme.Radius.Pill))
+                            .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.60f else 0.78f))
+                            .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.70f), RoundedCornerShape(Theme.Radius.Pill))
+                            .hapticClickableWithTouch(touchOwner = fsTouch, onClick = onToggleFullscreen)
+                            .semantics { contentDescription = "全屏播放" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppIcon(Theme.IconPaths.Fullscreen, Modifier.size(20.dp), tint = Theme.Colors.Text)
+                    }
+                }
+            }
+            if (!fullscreen && !wideSingleRow) {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .height(Theme.Space.Hairline)
+                        .background(Theme.Colors.Border.copy(alpha = 0.45f)),
+                )
+                Row(
+                    Modifier.fillMaxWidth().height(36.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                ) {
+                    val speedSelected = abs(speed - 1f) > 0.01f
+                    PortraitControlPill(
+                        text = "倍速 ${speed}×",
+                        selected = speedSelected,
+                        onClick = onSpeed,
+                        modifier = Modifier.weight(Theme.Size.Weight),
+                    )
+                    onIntroSettings?.let { introSettings ->
+                        PortraitControlPill(
+                            text = "片头",
+                            selected = false,
+                            onClick = introSettings,
+                            modifier = Modifier.weight(Theme.Size.Weight),
+                        )
+                    }
+                    onSleepTimer?.let { sleepTimer ->
+                        PortraitControlPill(
+                            text = sleepTimerLabel ?: "定时",
+                            selected = sleepTimerLabel != null,
+                            onClick = sleepTimer,
+                            modifier = Modifier.weight(Theme.Size.Weight),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortraitControlPill(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pillTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
+    val reducedMotion = LocalReducedMotion.current
+    Box(
+        modifier
+            .height(32.dp)
+            .observeGlassTouch(pillTouch, cancelOnDrag = false)
+            .liquidGlassJelly(pillTouch, tier = JellyPressTier.LIGHT, reducedMotion = reducedMotion)
+            .clip(RoundedCornerShape(Theme.Radius.Pill))
+            .background(
+                if (selected) Theme.Colors.AccentSurface
+                else Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.34f else 0.50f),
+            )
+            .hapticClickableWithTouch(touchOwner = pillTouch, onClick = onClick)
+            .padding(horizontal = Theme.Space.Small),
+        contentAlignment = Alignment.Center,
+    ) {
+        AppText(
+            text = text,
+            style = Theme.Type.Caption,
+            color = if (selected) Theme.Colors.Accent else Theme.Colors.Secondary,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+internal fun PlayerChip(text: String, onClick: () -> Unit, selected: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, jelly: Boolean = true) {
+    val reducedMotion = LocalReducedMotion.current
+    val chipTouch = if (jelly) rememberGlassTouchInteraction(enabled = enabled, tier = JellyPressTier.LIGHT) else null
+    Box(
+        modifier
+            .heightIn(min = Theme.Size.Touch)
+            .then(if (chipTouch != null && enabled) Modifier.observeGlassTouch(chipTouch, cancelOnDrag = true) else Modifier)
+            .then(if (chipTouch != null && enabled && !reducedMotion) Modifier.liquidGlassJelly(chipTouch, tier = JellyPressTier.LIGHT) else Modifier)
+            .clip(RoundedCornerShape(Theme.Radius.Pill))
+            .background(if (selected) Theme.Colors.AccentSurface else Theme.Colors.Transparent)
+            .then(
+                if (chipTouch != null) Modifier.hapticClickableWithTouch(enabled = enabled, touchOwner = chipTouch, onClick = onClick)
+                else Modifier.hapticClickable(enabled = enabled, pressScale = false, onClick = onClick),
+            )
+            .padding(horizontal = Theme.Space.Medium),
+        contentAlignment = Alignment.Center,
+    ) {
+        AppText(text, style = Theme.Type.Caption, color = if (selected) Theme.Colors.Accent else if (enabled) Theme.Colors.Secondary else Theme.Colors.Muted,
+            maxLines = if (enabled) 1 else 2)
+    }
+}
+
+@Composable
+internal fun PlayerDetailCaption(text: String, modifier: Modifier = Modifier) {
+    if (text.isBlank()) return
+    WallpaperText(text, modifier, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+}
+
+@Composable
+internal fun PlayerSynopsis(movieId: String, synopsis: String) {
+    if (synopsis.isBlank()) return
+    var expanded by rememberSaveable(movieId, synopsis) { mutableStateOf(false) }
+    var overflows by remember(synopsis) { mutableStateOf(false) }
+    BasicText(
+        text = synopsis,
+        style = Theme.Type.Body.copy(color = Theme.Colors.Text.copy(alpha = .86f)),
+        maxLines = if (expanded) Int.MAX_VALUE else 3,
+        overflow = TextOverflow.Ellipsis,
+        onTextLayout = { layout -> if (!expanded) overflows = layout.didOverflowHeight },
+    )
+    if (expanded || overflows) {
+        AppText(if (expanded) "收起简介" else "展开简介", style = Theme.Type.Caption, color = Theme.Colors.Accent,
+            modifier = Modifier.hapticClickable { expanded = !expanded }.padding(vertical = Theme.Space.XSmall))
+    }
+}
+
+/** 播放器当前解码内核徽标胶囊。 */
+@Composable
+internal fun EngineStatusCapsule(badge: String) {
+    val shape = RoundedCornerShape(Theme.Radius.Pill)
+    Row(
+        Modifier.clip(shape)
+            .background(Color(0x7A0B101A))
+            .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.36f), shape)
+            .padding(horizontal = Theme.Space.Small, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            Modifier.size(5.dp)
+                .clip(shape)
+                .background(Theme.Colors.Accent),
+        )
+        AppText(badge, style = Theme.Type.Micro, color = Theme.Colors.OnMedia, maxLines = 1)
+    }
+}
+
+/** 选集与缓存操作解耦：普通态整格专心切集，缓存态整格点击下载/暂停/重试，彻底消除 22dp 误触。 */
+@Composable
+internal fun EpisodeCacheTile(
+    label: String,
+    selected: Boolean,
+    available: Boolean,
+    record: OfflineRecord?,
+    downloadMode: Boolean,
+    onPlay: () -> Unit,
+    onDownloadAction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val statusText = when (record?.status) {
+        null -> if (available) (if (downloadMode) "点此缓存" else null) else "无地址"
+        OfflineStatus.QUEUED -> "排队中"
+        OfflineStatus.WAITING -> "等 Wi-Fi"
+        OfflineStatus.DOWNLOADING -> record.downloadPercent?.let { "$it%" } ?: "下载中"
+        OfflineStatus.PAUSED -> "已暂停"
+        OfflineStatus.COMPLETED -> "已缓存"
+        OfflineStatus.FAILED -> "重试"
+    }
+    val statusColor = when {
+        record?.status == OfflineStatus.COMPLETED || record?.status == OfflineStatus.DOWNLOADING -> Theme.Colors.Accent
+        record?.status == OfflineStatus.FAILED -> Theme.Colors.BatteryLow
+        else -> Theme.Colors.Muted
+    }
+    val shape = RoundedCornerShape(16.dp)
+    val tileBackground = when {
+        downloadMode && record?.status == OfflineStatus.COMPLETED -> Theme.Colors.AccentSurface.copy(alpha = .72f)
+        selected && !downloadMode -> Theme.Colors.AccentSurface.copy(alpha = .82f)
+        else -> Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .24f else .38f)
+    }
+    val tileBorder = when {
+        selected && !downloadMode -> Theme.Colors.Accent.copy(alpha = .65f)
+        downloadMode && record != null -> Theme.Colors.Accent.copy(alpha = .50f)
+        else -> Theme.Glass.RimLight
+    }
+    val tileAction = if (downloadMode) onDownloadAction else onPlay
+    val badgeIcon = when {
+        record?.status == OfflineStatus.COMPLETED -> Theme.IconPaths.Check
+        record?.status == OfflineStatus.DOWNLOADING || record?.status == OfflineStatus.QUEUED || record?.status == OfflineStatus.WAITING -> Theme.IconPaths.Pause
+        downloadMode -> Theme.IconPaths.Download
+        else -> null
+    }
+    val tileTouch = rememberGlassTouchInteraction(enabled = available, tier = JellyPressTier.LIGHT)
+    val reducedMotion = LocalReducedMotion.current
+    Column(
+        modifier
+            .then(if (available) Modifier.observeGlassTouch(tileTouch, cancelOnDrag = true) else Modifier)
+            .then(if (available && !reducedMotion) Modifier.liquidGlassJelly(tileTouch, tier = JellyPressTier.LIGHT) else Modifier)
+            .clip(shape)
+            .background(tileBackground)
+            .border(Theme.Space.Hairline, tileBorder, shape)
+            .hapticClickableWithTouch(enabled = available, touchOwner = tileTouch, onClick = tileAction)
+            .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+            if (selected && !downloadMode) {
+                Box(
+                    Modifier.size(6.dp)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(Theme.Colors.Accent),
+                )
+            }
+            AppText(
+                label,
+                style = Theme.Type.NumericCaption,
+                color = if (selected && !downloadMode) Theme.Colors.Accent else if (available) Theme.Colors.Text else Theme.Colors.Muted,
+                maxLines = Playback.FirstEpisode,
+                modifier = Modifier.weight(Theme.Size.Weight),
+            )
+            if (badgeIcon != null) {
+                AppIcon(
+                    badgeIcon,
+                    Modifier.size(13.dp),
+                    tint = if (record?.status == OfflineStatus.COMPLETED || record?.status == OfflineStatus.DOWNLOADING) Theme.Colors.Accent else Theme.Colors.Secondary,
+                )
+            }
+        }
+        statusText?.let {
+            AppText(it, style = Theme.Type.Micro, color = statusColor, maxLines = Playback.FirstEpisode, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}

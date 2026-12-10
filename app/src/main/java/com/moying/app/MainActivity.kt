@@ -912,80 +912,23 @@ class MainActivity : ComponentActivity() {
                   }
                 }
             }
-            // 同窗口海报长按液态玻璃快捷菜单（位于主窗口内，直接折射壁纸背景，避免独立 Dialog 跨窗口异常与闪屏）。
             LaunchedEffect(panels.active, pageNavigation.committedPage) {
                 if (panels.active != null || pageNavigation.committedPage != Theme.PagerMotion.HomePage) {
                     quickActionMovie = null
                 }
             }
-            var displayedQuickMovie by remember { mutableStateOf<Movie?>(null) }
-            LaunchedEffect(quickActionMovie) { quickActionMovie?.let { displayedQuickMovie = it } }
-            BackHandler(enabled = !inPipMode && quickActionMovie != null) { quickActionMovie = null }
-            val quickMenuVisible = !fullscreen && !inPipMode && quickActionMovie != null && displayedQuickMovie != null
-            AnimatedVisibility(
-                visible = quickMenuVisible,
+            MovieQuickActionOverlay(
+                quickActionMovie = quickActionMovie,
+                fullscreen = fullscreen,
+                inPipMode = inPipMode,
+                reducedMotion = reducedMotion,
+                appearance = appearance,
+                repository = repository,
+                homeState = homeState,
+                onDismiss = { quickActionMovie = null },
+                onPlay = { target -> openMovie(target, repository.history.find { it.movieId == target.id }) },
                 modifier = Modifier.matchParentSize(),
-                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)),
-            ) {
-                val scrimInteraction = remember { MutableInteractionSource() }
-                Box(
-                    Modifier.fillMaxSize()
-                        .background(Theme.Appearance.PanelScrim)
-                        .clickable(interactionSource = scrimInteraction, indication = null) { quickActionMovie = null }
-                        .padding(horizontal = Theme.Space.XLarge),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    displayedQuickMovie?.let { target ->
-                        val fav = repository.isFavorite(target.id)
-                        val shape = RoundedCornerShape(Theme.Appearance.PanelRadius)
-                        val rim = Brush.verticalGradient(listOf(Theme.Glass.RimLight, Theme.Colors.Border.copy(alpha = .5f), Theme.Glass.RimBottom))
-                        val cardInteraction = remember { MutableInteractionSource() }
-                        CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
-                            AmbientGlassSurface(
-                                Modifier.widthIn(max = 420.dp).fillMaxWidth()
-                                    .appleFloatingShadow(shape, elevation = 24.dp)
-                                    .border(Theme.Space.Hairline, rim, shape)
-                                    .clickable(interactionSource = cardInteraction, indication = null) {},
-                                shape = shape,
-                                lightResponse = false,
-                                style = CatalogGlassStyle.SCROLL,
-                            ) {
-                                Column(Modifier.padding(Theme.Space.XLarge), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
-                                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
-                                        AssetImage(
-                                            target.poster, target.title,
-                                            Modifier.width(52.dp).aspectRatio(Theme.Size.CoverAspect).clip(RoundedCornerShape(Theme.Radius.Poster)),
-                                        )
-                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
-                                            AppText(target.title, style = Theme.Type.Section, maxLines = 3)
-                                            val meta = listOf(target.year, target.genres, target.status).filter { it.isNotBlank() }.joinToString(" · ")
-                                            if (meta.isNotBlank()) AppText(meta, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
-                                        }
-                                        IconAction("关闭菜单", Theme.IconPaths.Close, { quickActionMovie = null })
-                                    }
-                                    ActionButton("立即播放", {
-                                        quickActionMovie = null
-                                        openMovie(target, repository.history.find { it.movieId == target.id })
-                                    }, Modifier.fillMaxWidth())
-                                    ActionButton(if (fav) "取消收藏" else "加入收藏", {
-                                        repository.setFavorite(target, !fav)
-                                        quickActionMovie = null
-                                    }, Modifier.fillMaxWidth(), primary = false)
-                                    if (repository.sources.any { it.id != homeState.sourceId }) {
-                                        ActionButton("在其他片源搜索《${target.title}》", {
-                                            quickActionMovie = null
-                                            homeState.recordSearchHistory(target.title)
-                                            homeState.setQuery(target.title)
-                                            homeState.searchOtherSources(repository)
-                                        }, Modifier.fillMaxWidth(), primary = false)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            )
             AppToastOverlay(
                 toastHost = toastHost,
                 hidden = inPipMode,
@@ -996,173 +939,4 @@ class MainActivity : ComponentActivity() {
         }
         }
     }
-}
-
-@Stable
-private class ToastHostState {
-    var message by mutableStateOf<String?>(null)
-        private set
-    var lastText by mutableStateOf("")
-        private set
-
-    fun show(text: String) {
-        lastText = text
-        message = text
-    }
-
-    fun dismiss() {
-        message = null
-    }
-}
-
-@Composable
-private fun AppToastOverlay(
-    toastHost: ToastHostState,
-    hidden: Boolean,
-    reducedMotion: Boolean,
-    bottomPadding: Dp,
-    modifier: Modifier = Modifier,
-) {
-    val current = toastHost.message
-    LaunchedEffect(current) {
-        if (current != null) {
-            delay(2_200L)
-            if (toastHost.message == current) toastHost.dismiss()
-        }
-    }
-    AnimatedVisibility(
-        visible = !hidden && current != null,
-        modifier = modifier.padding(bottom = bottomPadding),
-        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
-            slideInVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 } +
-            scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-            slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 } +
-            scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-    ) {
-        val toastShape = RoundedCornerShape(Theme.Radius.Pill)
-        AmbientGlassSurface(
-            Modifier.appleFloatingShadow(toastShape, elevation = 16.dp),
-            shape = toastShape,
-            lightResponse = false,
-            style = CatalogGlassStyle.SCROLL,
-        ) {
-            AppText(
-                toastHost.lastText,
-                style = Theme.Type.Caption,
-                color = Theme.Colors.Text,
-                modifier = Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
-            )
-        }
-    }
-}
-
-@Stable
-private class SleepTimerState(
-    initialMinutes: Int? = null,
-    initialRemainingSec: Int? = null,
-) {
-    var minutes by mutableStateOf(initialMinutes)
-        private set
-    var remainingSec by mutableStateOf(initialRemainingSec)
-        internal set
-
-    // 仅在显示的分钟文案变化时通知订阅者，屏蔽每秒倒计时向根部传播重组。
-    val label by derivedStateOf {
-        val currentMinutes = minutes
-        val remaining = remainingSec
-        when {
-            currentMinutes == 0 -> "本集"
-            remaining != null && remaining > 0 -> "${((remaining + 59) / 60).coerceAtLeast(1)}m"
-            else -> null
-        }
-    }
-
-    fun select(nextMinutes: Int?) {
-        minutes = nextMinutes
-        remainingSec = if (nextMinutes != null && nextMinutes > 0) nextMinutes * 60 else null
-    }
-
-    fun clear() {
-        minutes = null
-        remainingSec = null
-    }
-
-    companion object {
-        val Saver = androidx.compose.runtime.saveable.listSaver<SleepTimerState, Int?>(
-            save = { listOf(it.minutes, it.remainingSec) },
-            restore = { SleepTimerState(it.getOrNull(0), it.getOrNull(1)) },
-        )
-    }
-}
-
-/** 独立倒计时叶节点：每秒仅重组自身，不触发 MoyingApp 整树重组。 */
-@Composable
-private fun SleepTimerTicker(
-    state: SleepTimerState,
-    onExpired: () -> Unit,
-) {
-    val latestOnExpired by rememberUpdatedState(onExpired)
-    val remaining = state.remainingSec
-    LaunchedEffect(remaining) {
-        if (remaining == null) return@LaunchedEffect
-        if (remaining <= 0) {
-            state.clear()
-            latestOnExpired()
-            return@LaunchedEffect
-        }
-        delay(1_000L)
-        if (state.remainingSec == remaining) {
-            state.remainingSec = remaining - 1
-        }
-    }
-}
-
-/** 独立播放状态桥接叶节点：仅在播放/缓冲/画幅变化时同步窗口常亮与画中画参数，不触发主界面根部重组。 */
-@Composable
-private fun PlaybackWindowBridge(
-    controller: PlayerController,
-    playerActive: Boolean,
-    autoPipOnLeave: Boolean,
-    floatingActive: Boolean,
-    panelsActive: Boolean,
-    movieId: String,
-    movieTitle: String,
-    accentArgb: Int,
-    onSync: (
-        keepAwake: Boolean,
-        wantAutoPip: Boolean,
-        aspect: Float,
-        movieId: String,
-        movieTitle: String,
-        accentArgb: Int,
-        hwKeys: Boolean,
-    ) -> Unit,
-) {
-    val playing = controller.isPlaying
-    val buffering = controller.isBuffering
-    val aspect = controller.videoAspectRatio ?: Theme.Size.VideoAspect
-    val keepAwake = playerActive && (playing || buffering)
-    val wantAutoPip = autoPipOnLeave && playerActive && (playing || buffering) && !floatingActive
-    val hwKeys = playerActive && !panelsActive
-    SideEffect {
-        onSync(keepAwake, wantAutoPip, aspect, movieId, movieTitle, accentArgb, hwKeys)
-    }
-}
-
-/** 柔和底部渐变护底：按 35% 轻遮罩托起悬浮玻璃底栏，保留彩色海报在玻璃中的鲜活折射。 */
-@Composable
-private fun BottomNavigationScrim(dark: Boolean, modifier: Modifier = Modifier) {
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val tint = if (dark) Color.Black else Theme.Colors.Background
-    Box(
-        modifier.height(navBottom + Theme.Size.NavHeight + 24.dp)
-            .background(
-                Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    .52f to tint.copy(alpha = if (dark) .20f else .16f),
-                    1f to tint.copy(alpha = if (dark) .40f else .32f),
-                ),
-            ),
-    )
 }

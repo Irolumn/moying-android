@@ -14,23 +14,36 @@ $projectDirectory = $PSScriptRoot
 $oldJavaHome = $env:JAVA_HOME
 $oldAndroidHome = $env:ANDROID_HOME
 $oldAndroidSdkRoot = $env:ANDROID_SDK_ROOT
+$oldGradleUserHome = $env:GRADLE_USER_HOME
 $localPropertiesPath = Join-Path $projectDirectory 'local.properties'
 $hadLocalProperties = Test-Path -LiteralPath $localPropertiesPath
 $localPropertiesBytes = if ($hadLocalProperties) { [IO.File]::ReadAllBytes($localPropertiesPath) } else { $null }
 $projectDrive = $null
 $sdkDrive = $null
+$gradleDrive = $null
 $exitCode = 1
 
 try {
     $jdkCandidates = if ($JdkPath) { @($JdkPath) } else {
-        @($env:JAVA_HOME, (Join-Path $projectDirectory '..\..\work\toolchains\jdk17'))
+        @(
+            $env:JAVA_HOME,
+            (Join-Path $projectDirectory '..\..\work\toolchains\jdk17'),
+            (Join-Path $env:USERPROFILE 'work\toolchains\jdk17')
+        )
     }
     $selectedJdk = $null
     foreach ($candidate in $jdkCandidates) {
         if (-not $candidate) { continue }
         $javaExecutable = Join-Path $candidate 'bin\java.exe'
         if (-not (Test-Path -LiteralPath $javaExecutable)) { continue }
-        $javaVersion = (& $javaExecutable -version 2>&1 | Out-String)
+        # Windows PowerShell 5.1 下 java -version 输出到 stderr，在 Stop 模式下会误判为 NativeCommandError。
+        $prevErrorAction = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $javaVersion = (& $javaExecutable -version 2>&1 | Out-String)
+        } finally {
+            $ErrorActionPreference = $prevErrorAction
+        }
         if ($javaVersion -match 'version "17\.') { $selectedJdk = (Resolve-Path -LiteralPath $candidate).Path; break }
     }
     if (-not $selectedJdk) { throw '未找到 JDK 17。请运行 .\build-debug.ps1 -JdkPath "C:\path\to\jdk-17"。' }
@@ -43,8 +56,13 @@ try {
         throw '未找到 Android SDK Platform 35。请在 Android Studio 安装，并用 -SdkPath 指定 SDK 目录。'
     }
     $selectedSdk = (Resolve-Path -LiteralPath $SdkPath).Path
+    $gradleHomeCandidate = if ($env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME } else { Join-Path $env:USERPROFILE '.gradle' }
+    if (-not (Test-Path -LiteralPath $gradleHomeCandidate)) { New-Item -ItemType Directory -Force -Path $gradleHomeCandidate | Out-Null }
+    $selectedGradleHome = (Resolve-Path -LiteralPath $gradleHomeCandidate).Path
+    $needGradleDrive = $selectedGradleHome -match '[^\x00-\x7F]'
     $freeLetters = @('ZYXWVUTSRQPONMLKJIHGFED'.ToCharArray() | Where-Object { -not (Test-Path -LiteralPath ("{0}:\" -f $_)) })
-    if ($freeLetters.Count -lt 2) { throw '需要两个空闲盘符，供工程和 SDK 临时映射。' }
+    $neededDrives = if ($needGradleDrive) { 3 } else { 2 }
+    if ($freeLetters.Count -lt $neededDrives) { throw "需要 $neededDrives 个空闲盘符，供工程、SDK 与 Gradle 缓存临时映射。" }
     $projectDrive = '{0}:' -f $freeLetters[0]
     $sdkDrive = '{0}:' -f $freeLetters[1]
     $substExecutable = Join-Path $env:WINDIR 'System32\subst.exe'
@@ -52,13 +70,23 @@ try {
     if ($LASTEXITCODE -ne 0) { throw '创建工程临时盘符失败。' }
     & $substExecutable $sdkDrive $selectedSdk
     if ($LASTEXITCODE -ne 0) { throw '创建 SDK 临时盘符失败。' }
+    if ($needGradleDrive) {
+        $gradleDrive = '{0}:' -f $freeLetters[2]
+        & $substExecutable $gradleDrive $selectedGradleHome
+        if ($LASTEXITCODE -ne 0) { throw '创建 Gradle 缓存临时盘符失败。' }
+        $env:GRADLE_USER_HOME = "$gradleDrive\"
+    }
 
     $env:JAVA_HOME = $selectedJdk
     $env:ANDROID_HOME = "$sdkDrive\"
     $env:ANDROID_SDK_ROOT = "$sdkDrive\"
     [IO.File]::WriteAllText($localPropertiesPath, "sdk.dir=$($sdkDrive.Replace('\','/'))/`n", [Text.Encoding]::ASCII)
     Write-Host "JDK 17：$selectedJdk"
-    Write-Host "工程临时盘符：$projectDrive；SDK 临时盘符：$sdkDrive"
+    if ($gradleDrive) {
+        Write-Host "工程临时盘符：$projectDrive；SDK 临时盘符：$sdkDrive；Gradle 缓存盘符：$gradleDrive"
+    } else {
+        Write-Host "工程临时盘符：$projectDrive；SDK 临时盘符：$sdkDrive"
+    }
     & "$projectDrive\gradlew.bat" -p "$projectDrive\" @Task --no-daemon --console=plain
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) { throw "Gradle 构建失败，退出码：$exitCode" }
@@ -90,8 +118,10 @@ finally {
     $env:JAVA_HOME = $oldJavaHome
     $env:ANDROID_HOME = $oldAndroidHome
     $env:ANDROID_SDK_ROOT = $oldAndroidSdkRoot
+    $env:GRADLE_USER_HOME = $oldGradleUserHome
     if ($hadLocalProperties) { [IO.File]::WriteAllBytes($localPropertiesPath, $localPropertiesBytes) }
     elseif (Test-Path -LiteralPath $localPropertiesPath) { Remove-Item -LiteralPath $localPropertiesPath -Force }
+    if ($gradleDrive) { & (Join-Path $env:WINDIR 'System32\subst.exe') $gradleDrive /d | Out-Null }
     if ($sdkDrive) { & (Join-Path $env:WINDIR 'System32\subst.exe') $sdkDrive /d | Out-Null }
     if ($projectDrive) { & (Join-Path $env:WINDIR 'System32\subst.exe') $projectDrive /d | Out-Null }
 }

@@ -53,7 +53,7 @@ internal fun glassLightDirection(angle: Float): Offset {
  * 3D 虚拟光源向屏幕 XY 平面的连续投影：保留 Z 分量压制，
  * 手机跨过平放或与基准光反向时投影长度自然趋零再向另一侧平滑展开，彻底消除 180° 翻转奇点。
  */
-private fun projectTiltVectorToLight(v: Offset): Offset {
+internal fun projectTiltVectorToLight(v: Offset): Offset {
     val len = sqrt(v.x * v.x + v.y * v.y + VirtualLightZ * VirtualLightZ)
     return if (len > 1e-4f) Offset(v.x / len, v.y / len) else Offset.Zero
 }

@@ -56,4 +56,5 @@ dependencies {
     // OkHttp 4.12：提供真正的 HTTP/2 + Keep-Alive 持久连接池，彻底摆脱系统 HttpURLConnection 5 连接上限。
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }
