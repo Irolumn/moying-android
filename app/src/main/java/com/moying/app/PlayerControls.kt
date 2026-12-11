@@ -467,38 +467,35 @@ internal fun PlayerChip(
     val onMedia = LocalVideoBackdrop.current != null
     val reducedMotion = LocalReducedMotion.current
     val chipTouch = if (jelly) rememberGlassTouchInteraction(enabled = enabled, tier = JellyPressTier.LIGHT) else null
-    val chipFill = when {
-        selected && onMedia -> Theme.Colors.Accent.copy(alpha = 0.24f)
-        selected -> Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.72f else 0.80f)
-        onMedia -> Color.White.copy(alpha = 0.08f)
-        else -> Theme.Colors.Transparent
-    }
-    val chipBorder = when {
-        selected -> Theme.Colors.Accent.copy(alpha = 0.42f)
-        onMedia -> Color.White.copy(alpha = 0.06f)
-        else -> Color.Transparent
-    }
+    val selectedFill = if (onMedia) Theme.Colors.Accent.copy(alpha = 0.24f) else Theme.Colors.AccentSurface
     Box(
         modifier
             .heightIn(min = Theme.Size.Touch)
             .then(if (chipTouch != null && enabled) Modifier.observeGlassTouch(chipTouch, cancelOnDrag = true) else Modifier)
             .then(if (chipTouch != null && enabled && !reducedMotion) Modifier.liquidGlassJelly(chipTouch, tier = JellyPressTier.LIGHT) else Modifier)
             .clip(pill)
-            .background(chipFill)
-            .then(if (chipBorder != Color.Transparent) Modifier.border(Theme.Space.Hairline, chipBorder, pill) else Modifier)
             .then(
                 if (chipTouch != null) Modifier.hapticClickableWithTouch(enabled = enabled, touchOwner = chipTouch, onClick = onClick)
                 else Modifier.hapticClickable(enabled = enabled, pressScale = false, onClick = onClick),
-            )
-            .padding(horizontal = Theme.Space.Medium),
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        AppText(
-            text,
-            style = Theme.Type.Caption,
-            color = if (selected) Theme.Colors.Accent else if (enabled) (if (onMedia) Theme.Colors.OnMedia else Theme.Colors.Secondary) else Theme.Colors.Muted,
-            maxLines = if (enabled) 1 else 2,
-        )
+        Box(
+            Modifier
+                .then(
+                    if (selected) Modifier.heightIn(min = 30.dp).clip(pill).background(selectedFill)
+                    else Modifier
+                )
+                .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
+            contentAlignment = Alignment.Center,
+        ) {
+            AppText(
+                text,
+                style = Theme.Type.Caption,
+                color = if (selected) Theme.Colors.Accent else if (enabled) (if (onMedia) Theme.Colors.OnMedia else Theme.Colors.Secondary) else Theme.Colors.Muted,
+                maxLines = if (enabled) 1 else 2,
+            )
+        }
     }
 }
 
@@ -585,11 +582,18 @@ internal fun EngineStatusCapsule(badge: String, glass: Boolean = true) {
             style = CatalogGlassStyle.OSHIN_CONTROL,
         ) { body() }
     } else {
-        Box(
-            Modifier.clip(shape)
-                .background(Color.White.copy(alpha = 0.08f))
-                .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.38f), shape),
-        ) { body() }
+        Row(
+            Modifier.padding(horizontal = Theme.Space.XSmall, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                Modifier.size(5.dp)
+                    .clip(shape)
+                    .background(Theme.Colors.Accent),
+            )
+            AppText(badge, style = Theme.Type.Micro, color = Theme.Colors.MediaSecondary, maxLines = 1)
+        }
     }
 }
 

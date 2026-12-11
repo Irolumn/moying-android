@@ -8,7 +8,6 @@ import android.os.BatteryManager
 import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,7 +18,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import java.util.Calendar
 import kotlin.math.roundToInt
@@ -57,53 +55,24 @@ fun PlayerStatusBar(
         onDispose { context.unregisterReceiver(receiver) }
     }
 
-    val pill = RoundedCornerShape(Theme.Radius.Pill)
     Box(modifier.fillMaxWidth()) {
-        GlassSurface(
-            Modifier.align(Alignment.Center).appleFloatingShadow(pill, 10.dp),
-            shape = pill,
-            tint = Theme.Glass.VideoGlassTint,
-            lightResponse = false,
-            style = CatalogGlassStyle.OSHIN_CONTROL,
-        ) {
-            AppText(
-                time,
-                Modifier.padding(horizontal = Theme.Space.Medium, vertical = 6.dp),
-                style = Theme.Type.PlayerStatus,
-                color = Theme.Colors.OnMedia,
-                maxLines = Theme.Size.SingleLine,
-            )
-        }
+        AppText(time, Modifier.align(Alignment.Center), style = Theme.Type.PlayerStatus, color = Theme.Colors.OnMedia, maxLines = Theme.Size.SingleLine)
         val percentage = battery.percent?.let { "$it%" } ?: "--%"
         val description = "电量 $percentage${if (battery.charging) "，正在充电" else ""}"
-        GlassSurface(
-            Modifier.align(Alignment.CenterEnd).appleFloatingShadow(pill, 12.dp),
-            shape = pill,
-            tint = Theme.Glass.VideoGlassTint,
-            lightResponse = false,
-            style = CatalogGlassStyle.OSHIN_CONTROL,
+        Row(
+            Modifier.align(Alignment.CenterEnd),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
         ) {
-            val statusVertical = if (trailingActions != null) 0.dp else 6.dp
+            trailingActions?.invoke(this)
             Row(
-                Modifier.padding(
-                    start = if (trailingActions != null) Theme.Space.XSmall else Theme.Space.Medium,
-                    top = statusVertical,
-                    end = Theme.Space.Medium,
-                    bottom = statusVertical,
-                ),
+                Modifier.padding(start = if (trailingActions != null) Theme.Space.Small else Theme.Space.None)
+                    .clearAndSetSemantics { contentDescription = description },
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.StatusGap),
             ) {
-                trailingActions?.invoke(this)
-                Row(
-                    Modifier.padding(start = if (trailingActions != null) Theme.Space.XSmall else Theme.Space.None)
-                        .clearAndSetSemantics { contentDescription = description },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.StatusGap),
-                ) {
-                    StatusBatteryIcon(battery)
-                    AppText(percentage, style = Theme.Type.PlayerStatus, color = Theme.Colors.OnMedia, maxLines = Theme.Size.SingleLine)
-                }
+                StatusBatteryIcon(battery)
+                AppText(percentage, style = Theme.Type.PlayerStatus, color = Theme.Colors.OnMedia, maxLines = Theme.Size.SingleLine)
             }
         }
     }

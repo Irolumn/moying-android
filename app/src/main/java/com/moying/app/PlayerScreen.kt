@@ -1134,9 +1134,17 @@ fun PlayerScreen(
                 val landscape = windowLayout.isLandscape
                 val titleInsets = if (landscape) WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.End)
                     else WindowInsets.displayCutout
-                val titleStart = if (landscape) fullscreenBackStartPadding(cutoutTop) else Theme.Space.Small
-                val topPill = RoundedCornerShape(Theme.Radius.Pill)
-                Box(Modifier.fillMaxWidth().padding(top = Theme.Space.Small)) {
+                val titleStart = if (landscape) fullscreenBackStartPadding(cutoutTop) else Theme.Space.XSmall
+                Box(
+                    Modifier.fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.44f),
+                                1f to Color.Transparent,
+                            ),
+                        )
+                        .padding(top = Theme.Space.XSmall, bottom = Theme.Space.Small),
+                ) {
                     PlayerStatusBar(
                         modifier = Modifier.windowInsetsPadding(WindowInsets.displayCutout)
                             .height(Theme.Size.Touch).padding(horizontal = Theme.Space.Page),
@@ -1159,32 +1167,25 @@ fun PlayerScreen(
                             }
                         } else null,
                     )
-                    GlassSurface(
+                    Row(
                         Modifier.windowInsetsPadding(titleInsets)
                             .padding(start = titleStart)
-                            .widthIn(max = this@BoxWithConstraints.maxWidth * Theme.Size.PlayerTitleFraction)
-                            .height(Theme.Size.Touch)
-                            .appleFloatingShadow(topPill, 12.dp),
-                        shape = topPill,
-                        tint = Theme.Glass.VideoGlassTint,
-                        lightResponse = false,
-                        style = CatalogGlassStyle.OSHIN_CONTROL,
+                            .fillMaxWidth(Theme.Size.PlayerTitleFraction)
+                            .height(Theme.Size.Touch),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            Modifier.fillMaxHeight().padding(end = Theme.Space.Medium),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            IconAction("退出全屏", Theme.IconPaths.Back, onFullscreen, cancelOnDrag = false)
-                            val titleMarquee = if (reducedMotion) Modifier else Modifier.basicMarquee(initialDelayMillis = 1_500)
-                            AppText(
-                                "${movie.title} · ${currentEpisode?.name.orEmpty()}",
-                                style = Theme.Type.Label,
-                                maxLines = Playback.FirstEpisode,
-                                modifier = Modifier.weight(Theme.Size.Weight, fill = false).then(titleMarquee),
-                            )
-                            Spacer(Modifier.width(Theme.Space.Small))
-                            EngineStatusCapsule(engineStatusLabel, glass = false)
-                        }
+                        IconAction("退出全屏", Theme.IconPaths.Back, onFullscreen,
+                            iconOffsetX = if (landscape) PlaybackToggleIconOffset else Theme.Space.None,
+                            cancelOnDrag = false)
+                        val titleMarquee = if (reducedMotion) Modifier else Modifier.basicMarquee(initialDelayMillis = 1_500)
+                        AppText(
+                            "${movie.title} · ${currentEpisode?.name.orEmpty()}",
+                            style = Theme.Type.Label,
+                            maxLines = Playback.FirstEpisode,
+                            modifier = Modifier.weight(Theme.Size.Weight, fill = false).then(titleMarquee),
+                        )
+                        Spacer(Modifier.width(Theme.Space.XSmall))
+                        EngineStatusCapsule(engineStatusLabel, glass = false)
                     }
                 }
             }
