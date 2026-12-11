@@ -1,9 +1,9 @@
 {
-  "versionName": "2.2.18",
-  "versionCode": 143,
-  "apkSize": 5271934,
-  "apkSha256": "ba3812a9cd8b0908307046a2d4c754ac10ea667e8ecb9cc404975913b9103834",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.18/moying-2.2.18.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.18",
-  "notes": "1. 新增本地数据备份与即时热恢复\n2. 新增外挂字幕（SRT/ASS/VTT）样式自定义与 Media3 多音轨/内嵌字幕切换\n3. 新增零依赖局域网 DLNA 电视投屏\n4. 播放器模块化拆分与自动化发布脚本"
+  "versionName": "2.2.19",
+  "versionCode": 144,
+  "apkSize": 5338126,
+  "apkSha256": "680f8aac756dbe67ccbf2b26c13ea9f3795b39409a0aeb6595b306ff36514ad0",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.19/moying-2.2.19.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.19",
+  "notes": "1. DLNA 投屏升级：多目标组播发现、电视实时进度拖动与音量静音控制、离线缓存/鉴权流/外挂字幕局域网直推\n2. TVBox 订阅解码增强：支持 Base64/AES 加密配置、JSON5 注释容错、多行订阅批量导入与清晰去重提示\n3. 新增纯 Kotlin csp_XBPQ 网页规则引擎与沙盒无界面 WebView 媒体嗅探（免 JAR 执行）\n4. 新增零服务器国内多路加速内置自动更新（强制 SHA-256 与签名证书双重校验）"
 }
