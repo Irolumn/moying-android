@@ -219,11 +219,19 @@ fun PlayerScreen(
     var dlnaScanning by remember { mutableStateOf(false) }
     var castDevice by remember { mutableStateOf<DlnaDevice?>(null) }
     var castStatus by remember { mutableStateOf<String?>(null) }
+    var castModeLabel by remember { mutableStateOf<String?>(null) }
+    var castPlaybackInfo by remember(playbackKey) { mutableStateOf<DlnaPlaybackInfo?>(null) }
+    var castVolume by remember { mutableStateOf<Int?>(null) }
+    var castMuted by remember { mutableStateOf(false) }
     var castPositionMillis by remember(playbackKey) { mutableLongStateOf(position) }
     val castMediaUrl = playbackSession.selection
-        ?.takeIf { it.key == playbackKey && it.url.startsWith("http", ignoreCase = true) }
+        ?.takeIf { it.key == playbackKey && it.url.isNotBlank() }
         ?.url
-        ?: currentUrl.takeIf { !needsResolution && it.startsWith("http", ignoreCase = true) }
+        ?: currentUrl.takeIf { !needsResolution && it.isNotBlank() }
+    val castMediaHeaders = playbackSession.selection
+        ?.takeIf { it.key == playbackKey }
+        ?.headers
+        ?: currentEpisode?.headers.orEmpty()
     var resolutionAttempt by remember(playbackKey, currentEpisode) { mutableIntStateOf(0) }
     var resolutionError by remember(playbackKey, currentEpisode, resolutionAttempt) { mutableStateOf<String?>(null) }
     val resolving = needsResolution && loadedPlaybackKey != playbackKey && resolutionError == null
@@ -597,9 +605,9 @@ fun PlayerScreen(
         }
     }
     fun startCastTo(device: DlnaDevice) {
-        val url = castMediaUrl
-        if (url.isNullOrBlank()) {
-            castStatus = "当前片源暂无可投屏的网络直链"
+        val rawUrl = castMediaUrl
+        if (rawUrl.isNullOrBlank()) {
+            castStatus = "当前片源尚未解析出播放地址"
             return
         }
         refreshProgress()
@@ -608,17 +616,38 @@ fun PlayerScreen(
         castStatus = "正在连接到 ${device.name}…"
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    DlnaCastClient.castMedia(device, url, castTitle, startPos)
+                val prepared = withContext(Dispatchers.IO) {
+                    val target = DlnaCastClient.prepareCastMedia(
+                        context = context.applicationContext,
+                        rawUrl = rawUrl,
+                        contentKey = playbackKey,
+                        headers = castMediaHeaders,
+                        externalSubtitle = externalSubtitle,
+                        subtitleOffsetMillis = subtitleStyle.offsetMillis,
+                    )
+                    DlnaCastClient.castMedia(device, target.castUrl, castTitle, startPos, target.options)
+                    target
                 }
                 castDevice = device
+                castModeLabel = prepared.modeLabel
                 castPositionMillis = startPos
+                castPlaybackInfo = DlnaPlaybackInfo(startPos, knownDuration, "PLAYING")
                 castStatus = "已在电视端起播（${formatTime(startPos)}）"
                 if (controller.playbackRequested) {
                     controller.pause()
                     saveProgress()
                 }
                 feedback = GestureFeedback("已投屏到 ${device.name}")
+                if (device.renderingControlUrl != null) {
+                    val (vol, muted) = withContext(Dispatchers.IO) {
+                        DlnaCastClient.getVolume(device) to (DlnaCastClient.getMute(device) ?: false)
+                    }
+                    castVolume = vol
+                    castMuted = muted
+                } else {
+                    castVolume = null
+                    castMuted = false
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -643,6 +672,19 @@ fun PlayerScreen(
     LaunchedEffect(panel) {
         if (panel == CastPanel && dlnaDevices.isEmpty() && !dlnaScanning) {
             scanDlnaDevices()
+        }
+    }
+    // 投屏连接期间实时轮询电视端播放进度与状态（打开投屏面板时 2s 轮询，平时 5s 低频刷新）。
+    LaunchedEffect(castDevice, panel, active) {
+        val activeTv = castDevice ?: return@LaunchedEffect
+        if (!active) return@LaunchedEffect
+        while (true) {
+            val info = runCatching { withContext(Dispatchers.IO) { DlnaCastClient.queryPlaybackInfo(activeTv) } }.getOrNull()
+            if (info != null) {
+                castPlaybackInfo = info
+                if (info.positionMillis > 0L) castPositionMillis = info.positionMillis
+            }
+            delay(if (panel == CastPanel) 2_000L else 5_000L)
         }
     }
 
@@ -1279,16 +1321,31 @@ fun PlayerScreen(
                         devices = dlnaDevices,
                         scanning = dlnaScanning,
                         connectedDevice = castDevice,
+                        playbackInfo = castPlaybackInfo,
+                        castModeLabel = castModeLabel,
+                        tvVolume = castVolume,
+                        tvMuted = castMuted,
                         statusMessage = castStatus,
                         canCastCurrent = !castMediaUrl.isNullOrBlank(),
                         onRescan = ::scanDlnaDevices,
                         onSelectDevice = ::startCastTo,
                         onPlay = { runCastCommand("已发送电视播放指令", DlnaCastClient::play) },
                         onPause = { runCastCommand("已发送电视暂停指令", DlnaCastClient::pause) },
+                        onSeekTo = { target ->
+                            val safeTarget = target.coerceAtLeast(Playback.Start)
+                            castPositionMillis = safeTarget
+                            castPlaybackInfo = castPlaybackInfo?.copy(positionMillis = safeTarget)
+                            runCastCommand("已定位至 ${formatTime(safeTarget)}") { tv ->
+                                DlnaCastClient.seek(tv, safeTarget)
+                            }
+                        },
                         onSeekDelta = { delta ->
-                            val maxDur = knownDuration.takeIf { it > Playback.Start } ?: Long.MAX_VALUE
-                            val target = (castPositionMillis + delta).coerceIn(Playback.Start, maxDur)
+                            val maxDur = castPlaybackInfo?.durationMillis?.takeIf { it > Playback.Start }
+                                ?: knownDuration.takeIf { it > Playback.Start } ?: Long.MAX_VALUE
+                            val base = castPlaybackInfo?.positionMillis?.takeIf { it > 0L } ?: castPositionMillis
+                            val target = (base + delta).coerceIn(Playback.Start, maxDur)
                             castPositionMillis = target
+                            castPlaybackInfo = castPlaybackInfo?.copy(positionMillis = target)
                             runCastCommand("已定位至 ${formatTime(target)}") { tv ->
                                 DlnaCastClient.seek(tv, target)
                             }
@@ -1297,17 +1354,58 @@ fun PlayerScreen(
                             refreshProgress()
                             val target = position.coerceAtLeast(Playback.Start)
                             castPositionMillis = target
+                            castPlaybackInfo = castPlaybackInfo?.copy(positionMillis = target)
                             runCastCommand("已同步本地进度 ${formatTime(target)}") { tv ->
                                 DlnaCastClient.seek(tv, target)
+                            }
+                        },
+                        onVolumeDelta = { delta ->
+                            val tv = castDevice ?: return@DlnaCastPanelContent
+                            scope.launch {
+                                try {
+                                    val updated = withContext(Dispatchers.IO) {
+                                        val current = castVolume ?: DlnaCastClient.getVolume(tv) ?: 50
+                                        val target = (current + delta).coerceIn(0, 100)
+                                        DlnaCastClient.setVolume(tv, target)
+                                        target
+                                    }
+                                    castVolume = updated
+                                    if (updated > 0 && castMuted) castMuted = false
+                                    castStatus = "电视音量：$updated%"
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    castStatus = error.message ?: "调节电视音量失败"
+                                }
+                            }
+                        },
+                        onToggleMute = {
+                            val tv = castDevice ?: return@DlnaCastPanelContent
+                            val nextMuted = !castMuted
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { DlnaCastClient.setMute(tv, nextMuted) }
+                                    castMuted = nextMuted
+                                    castStatus = if (nextMuted) "电视已静音" else "已取消电视静音"
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    castStatus = error.message ?: "切换电视静音失败"
+                                }
                             }
                         },
                         onDisconnect = {
                             val activeTv = castDevice
                             castDevice = null
+                            castPlaybackInfo = null
+                            castModeLabel = null
+                            castVolume = null
+                            castMuted = false
                             castStatus = "已退出投屏"
-                            if (activeTv != null) {
-                                scope.launch {
-                                    runCatching { withContext(Dispatchers.IO) { DlnaCastClient.stop(activeTv) } }
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    if (activeTv != null) runCatching { DlnaCastClient.stop(activeTv) }
+                                    DlnaLocalMediaServer.stop()
                                 }
                             }
                             feedback = GestureFeedback("已断开电视投屏")
