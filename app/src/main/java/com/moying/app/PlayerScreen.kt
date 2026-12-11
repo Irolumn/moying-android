@@ -3,7 +3,6 @@ package com.moying.app
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
@@ -14,36 +13,16 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -51,9 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -61,16 +38,9 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -1089,787 +1059,364 @@ fun PlayerScreen(
                 )
             }
             val error = resolutionError ?: controller.errorMessage.takeUnless { resolving }
-            if (!heroOpeningActive) {
-                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                    val message = when {
-                        resolving -> "正在解析播放地址…"
-                        error != null -> error
-                        currentUrl.isBlank() -> "暂无可播放地址"
-                        controller.isBuffering -> if (controller.bufferingBytesPerSecond > 0L) {
-                            "正在缓冲… ${formatSpeed(controller.bufferingBytesPerSecond)}"
-                        } else "正在缓冲…"
-                        else -> null
-                    }
-                    if (message != null) {
-                        val isLoadingMessage = resolving || (error == null && currentUrl.isNotBlank() && controller.isBuffering)
-                        val pillShape = RoundedCornerShape(Theme.Radius.Pill)
-                        GlassSurface(
-                            shape = pillShape,
-                            tint = Theme.Glass.VideoGlassTint,
-                            lightResponse = false,
-                            style = CatalogGlassStyle.OSHIN_CONTROL,
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                            ) {
-                                if (isLoadingMessage) {
-                                    BufferingGlassSpinner(reducedMotion = reducedMotion)
-                                }
-                                AppText(
-                                    message,
-                                    style = Theme.Type.Caption,
-                                    color = Theme.Colors.OnMedia,
-                                )
-                            }
-                        }
-                    }
-                    if (active && error != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                            ActionButton("重试", ::playOrRetry)
-                            ActionButton("换源", { togglePanel("换源") }, primary = false)
-                        }
-                        if (resolutionError == null && currentUrl.isNotBlank()) {
-                            val fallbackEngine = if (controller.engine == PlaybackEngine.MEDIA3) {
-                                PlaybackEngine.SYSTEM
-                            } else PlaybackEngine.MEDIA3
-                            val fallbackLabel = if (fallbackEngine == PlaybackEngine.SYSTEM) {
-                                "切到系统内核并续播"
-                            } else "切到 Media3 并续播"
-                            ActionButton(
-                                fallbackLabel,
-                                {
-                                    controller.switchEngine(fallbackEngine, persist = false)
-                                    feedback = GestureFeedback("已切至${fallbackEngine.label}内核并续播")
-                                },
-                                primary = false,
-                            )
-                        }
-                    }
-                }
-            }
-            // 竖屏画面右上角微胶囊：随播放控件淡入淡出，展示当前生效的播放内核与硬解状态。
-            androidx.compose.animation.AnimatedVisibility(
-                visible = !fullscreen && active && playbackControlsVisible && !heroOpeningActive,
-                modifier = Modifier.align(Alignment.TopEnd).padding(Theme.Space.Medium),
-                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
-            ) {
-                EngineStatusCapsule(engineStatusLabel)
-            }
-            // 已连接电视投屏时在画面左上角显示常驻轻巧玻璃状态胶囊，点按可随时打开遥控面板。
-            androidx.compose.animation.AnimatedVisibility(
-                visible = active && !pipMode && !heroOpeningActive && castDevice != null && (!fullscreen || !playbackControlsVisible),
-                modifier = Modifier.align(Alignment.TopStart).padding(Theme.Space.Medium),
-                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
-            ) {
-                castDevice?.let { activeTv ->
-                    GlassSurface(
-                        shape = RoundedCornerShape(Theme.Radius.Pill),
-                        tint = lerp(Theme.Glass.VideoGlassTint, Theme.Colors.Accent, 0.22f),
-                        lightResponse = false,
-                        style = CatalogGlassStyle.OSHIN_CONTROL,
-                        pressDeformation = true,
-                    ) {
-                        Box(
-                            Modifier.hapticClickable { togglePanel(CastPanel) }
-                                .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
-                        ) {
-                            AppText(
-                                "投屏中 · ${activeTv.name}",
-                                style = Theme.Type.Micro,
-                                color = Theme.Colors.OnMedia,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-            // 显式暂停时在画面中央给出克制的玻璃播放按钮（弹簧缩放淡入淡出）。
+            PlayerCenterStatusOverlay(
+                heroOpeningActive = heroOpeningActive,
+                active = active,
+                resolving = resolving,
+                error = error,
+                resolutionError = resolutionError,
+                currentUrl = currentUrl,
+                isBuffering = controller.isBuffering,
+                bufferingBytesPerSecond = controller.bufferingBytesPerSecond,
+                currentEngine = controller.engine,
+                reducedMotion = reducedMotion,
+                onRetry = ::playOrRetry,
+                onSwitchSource = { togglePanel("换源") },
+                onSwitchFallbackEngine = { fallbackEngine ->
+                    controller.switchEngine(fallbackEngine, persist = false)
+                    feedback = GestureFeedback("已切至${fallbackEngine.label}内核并续播")
+                },
+            )
+            PlayerTopStageBadges(
+                fullscreen = fullscreen,
+                active = active,
+                pipMode = pipMode,
+                playbackControlsVisible = playbackControlsVisible,
+                heroOpeningActive = heroOpeningActive,
+                engineStatusLabel = engineStatusLabel,
+                castDevice = castDevice,
+                reducedMotion = reducedMotion,
+                onOpenCastPanel = { togglePanel(CastPanel) },
+            )
             val showCenterPausePlay = active && !locked && !controller.playbackRequested && !controller.isBuffering &&
                 !resolving && error == null && currentUrl.isNotBlank() && panel == null &&
                 !showSpeed && feedback == null && autoNextCountdown == null
-            androidx.compose.animation.AnimatedVisibility(
+            PlayerCenterPausePlayButton(
                 visible = showCenterPausePlay,
-                modifier = Modifier.align(Alignment.Center),
-                enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) + scaleIn(initialScale = 0.80f, animationSpec = AppleMotion.floatBouncy(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) + scaleOut(targetScale = 0.86f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-            ) {
-                GlassSurface(
-                    Modifier.size(Theme.Size.CenterPlayButton),
-                    shape = RoundedCornerShape(Theme.Radius.Pill),
-                    tint = Theme.Glass.VideoGlassTint,
-                    style = CatalogGlassStyle.SCROLL,
-                    pressDeformation = true,
-                ) {
-                    Box(
-                        Modifier.fillMaxSize().hapticClickable(onClick = ::playOrRetry)
-                            .semantics { contentDescription = "继续播放" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AppIcon(
-                            Theme.IconPaths.Play,
-                            Modifier.offset(x = 1.5.dp).size(Theme.Size.CenterPlayIcon),
-                            tint = Theme.Colors.OnMedia,
-                            filled = true,
-                        )
-                    }
-                }
-            }
-            // 全屏左侧防误触锁屏/解锁液态玻璃浮钮（支持实时视频折射、黑边镜面高光与弹性按压形变）。
+                reducedMotion = reducedMotion,
+                onClick = ::playOrRetry,
+            )
             val showLockButton = fullscreen && active && ((!locked && playbackControlsVisible && panel == null) || (locked && lockButtonVisible))
-            val leftCutoutInset = WindowInsets.displayCutout.asPaddingValues().calculateStartPadding(LocalLayoutDirection.current)
-            androidx.compose.animation.AnimatedVisibility(
+            PlayerScreenLockButton(
                 visible = showLockButton,
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = maxOf(Theme.Space.Large, leftCutoutInset)),
-                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-                    slideInHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { -it / 3 } +
-                    scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
-                    slideOutHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { -it / 3 },
-            ) {
-                GlassSurface(
-                    Modifier.size(50.dp),
-                    shape = RoundedCornerShape(Theme.Radius.Pill),
-                    tint = if (locked) lerp(Theme.Glass.VideoGlassTint, Theme.Colors.Accent, .30f) else Theme.Glass.VideoGlassTint,
-                    style = CatalogGlassStyle.SCROLL,
-                    pressDeformation = true,
-                ) {
-                    Box(
-                        Modifier.fillMaxSize()
-                            .clip(RoundedCornerShape(Theme.Radius.Pill))
-                            .hapticClickable {
-                                locked = !locked
-                                lockButtonVisible = locked
-                                if (locked) {
-                                    controlsVisible = false
-                                    panel = null
-                                    showSpeed = false
-                                    feedback = GestureFeedback("已锁定屏幕手势")
-                                } else {
-                                    controlsVisible = true
-                                    feedback = GestureFeedback("已解锁屏幕")
-                                }
-                            }
-                            .semantics { contentDescription = if (locked) "解锁屏幕" else "锁定屏幕" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AnimatedSymbolIcon(
-                            pathData = if (locked) Theme.IconPaths.Lock else Theme.IconPaths.Unlock,
-                            tint = if (locked) Theme.Colors.Accent else Theme.Colors.OnMedia,
-                        )
+                locked = locked,
+                reducedMotion = reducedMotion,
+                onToggleLock = {
+                    locked = !locked
+                    lockButtonVisible = locked
+                    if (locked) {
+                        controlsVisible = false
+                        panel = null
+                        showSpeed = false
+                        feedback = GestureFeedback("已锁定屏幕手势")
+                    } else {
+                        controlsVisible = true
+                        feedback = GestureFeedback("已解锁屏幕")
                     }
-                }
-            }
-            androidx.compose.animation.AnimatedVisibility(
+                },
+            )
+            PlayerFullscreenTopBar(
                 visible = fullscreen && playbackControlsVisible,
-                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
-                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-                    slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { -it / 2 },
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-                    slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { -it / 2 },
-            ) {
-                val landscape = windowLayout.isLandscape
-                val titleInsets = if (landscape) WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.End)
-                    else WindowInsets.displayCutout
-                val titleStart = if (landscape) fullscreenBackStartPadding(cutoutTop) else Theme.Space.XSmall
-                Box(
-                    Modifier.fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.44f),
-                                1f to Color.Transparent,
-                            ),
-                        )
-                        .padding(top = Theme.Space.XSmall, bottom = Theme.Space.Small),
-                ) {
-                    PlayerStatusBar(
-                        modifier = Modifier.windowInsetsPadding(WindowInsets.displayCutout)
-                            .height(Theme.Size.Touch).padding(horizontal = Theme.Space.Page),
-                        trailingActions = if (landscape) {
-                            {
-                                if (onToggleFavorite != null) {
-                                    FavoriteButton(isFavorite, onToggleFavorite, title = movie.title)
-                                }
-                                PlayerChip(
-                                    "投屏",
-                                    { togglePanel(CastPanel) },
-                                    selected = castDevice != null,
-                                )
-                                PlayerChip(scaleMode.label, {
-                                    scaleMode = scaleMode.next()
-                                    feedback = GestureFeedback("画面：${scaleMode.label}")
-                                })
-                                if (onSelectSleepTimer != null) {
-                                    PlayerChip(
-                                        sleepTimerLabel ?: "定时",
-                                        { togglePanel(SleepTimerPanel) },
-                                        selected = sleepTimerLabel != null,
-                                    )
-                                }
-                            }
-                        } else null,
-                    )
-                    Row(
-                        Modifier.windowInsetsPadding(titleInsets)
-                            .padding(start = titleStart)
-                            .fillMaxWidth(Theme.Size.PlayerTitleFraction)
-                            .height(Theme.Size.Touch),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconAction("退出全屏", Theme.IconPaths.Back, onFullscreen,
-                            iconOffsetX = if (landscape) PlaybackToggleIconOffset else Theme.Space.None,
-                            cancelOnDrag = false)
-                        val titleMarquee = if (reducedMotion) Modifier else Modifier.basicMarquee(initialDelayMillis = 1_500)
-                        AppText(
-                            "${movie.title} · ${currentEpisode?.name.orEmpty()}",
-                            style = Theme.Type.Label,
-                            maxLines = Playback.FirstEpisode,
-                            modifier = Modifier.weight(Theme.Size.Weight, fill = false).then(titleMarquee),
-                        )
-                        Spacer(Modifier.width(Theme.Space.XSmall))
-                        EngineStatusCapsule(engineStatusLabel, glass = false)
-                    }
-                }
-            }
-            androidx.compose.animation.AnimatedVisibility(
+                landscape = windowLayout.isLandscape,
+                cutoutTop = cutoutTop,
+                movieTitle = movie.title,
+                episodeName = currentEpisode?.name.orEmpty(),
+                engineStatusLabel = engineStatusLabel,
+                isFavorite = isFavorite,
+                onToggleFavorite = onToggleFavorite,
+                castActive = castDevice != null,
+                onOpenCast = { togglePanel(CastPanel) },
+                scaleModeLabel = scaleMode.label,
+                onCycleScale = {
+                    scaleMode = scaleMode.next()
+                    feedback = GestureFeedback("画面：${scaleMode.label}")
+                },
+                sleepTimerLabel = sleepTimerLabel,
+                onOpenSleepTimer = if (onSelectSleepTimer != null) { { togglePanel(SleepTimerPanel) } } else null,
+                onExitFullscreen = onFullscreen,
+                reducedMotion = reducedMotion,
+            )
+            PlayerFullscreenBottomDock(
                 visible = fullscreen && playbackControlsVisible,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
-                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-                    slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { it / 2 },
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-                    slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 },
-            ) {
-                val moveExtrasToTop = windowLayout.isLandscape
-                val dockShape = RoundedCornerShape(26.dp)
-                GlassSurface(
-                    Modifier.fillMaxWidth(),
-                    shape = dockShape,
-                    tint = Theme.Glass.VideoGlassTint,
-                    lightResponse = false,
-                    style = CatalogGlassStyle.SCROLL,
-                ) {
-                    PlaybackControls(
-                        fullscreen = true,
-                        playbackKey = playbackKey,
-                        position = position,
-                        knownDuration = knownDuration,
-                        bufferedPosition = controller.bufferedPosition,
-                        playing = controller.playbackRequested,
-                        canNext = nextEpisode != null,
-                        speed = controller.speed,
-                        scaleModeLabel = if (moveExtrasToTop) null else scaleMode.label,
-                        sleepTimerLabel = if (moveExtrasToTop) null else sleepTimerLabel,
-                        detentFractions = seekDetents,
-                        markerFractions = seekMarkers,
-                        onSeek = ::seekTo,
-                        onPlayPause = { if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry() },
-                        onNext = { nextEpisode?.let { selectEpisode(it.number) } },
-                        onSpeed = { panel = null; controlsVisible = true; showSpeed = !showSpeed },
-                        onCycleScale = if (moveExtrasToTop) null else {
-                            {
-                                scaleMode = scaleMode.next()
-                                feedback = GestureFeedback("画面：${scaleMode.label}")
-                            }
-                        },
-                        onSleepTimer = if (!moveExtrasToTop && onSelectSleepTimer != null) { { togglePanel(SleepTimerPanel) } } else null,
-                        onEnterPip = onEnterPip,
-                        onPanel = { togglePanel(it) },
-                        onToggleFullscreen = onFullscreen,
-                        onSubtitle = { togglePanel(SubtitlePanel) },
-                        subtitleActive = hasActiveSubtitle,
-                        onCast = if (moveExtrasToTop) null else { { togglePanel(CastPanel) } },
-                        castActive = castDevice != null,
-                    )
-                }
-            }
-            // 自动连播下一集 / 片尾跳过倒计时胶囊（带 RollingNumericText 数字滚动与弹簧进入）。
+                moveExtrasToTop = windowLayout.isLandscape,
+                playbackKey = playbackKey,
+                position = position,
+                knownDuration = knownDuration,
+                bufferedPosition = controller.bufferedPosition,
+                playing = controller.playbackRequested,
+                canNext = nextEpisode != null,
+                speed = controller.speed,
+                scaleModeLabel = scaleMode.label,
+                sleepTimerLabel = sleepTimerLabel,
+                seekDetents = seekDetents,
+                seekMarkers = seekMarkers,
+                hasActiveSubtitle = hasActiveSubtitle,
+                castActive = castDevice != null,
+                reducedMotion = reducedMotion,
+                onSeek = ::seekTo,
+                onPlayPause = { if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry() },
+                onNext = { nextEpisode?.let { selectEpisode(it.number) } },
+                onSpeed = { panel = null; controlsVisible = true; showSpeed = !showSpeed },
+                onCycleScale = {
+                    scaleMode = scaleMode.next()
+                    feedback = GestureFeedback("画面：${scaleMode.label}")
+                },
+                onOpenSleepTimer = if (onSelectSleepTimer != null) { { togglePanel(SleepTimerPanel) } } else null,
+                onEnterPip = onEnterPip,
+                onOpenPanel = { togglePanel(it) },
+                onToggleFullscreen = onFullscreen,
+                onOpenSubtitle = { togglePanel(SubtitlePanel) },
+                onOpenCast = { togglePanel(CastPanel) },
+            )
             val showAutoNext = active && !locked && autoNextCountdown != null && nextEpisode != null && panel == null
-            androidx.compose.animation.AnimatedVisibility(
+            PlayerAutoNextCard(
                 visible = showAutoNext,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(
-                    end = Theme.Space.Medium,
-                    bottom = if (fullscreen && playbackControlsVisible) Theme.Size.PlayerControlsHeight + Theme.Space.Large else Theme.Space.Medium,
-                ),
-                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-                    slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { it / 2 } +
-                    scaleIn(initialScale = 0.94f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
-                    slideOutVertically(AppleMotion.offsetSmooth(reducedMotion)) { it / 2 },
-            ) {
-                nextEpisode?.let { upcoming ->
-                    GlassSurface(
-                        shape = RoundedCornerShape(Theme.Radius.Card),
-                        tint = Theme.Glass.VideoGlassTint,
-                        style = CatalogGlassStyle.SCROLL,
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                        ) {
-                            Column {
-                                RollingNumericText(
-                                    value = displayedCountdown,
-                                    prefix = if (autoNextFromOutro) "跳过片尾 · " else "",
-                                    suffix = if (autoNextFromOutro) "s 后连播" else "s 后自动播放下一集",
-                                    style = Theme.Type.NumericMicro,
-                                    color = Theme.Colors.MediaSecondary,
-                                )
-                                AppText(upcoming.name, style = Theme.Type.Label, color = Theme.Colors.OnMedia, maxLines = 1)
-                            }
-                            PlayerChip("取消", {
-                                autoNextDismissedKey = playbackKey
-                                autoNextCountdown = null
-                            })
-                            PlayerChip("立即播", {
-                                autoNextCountdown = null
-                                selectEpisode(upcoming.number)
-                            }, selected = true)
-                        }
-                    }
-                }
-            }
+                fullscreen = fullscreen,
+                playbackControlsVisible = playbackControlsVisible,
+                upcomingEpisode = nextEpisode,
+                displayedCountdown = displayedCountdown,
+                autoNextFromOutro = autoNextFromOutro,
+                reducedMotion = reducedMotion,
+                onCancel = {
+                    autoNextDismissedKey = playbackKey
+                    autoNextCountdown = null
+                },
+                onPlayNow = { number ->
+                    autoNextCountdown = null
+                    selectEpisode(number)
+                },
+            )
             val showSkipRow = active && !locked && panel == null && !showSpeed && feedback == null && autoNextCountdown == null &&
                 (showIntroSkip || (fullscreen && playbackControlsVisible))
-            androidx.compose.animation.AnimatedVisibility(
-                visible = showSkipRow,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(
-                    end = Theme.Space.Small,
-                    bottom = if (fullscreen && playbackControlsVisible)
-                        Theme.Size.PlayerControlsHeight + Theme.Space.Large else Theme.Space.Small,
-                ),
-                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-                    slideInHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { it / 3 },
-                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
-                    slideOutHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { it / 3 },
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                ) {
-                    if (showIntroSkip) IntroSkipButton(onClick = ::skipIntro)
-                    if (fullscreen && playbackControlsVisible) GlassSurface(
-                        shape = RoundedCornerShape(Theme.Radius.Pill),
-                        tint = Theme.Glass.VideoGlassTint,
-                        style = CatalogGlassStyle.OSHIN_CONTROL,
-                        pressDeformation = true,
-                    ) { PlayerChip(IntroSettingsPanel, { togglePanel(IntroSettingsPanel) }, jelly = false) }
-                }
-            }
-            androidx.compose.animation.AnimatedVisibility(
-                visible = fullscreen && playbackControlsVisible && panel == null && !showSpeed && nextBufferLabel != null,
-                modifier = Modifier.align(Alignment.BottomStart)
-                    .padding(start = Theme.Space.Page, bottom = Theme.Size.PlayerControlsHeight + Theme.Space.Large),
-                enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
-            ) {
-                GlassSurface(
-                    shape = RoundedCornerShape(Theme.Radius.Pill),
-                    tint = Theme.Glass.VideoGlassTint,
-                    lightResponse = false,
-                    style = CatalogGlassStyle.OSHIN_CONTROL,
-                ) {
-                    AppText(
-                        nextBufferLabel.orEmpty(),
-                        style = Theme.Type.NumericMicro,
-                        color = Theme.Colors.OnMedia,
-                        modifier = Modifier.padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
-                    )
-                }
-            }
-            androidx.compose.animation.AnimatedVisibility(
+            PlayerIntroSkipAndNextBufferOverlays(
+                showSkipRow = showSkipRow,
+                showIntroSkip = showIntroSkip,
+                fullscreen = fullscreen,
+                playbackControlsVisible = playbackControlsVisible,
+                showNextBufferPill = fullscreen && playbackControlsVisible && panel == null && !showSpeed && nextBufferLabel != null,
+                nextBufferLabel = nextBufferLabel,
+                reducedMotion = reducedMotion,
+                onSkipIntro = ::skipIntro,
+                onOpenIntroSettings = { togglePanel(IntroSettingsPanel) },
+            )
+            PlayerSpeedPickerOverlay(
                 visible = playbackControlsVisible && showSpeed,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(
-                    end = Theme.Space.Small,
-                    bottom = if (fullscreen) Theme.Size.PlayerControlsHeight + Theme.Space.Large else Theme.Space.Small,
-                ),
-                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-                    scaleIn(initialScale = 0.92f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
-                    scaleOut(targetScale = 0.94f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)),
-            ) {
-                GlassSurface(
-                    shape = RoundedCornerShape(Theme.Radius.Pill),
-                    tint = Theme.Glass.VideoGlassTint,
-                    style = CatalogGlassStyle.OSHIN_CONTROL,
-                ) {
-                    Row(Modifier.height(Theme.Size.PlayerControlsRow).padding(horizontal = Theme.Space.Small), horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
-                        Playback.Speeds.forEach { speed -> PlayerChip("${speed}×", { controller.setSpeed(speed); showSpeed = false }, controller.speed == speed) }
-                    }
-                }
-            }
-            val activeHud = displayedFeedback
-            val isHoldHud = activeHud != null && (holdSpeedActive || activeHud.kind == GestureFeedbackKind.HOLD_SPEED)
-            val feedbackPlacement = if (isHoldHud) Modifier
-                .padding(top = if (fullscreen) cutoutTop + Theme.Size.PlayerStatusHeight + Theme.Space.Small else Theme.Space.Small)
-                else Modifier.padding(Theme.Space.Page)
-            androidx.compose.animation.AnimatedVisibility(
-                visible = active && feedback != null && activeHud != null,
-                modifier = Modifier.align(if (isHoldHud) Alignment.TopCenter else Alignment.Center).then(feedbackPlacement),
-                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-                    scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
-                    scaleOut(targetScale = 0.95f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
-            ) {
-                activeHud?.let { hud ->
-                    GlassSurface(
-                        shape = RoundedCornerShape(if (isHoldHud) Theme.Radius.Pill else Theme.Radius.Card),
-                        tint = Theme.Glass.VideoGlassTint, lightResponse = false, style = CatalogGlassStyle.OSHIN_CONTROL,
-                    ) {
-                        Column(
-                            Modifier.padding(
-                                horizontal = Theme.Space.Large,
-                                vertical = if (isHoldHud) Theme.Space.Small else Theme.Space.Medium,
-                            ),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                            ) {
-                                when (hud.kind) {
-                                    GestureFeedbackKind.BRIGHTNESS -> AppIcon(Theme.IconPaths.Brightness, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.OnMedia)
-                                    GestureFeedbackKind.VOLUME -> AppIcon(Theme.IconPaths.Volume, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.OnMedia)
-                                    else -> Unit
-                                }
-                                AppText(
-                                    hud.text,
-                                    style = Theme.Type.NumericLabel,
-                                    color = if (hud.cancelled) Theme.Colors.BatteryLow else Theme.Colors.OnMedia,
-                                )
-                            }
-                            hud.progress?.let { fraction ->
-                                val barColor = if (hud.cancelled) Theme.Colors.BatteryLow else Theme.Colors.Accent
-                                Box(
-                                    Modifier.width(148.dp).height(4.dp)
-                                        .clip(RoundedCornerShape(Theme.Radius.Pill))
-                                        .background(Theme.Colors.OnMedia.copy(alpha = .24f)),
-                                ) {
-                                    Box(
-                                        Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight()
-                                            .background(barColor),
-                                    )
-                                }
-                                if (hud.kind == GestureFeedbackKind.SEEK && !hud.cancelled) {
-                                    AppText("上滑可取消定位", style = Theme.Type.Micro, color = Theme.Colors.MediaSecondary)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            val panelControlsClearance = if (fullscreen)
-                Theme.Size.PlayerControlsHeight + Theme.Space.Small + Theme.Space.Small + Theme.Space.Small
-            else Theme.Space.Small
-            if (active && !locked && panel != null) {
-                Box(Modifier.align(Alignment.TopStart).fillMaxWidth().height((maxHeight - panelControlsClearance).coerceAtLeast(Theme.Space.None)).clickable(
-                    interactionSource = panelDismissInteractionSource,
-                    indication = null,
-                ) { panel = null; controlsVisible = true })
-            }
-            androidx.compose.animation.AnimatedVisibility(
+                fullscreen = fullscreen,
+                currentSpeed = controller.speed,
+                reducedMotion = reducedMotion,
+                onSelectSpeed = { speed ->
+                    controller.setSpeed(speed)
+                    showSpeed = false
+                },
+            )
+            PlayerGestureFeedbackOverlay(
+                visible = active && feedback != null,
+                hud = displayedFeedback,
+                holdSpeedActive = holdSpeedActive,
+                fullscreen = fullscreen,
+                cutoutTop = cutoutTop,
+                reducedMotion = reducedMotion,
+            )
+            val activePanelName = panel ?: displayedPanel
+            PlayerDrawerOverlay(
                 visible = active && !locked && panel != null,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = Theme.Space.Small, bottom = panelControlsClearance),
-                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-                    scaleIn(initialScale = 0.94f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)) +
-                    slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { 16 },
-                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
-                    scaleOut(targetScale = 0.95f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)),
-            ) {
-                val activePanelName = panel ?: displayedPanel
-                val topClearance = if (fullscreen) cutoutTop + Theme.Size.PlayerStatusHeight + Theme.Space.Small
-                    else Theme.Size.Touch + Theme.Space.Small
-                val panelHeight = minOf(panelMaxHeight, (maxHeight - panelControlsClearance - topClearance).coerceAtLeast(Theme.Space.None))
-                val compactPanel = panelHeight < Theme.Size.PlayerPanelHeaderHeight + Theme.Size.Touch + Theme.Space.Small + Theme.Space.Small
-                GlassSurface(Modifier.width(minOf(maxWidth * Theme.Size.PlayerPanelFraction, panelWidth)).height(panelHeight),
-                    tint = Theme.Colors.PlayerControls, style = CatalogGlassStyle.OSHIN_PANEL) {
-                    Column(Modifier.fillMaxSize().padding(if (compactPanel) Theme.Space.Tiny else Theme.Space.Small)) {
-                        if (!compactPanel) Row(Modifier.fillMaxWidth().height(Theme.Size.PlayerPanelHeaderHeight), verticalAlignment = Alignment.CenterVertically) {
-                            AppText(activePanelName.orEmpty(), style = Theme.Type.Section, modifier = Modifier.weight(Theme.Size.Weight))
-                            if (activePanelName == "选集" && episodes.size > 1) {
-                                PlayerChip(if (reverseEpisodes) "倒序" else "正序", { reverseEpisodes = !reverseEpisodes })
+                activePanelName = activePanelName,
+                fullscreen = fullscreen,
+                stageMaxWidth = maxWidth,
+                stageMaxHeight = maxHeight,
+                cutoutTop = cutoutTop,
+                panelWidth = panelWidth,
+                panelMaxHeight = panelMaxHeight,
+                canToggleEpisodeOrder = episodes.size > 1,
+                reverseEpisodes = reverseEpisodes,
+                reducedMotion = reducedMotion,
+                dismissInteractionSource = panelDismissInteractionSource,
+                onToggleReverseEpisodes = { reverseEpisodes = !reverseEpisodes },
+                onDismiss = { panel = null; controlsVisible = true },
+            ) { compactPanel ->
+                when (activePanelName) {
+                    ConfirmSwitchPanel -> ConfirmEpisodeSwitchPanelContent(
+                        request = pendingSwitch,
+                        positionMillis = position,
+                        inheritPosition = pendingSwitchInheritPos,
+                        panelColumns = panelColumns,
+                        onToggleInheritPosition = { pendingSwitchInheritPos = !pendingSwitchInheritPos },
+                    )
+                    SleepTimerPanel -> SleepTimerPanelContent(
+                        selectedMinutes = sleepTimerMinutes,
+                        activeLabel = sleepTimerLabel,
+                        onSelect = { minutes ->
+                            onSelectSleepTimer?.invoke(minutes)
+                            panel = null
+                            controlsVisible = true
+                        },
+                    )
+                    SubtitlePanel -> SubtitleAndTracksPanelContent(
+                        externalTrack = externalSubtitle,
+                        externalNotice = subtitleNotice,
+                        audioTracks = controller.audioTracks,
+                        embeddedSubtitles = controller.embeddedSubtitleTracks,
+                        style = subtitleStyle,
+                        onImportExternal = { subtitlePicker.launch(arrayOf("*/*")) },
+                        onClearExternal = {
+                            externalSubtitle = null
+                            subtitleNotice = null
+                        },
+                        onSelectAudio = { option ->
+                            controller.selectAudioTrack(option)
+                            feedback = GestureFeedback("音轨：${option.label}")
+                        },
+                        onSelectEmbeddedSubtitle = { option ->
+                            controller.selectEmbeddedSubtitleTrack(option)
+                            feedback = GestureFeedback(if (option == null) "已关闭内嵌字幕" else "字幕：${option.label}")
+                        },
+                        onStyleChange = { updated ->
+                            subtitleStyle = updated
+                            SubtitleStylePreferences.write(context, updated)
+                        },
+                    )
+                    CastPanel -> DlnaCastPanelContent(
+                        devices = dlnaDevices,
+                        scanning = dlnaScanning,
+                        connectedDevice = castDevice,
+                        statusMessage = castStatus,
+                        canCastCurrent = !castMediaUrl.isNullOrBlank(),
+                        onRescan = ::scanDlnaDevices,
+                        onSelectDevice = ::startCastTo,
+                        onPlay = { runCastCommand("已发送电视播放指令", DlnaCastClient::play) },
+                        onPause = { runCastCommand("已发送电视暂停指令", DlnaCastClient::pause) },
+                        onSeekDelta = { delta ->
+                            val maxDur = knownDuration.takeIf { it > Playback.Start } ?: Long.MAX_VALUE
+                            val target = (castPositionMillis + delta).coerceIn(Playback.Start, maxDur)
+                            castPositionMillis = target
+                            runCastCommand("已定位至 ${formatTime(target)}") { tv ->
+                                DlnaCastClient.seek(tv, target)
                             }
-                            IconAction("关闭面板", Theme.IconPaths.Close, { panel = null; controlsVisible = true })
-                        }
-                        if (activePanelName == ConfirmSwitchPanel) {
-                            val req = pendingSwitch
-                            if (req != null) {
-                                Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                                    AppText(
-                                        "「${req.targetName}」集数命名与当前线路不同，请先选定目标集再切换，避免串集：",
-                                        style = Theme.Type.Caption,
-                                        color = Theme.Colors.MediaSecondary,
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                                        PlayerChip(
-                                            if (pendingSwitchInheritPos) "进度：继承当前 ${formatTime(position)}" else "进度：从头播放",
-                                            { pendingSwitchInheritPos = !pendingSwitchInheritPos },
-                                            selected = pendingSwitchInheritPos,
-                                        )
-                                    }
-                                    LazyVerticalGrid(
-                                        columns = GridCells.Fixed(panelColumns),
-                                        modifier = Modifier.weight(Theme.Size.Weight),
-                                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                                    ) {
-                                        items(req.episodes, key = { it.number }) { track ->
-                                            EpisodeCacheTile(
-                                                label = track.name,
-                                                selected = track.number == req.suggestedNumber,
-                                                available = true,
-                                                record = null,
-                                                downloadMode = false,
-                                                onPlay = { req.onConfirm(track.number, pendingSwitchInheritPos) },
-                                                onDownloadAction = {},
-                                                modifier = Modifier.heightIn(min = Theme.Size.Touch),
-                                            )
-                                        }
-                                    }
+                        },
+                        onSyncPosition = {
+                            refreshProgress()
+                            val target = position.coerceAtLeast(Playback.Start)
+                            castPositionMillis = target
+                            runCastCommand("已同步本地进度 ${formatTime(target)}") { tv ->
+                                DlnaCastClient.seek(tv, target)
+                            }
+                        },
+                        onDisconnect = {
+                            val activeTv = castDevice
+                            castDevice = null
+                            castStatus = "已退出投屏"
+                            if (activeTv != null) {
+                                scope.launch {
+                                    runCatching { withContext(Dispatchers.IO) { DlnaCastClient.stop(activeTv) } }
                                 }
                             }
-                        } else if (activePanelName == SleepTimerPanel) {
-                            SleepTimerPanelContent(
-                                selectedMinutes = sleepTimerMinutes,
-                                activeLabel = sleepTimerLabel,
-                                onSelect = { minutes ->
-                                    onSelectSleepTimer?.invoke(minutes)
-                                    panel = null
-                                    controlsVisible = true
-                                },
-                            )
-                        } else if (activePanelName == SubtitlePanel) {
-                            SubtitleAndTracksPanelContent(
-                                externalTrack = externalSubtitle,
-                                externalNotice = subtitleNotice,
-                                audioTracks = controller.audioTracks,
-                                embeddedSubtitles = controller.embeddedSubtitleTracks,
-                                style = subtitleStyle,
-                                onImportExternal = {
-                                    subtitlePicker.launch(arrayOf("*/*"))
-                                },
-                                onClearExternal = {
-                                    externalSubtitle = null
-                                    subtitleNotice = null
-                                },
-                                onSelectAudio = { option ->
-                                    controller.selectAudioTrack(option)
-                                    feedback = GestureFeedback("音轨：${option.label}")
-                                },
-                                onSelectEmbeddedSubtitle = { option ->
-                                    controller.selectEmbeddedSubtitleTrack(option)
-                                    feedback = GestureFeedback(if (option == null) "已关闭内嵌字幕" else "字幕：${option.label}")
-                                },
-                                onStyleChange = { updated ->
-                                    subtitleStyle = updated
-                                    SubtitleStylePreferences.write(context, updated)
-                                },
-                            )
-                        } else if (activePanelName == CastPanel) {
-                            DlnaCastPanelContent(
-                                devices = dlnaDevices,
-                                scanning = dlnaScanning,
-                                connectedDevice = castDevice,
-                                statusMessage = castStatus,
-                                canCastCurrent = !castMediaUrl.isNullOrBlank(),
-                                onRescan = ::scanDlnaDevices,
-                                onSelectDevice = ::startCastTo,
-                                onPlay = { runCastCommand("已发送电视播放指令", DlnaCastClient::play) },
-                                onPause = { runCastCommand("已发送电视暂停指令", DlnaCastClient::pause) },
-                                onSeekDelta = { delta ->
-                                    val maxDur = knownDuration.takeIf { it > Playback.Start } ?: Long.MAX_VALUE
-                                    val target = (castPositionMillis + delta).coerceIn(Playback.Start, maxDur)
-                                    castPositionMillis = target
-                                    runCastCommand("已定位至 ${formatTime(target)}") { tv ->
-                                        DlnaCastClient.seek(tv, target)
-                                    }
-                                },
-                                onSyncPosition = {
-                                    refreshProgress()
-                                    val target = position.coerceAtLeast(Playback.Start)
-                                    castPositionMillis = target
-                                    runCastCommand("已同步本地进度 ${formatTime(target)}") { tv ->
-                                        DlnaCastClient.seek(tv, target)
-                                    }
-                                },
-                                onDisconnect = {
-                                    val activeTv = castDevice
-                                    castDevice = null
-                                    castStatus = "已退出投屏"
-                                    if (activeTv != null) {
-                                        scope.launch {
-                                            runCatching { withContext(Dispatchers.IO) { DlnaCastClient.stop(activeTv) } }
-                                        }
-                                    }
-                                    feedback = GestureFeedback("已断开电视投屏")
-                                },
-                            )
-                        } else if (activePanelName == IntroSettingsPanel) {
-                            val remainingMillis = (knownDuration - position).coerceAtLeast(0L)
-                            IntroSkipSettings(
-                                manualEndMillis = introRule.endMillis.takeIf { it > 0L },
-                                outroSkipMillis = introRule.outroSkipMillis,
-                                detected = detectedIntro,
-                                autoSkip = introRule.automatic,
-                                autoDetectNext = introRule.autoDetectNext,
-                                canAutoDetectNext = episodes.size > 1,
-                                currentMillis = position,
-                                remainingMillis = remainingMillis,
-                                canSetEnd = currentMediaReady && position in MinimumIntroEndMillis until knownDuration,
-                                canSetOutro = currentMediaReady && remainingMillis in MinimumOutroMillis..MaximumOutroMillis && knownDuration > remainingMillis + 10_000L,
-                                canDetect = currentUrl.isNotBlank() && introReference != null,
-                                detecting = request != null,
-                                playing = controller.isPlaying,
-                                detectionMessage = detectionMessage,
-                                nextDetectionMessage = when {
-                                    !introRule.autoDetectNext -> null
-                                    nextIntroRunning -> "正在识别下一集片头…"
-                                    else -> nextIntroMessage
-                                },
-                                onDetect = {
-                                    if (detectionRequest != null) {
-                                        detectionRequest = null
-                                        detectionMessage = "已停止识别"
-                                    } else if (currentUrl.isNotBlank() && introReference != null) {
-                                        if (controller.isPlaying || controller.isBuffering) controller.pause()
-                                        detectionMessage = null
-                                        detectionRequest = Any()
-                                    }
-                                },
-                                onSetEnd = {
-                                    refreshProgress()
-                                    if (loadedPlaybackKey == latestPlaybackKey &&
-                                        loadedPlaybackKey == playbackSession.selection?.key &&
-                                        !controller.isBuffering && controller.errorMessage == null &&
-                                        position in MinimumIntroEndMillis until controller.getDuration()) {
-                                        updateIntroRule(introRule.copy(endMillis = position))
-                                    }
-                                },
-                                onSetOutro = {
-                                    refreshProgress()
-                                    val duration = controller.getDuration()
-                                    val remain = (duration - position).coerceAtLeast(0L)
-                                    if (loadedPlaybackKey == latestPlaybackKey &&
-                                        loadedPlaybackKey == playbackSession.selection?.key &&
-                                        !controller.isBuffering && controller.errorMessage == null &&
-                                        remain in MinimumOutroMillis..MaximumOutroMillis && duration > remain + 10_000L) {
-                                        updateIntroRule(introRule.copy(outroSkipMillis = remain))
-                                    }
-                                },
-                                onClearOutro = {
-                                    updateIntroRule(introRule.copy(outroSkipMillis = 0L))
-                                },
-                                onAutoSkipChange = { updateIntroRule(introRule.copy(automatic = it)) },
-                                onAutoDetectNextChange = { updateIntroRule(introRule.copy(autoDetectNext = it)) },
-                                onClear = {
-                                    if (introRule.endMillis > 0L) {
-                                        updateIntroRule(introRule.copy(endMillis = 0L, automatic = detectedIntro != null && introRule.automatic))
-                                    } else {
-                                        currentEpisode?.let(introPreferences::clearDetection)
-                                        detectedIntro = null
-                                        detectionMessage = null
-                                    }
-                                },
-                            )
-                        } else if (activePanelName == "选集") {
-                            switchNotice?.let {
-                                AppText(it, style = Theme.Type.Micro, color = Theme.Colors.Accent, modifier = Modifier.padding(bottom = Theme.Space.XSmall))
-                            }
-                            if (episodeRanges.isNotEmpty()) {
-                                EpisodeRangeTabs(
-                                    ranges = episodeRanges,
-                                    selectedIndex = selectedRangeIndex,
-                                    onSelect = { selectedRangeIndex = it },
-                                    modifier = Modifier.padding(bottom = Theme.Space.Small),
-                                )
-                            }
-                            val visibleCurrentIndex = visibleEpisodes.indexOfFirst { it.number == episode }.coerceAtLeast(0)
-                            val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = visibleCurrentIndex)
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(panelColumns),
-                                modifier = Modifier.weight(Theme.Size.Weight),
-                                state = gridState,
-                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                                verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                            ) {
-                                items(visibleEpisodes, key = { it.number }) { track ->
-                                    EpisodeCacheTile(
-                                        label = track.name,
-                                        selected = track.number == episode,
-                                        available = track.url.isNotBlank(),
-                                        record = recordFor(track),
-                                        downloadMode = false,
-                                        onPlay = { selectEpisode(track.number) },
-                                        onDownloadAction = { toggleEpisodeDownload(track) },
-                                        modifier = if (compactPanel) Modifier.height(Theme.Size.PlayerPanelHeaderHeight)
-                                        else Modifier.heightIn(min = Theme.Size.Touch),
-                                    )
+                            feedback = GestureFeedback("已断开电视投屏")
+                        },
+                    )
+                    IntroSettingsPanel -> {
+                        val remainingMillis = (knownDuration - position).coerceAtLeast(0L)
+                        IntroSkipSettings(
+                            manualEndMillis = introRule.endMillis.takeIf { it > 0L },
+                            outroSkipMillis = introRule.outroSkipMillis,
+                            detected = detectedIntro,
+                            autoSkip = introRule.automatic,
+                            autoDetectNext = introRule.autoDetectNext,
+                            canAutoDetectNext = episodes.size > 1,
+                            currentMillis = position,
+                            remainingMillis = remainingMillis,
+                            canSetEnd = currentMediaReady && position in MinimumIntroEndMillis until knownDuration,
+                            canSetOutro = currentMediaReady && remainingMillis in MinimumOutroMillis..MaximumOutroMillis && knownDuration > remainingMillis + 10_000L,
+                            canDetect = currentUrl.isNotBlank() && introReference != null,
+                            detecting = request != null,
+                            playing = controller.isPlaying,
+                            detectionMessage = detectionMessage,
+                            nextDetectionMessage = when {
+                                !introRule.autoDetectNext -> null
+                                nextIntroRunning -> "正在识别下一集片头…"
+                                else -> nextIntroMessage
+                            },
+                            onDetect = {
+                                if (detectionRequest != null) {
+                                    detectionRequest = null
+                                    detectionMessage = "已停止识别"
+                                } else if (currentUrl.isNotBlank() && introReference != null) {
+                                    if (controller.isPlaying || controller.isBuffering) controller.pause()
+                                    detectionMessage = null
+                                    detectionRequest = Any()
                                 }
-                            }
-                        } else {
-                            val choices = remember(currentEpisode, routes) {
-                                routes.map { target -> target to (currentEpisode?.let { matchRouteEpisode(it, listOf(target)) } != null) }
-                                    .sortedByDescending { it.second }
-                            }
-                            val otherSources = remember(currentEpisode, alternatives, repository) {
-                                alternatives.map { target -> target to (currentEpisode?.let {
-                                    matchRouteEpisode(it, repository.getPlaybackRoutes(target.id))
-                                } != null) }.sortedByDescending { it.second }
-                            }
-                            switchNotice?.let {
-                                AppText(it, style = Theme.Type.Caption, color = Theme.Colors.MediaSecondary)
-                            }
-                            LazyColumn(
-                                Modifier.weight(Theme.Size.Weight),
-                                verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                            ) {
-                                item { AppText("播放线路", style = Theme.Type.Caption, color = Theme.Colors.Secondary) }
-                                items(choices, key = { it.first.id }) { (item, matched) ->
-                                    val selected = item.id == route.id
-                                    val hasPlayable = item.episodes.any { it.url.isNotBlank() }
-                                    PlayerChip(
-                                        if (matched || selected) item.name else "${item.name} · 需选集",
-                                        { selectRoute(item) },
-                                        selected,
-                                        enabled = hasPlayable || selected,
-                                    )
+                            },
+                            onSetEnd = {
+                                refreshProgress()
+                                if (loadedPlaybackKey == latestPlaybackKey &&
+                                    loadedPlaybackKey == playbackSession.selection?.key &&
+                                    !controller.isBuffering && controller.errorMessage == null &&
+                                    position in MinimumIntroEndMillis until controller.getDuration()) {
+                                    updateIntroRule(introRule.copy(endMillis = position))
                                 }
-                                if (onSwitchMovie != null) {
-                                    item {
-                                        ActionButton(if (findingSources) "正在查找…" else "查找同片其他源", {
-                                            if (!findingSources) {
-                                                findingSources = true; sourceError = null
-                                                scope.launch {
-                                                    try { alternatives = withContext(Dispatchers.IO) { repository.findAlternatives(movie.id) }; searchedSources = true }
-                                                    catch (cancelled: CancellationException) { throw cancelled }
-                                                    catch (error: Exception) { sourceError = "查找失败，请稍后重试" }
-                                                    finally { findingSources = false }
-                                                }
-                                            }
-                                        }, primary = false)
-                                    }
-                                    items(otherSources, key = { it.first.id }) { (target, matched) ->
-                                        val name = target.sourceCredit.substringAfter("片源：").substringBefore('·').trim().ifBlank { target.title }
-                                        val hasPlayable = repository.getPlaybackRoutes(target.id).any { r -> r.episodes.any { it.url.isNotBlank() } }
-                                        PlayerChip(
-                                            if (matched) name else "$name · 需选集",
-                                            { selectSource(target) },
-                                            enabled = hasPlayable,
-                                        )
-                                    }
-                                    item {
-                                        val message = sourceError ?: if (searchedSources && alternatives.isEmpty() && !findingSources) "暂未找到同名可播放片源" else null
-                                        message?.let { AppText(it, style = Theme.Type.Micro, color = Theme.Colors.Secondary) }
-                                    }
+                            },
+                            onSetOutro = {
+                                refreshProgress()
+                                val duration = controller.getDuration()
+                                val remain = (duration - position).coerceAtLeast(0L)
+                                if (loadedPlaybackKey == latestPlaybackKey &&
+                                    loadedPlaybackKey == playbackSession.selection?.key &&
+                                    !controller.isBuffering && controller.errorMessage == null &&
+                                    remain in MinimumOutroMillis..MaximumOutroMillis && duration > remain + 10_000L) {
+                                    updateIntroRule(introRule.copy(outroSkipMillis = remain))
                                 }
-                            }
-                        }
+                            },
+                            onClearOutro = { updateIntroRule(introRule.copy(outroSkipMillis = 0L)) },
+                            onAutoSkipChange = { updateIntroRule(introRule.copy(automatic = it)) },
+                            onAutoDetectNextChange = { updateIntroRule(introRule.copy(autoDetectNext = it)) },
+                            onClear = {
+                                if (introRule.endMillis > 0L) {
+                                    updateIntroRule(introRule.copy(endMillis = 0L, automatic = detectedIntro != null && introRule.automatic))
+                                } else {
+                                    currentEpisode?.let(introPreferences::clearDetection)
+                                    detectedIntro = null
+                                    detectionMessage = null
+                                }
+                            },
+                        )
                     }
+                    "选集" -> EpisodeDrawerPanelContent(
+                        switchNotice = switchNotice,
+                        episodeRanges = episodeRanges,
+                        selectedRangeIndex = selectedRangeIndex,
+                        visibleEpisodes = visibleEpisodes,
+                        currentEpisodeNumber = episode,
+                        panelColumns = panelColumns,
+                        compactPanel = compactPanel,
+                        recordFor = ::recordFor,
+                        onSelectRange = { selectedRangeIndex = it },
+                        onSelectEpisode = ::selectEpisode,
+                        onToggleEpisodeDownload = ::toggleEpisodeDownload,
+                    )
+                    else -> RouteAndSourceDrawerPanelContent(
+                        currentEpisode = currentEpisode,
+                        routes = routes,
+                        currentRouteId = route.id,
+                        alternatives = alternatives,
+                        repository = repository,
+                        switchNotice = switchNotice,
+                        canSwitchMovie = onSwitchMovie != null,
+                        findingSources = findingSources,
+                        searchedSources = searchedSources,
+                        sourceError = sourceError,
+                        onSelectRoute = ::selectRoute,
+                        onFindAlternatives = {
+                            if (!findingSources) {
+                                findingSources = true; sourceError = null
+                                scope.launch {
+                                    try { alternatives = withContext(Dispatchers.IO) { repository.findAlternatives(movie.id) }; searchedSources = true }
+                                    catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (_: Exception) { sourceError = "查找失败，请稍后重试" }
+                                    finally { findingSources = false }
+                                }
+                            }
+                        },
+                        onSelectSource = ::selectSource,
+                    )
                 }
             }
         }
