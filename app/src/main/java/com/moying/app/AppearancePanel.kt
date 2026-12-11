@@ -62,6 +62,9 @@ fun AppearancePanelContent(
     onDismiss: () -> Unit,
     onChooseImage: () -> Unit,
     onReset: () -> Unit,
+    onExportBackup: (() -> Unit)? = null,
+    onImportBackup: (() -> Unit)? = null,
+    backupStatus: String? = null,
     ready: Boolean = true,
 ) {
     var activeTab by rememberSaveable { mutableStateOf(SettingsTab.APPEARANCE) }
@@ -185,6 +188,9 @@ fun AppearancePanelContent(
                     clearNotice = clearNotice,
                     onClearCache = ::triggerClearCache,
                     onSelectCacheLimit = ::applyCacheLimitMb,
+                    onExportBackup = onExportBackup,
+                    onImportBackup = onImportBackup,
+                    backupStatus = backupStatus,
                 )
             }
         }
@@ -426,6 +432,9 @@ private fun NetworkStorageTabBody(
     clearNotice: String?,
     onClearCache: () -> Unit,
     onSelectCacheLimit: (Int) -> Unit,
+    onExportBackup: (() -> Unit)? = null,
+    onImportBackup: (() -> Unit)? = null,
+    backupStatus: String? = null,
 ) {
     Column(
         Modifier.fillMaxWidth().verticalScroll(scrollState).padding(Theme.Space.Large),
@@ -566,6 +575,32 @@ private fun NetworkStorageTabBody(
         }
         AppearanceSection("离线下载") {
             DownloadConcurrencySelector(appearance.downloadConcurrency, appearance::setDownloadConcurrency)
+        }
+        if (onExportBackup != null && onImportBackup != null) {
+            AppearanceSection("数据备份与迁移") {
+                SettingsNavigationRow(
+                    title = "导出完整备份",
+                    subtitle = "备份片源、观看历史、收藏、片头规则与外观播放设置",
+                    value = "JSON",
+                    onClick = onExportBackup,
+                )
+                SettingsDivider()
+                SettingsNavigationRow(
+                    title = "从备份文件恢复",
+                    subtitle = "导入先前导出的 JSON，支持换机与重装一键还原",
+                    value = null,
+                    onClick = onImportBackup,
+                )
+                if (!backupStatus.isNullOrBlank()) {
+                    SettingsDivider()
+                    AppText(
+                        backupStatus,
+                        modifier = Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
+                        style = Theme.Type.Caption,
+                        color = Theme.Colors.Accent,
+                    )
+                }
+            }
         }
     }
 }

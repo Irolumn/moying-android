@@ -62,8 +62,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private const val ExtraReturnFromFloating = "com.moying.app.RETURN_FROM_FLOATING"
@@ -317,6 +319,8 @@ class MainActivity : ComponentActivity() {
         val focusManager = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
         var appearanceMessage by remember { mutableStateOf<String?>(null) }
+        var backupStatus by remember { mutableStateOf<String?>(null) }
+        var pendingRestoreBackup by remember { mutableStateOf<AppBackupSnapshot?>(null) }
         val toastHost = remember { ToastHostState() }
         val confirmDialogHost = remember { ConfirmDialogHostState() }
         var quickActionMovie by remember { mutableStateOf<Movie?>(null) }
@@ -330,6 +334,40 @@ class MainActivity : ComponentActivity() {
                 appearanceMessage = null
                 if (previous.isNotBlank() && previous != uri.toString()) runCatching {
                     contentResolver.releasePersistableUriPermission(Uri.parse(previous), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+        }
+        val backupExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) { AppBackupManager.exportToUri(applicationContext, repository, uri) }
+                    }
+                    result.onSuccess { summary ->
+                        val msg = "已导出备份（${summary.describe()}）"
+                        backupStatus = msg
+                        toastHost.show("备份已导出")
+                    }.onFailure { err ->
+                        val msg = "导出失败：${err.message ?: "无法写入文件"}"
+                        backupStatus = msg
+                        toastHost.show(msg)
+                    }
+                }
+            }
+        }
+        val backupImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) { AppBackupManager.readFromUri(applicationContext, uri) }
+                    }
+                    result.onSuccess { snapshot ->
+                        pendingRestoreBackup = snapshot
+                    }.onFailure { err ->
+                        val msg = "读取备份失败：${err.message ?: "文件格式无效"}"
+                        backupStatus = msg
+                        toastHost.show(msg)
+                    }
                 }
             }
         }
@@ -883,6 +921,15 @@ class MainActivity : ComponentActivity() {
                                 suppressNextLeaveHint = true
                                 imagePicker.launch(arrayOf("image/*"))
                             },
+                            onExportBackup = {
+                                suppressNextLeaveHint = true
+                                backupExporter.launch(AppBackupManager.suggestedFilename())
+                            },
+                            onImportBackup = {
+                                suppressNextLeaveHint = true
+                                backupImporter.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                            backupStatus = backupStatus,
                             onReset = {
                                 appearance.setThemeMode(AppThemeMode.DARK)
                                 appearance.setStylePack(AppStylePack.ORIGINAL)
@@ -938,6 +985,40 @@ class MainActivity : ComponentActivity() {
                 appearance = appearance,
                 modifier = Modifier.matchParentSize(),
             )
+            pendingRestoreBackup?.let { snapshot ->
+                GlassConfirmDialog(
+                    title = "恢复数据备份？",
+                    body = "将从备份还原：${snapshot.summary.describe()}。当前片源、观看历史、收藏与设置将被覆盖，不影响已下载的离线剧集文件。",
+                    confirmLabel = "确认恢复",
+                    onDismiss = { pendingRestoreBackup = null },
+                    onConfirm = {
+                        pendingRestoreBackup = null
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    AppBackupManager.restoreToPreferences(applicationContext, snapshot)
+                                }
+                                repository.reloadFromPreferences()
+                                appearance.reloadFromPreferences()
+                                homeState.reloadSearchHistory()
+                                homeState.selectSource(repository.selectedSourceId)
+                                controller.switchEngine(appearance.playbackEngine, persist = false)
+                                withContext(Dispatchers.IO) {
+                                    AppStorageCleaner.applyCacheLimit(applicationContext, appearance.cacheLimitMb)
+                                }
+                            }.onSuccess {
+                                val msg = "已成功恢复：${snapshot.summary.describe()}"
+                                backupStatus = msg
+                                toastHost.show("备份恢复完成")
+                            }.onFailure { err ->
+                                val msg = "恢复失败：${err.message ?: "未知错误"}"
+                                backupStatus = msg
+                                toastHost.show(msg)
+                            }
+                        }
+                    },
+                )
+            }
             AppToastOverlay(
                 toastHost = toastHost,
                 hidden = inPipMode,

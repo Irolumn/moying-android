@@ -609,4 +609,51 @@ class AppAppearanceState internal constructor(private val context: Context) {
             context.contentResolver.releasePersistableUriPermission(Uri.parse(previous), Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
+
+    /** 备份导入后立刻从 SharedPreferences 热重载外观、玻璃与播放设置，无需重启应用。 */
+    fun reloadFromPreferences() {
+        tuning.value = readGlassTuning("glass")
+        selectedGlassFollowsTilt = preferences.getBoolean(GlassFollowsTiltKey, false)
+        selectedGlassLightAngle = preferences.getFloat(GlassLightAngleKey, DefaultGlassLightAngle)
+            .takeIf { it.isFinite() }?.coerceIn(0f, MaxGlassLightAngle.toFloat()) ?: DefaultGlassLightAngle
+        GlassArea.entries.forEach { area ->
+            val prefix = glassPreferencePrefix(area)
+            glassOverrides.getValue(area).value = if (preferences.getBoolean("$prefix-custom", false)) {
+                readGlassTuning(prefix)
+            } else null
+        }
+        selectedThemeMode = runCatching {
+            AppThemeMode.valueOf(preferences.getString("theme-mode", AppThemeMode.DARK.name) ?: AppThemeMode.DARK.name)
+        }.getOrDefault(AppThemeMode.DARK)
+        selectedStylePack = runCatching {
+            AppStylePack.valueOf(preferences.getString("style-pack", null).orEmpty())
+        }.getOrDefault(AppStylePack.ORIGINAL)
+        selectedSliderSkin = runCatching {
+            SliderSkin.valueOf(preferences.getString("slider-skin", null).orEmpty())
+        }.getOrDefault(SliderSkin.FOLLOW_THEME)
+        selectedIconPack = runCatching {
+            IconPack.valueOf(preferences.getString("icon-pack", null).orEmpty())
+        }.getOrDefault(IconPack.FOLLOW_THEME)
+        selectedNavigationGlassEnabled = preferences.getBoolean("navigation-glass-enabled", true)
+        selectedGlassPerformanceMode = if (preferences.contains(GlassPerformanceModeKey)) {
+            preferences.getBoolean(GlassPerformanceModeKey, defaultLowPowerGlass)
+        } else defaultLowPowerGlass
+        customImageUri = preferences.getString("background-image", "").orEmpty()
+        selectedBackground = readBackground()
+        selectedWallpaper = runCatching {
+            BuiltInWallpaper.valueOf(preferences.getString("built-in-wallpaper", null).orEmpty())
+        }.getOrDefault(BuiltInWallpaper.SAKURA_ANIME)
+        selectedWallpaperSoftness = preferences.getFloat("wallpaper-softness", 0f)
+            .takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+        selectedWifiOnlyPrecache = PlaybackNetworkPreferences.read(context)
+        selectedNextEpisodePrefetch = PlaybackNetworkPreferences.readNextEpisode(context)
+        selectedAutoPlayNext = PlaybackNetworkPreferences.readAutoPlayNext(context)
+        selectedHoldSpeed = PlaybackNetworkPreferences.readHoldSpeed(context)
+        selectedDoubleTapSeek = PlaybackNetworkPreferences.readDoubleTapSeek(context)
+        selectedAutoPipOnLeave = PlaybackNetworkPreferences.readAutoPipOnLeave(context)
+        selectedPlaybackEngine = PlaybackNetworkPreferences.readPlaybackEngine(context)
+        selectedDownloadConcurrency = PlaybackNetworkPreferences.readDownloadConcurrency(context)
+        selectedMultiStreamBuffer = PlaybackNetworkPreferences.readMultiStreamBuffer(context)
+        selectedCacheLimitMb = PlaybackNetworkPreferences.readCacheLimitMb(context)
+    }
 }

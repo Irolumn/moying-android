@@ -28,9 +28,10 @@ data class TvBoxSource(
 
 /** 直接兼容 AppleCMS JSON/XML 与 M3U；不执行 TVBox Spider/Jar。网络由调用方调度到 IO。 */
 class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabilityRepository {
-    private val local = SourceMovieRepository(context)
-    private val preferences = context.getSharedPreferences("moying_tvbox_v1", Context.MODE_PRIVATE)
-    private val deletedSourceKeys = preferences.getStringSet("deletedSourceKeys", emptySet()).orEmpty().toMutableSet()
+    private val appContext = context.applicationContext
+    private val local = SourceMovieRepository(appContext)
+    private val preferences = appContext.getSharedPreferences("moying_tvbox_v1", Context.MODE_PRIVATE)
+    private val deletedSourceKeys = mutableSetOf<String>()
     private data class Entry(val movie: Movie, val routes: List<PlaybackRoute>)
     private val library = ConcurrentHashMap<String, Entry>()
     private val pages = ConcurrentHashMap<String, MoviePage>()
@@ -67,7 +68,22 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     override suspend fun checkSource(source: TvBoxSource): SourceCheckResult = SourceAvailabilityProbe.check(source)
 
     init {
-        val bundled = context.assets.open("TvBoxSources.json").bufferedReader().use { JSONObject(it.readText()).getJSONArray("sites") }
+        reloadFromPreferences(bumpRevision = false)
+    }
+
+    /** 备份恢复后无需重启，热重载片源、观看历史与收藏列表并刷新界面。 */
+    @Synchronized
+    fun reloadFromPreferences(bumpRevision: Boolean = true) {
+        deletedSourceKeys.clear()
+        deletedSourceKeys.addAll(preferences.getStringSet("deletedSourceKeys", emptySet()).orEmpty())
+        library.clear()
+        pages.clear()
+        playlists.clear()
+        types.clear()
+        cmsCatalogs.clear()
+        observedCatalogs.clear()
+        catalogPages.clear()
+        val bundled = appContext.assets.open("TvBoxSources.json").bufferedReader().use { JSONObject(it.readText()).getJSONArray("sites") }
         val combined = readSources(bundled).filterNot { SourceImport.sourceKey(it.api) in deletedSourceKeys }.toMutableList()
         runCatching { readSources(JSONArray(preferences.getString("importedSources", "[]"))) }.getOrDefault(emptyList()).forEach { source ->
             if (SourceImport.sourceKey(source.api) !in deletedSourceKeys) {
@@ -76,8 +92,10 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
                 if (index < 0) combined += source else combined[index] = source
             }
         }
-        sourceState.value = combined + TvBoxSource("local", "本地 / 直链", "")
-        selectedState.value = preferences.getString("source", null)?.takeIf { saved -> sources.any { it.id == saved } } ?: sources.first().id
+        val nextSources = combined + TvBoxSource("local", "本地 / 直链", "")
+        val nextSelected = preferences.getString("source", null)?.takeIf { saved -> nextSources.any { it.id == saved } }
+            ?: nextSources.first().id
+        val loadedRecords = mutableListOf<WatchHistory>()
         runCatching {
             val saved = JSONArray(preferences.getString("watchedMovies", "[]"))
             for (index in 0 until saved.length()) {
@@ -92,17 +110,25 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             for (index in 0 until savedHistory.length()) {
                 val row = savedHistory.getJSONObject(index)
                 val id = row.getString("movieId")
-                if (getMovie(id) != null) records += WatchHistory(id, row.getInt("episode"), row.getLong("position"),
-                    row.getLong("duration"), row.getLong("watchedAt"), routeId = row.optString("routeId").ifBlank { null })
+                if (getMovie(id) != null) loadedRecords += WatchHistory(
+                    id, row.getInt("episode"), row.getLong("position"),
+                    row.getLong("duration"), row.getLong("watchedAt"),
+                    routeId = row.optString("routeId").ifBlank { null },
+                )
             }
         }
-        records.addAll(local.history.filter { old -> records.none { it.movieId == old.movieId } })
-
-        favoriteEntries.value = readFavorites()
-        favoriteEntries.value.forEach { entry ->
-            // Keep previously watched and local entries authoritative. A saved
-            // remote entry can still be opened after its source has been removed.
+        loadedRecords.addAll(local.history.filter { old -> loadedRecords.none { it.movieId == old.movieId } })
+        val nextFavorites = readFavorites()
+        nextFavorites.forEach { entry ->
             if (local.getMovie(entry.movie.id) == null) library.putIfAbsent(entry.movie.id, entry)
+        }
+        Snapshot.withMutableSnapshot {
+            sourceState.value = nextSources
+            selectedState.value = nextSelected
+            records.clear()
+            records.addAll(loadedRecords)
+            favoriteEntries.value = nextFavorites
+            if (bumpRevision) revisionState.intValue++
         }
     }
 

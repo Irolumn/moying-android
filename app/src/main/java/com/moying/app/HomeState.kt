@@ -81,6 +81,13 @@ class HomeState internal constructor(
         persistSearchHistory()
     }
 
+    internal fun reloadSearchHistory() {
+        val raw = appContext?.getSharedPreferences(SEARCH_HISTORY_PREFS, Context.MODE_PRIVATE)
+            ?.getString(SEARCH_HISTORY_KEY, null).orEmpty()
+        searchHistoryStore.clear()
+        raw.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_SEARCH_HISTORY).forEach(searchHistoryStore::add)
+    }
+
     private fun persistSearchHistory() {
         appContext?.getSharedPreferences(SEARCH_HISTORY_PREFS, Context.MODE_PRIVATE)
             ?.edit()?.putString(SEARCH_HISTORY_KEY, searchHistoryStore.joinToString("\n"))?.apply()
