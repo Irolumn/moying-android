@@ -443,7 +443,7 @@ internal fun HomeScreen(
             val pillShape = RoundedCornerShape(Theme.Radius.Pill)
             val pillWidth = if (wideContent) Modifier.widthIn(max = 720.dp).fillMaxWidth() else Modifier.fillMaxWidth()
             AmbientGlassSurface(
-                pillWidth.appleFloatingShadow(pillShape, elevation = 16.dp),
+                pillWidth,
                 shape = pillShape,
                 lightResponse = false,
                 style = CatalogGlassStyle.SCROLL,

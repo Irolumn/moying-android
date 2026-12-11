@@ -318,6 +318,7 @@ class MainActivity : ComponentActivity() {
         val keyboard = LocalSoftwareKeyboardController.current
         var appearanceMessage by remember { mutableStateOf<String?>(null) }
         val toastHost = remember { ToastHostState() }
+        val confirmDialogHost = remember { ConfirmDialogHostState() }
         var quickActionMovie by remember { mutableStateOf<Movie?>(null) }
         var lastBackPressAt by remember { mutableLongStateOf(0L) }
         val sleepTimer = rememberSaveable(saver = SleepTimerState.Saver) { SleepTimerState() }
@@ -688,7 +689,8 @@ class MainActivity : ComponentActivity() {
             LocalGlassLight provides glassLight,
             LocalWindowLayout provides windowLayout,
             LocalInteractionHaptics provides interactionHaptics,
-            LocalReducedMotion provides reducedMotion) {
+            LocalReducedMotion provides reducedMotion,
+            LocalConfirmDialogHost provides confirmDialogHost) {
         Box(Modifier.fillMaxSize().background(windowColor)) {
             PageBackdropHost(pageBackdrop, Modifier.fillMaxSize().nestedScroll(scrollNavigation.connection)
                 .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier)) {
@@ -927,6 +929,12 @@ class MainActivity : ComponentActivity() {
                 homeState = homeState,
                 onDismiss = { quickActionMovie = null },
                 onPlay = { target -> openMovie(target, repository.history.find { it.movieId == target.id }) },
+                modifier = Modifier.matchParentSize(),
+            )
+            LiquidConfirmDialogOverlay(
+                host = confirmDialogHost,
+                reducedMotion = reducedMotion,
+                appearance = appearance,
                 modifier = Modifier.matchParentSize(),
             )
             AppToastOverlay(

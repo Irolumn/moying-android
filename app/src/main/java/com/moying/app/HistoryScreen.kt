@@ -524,11 +524,13 @@ private fun LibrarySectionSwitcher(
     glassEnabled: Boolean,
 ) {
     val barWidth = if (LocalWindowLayout.current.isWide) Modifier.widthIn(max = Theme.Layout.NavMaxWidth) else Modifier
+    val libraryNavShape = RoundedCornerShape(Theme.Radius.Pill)
+    val isDarkBar = Theme.isDark
     NavLiquidGlass(
         selectedIndex = selectedIndex,
         itemCount = LibrarySection.entries.size,
         modifier = barWidth.fillMaxWidth().height(52.dp)
-            .appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), elevation = 16.dp),
+            .liquidGlassShadow({ libraryNavShape }) { defaultLiquidGlassShadow(CatalogGlassStyle.BOTTOM_TABS, isDarkBar) },
         onSelected = onSelect,
         linkedPosition = linkedPosition,
         onPagerDragStart = onPagerDragStart,

@@ -992,7 +992,6 @@ fun PlayerScreen(
                         val isLoadingMessage = resolving || (error == null && currentUrl.isNotBlank() && controller.isBuffering)
                         val pillShape = RoundedCornerShape(Theme.Radius.Pill)
                         GlassSurface(
-                            Modifier.appleFloatingShadow(pillShape, 14.dp),
                             shape = pillShape,
                             tint = Theme.Glass.VideoGlassTint,
                             lightResponse = false,
@@ -1091,7 +1090,7 @@ fun PlayerScreen(
                     slideOutHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { -it / 3 },
             ) {
                 GlassSurface(
-                    Modifier.size(50.dp).appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 14.dp),
+                    Modifier.size(50.dp),
                     shape = RoundedCornerShape(Theme.Radius.Pill),
                     tint = if (locked) lerp(Theme.Glass.VideoGlassTint, Theme.Colors.Accent, .30f) else Theme.Glass.VideoGlassTint,
                     style = CatalogGlassStyle.SCROLL,
@@ -1201,7 +1200,7 @@ fun PlayerScreen(
                 val moveExtrasToTop = windowLayout.isLandscape
                 val dockShape = RoundedCornerShape(26.dp)
                 GlassSurface(
-                    Modifier.fillMaxWidth().appleFloatingShadow(dockShape, 16.dp),
+                    Modifier.fillMaxWidth(),
                     shape = dockShape,
                     tint = Theme.Glass.VideoGlassTint,
                     lightResponse = false,
@@ -1253,7 +1252,6 @@ fun PlayerScreen(
             ) {
                 nextEpisode?.let { upcoming ->
                     GlassSurface(
-                        Modifier.appleFloatingShadow(RoundedCornerShape(Theme.Radius.Card), 12.dp),
                         shape = RoundedCornerShape(Theme.Radius.Card),
                         tint = Theme.Glass.VideoGlassTint,
                         style = CatalogGlassStyle.SCROLL,
@@ -1305,7 +1303,6 @@ fun PlayerScreen(
                 ) {
                     if (showIntroSkip) IntroSkipButton(onClick = ::skipIntro)
                     if (fullscreen && playbackControlsVisible) GlassSurface(
-                        Modifier.appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 12.dp),
                         shape = RoundedCornerShape(Theme.Radius.Pill),
                         tint = Theme.Glass.VideoGlassTint,
                         style = CatalogGlassStyle.OSHIN_CONTROL,
@@ -1346,7 +1343,6 @@ fun PlayerScreen(
                     scaleOut(targetScale = 0.94f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)),
             ) {
                 GlassSurface(
-                    Modifier.appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 12.dp),
                     shape = RoundedCornerShape(Theme.Radius.Pill),
                     tint = Theme.Glass.VideoGlassTint,
                     style = CatalogGlassStyle.OSHIN_CONTROL,
@@ -1371,7 +1367,6 @@ fun PlayerScreen(
             ) {
                 activeHud?.let { hud ->
                     GlassSurface(
-                        Modifier.appleFloatingShadow(RoundedCornerShape(if (isHoldHud) Theme.Radius.Pill else Theme.Radius.Card), 12.dp),
                         shape = RoundedCornerShape(if (isHoldHud) Theme.Radius.Pill else Theme.Radius.Card),
                         tint = Theme.Glass.VideoGlassTint, lightResponse = false, style = CatalogGlassStyle.OSHIN_CONTROL,
                     ) {
@@ -1668,8 +1663,7 @@ fun PlayerScreen(
             val barShape = RoundedCornerShape(24.dp)
             AmbientGlassSurface(
                 Modifier.fillMaxWidth()
-                    .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small)
-                    .appleFloatingShadow(barShape, elevation = 8.dp),
+                    .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
                 shape = barShape,
                 style = CatalogGlassStyle.SCROLL,
             ) {

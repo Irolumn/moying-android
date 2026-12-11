@@ -20,7 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -68,7 +70,6 @@ internal fun AppToastOverlay(
     ) {
         val toastShape = RoundedCornerShape(Theme.Radius.Pill)
         AmbientGlassSurface(
-            Modifier.appleFloatingShadow(toastShape, elevation = 16.dp),
             shape = toastShape,
             lightResponse = false,
             style = CatalogGlassStyle.SCROLL,
@@ -232,11 +233,10 @@ internal fun MovieQuickActionOverlay(
                 CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
                     AmbientGlassSurface(
                         Modifier.widthIn(max = 420.dp).fillMaxWidth()
-                            .appleFloatingShadow(shape, elevation = 24.dp)
                             .clickable(interactionSource = cardInteraction, indication = null) {},
                         shape = shape,
                         lightResponse = false,
-                        style = CatalogGlassStyle.SCROLL,
+                        style = CatalogGlassStyle.OSHIN_PANEL,
                     ) {
                         Column(Modifier.padding(Theme.Space.XLarge), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
                             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
@@ -267,6 +267,134 @@ internal fun MovieQuickActionOverlay(
                                     homeState.searchOtherSources(repository)
                                 }, Modifier.fillMaxWidth(), primary = false)
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal data class ConfirmDialogRequest(
+    val title: String,
+    val body: String,
+    val confirmLabel: String,
+    val onDismiss: () -> Unit,
+    val onConfirm: () -> Unit,
+    val secondaryNote: String? = null,
+    val confirmEnabled: Boolean = true,
+)
+
+@Stable
+internal class ConfirmDialogHostState {
+    private var activeToken: Any? = null
+    var active by mutableStateOf<ConfirmDialogRequest?>(null)
+        private set
+
+    fun show(token: Any, request: ConfirmDialogRequest) {
+        activeToken = token
+        active = request
+    }
+
+    fun dismiss(token: Any) {
+        if (activeToken === token) {
+            activeToken = null
+            active = null
+        }
+    }
+}
+
+internal val LocalConfirmDialogHost = staticCompositionLocalOf<ConfirmDialogHostState?> { null }
+
+/**
+ * 复刻 Kyant0/AndroidLiquidGlass Catalog 的 LiquidDialog：
+ * 托管在主窗口层级内，直接实时折射 LocalAmbientBackdrop，配合中空深投影、柔化高光、
+ * 深色 BlendMode.Plus 辅助文案与 LiquidButton 胶囊动作键。
+ */
+@Composable
+internal fun LiquidConfirmDialogOverlay(
+    host: ConfirmDialogHostState,
+    reducedMotion: Boolean,
+    appearance: AppAppearanceState,
+    modifier: Modifier = Modifier,
+) {
+    var displayed by remember { mutableStateOf<ConfirmDialogRequest?>(null) }
+    val current = host.active
+    LaunchedEffect(current) { if (current != null) displayed = current }
+    BackHandler(enabled = current != null) { current?.onDismiss?.invoke() }
+
+    AnimatedVisibility(
+        visible = current != null && displayed != null,
+        modifier = modifier,
+        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
+        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+    ) {
+        val request = current ?: displayed ?: return@AnimatedVisibility
+        val isDark = Theme.isDark
+        val dimColor = if (isDark) Color(0xFF121212).copy(alpha = 0.56f) else Color(0xFF29293A).copy(alpha = 0.24f)
+        val containerWash = if (isDark) Color(0xFF141822).copy(alpha = 0.36f) else Color(0xFFFAFAFA).copy(alpha = 0.52f)
+        val dialogShape = RoundedCornerShape(32.dp)
+        val scrimInteraction = remember { MutableInteractionSource() }
+        val cardInteraction = remember { MutableInteractionSource() }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(dimColor)
+                .clickable(interactionSource = scrimInteraction, indication = null, onClick = request.onDismiss)
+                .padding(horizontal = Theme.Space.XXLarge),
+            contentAlignment = Alignment.Center,
+        ) {
+            CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
+                AmbientGlassSurface(
+                    modifier = Modifier
+                        .widthIn(max = 400.dp)
+                        .fillMaxWidth()
+                        .clickable(interactionSource = cardInteraction, indication = null) {},
+                    shape = dialogShape,
+                    lightResponse = false,
+                    style = CatalogGlassStyle.OSHIN_PANEL,
+                    shadow = {
+                        LiquidGlassShadow(
+                            radius = 28.dp,
+                            offset = DpOffset(0.dp, 6.dp),
+                            color = Color.Black.copy(alpha = if (isDark) 0.46f else 0.18f),
+                        )
+                    },
+                    innerShadow = {
+                        if (isDark) null else LiquidGlassInnerShadow(
+                            radius = 10.dp,
+                            offset = DpOffset(0.dp, 2.5.dp),
+                            color = Color.Black.copy(alpha = 0.08f),
+                        )
+                    },
+                    surfaceOverlay = { outline ->
+                        drawOutline(outline, containerWash)
+                    },
+                ) {
+                    Column(
+                        Modifier.padding(Theme.Space.XLarge),
+                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+                    ) {
+                        AppText(request.title, style = Theme.Type.Section)
+                        AppText(
+                            request.body,
+                            style = Theme.Type.Body,
+                            color = if (isDark) Theme.Colors.Text.copy(alpha = 0.78f) else Theme.Colors.Secondary,
+                        )
+                        if (!request.secondaryNote.isNullOrBlank()) {
+                            AppText(request.secondaryNote, style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                        ) {
+                            ActionButton("取消", request.onDismiss, Modifier.weight(Theme.Size.Weight), primary = false)
+                            ActionButton(
+                                request.confirmLabel,
+                                request.onConfirm,
+                                Modifier.weight(Theme.Size.Weight),
+                                enabled = request.confirmEnabled,
+                            )
                         }
                     }
                 }

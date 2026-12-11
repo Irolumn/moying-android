@@ -29,7 +29,9 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -55,14 +57,17 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -165,17 +170,61 @@ fun IconAction(
 @Composable
 fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = true, enabled: Boolean = true) {
     val media = LocalVideoBackdrop.current != null
+    val hasLiveBackdrop = media || LocalAmbientBackdrop.current != null
     val pill = RoundedCornerShape(Theme.Radius.Pill)
-    if (media && !primary) {
+    if (hasLiveBackdrop) {
+        val isDark = Theme.isDark
+        val accent = Theme.Colors.Accent
+        val surfaceWash = when {
+            media && !primary -> Color.Transparent
+            !primary && isDark -> Theme.Colors.Elevated.copy(alpha = 0.24f)
+            !primary -> Color.White.copy(alpha = 0.30f)
+            else -> Color.Transparent
+        }
+        val primaryTintAlpha = if (isDark) 0.72f else 0.78f
+        val textColor = when {
+            primary -> Theme.Colors.OnAccent
+            media -> Theme.Colors.OnMedia
+            else -> Theme.Colors.Text
+        }
         GlassSurface(
             modifier = modifier.alpha(if (enabled) 1f else .45f)
                 .hapticClickable(enabled = enabled, pressScale = false, onClick = onClick),
             shape = pill,
-            tint = Theme.Glass.VideoGlassTint,
+            tint = if (media) Theme.Glass.VideoGlassTint else Theme.Colors.Surface,
             lightResponse = enabled,
             style = CatalogGlassStyle.OSHIN_CONTROL,
             pressDeformation = enabled,
             pressTier = JellyPressTier.LIGHT,
+            shadow = {
+                LiquidGlassShadow(
+                    radius = if (primary) 14.dp else 10.dp,
+                    offset = DpOffset(0.dp, if (primary) 3.dp else 2.dp),
+                    color = if (primary) {
+                        accent.copy(alpha = if (isDark) 0.32f else 0.22f)
+                    } else {
+                        Color.Black.copy(alpha = if (isDark || media) 0.28f else 0.13f)
+                    },
+                )
+            },
+            innerShadow = {
+                if (!primary && !isDark && !media) {
+                    LiquidGlassInnerShadow(
+                        radius = 4.5.dp,
+                        offset = DpOffset(0.dp, 1.5.dp),
+                        color = Color.Black.copy(alpha = 0.08f),
+                    )
+                } else null
+            },
+            surfaceOverlay = { outline ->
+                // 复刻 Kyant0 LiquidButton：主按钮叠加 BlendMode.Hue 色相染色层与半透主色，次按钮铺轻盈透明光面。
+                if (primary) {
+                    drawOutline(outline, accent, blendMode = BlendMode.Hue)
+                    drawOutline(outline, accent.copy(alpha = primaryTintAlpha))
+                } else if (surfaceWash.alpha > 0f) {
+                    drawOutline(outline, surfaceWash)
+                }
+            },
             contentAlignment = Alignment.Center,
         ) {
             Box(
@@ -183,7 +232,7 @@ fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifi
                     .padding(horizontal = Theme.Space.XLarge, vertical = Theme.Space.Medium),
                 contentAlignment = Alignment.Center,
             ) {
-                AppText(label, style = Theme.Type.Label, color = Theme.Colors.OnMedia)
+                AppText(label, style = Theme.Type.Label, color = textColor)
             }
         }
         return
@@ -279,10 +328,12 @@ fun BottomNavigation(
         nestedScroll.scrollable(dragState, Orientation.Vertical, reverseDirection = true)
     }
     val selectedIndex = destinations.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    val navPillShape = RoundedCornerShape(Theme.Radius.Pill)
+    val isDarkNav = Theme.isDark
     NavLiquidGlass(selectedIndex, destinations.size,
         navWidth.fillMaxWidth().padding(horizontal = Theme.BottomTabsGlass.SideInset).navigationBarsPadding()
             .padding(bottom = Theme.Space.Small).height(Theme.Size.NavHeight)
-            .appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), elevation = 20.dp)
+            .liquidGlassShadow({ navPillShape }) { defaultLiquidGlassShadow(CatalogGlassStyle.BOTTOM_TABS, isDarkNav) }
             .then(verticalDrag),
         scrollState = scrollState,
         onSelected = { index -> destinations.getOrNull(index)?.let { onNavigate(it.first) } },
@@ -455,8 +506,7 @@ internal fun TabletNavigationRail(
                 translationY = edgeOver * 6.dp.toPx()
                 scaleY = 1f + squash * 0.045f
                 scaleX = 1f - squash * 0.03f
-            }
-            .appleFloatingShadow(railShape, elevation = 20.dp),
+            },
         shape = railShape,
         lightResponse = true,
         style = CatalogGlassStyle.SCROLL,
@@ -722,7 +772,7 @@ fun formatTime(millis: Long): String {
 
 fun episodeLabel(movie: Movie, episode: Int): String = if (movie.episodeCount == Playback.FirstEpisode) "完整版" else "第${episode}集"
 
-/** 全应用统一的液态玻璃弹簧开关（替代不同页面风格分裂的手绘开关）。 */
+/** 全应用统一的液态玻璃弹簧开关（复用 Kyant0 Catalog LiquidToggle：支持拖拽与点击液滴折射形变）。 */
 @Composable
 internal fun MoyingSwitch(
     label: String,
@@ -735,29 +785,7 @@ internal fun MoyingSwitch(
     verticalPadding: Dp = Theme.Space.Medium,
 ) {
     val feedback = LocalInteractionHaptics.current
-    val reduced = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val railColor by animateColorAsState(
-        when {
-            !enabled -> Theme.Colors.Elevated.copy(alpha = .5f)
-            checked -> Theme.Colors.Accent
-            else -> Theme.Colors.Elevated
-        },
-        animationSpec = AppleMotion.colorSmooth(reduced),
-        label = "moying-switch-track",
-    )
-    val thumbOffset = animateDpAsState(
-        if (checked) 24.dp else 0.dp,
-        if (reduced) AppleMotion.smooth() else AppleMotion.snappy(),
-        label = "moying-switch-thumb",
-    )
-    val thumbPressure = animateFloatAsState(
-        if (enabled && pressed && !reduced) 1f else 0f,
-        if (pressed) AppleMotion.pressDown() else AppleMotion.bouncy(),
-        label = "moying-switch-press",
-    )
-    val shape = RoundedCornerShape(Theme.Radius.Pill)
     Row(
         modifier.fillMaxWidth()
             .alpha(if (enabled) 1f else Theme.Opacity.DisabledControl)
@@ -782,39 +810,15 @@ internal fun MoyingSwitch(
                 AppText(subtitle, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
             }
         }
-        Box(
-            Modifier.size(54.dp, 30.dp).clip(shape).background(railColor).padding(3.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            AmbientGlassSurface(
-                modifier = Modifier.offset { IntOffset(thumbOffset.value.roundToPx(), 0) }
-                    .size(24.dp, 24.dp)
-                    .graphicsLayer {
-                        scaleX = 1f + .18f * thumbPressure.value
-                        scaleY = 1f - .08f * thumbPressure.value
-                    },
-                shape = shape, lightResponse = false, style = CatalogGlassStyle.SLIDER_THUMB,
-                materialProgressProvider = { thumbPressure.value },
-            ) {
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(listOf(Color.White.copy(alpha = .96f), Color(0xD9E4EDFA))),
-                    ),
-                ) {
-                    val switchSkin = Theme.effectiveSliderSkin
-                    if (switchSkin != SliderSkin.LIQUID_GLASS) {
-                        val emblemTint = if (checked) Theme.Colors.Accent else Theme.Colors.Secondary.copy(alpha = .6f)
-                        Canvas(Modifier.fillMaxSize()) {
-                            drawSwitchSkinEmblem(switchSkin, emblemTint)
-                        }
-                    }
-                }
-            }
-        }
+        LiquidToggle(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+        )
     }
 }
 
-/** 统一半透明磨砂确认弹窗，带有轻质高光边，消除原生死板实色 Dialog 的视觉割裂。 */
+/** 统一液态玻璃确认弹窗：主窗口内由 LiquidConfirmDialogOverlay 实时折射背景；独立预览环境自动降级到 Dialog。 */
 @Composable
 internal fun GlassConfirmDialog(
     title: String,
@@ -825,6 +829,24 @@ internal fun GlassConfirmDialog(
     secondaryNote: String? = null,
     confirmEnabled: Boolean = true,
 ) {
+    val host = LocalConfirmDialogHost.current
+    if (host != null) {
+        val token = remember { Any() }
+        val request = ConfirmDialogRequest(
+            title = title,
+            body = body,
+            confirmLabel = confirmLabel,
+            onDismiss = onDismiss,
+            onConfirm = onConfirm,
+            secondaryNote = secondaryNote,
+            confirmEnabled = confirmEnabled,
+        )
+        SideEffect { host.show(token, request) }
+        DisposableEffect(host, token) {
+            onDispose { host.dismiss(token) }
+        }
+        return
+    }
     val shape = RoundedCornerShape(Theme.Appearance.PanelRadius)
     val rim = Brush.verticalGradient(listOf(Theme.Glass.RimLight, Theme.Colors.Border.copy(alpha = .5f), Theme.Glass.RimBottom))
     Dialog(onDismissRequest = onDismiss) {

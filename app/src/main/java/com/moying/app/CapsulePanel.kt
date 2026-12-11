@@ -246,7 +246,7 @@ internal fun CapsulePanelHost(
                     progressProvider = { state.progress.value },
                 )
                 AmbientGlassSurface(
-                    modifier = Modifier.appleFloatingShadow(movingShape, elevation = 24.dp).then(absorbPanelTap),
+                    modifier = absorbPanelTap,
                     shape = movingShape,
                     lightResponse = false,
                     style = CatalogGlassStyle.OSHIN_PANEL,

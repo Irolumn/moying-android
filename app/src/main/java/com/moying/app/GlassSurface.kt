@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -39,16 +40,37 @@ fun GlassSurface(
     materialProgress: Float? = null,
     pressDeformation: Boolean = false,
     pressTier: JellyPressTier = JellyPressTier.FULL,
+    shadow: (() -> LiquidGlassShadow?)? = null,
+    innerShadow: (() -> LiquidGlassInnerShadow?)? = null,
+    highlight: (() -> LiquidGlassHighlight?)? = null,
+    surfaceOverlay: (DrawScope.(Outline) -> Unit)? = null,
     contentAlignment: Alignment = Alignment.TopStart,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val backdrop = LocalVideoBackdrop.current
     if (backdrop == null) {
-        AmbientGlassSurface(modifier = modifier, shape = shape, tint = tint, lightResponse = lightResponse,
-            style = style, materialProgress = materialProgress, pressDeformation = pressDeformation,
-            pressTier = pressTier, contentAlignment = contentAlignment, content = content)
+        val resolvedShadow = shadow ?: { defaultLiquidGlassShadow(style, Theme.isDark) }
+        val resolvedInnerShadow = innerShadow ?: { defaultLiquidGlassInnerShadow(style, Theme.isDark) }
+        AmbientGlassSurface(
+            modifier = modifier,
+            shape = shape,
+            tint = tint,
+            lightResponse = lightResponse,
+            style = style,
+            materialProgress = materialProgress,
+            pressDeformation = pressDeformation,
+            pressTier = pressTier,
+            shadow = resolvedShadow,
+            innerShadow = resolvedInnerShadow,
+            highlight = highlight,
+            surfaceOverlay = surfaceOverlay,
+            contentAlignment = contentAlignment,
+            content = content,
+        )
         return
     }
+    val resolvedVideoShadow = shadow ?: { defaultLiquidGlassShadow(style, isDark = true) }
+    val resolvedVideoInnerShadow = innerShadow ?: { defaultLiquidGlassInnerShadow(style, isDark = true) }
     // 输入面板底色；输出默认深色视频玻璃，浅色主题下仍托住恒白的播放文字。
     val videoTint = when {
         tint == Theme.Glass.Fill || tint == Theme.Colors.PlayerControls ->
@@ -69,6 +91,10 @@ fun GlassSurface(
                 materialProgress = materialProgress,
                 pressDeformation = pressDeformation,
                 pressTier = pressTier,
+                shadow = resolvedVideoShadow,
+                innerShadow = resolvedVideoInnerShadow,
+                highlight = highlight,
+                surfaceOverlay = surfaceOverlay,
                 contentAlignment = contentAlignment,
                 content = content,
             )
@@ -83,16 +109,20 @@ fun GlassSurface(
     var surfaceBounds by remember { mutableStateOf(Rect.Zero) }
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
     val touchInteraction = rememberGlassTouchInteraction(lightResponse, tier = pressTier)
+    val touchSpotlight = remember(lightResponse) { if (lightResponse) LiquidTouchSpotlight() else null }
 
     val reducedMotion = LocalReducedMotion.current
     val response = if (lightResponse) Modifier.observeGlassTouch(touchInteraction) else Modifier
     val deformation = if (pressDeformation) {
         Modifier.liquidGlassJelly(touchInteraction, tier = pressTier, swellScale = 1.08f, reducedMotion = reducedMotion)
     } else Modifier
-    Box(modifier.then(response).then(deformation).onGloballyPositioned {
+    val shadowModifier = Modifier.liquidGlassShadow({ shape }, resolvedVideoShadow)
+    val innerShadowModifier = Modifier.liquidGlassInnerShadow({ shape }, resolvedVideoInnerShadow)
+    val highlightModifier = if (highlight != null) Modifier.liquidGlassHighlight({ shape }, highlight) else Modifier
+    Box(modifier.then(response).then(deformation).then(shadowModifier).onGloballyPositioned {
         coordinates = it
         surfaceBounds = Rect(it.localToRoot(Offset.Zero), Size(it.size.width.toFloat(), it.size.height.toFloat()))
-    }.clip(shape).drawWithCache {
+    }.clip(shape).then(highlightModifier).then(innerShadowModifier).drawWithCache {
         val outline = shape.createOutline(size, layoutDirection, this)
         val cornerRadii = if (outline is Outline.Rounded) floatArrayOf(
             outline.roundRect.topLeftCornerRadius.x,
@@ -138,12 +168,9 @@ fun GlassSurface(
                 drawOutline(outline, innerEdge, style = Stroke(Theme.Glass.InnerEdge.toPx()))
                 drawOutline(outline, edge, style = Stroke(Theme.Glass.Edge.toPx()))
             }
-            touchInteraction.touch?.takeIf { touchProgress > 0f }?.let { point ->
-                drawCircle(
-                    brush = Brush.radialGradient(listOf(Theme.NavGlass.TouchLight.copy(alpha = Theme.NavGlass.TouchLight.alpha * touchProgress.coerceAtMost(1f)), Color.Transparent), center = point, radius = size.height.coerceAtLeast(1f) * Theme.NavGlass.TouchRadius),
-                    radius = size.height.coerceAtLeast(1f) * Theme.NavGlass.TouchRadius,
-                    center = point,
-                )
+            surfaceOverlay?.invoke(this, outline)
+            if (touchSpotlight != null && touchProgress > 0.001f) {
+                touchSpotlight.draw(this, outline, touchProgress, touchInteraction.touch, isDark = true)
             }
             // 所有材质和光线先画；最后才绘制按钮、进度与文字，防止被玻璃盖住。
             drawContent()

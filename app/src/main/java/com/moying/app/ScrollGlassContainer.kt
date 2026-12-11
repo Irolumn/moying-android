@@ -118,8 +118,7 @@ internal fun ScrollGlassContainer(
     val cardShape = RoundedCornerShape(Theme.ScrollGlass.Radius)
     AmbientGlassSurface(
         modifier = modifier
-            .graphicsLayer { translationY = motion?.edgePull ?: 0f }
-            .appleFloatingShadow(cardShape, elevation = 6.dp),
+            .graphicsLayer { translationY = motion?.edgePull ?: 0f },
         shape = cardShape,
         style = CatalogGlassStyle.SCROLL,
         content = content,
@@ -170,7 +169,13 @@ internal fun PlaybackHistoryGlassContainer(
     val posterWidth = if (compact) Theme.ScrollGlass.CompactPosterWidth else Theme.ScrollGlass.PosterWidth
     val contentPadding = if (compact) Theme.Space.Medium else Theme.ScrollGlass.ContentPadding
 
-    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(cardRadius))) {
+    val cardShape = RoundedCornerShape(cardRadius)
+    val isDarkCard = Theme.isDark
+    Box(
+        modifier.fillMaxWidth()
+            .liquidGlassShadow({ cardShape }) { defaultLiquidGlassShadow(CatalogGlassStyle.SCROLL, isDarkCard) }
+            .clip(cardShape),
+    ) {
         if (allowSwipe && swipeOffset.value < -4f) {
             Box(
                 Modifier.matchParentSize()
@@ -232,8 +237,9 @@ internal fun PlaybackHistoryGlassContainer(
                     translationX = swipeOffset.value
                 }
                 .then(dragModifier),
-            shape = RoundedCornerShape(cardRadius),
+            shape = cardShape,
             style = CatalogGlassStyle.SCROLL,
+            shadow = null,
         ) {
             Row(
                 Modifier.fillMaxWidth()

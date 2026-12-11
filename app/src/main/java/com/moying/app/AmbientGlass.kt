@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
@@ -109,6 +110,10 @@ internal fun AmbientGlassSurface(
     pressDeformation: Boolean = false,
     pressTier: JellyPressTier = JellyPressTier.FULL,
     panelExpansionProvider: (() -> Float)? = null,
+    shadow: (() -> LiquidGlassShadow?)? = { defaultLiquidGlassShadow(style, Theme.isDark) },
+    innerShadow: (() -> LiquidGlassInnerShadow?)? = { defaultLiquidGlassInnerShadow(style, Theme.isDark) },
+    highlight: (() -> LiquidGlassHighlight?)? = null,
+    surfaceOverlay: (DrawScope.(Outline) -> Unit)? = null,
     contentAlignment: Alignment = Alignment.TopStart,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -120,6 +125,21 @@ internal fun AmbientGlassSurface(
     // The poster and its lens share local coordinates and move as a unit.
     val posterStyle = style == CatalogGlassStyle.OSHIN_POSTER
     val alignedBackdrop = style == CatalogGlassStyle.PLAYGROUND || (posterStyle && posterMaterial != null)
+    val useExternalHighlight = highlight != null || (
+        !posterStyle &&
+            style != CatalogGlassStyle.PLAYGROUND &&
+            style != CatalogGlassStyle.SLIDER_TRACK &&
+            style != CatalogGlassStyle.SLIDER_THUMB
+        )
+    val effectiveHighlight: (() -> LiquidGlassHighlight?)? = highlight ?: if (useExternalHighlight) {
+        {
+            val currentTuning = if (tunable) tuningState.value else GlassTuning.Default
+            val currentLight = if (tunable && currentTuning.highlight > 0f) light.value
+            else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY)
+            defaultLiquidGlassHighlight(style, Theme.isDark, currentTuning, currentLight)
+        }
+    } else null
+    val touchSpotlight = remember(lightResponse) { if (lightResponse) LiquidTouchSpotlight() else null }
     val sampleScale = if (style == CatalogGlassStyle.SCROLL && !alignedBackdrop && !refractContent) {
         val scaleState = remember(tuningState, style) {
             derivedStateOf { glassSampleScale(catalogBlurRadius(style, 0f, tuningState.value)) }
@@ -191,7 +211,8 @@ internal fun AmbientGlassSurface(
                         tuning = tuning,
                         lightDirection = if (tunable && tuning.highlight > 0f) light.value
                             else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY),
-                        panelExpansion = panelExpansionProvider?.invoke() ?: 1f)
+                        panelExpansion = panelExpansionProvider?.invoke() ?: 1f,
+                        externalHighlight = useExternalHighlight)
                     if (glassLayer.renderEffect !== material.effect) {
                         glassLayer.renderEffect = material.effect
                     }
@@ -245,8 +266,12 @@ internal fun AmbientGlassSurface(
                     val fallbackTint = surfaceTint ?: Theme.Colors.Elevated
                     drawOutline(outline, fallbackTint.copy(alpha = tuning.translucentOpacity))
                 }
+                surfaceOverlay?.invoke(this, outline)
+                if (touchSpotlight != null && touchInteraction.pressProgress > 0.001f) {
+                    touchSpotlight.draw(this, outline, touchInteraction.pressProgress, touchInteraction.touch, Theme.isDark)
+                }
                 // 输入 GPU 能力；输出仅永久降级时描边，背景首帧未就绪不闪白边。
-                if (material == null && !posterStyle) {
+                if (material == null && !posterStyle && !useExternalHighlight) {
                     translate(outerStroke / 2f, outerStroke / 2f) {
                         drawOutline(rimOutline, rim, alpha = if (tunable) (tuning.highlight * 2f).coerceAtMost(1f) else 1f,
                             style = Stroke(outerStroke))
@@ -260,7 +285,10 @@ internal fun AmbientGlassSurface(
     val deformation = if (pressDeformation) {
         Modifier.liquidGlassJelly(touchInteraction, tier = pressTier, swellScale = swellScale, reducedMotion = reducedMotion)
     } else Modifier
-    val surface = modifier.then(touchModifier).then(deformation).then(projection).clip(shape)
+    val shadowModifier = if (shadow != null) Modifier.liquidGlassShadow({ shape }, shadow) else Modifier
+    val innerShadowModifier = if (innerShadow != null) Modifier.liquidGlassInnerShadow({ shape }, innerShadow) else Modifier
+    val highlightModifier = if (effectiveHighlight != null) Modifier.liquidGlassHighlight({ shape }, effectiveHighlight) else Modifier
+    val surface = modifier.then(touchModifier).then(deformation).then(shadowModifier).then(projection).clip(shape)
     val providedContent: @Composable BoxScope.() -> Unit = if (pressDeformation) {
         {
             CompositionLocalProvider(LocalGlassTouchInteraction provides touchInteraction) {
@@ -269,10 +297,10 @@ internal fun AmbientGlassSurface(
         }
     } else content
     if (refractContent) {
-        Box(surface.then(glassDrawing), contentAlignment = contentAlignment, content = providedContent)
+        Box(surface.then(glassDrawing).then(highlightModifier).then(innerShadowModifier), contentAlignment = contentAlignment, content = providedContent)
     } else {
         Box(surface, contentAlignment = contentAlignment) {
-            Box(Modifier.matchParentSize().then(glassDrawing))
+            Box(Modifier.matchParentSize().then(glassDrawing).then(highlightModifier).then(innerShadowModifier))
             Box(Modifier.zIndex(Theme.NavGlass.ForegroundZ), contentAlignment = contentAlignment, content = providedContent)
         }
     }

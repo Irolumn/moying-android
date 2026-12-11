@@ -73,6 +73,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -463,41 +464,77 @@ fun LiquidSlider(
             }
         }
 
-        if (!useAnimatedSkin) GlassSurface(
-            modifier = Modifier.size(with(density) { thumbWidthPx.toDp() }, with(density) { thumbHeightPx.toDp() })
-                .graphicsLayer {
-                    this.scaleX = visualScaleX()
-                    this.scaleY = visualScaleY()
-                    translationX = centerX() - thumbWidthPx * Theme.Size.CenterFraction
-                    translationY = centerY() - thumbHeightPx * Theme.Size.CenterFraction
+        if (!useAnimatedSkin) {
+            val isDarkThumb = Theme.isDark
+            val lightDir = LocalGlassLight.current
+            GlassSurface(
+                modifier = Modifier.size(with(density) { thumbWidthPx.toDp() }, with(density) { thumbHeightPx.toDp() })
+                    .graphicsLayer {
+                        this.scaleX = visualScaleX()
+                        this.scaleY = visualScaleY()
+                        translationX = centerX() - thumbWidthPx * Theme.Size.CenterFraction
+                        translationY = centerY() - thumbHeightPx * Theme.Size.CenterFraction
+                    },
+                shape = RoundedCornerShape(Theme.Radius.Pill),
+                tint = Color.Transparent,
+                lightResponse = false,
+                style = CatalogGlassStyle.SLIDER_THUMB,
+                materialProgress = press.value.coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction),
+                shadow = {
+                    LiquidGlassShadow(
+                        radius = 4.dp,
+                        offset = DpOffset(0.dp, 1.5.dp),
+                        color = Color.Black.copy(alpha = if (isDarkThumb) 0.28f else 0.11f),
+                    )
                 },
-            shape = RoundedCornerShape(Theme.Radius.Pill),
-            tint = Color.Transparent,
-            lightResponse = false,
-            style = CatalogGlassStyle.SLIDER_THUMB,
-            materialProgress = press.value.coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction),
-        ) {
-            Canvas(Modifier.fillMaxSize()) {
-                val p = press.value.coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
-                val sx = visualScaleX()
-                val sy = visualScaleY()
-                val cx = centerX()
-                val cy = centerY()
-                val value = animatedFraction.value.coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
-                fun localPoint(fraction: Float) = Offset(
-                    (physicalX(fraction) - cx) / sx + size.width * Theme.Size.CenterFraction,
-                    (trackY - cy) / sy + size.height * Theme.Size.CenterFraction,
-                )
-                // 适配上游 trackBackdrop：真实 GPU 背景上叠加细轨道投影，不复刻视频帧。
-                val projectionX = Theme.SliderGlass.TrackProjectionRestScaleX +
-                    (Theme.Size.FullFraction - Theme.SliderGlass.TrackProjectionRestScaleX) * p
-                scale(projectionX, p) {
-                    drawLine(trackColor.copy(alpha = trackColor.alpha * p), localPoint(Theme.Size.EmptyFraction), localPoint(Theme.Size.FullFraction), trackHeightPx / sy, StrokeCap.Round)
-                    drawLine(bufferColor.copy(alpha = bufferColor.alpha * p), localPoint(Theme.Size.EmptyFraction), localPoint(bufferedFraction.coerceAtLeast(value)), trackHeightPx / sy, StrokeCap.Round)
-                    drawLine(playedColor.copy(alpha = playedColor.alpha * p), localPoint(Theme.Size.EmptyFraction), localPoint(value), trackHeightPx / sy, StrokeCap.Round)
+                innerShadow = {
+                    val p = press.value.coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+                    if (p > 0.01f) {
+                        LiquidGlassInnerShadow(
+                            radius = 4.dp * p,
+                            offset = DpOffset(0.dp, 2.dp * p),
+                            color = Color.Black.copy(alpha = 0.20f),
+                            alpha = p,
+                        )
+                    } else null
+                },
+                highlight = {
+                    val p = press.value.coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+                    if (p > 0.01f) {
+                        LiquidGlassHighlight(
+                            width = 0.5.dp,
+                            blurRadius = 0.25.dp,
+                            alpha = p * 0.85f,
+                            mode = LiquidGlassHighlightMode.AMBIENT,
+                            falloff = 1.65f,
+                            darkWeight = 0.65f,
+                            lightDirection = lightDir.value,
+                        )
+                    } else null
+                },
+            ) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val p = press.value.coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+                    val sx = visualScaleX()
+                    val sy = visualScaleY()
+                    val cx = centerX()
+                    val cy = centerY()
+                    val value = animatedFraction.value.coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+                    fun localPoint(fraction: Float) = Offset(
+                        (physicalX(fraction) - cx) / sx + size.width * Theme.Size.CenterFraction,
+                        (trackY - cy) / sy + size.height * Theme.Size.CenterFraction,
+                    )
+                    // 适配上游 trackBackdrop：真实 GPU 背景上叠加细轨道投影，不复刻视频帧。
+                    val projectionX = Theme.SliderGlass.TrackProjectionRestScaleX +
+                        (Theme.Size.FullFraction - Theme.SliderGlass.TrackProjectionRestScaleX) * p
+                    scale(projectionX, p) {
+                        drawLine(trackColor.copy(alpha = trackColor.alpha * p), localPoint(Theme.Size.EmptyFraction), localPoint(Theme.Size.FullFraction), trackHeightPx / sy, StrokeCap.Round)
+                        drawLine(bufferColor.copy(alpha = bufferColor.alpha * p), localPoint(Theme.Size.EmptyFraction), localPoint(bufferedFraction.coerceAtLeast(value)), trackHeightPx / sy, StrokeCap.Round)
+                        drawLine(playedColor.copy(alpha = playedColor.alpha * p), localPoint(Theme.Size.EmptyFraction), localPoint(value), trackHeightPx / sy, StrokeCap.Round)
+                    }
+                    // Catalog 松手时纯白胶囊，按住后逐渐暴露真实背景、色散与蓝色轨道。
+                    drawRect(Color.White.copy(alpha = Theme.Size.FullFraction - p))
                 }
-                // Catalog 松手时纯白胶囊，按住后逐渐暴露真实背景、色散与蓝色轨道。
-                drawRect(Color.White.copy(alpha = Theme.Size.FullFraction - p))
             }
         }
     }

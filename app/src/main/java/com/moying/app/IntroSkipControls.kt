@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun IntroSkipButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     GlassSurface(
-        modifier = modifier.appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 12.dp),
+        modifier = modifier,
         shape = RoundedCornerShape(Theme.Radius.Pill),
         tint = Theme.Glass.VideoGlassTint,
         style = CatalogGlassStyle.SCROLL,

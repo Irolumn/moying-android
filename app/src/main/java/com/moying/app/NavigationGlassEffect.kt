@@ -46,7 +46,8 @@ internal interface NavigationGlassEffect {
         releaseProgress: Float = 0f,
         tuning: GlassTuning = GlassTuning.Default,
         lightDirection: Offset = Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY),
-        panelExpansion: Float = 1f)
+        panelExpansion: Float = 1f,
+        externalHighlight: Boolean = false)
 }
 
 internal fun createNavigationGlassEffect(density: Float, style: CatalogGlassStyle = CatalogGlassStyle.DEFAULT): NavigationGlassEffect? =
@@ -77,6 +78,7 @@ private data class IdleGlassEffectKey(
     val lightY: Float,
     val panelExpansion: Float,
     val dark: Boolean,
+    val externalHighlight: Boolean,
 )
 
 /** 静止态玻璃效果共享缓存：同尺寸同参数的海报/滚动卡片复用同一不可变 Skia RenderEffect，避免滑屏时反复创建滤镜。 */
@@ -146,6 +148,7 @@ internal fun bindNavigationGlassUniforms(
     tuning: GlassTuning = GlassTuning.Default,
     lightDirection: Offset = Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY),
     panelExpansion: Float = 1f,
+    externalHighlight: Boolean = false,
 ) {
     val isBottomTabs = style == CatalogGlassStyle.BOTTOM_TABS
     val tunable = style.isTunable
@@ -206,7 +209,7 @@ internal fun bindNavigationGlassUniforms(
     shader.setFloatUniform("dispersion", dynamicDispersion)
     val highlightWidth = if (tunable) Theme.GlassTuning.HighlightWidth else Theme.NavGlass.SpecularWidth
     shader.setFloatUniform("highlightWidth", highlightWidth.value * density)
-    shader.setFloatUniform("highlight", when (style) {
+    shader.setFloatUniform("highlight", if (externalHighlight) 0f else when (style) {
         CatalogGlassStyle.PLAYGROUND -> Theme.CatalogGlass.PlainHighlight
         CatalogGlassStyle.SLIDER_THUMB -> Theme.CatalogGlass.AmbientHighlight * pressure
         CatalogGlassStyle.BOTTOM_TABS, CatalogGlassStyle.SCROLL -> Theme.GlassTuning.Highlight * (tuning.highlight * 2f)
@@ -226,8 +229,10 @@ internal fun bindNavigationGlassUniforms(
         else -> 0f
     })
     shader.setFloatUniform("highlightFalloff", Theme.NavGlass.HighlightFalloff)
+    // 复刻 Kyant0 vibrancy()：增强透过液态玻璃的底层色彩鲜活度，让浅色与柔和背景上的玻璃介质更清晰立现。
     val baseSaturation = when (style) {
         CatalogGlassStyle.OSHIN_CONTROL, CatalogGlassStyle.OSHIN_PANEL -> 1.5f
+        CatalogGlassStyle.SCROLL, CatalogGlassStyle.BOTTOM_TABS -> 1.42f
         else -> Theme.NavGlass.Saturation
     }
     shader.setFloatUniform("saturation", if (tunable) baseSaturation * (tuning.saturation * 2f) else baseSaturation)
@@ -262,17 +267,18 @@ private class Api33NavigationGlassEffect(private val density: Float, private val
     private var previousLight = Offset.Unspecified
     private var previousPanelExpansion = Float.NaN
     private var previousDark: Boolean? = null
+    private var previousExternalHighlight: Boolean? = null
 
     override fun update(size: Size, padding: Float, capsule: Rect, touch: Offset, press: Float,
         cornerRadii: FloatArray?, selectionLens: Boolean, surfaceTint: Color?, releaseProgress: Float,
-        tuning: GlassTuning, lightDirection: Offset, panelExpansion: Float) {
+        tuning: GlassTuning, lightDirection: Offset, panelExpansion: Float, externalHighlight: Boolean) {
         val currentDark = Theme.isDark
         val radiiUnchanged = if (cornerRadii == null) previousRadii == null else previousRadii?.contentEquals(cornerRadii) == true
         if (size == previousSize && padding == previousPadding && capsule == previousCapsule &&
             touch == previousTouch && press == previousPress && releaseProgress == previousRelease &&
             radiiUnchanged && selectionLens == previousSelectionLens && surfaceTint == previousTint &&
             tuning == previousTuning && lightDirection == previousLight && panelExpansion == previousPanelExpansion &&
-            previousDark == currentDark) return
+            previousDark == currentDark && previousExternalHighlight == externalHighlight) return
         val idleSharable = !selectionLens && press == 0f && releaseProgress == 0f
         if (idleSharable) {
             val defaultR = size.height / 2f
@@ -292,16 +298,17 @@ private class Api33NavigationGlassEffect(private val density: Float, private val
                 lightY = lightDirection.y,
                 panelExpansion = panelExpansion,
                 dark = Theme.isDark,
+                externalHighlight = externalHighlight,
             )
             boundEffect = SharedIdleGlassEffects.getOrCreate(key) {
                 bindNavigationGlassUniforms(shader, density, size, padding, Rect.Zero, Offset.Zero, 0f, cornerRadii,
-                    false, surfaceTint, 0f, style, tuning, lightDirection, panelExpansion)
+                    false, surfaceTint, 0f, style, tuning, lightDirection, panelExpansion, externalHighlight)
                 val idleBlur = createNavigationGlassBlur(density, style, 0f, tuning, panelExpansion)
                 snapshotNavigationGlassFilter(shader, idleBlur).asComposeRenderEffect()
             }
         } else {
             bindNavigationGlassUniforms(shader, density, size, padding, capsule, touch, press, cornerRadii,
-                selectionLens, surfaceTint, releaseProgress, style, tuning, lightDirection, panelExpansion)
+                selectionLens, surfaceTint, releaseProgress, style, tuning, lightDirection, panelExpansion, externalHighlight)
             // Skia 在创建 ImageFilter 时快照 uniforms；只更新 shader 不会改变已有 effect。
             // 缓存编译后的 shader 和 blur，仅参数改变时重新绑定轻量效果；不创建像素位图。
             val blurRadius = catalogBlurRadius(style, press, tuning, panelExpansion)
@@ -324,6 +331,7 @@ private class Api33NavigationGlassEffect(private val density: Float, private val
         previousLight = lightDirection
         previousPanelExpansion = panelExpansion
         previousDark = currentDark
+        previousExternalHighlight = externalHighlight
     }
 }
 
