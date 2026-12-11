@@ -251,9 +251,20 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             val keys = updated.map { SourceImport.sourceKey(it.api) }.toHashSet()
             val ids = updated.map { it.id }.toHashSet()
             var addedSources = 0
+            var duplicateSources = 0
+            var overLimitSources = 0
             var skipped = batch.skipped
             for (source in batch.sources) {
-                if (updated.size >= SourceImport.MAX_SOURCES || !keys.add(SourceImport.sourceKey(source.api))) { skipped++; continue }
+                if (updated.size >= SourceImport.MAX_SOURCES) {
+                    overLimitSources++
+                    skipped++
+                    continue
+                }
+                if (!keys.add(SourceImport.sourceKey(source.api))) {
+                    duplicateSources++
+                    skipped++
+                    continue
+                }
                 val safe = if (ids.add(source.id)) source else source.copy(id = "import:" + SourceImport.hash(SourceImport.sourceKey(source.api)))
                 ids.add(safe.id)
                 updated += safe
@@ -272,10 +283,23 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
                 pages.clear()
                 catalogPages.clear()
             }
-            val pluginNote = "${batch.skippedPluginSites} 个站点需要 TVBox 插件".takeIf { batch.skippedPluginSites > 0 }
-            val note = (listOfNotNull(pluginNote) + batch.notes).distinct().take(2).joinToString("，")
-            val detail = if (note.isBlank()) "" else "。$note"
-            val message = "新增 $addedSources 个片源、$addedMovies 条媒体，跳过 $skipped 条（重复、不兼容或超出上限）$detail"
+            val details = buildList {
+                if (duplicateSources > 0) add("已存在 $duplicateSources 个片源")
+                if (overLimitSources > 0) add("$overLimitSources 个超出上限")
+                if (batch.skippedPluginSites > 0) add("${batch.skippedPluginSites} 个站点需 TVBox 插件（JAR/JS/嗅探）暂不支持")
+                addAll(batch.notes.filter { it.isNotBlank() })
+            }.distinct().take(3)
+            val message = when {
+                addedSources == 0 && addedMovies == 0 && duplicateSources > 0 -> {
+                    val tail = details.filterNot { it.startsWith("已存在") }.joinToString("；")
+                    if (tail.isBlank()) "该订阅中的 $duplicateSources 个兼容片源均已在列表中"
+                    else "该订阅中的 $duplicateSources 个兼容片源均已在列表中；$tail"
+                }
+                else -> {
+                    val tail = if (details.isEmpty()) "" else "（${details.joinToString("，")}）"
+                    "新增 $addedSources 个片源、$addedMovies 条媒体，跳过 $skipped 条$tail"
+                }
+            }
             return SourceImportResult(addedSources, addedMovies, skipped, message)
         }
     }

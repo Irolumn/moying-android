@@ -59,6 +59,7 @@ internal object SourceImport {
     private const val DIRECT_CONFIG_TIMEOUT = 6_000L
     private const val DEFAULT_USER_AGENT = "Mozilla/5.0 (Linux; Android 13) Moying/1.3"
     private const val TVBOX_USER_AGENT = "TVBox"
+    private const val OKHTTP_TVBOX_USER_AGENT = "okhttp/3.15"
     private const val RESOLVER_TOKEN = "{url}"
     private const val URL_PLACEHOLDER = "moying-episode-address-placeholder"
     private val mediaExtensions = listOf(".m3u8", ".mp4", ".m4v", ".webm", ".mov", ".mp3", ".aac", ".ts")
@@ -219,7 +220,8 @@ internal object SourceImport {
     }
 
     private fun hasCompatibleTvBoxSites(config: DownloadedText): Boolean {
-        val value = afterJsonComments(config.text.trimStart { it.isWhitespace() || it == '\uFEFF' })
+        val decoded = TvBoxConfigNormalizer.decodeObfuscatedConfig(config.text)
+        val value = TvBoxConfigNormalizer.sanitizeTvBoxJson(afterJsonComments(decoded.trimStart { it.isWhitespace() || it == '\uFEFF' }))
         val sites = try {
             JSONObject(value).optJSONArray("sites")
         } catch (_: JSONException) {
@@ -250,8 +252,11 @@ internal object SourceImport {
         val standard = downloadText(address, DEFAULT_USER_AGENT, deadline)
         if (!isHtml(standard.text)) return standard
         val compatible = downloadText(address, TVBOX_USER_AGENT, deadline)
-        require(!isHtml(compatible.text)) { "订阅地址返回了网页，未取得片源配置" }
-        return compatible
+        if (!isHtml(compatible.text)) return compatible
+        // 部分 TVBox 订阅仅识别标准 okhttp/3.15 UA，依次回退后再判定为网页。
+        val okHttpCompat = downloadText(address, OKHTTP_TVBOX_USER_AGENT, deadline)
+        require(!isHtml(okHttpCompat.text)) { "订阅地址返回了网页，未取得片源配置" }
+        return okHttpCompat
     }
 
     private fun downloadText(address: String, userAgent: String, deadline: Long, allowRedirects: Boolean = true): DownloadedText {
@@ -308,7 +313,14 @@ internal object SourceImport {
             if (Thread.currentThread().isInterrupted) throw InterruptedException("导入已取消")
             require(raw.toByteArray().size <= MAX_BYTES) { "导入内容超过 4 MiB" }
             val content = raw.trim().trimStart('\uFEFF').trim()
-            val text = afterJsonComments(content)
+            val multiUrls = if (depth == 0) TvBoxConfigNormalizer.extractMultiSubscriptionUrls(content) else null
+            if (multiUrls != null) {
+                multiUrls.forEach { lineUrl -> visit(lineUrl, from, depth) }
+                return
+            }
+            val cleanedCandidate = TvBoxConfigNormalizer.cleanSingleUrlCandidate(content)
+            val decoded = if (validUrl(cleanedCandidate)) cleanedCandidate else TvBoxConfigNormalizer.decodeObfuscatedConfig(content)
+            val text = afterJsonComments(decoded)
             if (text.isBlank()) return
             totalBytes += content.toByteArray().size
             require(totalBytes <= MAX_TOTAL_BYTES) { "订阅总内容超过 12 MiB" }
@@ -355,7 +367,7 @@ internal object SourceImport {
                 return
             }
             if (text.startsWith("{")) {
-                val root = JSONObject(text)
+                val root = JSONObject(TvBoxConfigNormalizer.sanitizeTvBoxJson(text))
                 val sites = root.optJSONArray("sites")
                 if (sites != null) {
                     val flagResolvers = tvBoxFlagResolvers(root.optJSONArray("parses"))
@@ -414,7 +426,7 @@ internal object SourceImport {
                 }
                 return
             }
-            if (text.startsWith("[")) { appendRows(JSONArray(text), batch, from); return }
+            if (text.startsWith("[")) { appendRows(JSONArray(TvBoxConfigNormalizer.sanitizeTvBoxJson(text)), batch, from); return }
             if (text.startsWith("<")) {
                 val cms = cmsDocument(text)
                 if (validUrl(from)) batch.sources += TvBoxSource("import:" + hash(sourceKey(from)), URI(from).host, sourceKey(from), 0, from)
