@@ -115,9 +115,12 @@ internal fun ScrollGlassContainer(
     motion: ScrollGlassMotion? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val cardShape = RoundedCornerShape(Theme.ScrollGlass.Radius)
     AmbientGlassSurface(
-        modifier = modifier.graphicsLayer { translationY = motion?.edgePull ?: 0f },
-        shape = RoundedCornerShape(Theme.ScrollGlass.Radius),
+        modifier = modifier
+            .graphicsLayer { translationY = motion?.edgePull ?: 0f }
+            .appleFloatingShadow(cardShape, elevation = 6.dp),
+        shape = cardShape,
         style = CatalogGlassStyle.SCROLL,
         content = content,
     )

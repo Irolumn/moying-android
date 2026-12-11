@@ -459,12 +459,11 @@ half4 main(float2 coord) {
         float lightLen = length(lightDirection);
         float2 light = lightLen > 1.0 ? (lightDirection / lightLen) : lightDirection;
         float dLight = dot(grad, light);
-        float bright = smoothstep(0.08, 0.58, dLight);
-        float dark = smoothstep(0.08, 0.62, -dLight) * 0.24;
-        float lobe = bright + dark;
-        float tone = lobe > 0.0001 ? ((bright / lobe) * 0.88) : 0.44;
-        float clampedLobe = clamp(lobe, 0.0, 1.0);
-        float falloff = clampedLobe > 0.0001 ? pow(clampedLobe, 2.2) : 0.0;
+        float bright = pow(smoothstep(0.04, 0.62, dLight), 1.75);
+        float dark = pow(smoothstep(0.04, 0.65, -dLight), 1.45) * 0.48;
+        float total = bright + dark;
+        float tone = total > 0.0001 ? ((bright / total) * 0.90) : 0.45;
+        float falloff = clamp(total, 0.0, 1.0);
         float hl = mix(scrollHighlight, panelHighlight, panelMix);
         color = mix(color, half3(half(tone)), half(edge * falloff * hl));
         color += half3(half(edge * 0.025 * hl));

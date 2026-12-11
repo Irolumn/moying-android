@@ -453,13 +453,13 @@ float3 catalogHighlight(float2 point, float2 halfSize, float radius, float sd, f
     float2 grad = gradSdRoundedRect(point, halfSize, gradRadius);
     float d = dot(grad, light);
     float edge = 1.0 - smoothstep(width * 0.5, width * 1.5, max(-sd, 0.0));
-    float bright = smoothstep(0.08, 0.58, d);
-    float dark = smoothstep(0.08, 0.62, -d) * 0.24;
-    float lobe = bright + dark;
-    float tone = lobe > 0.0001 ? ((bright / lobe) * 0.88) : 0.44;
-    float clampedLobe = clamp(lobe, 0.0, 1.0);
-    float falloff = clampedLobe > 0.0001 ? pow(clampedLobe, highlightFalloff) : 0.0;
-    return float3(tone, edge * falloff, edge);
+    // 明暗双瓣分别独立做高次幂收敛：亮瓣聚焦迎光圆角不画白框，暗瓣在浅色亮底上保留清晰的玻璃厚度阴影棱。
+    float bright = pow(smoothstep(0.04, 0.62, d), highlightFalloff);
+    float dark = pow(smoothstep(0.04, 0.65, -d), 1.45) * 0.48;
+    float total = bright + dark;
+    float tone = total > 0.0001 ? ((bright / total) * 0.90) : 0.45;
+    float lobe = clamp(total, 0.0, 1.0);
+    return float3(tone, edge * lobe, edge);
 }
 
 half4 main(float2 coord) {

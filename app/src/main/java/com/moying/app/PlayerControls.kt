@@ -276,18 +276,21 @@ internal fun PlaybackControls(
                     }
                     IconAction(if (fullscreen) "退出全屏" else "全屏播放", Theme.IconPaths.Fullscreen, onToggleFullscreen, cancelOnDrag = false)
                 } else {
-                    // 竖屏主行右侧将小窗与全屏归组同侧并使用真实折射液态玻璃圆钮，既通透立体又杜绝误触。
+                    // 竖屏主行右侧将小窗与全屏归组同侧并使用真实折射液态玻璃圆钮，浅色下以极轻墨影边界 + 柔和悬浮影保证清晰边界感。
                     val roundPill = RoundedCornerShape(Theme.Radius.Pill)
+                    val nestedPillRim = if (Theme.isDark) Color.White.copy(alpha = 0.12f) else Theme.Colors.Text.copy(alpha = 0.11f)
                     onEnterPip?.let { enterPip ->
                         AmbientGlassSurface(
-                            Modifier.size(40.dp),
+                            Modifier.size(40.dp).appleFloatingShadow(roundPill, elevation = 5.dp),
                             shape = roundPill,
+                            tint = Theme.Colors.Surface,
                             style = CatalogGlassStyle.OSHIN_CONTROL,
                             pressDeformation = true,
                             pressTier = JellyPressTier.LIGHT,
                         ) {
                             Box(
                                 Modifier.fillMaxSize()
+                                    .border(Theme.Space.Hairline, nestedPillRim, roundPill)
                                     .hapticClickable(pressScale = false, onClick = enterPip)
                                     .semantics { contentDescription = "小窗播放" },
                                 contentAlignment = Alignment.Center,
@@ -304,15 +307,16 @@ internal fun PlaybackControls(
                         Spacer(Modifier.width(portraitWindowGap))
                     }
                     AmbientGlassSurface(
-                        Modifier.size(40.dp),
+                        Modifier.size(40.dp).appleFloatingShadow(roundPill, elevation = 5.dp),
                         shape = roundPill,
-                        tint = lerp(Theme.Colors.Elevated, Theme.Colors.Accent, if (Theme.isDark) 0.16f else 0.12f),
+                        tint = lerp(Theme.Colors.Surface, Theme.Colors.Accent, if (Theme.isDark) 0.16f else 0.10f),
                         style = CatalogGlassStyle.OSHIN_CONTROL,
                         pressDeformation = true,
                         pressTier = JellyPressTier.LIGHT,
                     ) {
                         Box(
                             Modifier.fillMaxSize()
+                                .border(Theme.Space.Hairline, nestedPillRim, roundPill)
                                 .hapticClickable(pressScale = false, onClick = onToggleFullscreen)
                                 .semantics { contentDescription = "全屏播放" },
                             contentAlignment = Alignment.Center,
@@ -371,9 +375,19 @@ private fun PortraitControlPill(
     modifier: Modifier = Modifier,
 ) {
     val pillShape = RoundedCornerShape(Theme.Radius.Pill)
-    val glassTint = if (selected) Theme.Colors.AccentSurface else Theme.Glass.Fill
+    val glassTint = if (selected) Theme.Colors.AccentSurface else Theme.Colors.Surface
+    val nestedRim = when {
+        selected -> Theme.Colors.Accent.copy(alpha = 0.48f)
+        Theme.isDark -> Color.White.copy(alpha = 0.12f)
+        else -> Theme.Colors.Text.copy(alpha = 0.11f)
+    }
+    val innerWash = when {
+        selected -> Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.24f else 0.34f)
+        Theme.isDark -> Color.White.copy(alpha = 0.05f)
+        else -> Theme.Colors.Surface.copy(alpha = 0.22f)
+    }
     AmbientGlassSurface(
-        modifier = modifier.height(34.dp),
+        modifier = modifier.height(34.dp).appleFloatingShadow(pillShape, elevation = 5.dp),
         shape = pillShape,
         tint = glassTint,
         style = CatalogGlassStyle.OSHIN_CONTROL,
@@ -382,10 +396,8 @@ private fun PortraitControlPill(
     ) {
         Box(
             Modifier.fillMaxSize()
-                .then(
-                    if (selected) Modifier.border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.45f), pillShape)
-                    else Modifier
-                )
+                .background(innerWash)
+                .border(Theme.Space.Hairline, nestedRim, pillShape)
                 .hapticClickable(pressScale = false, onClick = onClick)
                 .padding(horizontal = Theme.Space.Small),
             contentAlignment = Alignment.Center,
@@ -412,13 +424,20 @@ internal fun PlayerChip(
 ) {
     val pill = RoundedCornerShape(Theme.Radius.Pill)
     if (glass) {
-        val glassTint = if (selected) Theme.Colors.AccentSurface else Theme.Glass.Fill
+        val glassTint = if (selected) Theme.Colors.AccentSurface else Theme.Colors.Surface
+        val nestedRim = when {
+            selected -> Theme.Colors.Accent.copy(alpha = 0.48f)
+            Theme.isDark -> Color.White.copy(alpha = 0.12f)
+            else -> Theme.Colors.Text.copy(alpha = 0.11f)
+        }
+        val innerWash = when {
+            selected -> Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.22f else 0.30f)
+            Theme.isDark -> Color.White.copy(alpha = 0.04f)
+            else -> Theme.Colors.Surface.copy(alpha = 0.18f)
+        }
         GlassSurface(
             modifier = modifier.heightIn(min = 36.dp)
-                .then(
-                    if (selected) Modifier.border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.45f), pill)
-                    else Modifier
-                )
+                .appleFloatingShadow(pill, elevation = 4.dp)
                 .hapticClickable(enabled = enabled, pressScale = false, onClick = onClick),
             shape = pill,
             tint = glassTint,
@@ -430,6 +449,8 @@ internal fun PlayerChip(
         ) {
             Box(
                 Modifier.heightIn(min = 36.dp)
+                    .background(innerWash, pill)
+                    .border(Theme.Space.Hairline, nestedRim, pill)
                     .padding(horizontal = Theme.Space.Medium),
                 contentAlignment = Alignment.Center,
             ) {
