@@ -224,7 +224,7 @@ private fun SettingsTabBar(
             lightResponse = false,
             style = CatalogGlassStyle.OSHIN_CONTROL,
         ) {
-            Box(Modifier.fillMaxSize().background(Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.36f else 0.44f)))
+            Box(Modifier.fillMaxSize().background(Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.22f else 0.26f)))
         }
         Row(Modifier.fillMaxSize().padding(horizontal = trackInset).selectableGroup()) {
             SettingsTab.entries.forEach { tab ->

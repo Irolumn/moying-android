@@ -13,13 +13,11 @@ internal val CatalogGlassStyle.isTunable: Boolean
         else -> false
     }
 
-// A blurred background can use a smaller sample buffer. Near-clear glass
-// retains the native pixel density so it can still show fine underlying detail.
+// 仅在重度雾面模糊（>= 5dp）时降采样省带宽；常规清透液态玻璃保持 1.0x 原生分辨率折射，清晰透亮不发糊。
 internal fun glassSampleScale(blurRadiusDp: Float): Float =
-    if (blurRadiusDp >= 3f) .5f else 1f
+    if (blurRadiusDp >= 5f) .5f else 1f
 
-// Preserve OShin's resting radius at the global default and keep the upper end
-// within the padded sample layer when stronger blur is selected.
+// Preserve crisp resting clarity at the global default while allowing smooth ramp-up when stronger blur is selected.
 private fun adjustableBlur(value: Float, base: Float, maximum: Float): Float {
     val default = GlassTuning.Default.blur
     return if (value <= default) base * (value / default)
@@ -34,14 +32,15 @@ internal fun catalogBlurRadius(
     panelExpansion: Float = 1f,
 ): Float = when (style) {
     CatalogGlassStyle.SLIDER_TRACK, CatalogGlassStyle.PLAYGROUND -> Theme.Space.None.value
-    CatalogGlassStyle.BOTTOM_TABS, CatalogGlassStyle.SCROLL -> Theme.GlassTuning.MaxBlur.value * tuning.blur
-    CatalogGlassStyle.OSHIN_CONTROL -> adjustableBlur(tuning.blur, 2f, 14f)
+    CatalogGlassStyle.BOTTOM_TABS -> adjustableBlur(tuning.blur, 1.1f, Theme.GlassTuning.MaxBlur.value)
+    CatalogGlassStyle.SCROLL -> adjustableBlur(tuning.blur, 1.4f, Theme.GlassTuning.MaxBlur.value)
+    CatalogGlassStyle.OSHIN_CONTROL -> adjustableBlur(tuning.blur, 0.65f, 8f)
     CatalogGlassStyle.OSHIN_PANEL -> {
-        val control = adjustableBlur(tuning.blur, 2f, 12f)
-        val panel = adjustableBlur(tuning.blur, if (Theme.isDark) 6f else 8.5f, 18f)
+        val control = adjustableBlur(tuning.blur, 0.65f, 8f)
+        val panel = adjustableBlur(tuning.blur, if (Theme.isDark) 2.6f else 3.4f, 12f)
         control + (panel - control) * panelExpansion
     }
-    CatalogGlassStyle.OSHIN_POSTER -> adjustableBlur(tuning.blur, .75f, 3f)
+    CatalogGlassStyle.OSHIN_POSTER -> adjustableBlur(tuning.blur, .4f, 2.5f)
     CatalogGlassStyle.SLIDER_THUMB -> Theme.CatalogGlass.SliderBlur.value * (1f - progress.coerceIn(0f, 1f))
     else -> Theme.NavGlass.BlurRadius.value
 }

@@ -140,8 +140,10 @@ fun AppBackground(
             }
         }
         image?.let { loaded ->
-            val blurRadius = (wallpaperSoftness.coerceIn(0f, 1f) * 14f).dp
-            val imageModifier = if (blurRadius > 0.5.dp) Modifier.fillMaxSize().blur(blurRadius) else Modifier.fillMaxSize()
+            // 二次缓入柔化曲线：默认及低档位保持壁纸 100% 锐利清晰，仅在用户主动调高柔化时平滑介入模糊。
+            val soft = wallpaperSoftness.coerceIn(0f, 1f)
+            val blurRadius = (soft * soft * 8f).dp
+            val imageModifier = if (blurRadius > 0.6.dp) Modifier.fillMaxSize().blur(blurRadius) else Modifier.fillMaxSize()
             Image(loaded.bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = imageModifier)
             BackgroundReadabilityScrim(loaded.brightness.bright, loaded.brightness.dark,
                 loaded.brightness.topBright, loaded.brightness.topDark, wallpaper, wallpaperSoftness)

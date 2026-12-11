@@ -118,12 +118,12 @@ internal fun opticalTintAlpha(
 ): Float {
     val base = tuning.tintStrength
     return when (style) {
-        CatalogGlassStyle.DEFAULT -> Theme.NavGlass.TintAlpha * 0.65f
-        CatalogGlassStyle.BOTTOM_TABS -> base * 0.52f
-        CatalogGlassStyle.SCROLL -> base * 0.56f
-        CatalogGlassStyle.OSHIN_CONTROL -> base * 0.46f
-        CatalogGlassStyle.OSHIN_PANEL -> base * (0.56f + 0.14f * panelExpansion.coerceIn(0f, 1f))
-        CatalogGlassStyle.OSHIN_POSTER -> base * 0.24f
+        CatalogGlassStyle.DEFAULT -> Theme.NavGlass.TintAlpha * 0.52f
+        CatalogGlassStyle.BOTTOM_TABS -> base * 0.40f
+        CatalogGlassStyle.SCROLL -> base * 0.44f
+        CatalogGlassStyle.OSHIN_CONTROL -> base * 0.36f
+        CatalogGlassStyle.OSHIN_PANEL -> base * (0.44f + 0.16f * panelExpansion.coerceIn(0f, 1f))
+        CatalogGlassStyle.OSHIN_POSTER -> base * 0.20f
         else -> 0f
     }
 }

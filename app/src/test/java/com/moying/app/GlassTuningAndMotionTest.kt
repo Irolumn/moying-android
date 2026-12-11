@@ -79,4 +79,23 @@ class GlassTuningAndMotionTest {
                 opticalTintAlpha(CatalogGlassStyle.OSHIN_PANEL, balanced, panelExpansion = 0f),
         )
     }
+
+    @Test
+    fun defaultGlassBlur_staysCrispAndFullNativeSampleScale() {
+        val balanced = GlassTuning.Default
+        val controlBlur = catalogBlurRadius(CatalogGlassStyle.OSHIN_CONTROL, 0f, balanced)
+        val navBlur = catalogBlurRadius(CatalogGlassStyle.BOTTOM_TABS, 0f, balanced)
+        val scrollBlur = catalogBlurRadius(CatalogGlassStyle.SCROLL, 0f, balanced)
+        val panelBlur = catalogBlurRadius(CatalogGlassStyle.OSHIN_PANEL, 0f, balanced, panelExpansion = 1f)
+
+        assertTrue(controlBlur <= 1.0f)
+        assertTrue(navBlur <= 1.5f)
+        assertTrue(scrollBlur <= 1.8f)
+        assertTrue(panelBlur <= 4.0f)
+        assertEquals(1f, glassSampleScale(navBlur), 1e-6f)
+        assertEquals(1f, glassSampleScale(scrollBlur), 1e-6f)
+        assertEquals(1f, glassSampleScale(panelBlur), 1e-6f)
+        // 仅在重度雾面模糊时才启用 0.5x 降采样
+        assertEquals(0.5f, glassSampleScale(8f), 1e-6f)
+    }
 }

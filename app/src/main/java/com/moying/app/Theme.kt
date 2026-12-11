@@ -515,7 +515,7 @@ object Theme {
         val AmbientHighlight get() = if (isDark) .34f else .42f
     }
     object GlassTuning {
-        val MaxBlur = 16.dp
+        val MaxBlur = 12.dp
         val MaxRefraction = 44.dp
         val HighlightWidth = 1.dp
         val Highlight get() = if (isDark) .46f else .50f
@@ -740,7 +740,7 @@ object Theme {
         val PanelRadius = 28.dp
         val OptionHeight = 48.dp
         val BackgroundPreviewHeight = 72.dp
-        val PanelScrim = Color(0x66000000)
+        val PanelScrim get() = if (isDark) Color(0x42000000) else Color(0x22000000)
         val PreviewSolidColor get() = Colors.Background
         val PreviewBlueColor get() = if (isDark) Color(0xFF304866) else Color(0xFFB5CBE4)
         val PreviewSandColor get() = if (isDark) Color(0xFF4C4135) else Color(0xFFE7D6BE)

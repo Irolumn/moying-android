@@ -531,9 +531,9 @@ internal fun ThemeSelector(selected: AppThemeMode, onSelect: (AppThemeMode) -> U
                 shape = RoundedCornerShape(Theme.Radius.Pill),
                 tint = Theme.Colors.AccentSurface,
                 lightResponse = false,
-                style = CatalogGlassStyle.SCROLL,
+                style = CatalogGlassStyle.OSHIN_CONTROL,
             ) {
-                Box(Modifier.fillMaxSize().background(Theme.Colors.AccentSurface.copy(alpha = .55f)))
+                Box(Modifier.fillMaxSize().background(Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.22f else 0.28f)))
             }
         }
         Row(Modifier.fillMaxWidth()) {

@@ -380,7 +380,7 @@ class AppAppearanceState internal constructor(private val context: Context) {
     private var selectedMultiStreamBuffer by mutableStateOf(PlaybackNetworkPreferences.readMultiStreamBuffer(context))
     val multiStreamBuffer: Boolean get() = selectedMultiStreamBuffer
     private var selectedWallpaperSoftness by mutableFloatStateOf(
-        preferences.getFloat("wallpaper-softness", 0.25f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.25f,
+        preferences.getFloat("wallpaper-softness", 0f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f,
     )
     val wallpaperSoftness: Float get() = selectedWallpaperSoftness
 
