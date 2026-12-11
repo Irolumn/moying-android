@@ -8,4 +8,7 @@
         android:fillColor="@color/launcher_monochrome"
         android:fillType="evenOdd"
         android:pathData="@string/brand_mark_path" />
+    <path
+        android:fillColor="@color/launcher_monochrome"
+        android:pathData="@string/brand_sparkle_path" />
 </vector>

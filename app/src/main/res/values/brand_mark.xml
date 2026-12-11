@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- One original silhouette for launcher, monochrome and in-app branding. -->
-    <string name="brand_mark_path" translatable="false">M34,76 C30,76 28,73 29,69 L34,36 C34,33 36,31 40,31 H45 C47,31 48,32 49,34 L55,43 L64,33 C65,32 66,31 68,31 H74 C78,31 80,34 79,38 L74,71 C74,74 71,76 68,76 Z M46,48 C46,47 47,46 48,47 L63,55 C65,56 65,58 63,59 L47,68 C46,69 44,68 44,67 Z</string>
+    <!-- Shared outline and sparkle for launcher and in-app branding. -->
+    <string name="brand_mark_path" translatable="false">M29,69 L34,43 Q35,37 41,37 H44 Q47,37 49,40 L55,47 L64,39 Q67,37 71,37 H73 Q79,37 78,43 L73,68 Q72,75 66,75 H35 Q28,75 29,69 Z M46,51 Q46,49 48,50 L64,58 Q66,59 64,61 L47,69 Q44,71 44,68 Z</string>
+    <string name="brand_sparkle_path" translatable="false">M72,25 Q73,28 77,29 Q79,30 77,31 Q73,32 72,34 Q71,36 70,34 Q69,32 65,31 Q63,30 65,29 Q69,28 70,25 Q71,23 72,25 Z</string>
 </resources>

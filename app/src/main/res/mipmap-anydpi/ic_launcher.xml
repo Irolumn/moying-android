@@ -9,4 +9,7 @@
         android:fillColor="@color/launcher_accent"
         android:fillType="evenOdd"
         android:pathData="@string/brand_mark_path" />
+    <path
+        android:fillColor="@color/launcher_sparkle"
+        android:pathData="@string/brand_sparkle_path" />
 </vector>

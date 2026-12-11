@@ -14,7 +14,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 
-/** 原版套装沿用启动器冰蓝标识；其他主题套装自适应主题强调色，避免品牌色与壁纸冲突。 */
+/** 原版套装沿用启动器彩色标识；其他主题套装以主题强调色显示同一轮廓。 */
 @Composable
 internal fun BrandIcon(modifier: Modifier = Modifier, forceOriginal: Boolean = false) {
     val shape = RoundedCornerShape(Theme.Radius.Control)

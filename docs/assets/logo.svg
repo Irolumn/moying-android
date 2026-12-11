@@ -1,28 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="18 18 72 72">
   <defs>
-    <linearGradient id="bg" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#172947"/>
-      <stop offset="55%" stop-color="#0D1728"/>
-      <stop offset="100%" stop-color="#080E1A"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="32%" cy="18%" r="70%">
-      <stop offset="0%" stop-color="#8FB8FF" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#8FB8FF" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="rim" x1="64" y1="2" x2="64" y2="126" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.38"/>
-      <stop offset="45%" stop-color="#8FB8FF" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06"/>
-    </linearGradient>
-    <linearGradient id="mark" x1="34" y1="30" x2="82" y2="78" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#B5D1FF"/>
-      <stop offset="100%" stop-color="#79A7FF"/>
+    <linearGradient id="ribbon" x1="32" y1="36" x2="76" y2="75" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E1C8FF"/>
+      <stop offset=".53" stop-color="#9DE0FF"/>
+      <stop offset="1" stop-color="#78F6CF"/>
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="124" height="124" rx="28" fill="url(#bg)"/>
-  <rect x="2" y="2" width="124" height="124" rx="28" fill="url(#glow)"/>
-  <rect x="2.75" y="2.75" width="122.5" height="122.5" rx="27.25" stroke="url(#rim)" stroke-width="1.5"/>
-  <g transform="translate(10, 10)">
-    <path fill="url(#mark)" fill-rule="evenodd" d="M34,76 C30,76 28,73 29,69 L34,36 C34,33 36,31 40,31 H45 C47,31 48,32 49,34 L55,43 L64,33 C65,32 66,31 68,31 H74 C78,31 80,34 79,38 L74,71 C74,74 71,76 68,76 Z M46,48 C46,47 47,46 48,47 L63,55 C65,56 65,58 63,59 L47,68 C46,69 44,68 44,67 Z"/>
-  </g>
+  <rect x="18" y="18" width="72" height="72" rx="17" fill="#271B56"/>
+  <path fill="url(#ribbon)" fill-rule="evenodd" d="M29,69 L34,43 Q35,37 41,37 H44 Q47,37 49,40 L55,47 L64,39 Q67,37 71,37 H73 Q79,37 78,43 L73,68 Q72,75 66,75 H35 Q28,75 29,69 Z M46,51 Q46,49 48,50 L64,58 Q66,59 64,61 L47,69 Q44,71 44,68 Z"/>
+  <path fill="#E9FFA6" d="M72,25 Q73,28 77,29 Q79,30 77,31 Q73,32 72,34 Q71,36 70,34 Q69,32 65,31 Q63,30 65,29 Q69,28 70,25 Q71,23 72,25 Z"/>
 </svg>
