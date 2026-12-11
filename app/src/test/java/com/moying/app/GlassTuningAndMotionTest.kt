@@ -53,4 +53,30 @@ class GlassTuningAndMotionTest {
         assertTrue(pos > 0f && pos < dim)
         assertTrue(abs(AppleMotion.rubberBand(10_000f, dim)) < dim)
     }
+
+    @Test
+    fun opticalTintAlpha_staysCrystalClearAtDefaultAndMonotonicWithTransparency() {
+        val clear = GlassTuning(transparency = 0.91f)
+        val balanced = GlassTuning.Default
+        val frosted = GlassTuning(transparency = 0.24f)
+
+        val controlClear = opticalTintAlpha(CatalogGlassStyle.OSHIN_CONTROL, clear)
+        val controlDefault = opticalTintAlpha(CatalogGlassStyle.OSHIN_CONTROL, balanced)
+        val controlFrosted = opticalTintAlpha(CatalogGlassStyle.OSHIN_CONTROL, frosted)
+        assertTrue(controlClear < controlDefault)
+        assertTrue(controlDefault < controlFrosted)
+        // 默认通透档位必须保持晶莹水感，不可过重糊底
+        assertTrue(controlDefault < 0.14f)
+        assertTrue(opticalTintAlpha(CatalogGlassStyle.SCROLL, balanced) < 0.16f)
+        // 面板展开过渡起点必须严格对齐 SCROLL，避免液态变形交接跳色
+        assertEquals(
+            opticalTintAlpha(CatalogGlassStyle.SCROLL, balanced),
+            opticalTintAlpha(CatalogGlassStyle.OSHIN_PANEL, balanced, panelExpansion = 0f),
+            1e-6f,
+        )
+        assertTrue(
+            opticalTintAlpha(CatalogGlassStyle.OSHIN_PANEL, balanced, panelExpansion = 1f) >
+                opticalTintAlpha(CatalogGlassStyle.OSHIN_PANEL, balanced, panelExpansion = 0f),
+        )
+    }
 }

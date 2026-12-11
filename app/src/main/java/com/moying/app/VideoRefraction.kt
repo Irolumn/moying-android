@@ -37,6 +37,14 @@ import kotlin.math.ceil
 /** 仅在视频平面提供像素，文字和按钮永远不进入折射输入。 */
 val LocalVideoBackdrop = staticCompositionLocalOf<VideoBackdrop?> { null }
 
+/** 当首帧尚未渲染、封面海报覆盖视频舞台时，供舞台浮层折射真实海报/影院底图的 GPU 采样层。 */
+internal data class VideoStageFallbackBackdrop(
+    val backdrop: AmbientBackdrop,
+    val preferOverVideo: Boolean,
+)
+
+internal val LocalVideoStageFallbackBackdrop = staticCompositionLocalOf<VideoStageFallbackBackdrop?> { null }
+
 internal interface VideoRefractionRenderer {
     /** 输入：既有视频帧、局部像素几何、触点和底色；输出：是否成功绘制导航同款材质。 */
     fun draw(
@@ -84,6 +92,7 @@ private class Api33VideoRefractionRenderer(private val density: Float, private v
     private var previousTint: Color? = null
     private var previousTuning = GlassTuning.Default
     private var previousLight = Offset.Unspecified
+    private var previousDark: Boolean? = null
     private var disposed = false
 
     override fun draw(
@@ -138,8 +147,9 @@ private class Api33VideoRefractionRenderer(private val density: Float, private v
                 recordedGlassBounds = glassBounds
                 recordedVideoBounds = videoBounds
             }
+            val currentDark = Theme.isDark
             if (previousSize != size || previousTouch != touch || previousPress != press || previousRelease != releaseProgress || previousTint != tint ||
-                previousRadii?.contentEquals(cornerRadii) != true || previousTuning != tuning || previousLight != lightDirection
+                previousRadii?.contentEquals(cornerRadii) != true || previousTuning != tuning || previousLight != lightDirection || previousDark != currentDark
             ) {
                 // 同一 binder、Shader 和模糊链；播放器没有导航选择胶囊，其余光学参数完全复用。
                 bindNavigationGlassUniforms(shader, density, size, padding, Rect.Zero, touch, press,
@@ -158,6 +168,7 @@ private class Api33VideoRefractionRenderer(private val density: Float, private v
                 previousTint = tint
                 previousTuning = tuning
                 previousLight = lightDirection
+                previousDark = currentDark
                 previousRadii = cornerRadii.copyOf()
             }
             val checkpoint = canvas.save()

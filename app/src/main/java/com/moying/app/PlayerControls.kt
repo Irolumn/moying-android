@@ -1,6 +1,13 @@
 package com.moying.app
 
 import android.os.Build
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -16,6 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -242,15 +252,16 @@ internal fun PlaybackControls(
                     )
                 }
                 if (fullscreen || wideSingleRow) {
-                    PlayerChip("${speed}×", onSpeed)
-                    onIntroSettings?.let { PlayerChip("片头", it) }
+                    val useGlassPills = !fullscreen && wideSingleRow
+                    PlayerChip("${speed}×", onSpeed, selected = abs(speed - 1f) > 0.01f, glass = useGlassPills)
+                    onIntroSettings?.let { PlayerChip("片头", it, glass = useGlassPills) }
                     if (fullscreen) {
                         scaleModeLabel?.let { label -> onCycleScale?.let { PlayerChip(label, it) } }
                         onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null) }
                         PlayerChip("选集", { onPanel("选集") })
                         PlayerChip("换源", { onPanel("换源") })
                     } else {
-                        onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null) }
+                        onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null, glass = useGlassPills) }
                     }
                     onEnterPip?.let {
                         Spacer(Modifier.width(Theme.Space.XSmall))
@@ -265,21 +276,24 @@ internal fun PlaybackControls(
                     }
                     IconAction(if (fullscreen) "退出全屏" else "全屏播放", Theme.IconPaths.Fullscreen, onToggleFullscreen, cancelOnDrag = false)
                 } else {
-                    // 竖屏主行右侧将小窗与全屏归组同侧并保留宽裕安全间距 + 细分割线，既符合操作直觉又杜绝误触。
+                    // 竖屏主行右侧将小窗与全屏归组同侧并使用真实折射液态玻璃圆钮，既通透立体又杜绝误触。
+                    val roundPill = RoundedCornerShape(Theme.Radius.Pill)
                     onEnterPip?.let { enterPip ->
-                        val pipTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
-                        val reducedMotion = LocalReducedMotion.current
-                        Box(
-                            Modifier.size(40.dp)
-                                .observeGlassTouch(pipTouch, cancelOnDrag = false)
-                                .liquidGlassJelly(pipTouch, tier = JellyPressTier.LIGHT, reducedMotion = reducedMotion)
-                                .clip(RoundedCornerShape(Theme.Radius.Pill))
-                                .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.34f else 0.50f))
-                                .hapticClickableWithTouch(touchOwner = pipTouch, onClick = enterPip)
-                                .semantics { contentDescription = "小窗播放" },
-                            contentAlignment = Alignment.Center,
+                        AmbientGlassSurface(
+                            Modifier.size(40.dp),
+                            shape = roundPill,
+                            style = CatalogGlassStyle.OSHIN_CONTROL,
+                            pressDeformation = true,
+                            pressTier = JellyPressTier.LIGHT,
                         ) {
-                            AppIcon(Theme.IconPaths.Pip, Modifier.size(20.dp), tint = Theme.Colors.Secondary)
+                            Box(
+                                Modifier.fillMaxSize()
+                                    .hapticClickable(pressScale = false, onClick = enterPip)
+                                    .semantics { contentDescription = "小窗播放" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AppIcon(Theme.IconPaths.Pip, Modifier.size(20.dp), tint = Theme.Colors.Secondary)
+                            }
                         }
                         Spacer(Modifier.width(portraitWindowGap))
                         Box(
@@ -289,20 +303,22 @@ internal fun PlaybackControls(
                         )
                         Spacer(Modifier.width(portraitWindowGap))
                     }
-                    val fsTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
-                    val reducedMotion = LocalReducedMotion.current
-                    Box(
-                        Modifier.size(40.dp)
-                            .observeGlassTouch(fsTouch, cancelOnDrag = false)
-                            .liquidGlassJelly(fsTouch, tier = JellyPressTier.LIGHT, reducedMotion = reducedMotion)
-                            .clip(RoundedCornerShape(Theme.Radius.Pill))
-                            .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.60f else 0.78f))
-                            .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.70f), RoundedCornerShape(Theme.Radius.Pill))
-                            .hapticClickableWithTouch(touchOwner = fsTouch, onClick = onToggleFullscreen)
-                            .semantics { contentDescription = "全屏播放" },
-                        contentAlignment = Alignment.Center,
+                    AmbientGlassSurface(
+                        Modifier.size(40.dp),
+                        shape = roundPill,
+                        tint = lerp(Theme.Colors.Elevated, Theme.Colors.Accent, if (Theme.isDark) 0.16f else 0.12f),
+                        style = CatalogGlassStyle.OSHIN_CONTROL,
+                        pressDeformation = true,
+                        pressTier = JellyPressTier.LIGHT,
                     ) {
-                        AppIcon(Theme.IconPaths.Fullscreen, Modifier.size(20.dp), tint = Theme.Colors.Text)
+                        Box(
+                            Modifier.fillMaxSize()
+                                .hapticClickable(pressScale = false, onClick = onToggleFullscreen)
+                                .semantics { contentDescription = "全屏播放" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AppIcon(Theme.IconPaths.Fullscreen, Modifier.size(20.dp), tint = Theme.Colors.Text)
+                        }
                     }
                 }
             }
@@ -354,42 +370,101 @@ private fun PortraitControlPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val pillTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
-    val reducedMotion = LocalReducedMotion.current
-    Box(
-        modifier
-            .height(32.dp)
-            .observeGlassTouch(pillTouch, cancelOnDrag = false)
-            .liquidGlassJelly(pillTouch, tier = JellyPressTier.LIGHT, reducedMotion = reducedMotion)
-            .clip(RoundedCornerShape(Theme.Radius.Pill))
-            .background(
-                if (selected) Theme.Colors.AccentSurface
-                else Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.34f else 0.50f),
-            )
-            .hapticClickableWithTouch(touchOwner = pillTouch, onClick = onClick)
-            .padding(horizontal = Theme.Space.Small),
-        contentAlignment = Alignment.Center,
+    val pillShape = RoundedCornerShape(Theme.Radius.Pill)
+    val glassTint = if (selected) Theme.Colors.AccentSurface else Theme.Glass.Fill
+    AmbientGlassSurface(
+        modifier = modifier.height(34.dp),
+        shape = pillShape,
+        tint = glassTint,
+        style = CatalogGlassStyle.OSHIN_CONTROL,
+        pressDeformation = true,
+        pressTier = JellyPressTier.LIGHT,
     ) {
-        AppText(
-            text = text,
-            style = Theme.Type.Caption,
-            color = if (selected) Theme.Colors.Accent else Theme.Colors.Secondary,
-            maxLines = 1,
-        )
+        Box(
+            Modifier.fillMaxSize()
+                .then(
+                    if (selected) Modifier.border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.45f), pillShape)
+                    else Modifier
+                )
+                .hapticClickable(pressScale = false, onClick = onClick)
+                .padding(horizontal = Theme.Space.Small),
+            contentAlignment = Alignment.Center,
+        ) {
+            AppText(
+                text = text,
+                style = Theme.Type.Caption,
+                color = if (selected) Theme.Colors.Accent else Theme.Colors.Text,
+                maxLines = 1,
+            )
+        }
     }
 }
 
 @Composable
-internal fun PlayerChip(text: String, onClick: () -> Unit, selected: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, jelly: Boolean = true) {
+internal fun PlayerChip(
+    text: String,
+    onClick: () -> Unit,
+    selected: Boolean = false,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    jelly: Boolean = true,
+    glass: Boolean = false,
+) {
+    val pill = RoundedCornerShape(Theme.Radius.Pill)
+    if (glass) {
+        val glassTint = if (selected) Theme.Colors.AccentSurface else Theme.Glass.Fill
+        GlassSurface(
+            modifier = modifier.heightIn(min = 36.dp)
+                .then(
+                    if (selected) Modifier.border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.45f), pill)
+                    else Modifier
+                )
+                .hapticClickable(enabled = enabled, pressScale = false, onClick = onClick),
+            shape = pill,
+            tint = glassTint,
+            lightResponse = enabled,
+            style = CatalogGlassStyle.OSHIN_CONTROL,
+            pressDeformation = enabled && jelly,
+            pressTier = JellyPressTier.LIGHT,
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.heightIn(min = 36.dp)
+                    .padding(horizontal = Theme.Space.Medium),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppText(
+                    text,
+                    style = Theme.Type.Caption,
+                    color = if (selected) Theme.Colors.Accent else if (enabled) Theme.Colors.Text else Theme.Colors.Muted,
+                    maxLines = if (enabled) 1 else 2,
+                )
+            }
+        }
+        return
+    }
+    val onMedia = LocalVideoBackdrop.current != null
     val reducedMotion = LocalReducedMotion.current
     val chipTouch = if (jelly) rememberGlassTouchInteraction(enabled = enabled, tier = JellyPressTier.LIGHT) else null
+    val chipFill = when {
+        selected && onMedia -> Theme.Colors.Accent.copy(alpha = 0.24f)
+        selected -> Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.72f else 0.80f)
+        onMedia -> Color.White.copy(alpha = 0.08f)
+        else -> Theme.Colors.Transparent
+    }
+    val chipBorder = when {
+        selected -> Theme.Colors.Accent.copy(alpha = 0.48f)
+        onMedia -> Color.White.copy(alpha = 0.16f)
+        else -> Color.Transparent
+    }
     Box(
         modifier
             .heightIn(min = Theme.Size.Touch)
             .then(if (chipTouch != null && enabled) Modifier.observeGlassTouch(chipTouch, cancelOnDrag = true) else Modifier)
             .then(if (chipTouch != null && enabled && !reducedMotion) Modifier.liquidGlassJelly(chipTouch, tier = JellyPressTier.LIGHT) else Modifier)
-            .clip(RoundedCornerShape(Theme.Radius.Pill))
-            .background(if (selected) Theme.Colors.AccentSurface else Theme.Colors.Transparent)
+            .clip(pill)
+            .background(chipFill)
+            .then(if (chipBorder != Color.Transparent) Modifier.border(Theme.Space.Hairline, chipBorder, pill) else Modifier)
             .then(
                 if (chipTouch != null) Modifier.hapticClickableWithTouch(enabled = enabled, touchOwner = chipTouch, onClick = onClick)
                 else Modifier.hapticClickable(enabled = enabled, pressScale = false, onClick = onClick),
@@ -397,8 +472,44 @@ internal fun PlayerChip(text: String, onClick: () -> Unit, selected: Boolean = f
             .padding(horizontal = Theme.Space.Medium),
         contentAlignment = Alignment.Center,
     ) {
-        AppText(text, style = Theme.Type.Caption, color = if (selected) Theme.Colors.Accent else if (enabled) Theme.Colors.Secondary else Theme.Colors.Muted,
-            maxLines = if (enabled) 1 else 2)
+        AppText(
+            text,
+            style = Theme.Type.Caption,
+            color = if (selected) Theme.Colors.Accent else if (enabled) (if (onMedia) Theme.Colors.OnMedia else Theme.Colors.Secondary) else Theme.Colors.Muted,
+            maxLines = if (enabled) 1 else 2,
+        )
+    }
+}
+
+/** 正在缓冲/解析胶囊内的轻量旋转弧形指示器。 */
+@Composable
+internal fun BufferingGlassSpinner(reducedMotion: Boolean, modifier: Modifier = Modifier) {
+    val sweepAngle = if (reducedMotion) {
+        0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "buffering-spinner")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "buffering-spinner-angle",
+        ).value
+    }
+    val accent = Theme.Colors.Accent
+    val track = Theme.Colors.OnMedia.copy(alpha = 0.24f)
+    Canvas(modifier.size(14.dp)) {
+        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+        drawCircle(track, style = stroke)
+        drawArc(
+            color = accent,
+            startAngle = sweepAngle,
+            sweepAngle = 115f,
+            useCenter = false,
+            style = stroke,
+        )
     }
 }
 
@@ -426,24 +537,38 @@ internal fun PlayerSynopsis(movieId: String, synopsis: String) {
     }
 }
 
-/** 播放器当前解码内核徽标胶囊。 */
+/** 播放器当前解码内核徽标胶囊（独立浮于视频右上角时采用真实液态玻璃折射，嵌入全屏玻璃顶栏时采用轻盈内嵌胶囊）。 */
 @Composable
-internal fun EngineStatusCapsule(badge: String) {
+internal fun EngineStatusCapsule(badge: String, glass: Boolean = true) {
     val shape = RoundedCornerShape(Theme.Radius.Pill)
-    Row(
-        Modifier.clip(shape)
-            .background(Color(0x7A0B101A))
-            .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.36f), shape)
-            .padding(horizontal = Theme.Space.Small, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
+    val body: @Composable () -> Unit = {
+        Row(
+            Modifier.padding(horizontal = Theme.Space.Small, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                Modifier.size(5.dp)
+                    .clip(shape)
+                    .background(Theme.Colors.Accent),
+            )
+            AppText(badge, style = Theme.Type.Micro, color = Theme.Colors.OnMedia, maxLines = 1)
+        }
+    }
+    if (glass) {
+        GlassSurface(
+            Modifier.appleFloatingShadow(shape, 10.dp),
+            shape = shape,
+            tint = Theme.Glass.VideoGlassTint,
+            lightResponse = false,
+            style = CatalogGlassStyle.OSHIN_CONTROL,
+        ) { body() }
+    } else {
         Box(
-            Modifier.size(5.dp)
-                .clip(shape)
-                .background(Theme.Colors.Accent),
-        )
-        AppText(badge, style = Theme.Type.Micro, color = Theme.Colors.OnMedia, maxLines = 1)
+            Modifier.clip(shape)
+                .background(Color.White.copy(alpha = 0.08f))
+                .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.38f), shape),
+        ) { body() }
     }
 }
 

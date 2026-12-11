@@ -210,17 +210,22 @@ private fun SettingsTabBar(
                 .fillMaxWidth()
                 .height(trackHeight)
                 .clip(pill)
-                .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.56f else 0.48f)),
+                .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.34f else 0.30f))
+                .border(Theme.Space.Hairline, Theme.Glass.RimLight, pill),
         )
-        Box(
-            Modifier
+        AmbientGlassSurface(
+            modifier = Modifier
                 .align(Alignment.CenterStart)
                 .offset(x = thumbOffset)
                 .width(segmentWidth)
-                .height(trackHeight - trackInset * 2)
-                .clip(pill)
-                .background(Theme.Colors.AccentSurface),
-        )
+                .height(trackHeight - trackInset * 2),
+            shape = pill,
+            tint = Theme.Colors.AccentSurface,
+            lightResponse = false,
+            style = CatalogGlassStyle.OSHIN_CONTROL,
+        ) {
+            Box(Modifier.fillMaxSize().background(Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.36f else 0.44f)))
+        }
         Row(Modifier.fillMaxSize().padding(horizontal = trackInset).selectableGroup()) {
             SettingsTab.entries.forEach { tab ->
                 val active = tab == selected
@@ -427,30 +432,31 @@ private fun NetworkStorageTabBody(
                     )
                 }
                 val canClear = !clearingCache && (usage == null || usage.clearableBytes > 0L)
-                val clearTouch = rememberGlassTouchInteraction(enabled = canClear, tier = JellyPressTier.LIGHT)
-                val reduced = LocalReducedMotion.current
-                Box(
-                    Modifier.heightIn(min = 38.dp)
-                        .then(if (canClear) Modifier.observeGlassTouch(clearTouch, cancelOnDrag = true) else Modifier)
-                        .then(if (canClear && !reduced) Modifier.liquidGlassJelly(clearTouch, tier = JellyPressTier.LIGHT) else Modifier)
-                        .clip(RoundedCornerShape(Theme.Radius.Pill))
-                        .background(
-                            if (canClear) Theme.Colors.Accent.copy(alpha = .16f)
-                            else Theme.Colors.Muted.copy(alpha = .12f),
-                        )
-                        .hapticClickableWithTouch(enabled = canClear, touchOwner = clearTouch, onClick = onClearCache)
-                        .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.XSmall),
-                    contentAlignment = Alignment.Center,
+                val pillShape = RoundedCornerShape(Theme.Radius.Pill)
+                AmbientGlassSurface(
+                    shape = pillShape,
+                    tint = if (canClear) Theme.Colors.AccentSurface else Theme.Glass.Fill,
+                    lightResponse = canClear,
+                    style = CatalogGlassStyle.OSHIN_CONTROL,
+                    pressDeformation = canClear,
+                    pressTier = JellyPressTier.LIGHT,
                 ) {
-                    AppText(
-                        when {
-                            clearingCache -> "清理中"
-                            usage != null && usage.clearableBytes == 0L -> "已清理"
-                            else -> "清理"
-                        },
-                        style = Theme.Type.Label,
-                        color = if (canClear) Theme.Colors.Accent else Theme.Colors.Muted,
-                    )
+                    Box(
+                        Modifier.heightIn(min = 38.dp)
+                            .hapticClickable(enabled = canClear, pressScale = false, onClick = onClearCache)
+                            .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.XSmall),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppText(
+                            when {
+                                clearingCache -> "清理中"
+                                usage != null && usage.clearableBytes == 0L -> "已清理"
+                                else -> "清理"
+                            },
+                            style = Theme.Type.Label,
+                            color = if (canClear) Theme.Colors.Accent else Theme.Colors.Muted,
+                        )
+                    }
                 }
             }
         }

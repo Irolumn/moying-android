@@ -444,8 +444,8 @@ object Theme {
         val CapsuleStroke = .5.dp
         const val TintAlpha = .4f
         const val ChromaticSplit = 1f
-        // 暗色压暗白边，浅色同样克制高光加白，避免浅色卡片与胶囊显得惨白刺眼。
-        val Highlight get() = if (isDark) .14f else .34f
+        // 深浅模式均保持清透灵动的玻璃边沿镜面高光（仅作用于 1–1.5dp 棱边，绝不泛白糊底）。
+        val Highlight get() = if (isDark) .36f else .50f
         const val HighlightFalloff = 1f
         const val Saturation = 1.14f
         const val LightX = .70710678f
@@ -510,15 +510,15 @@ object Theme {
         val SliderNominalHeight = 24.dp
         const val PlaygroundLensFraction = .1f
         const val PlaygroundRefractionFraction = .2f
-        // 暗色与浅色均克制边缘白色加色，保留玻璃通透质感而不发白。
-        val PlainHighlight get() = if (isDark) .10f else .24f
-        val AmbientHighlight get() = if (isDark) .10f else .26f
+        // 棱边高光与通透度平衡：暗色保持晶莹棱边反射，浅色清脆不泛白雾。
+        val PlainHighlight get() = if (isDark) .28f else .38f
+        val AmbientHighlight get() = if (isDark) .34f else .42f
     }
     object GlassTuning {
-        val MaxBlur = 20.dp
+        val MaxBlur = 16.dp
         val MaxRefraction = 44.dp
         val HighlightWidth = 1.dp
-        val Highlight get() = if (isDark) .39f else .34f
+        val Highlight get() = if (isDark) .46f else .50f
     }
     object BottomTabsGlass {
         const val RestLensStrength = .46f

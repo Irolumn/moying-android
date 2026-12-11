@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -108,6 +109,7 @@ internal fun AmbientGlassSurface(
     pressDeformation: Boolean = false,
     pressTier: JellyPressTier = JellyPressTier.FULL,
     panelExpansionProvider: (() -> Float)? = null,
+    contentAlignment: Alignment = Alignment.TopStart,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val backdrop = LocalAmbientBackdrop.current
@@ -267,11 +269,11 @@ internal fun AmbientGlassSurface(
         }
     } else content
     if (refractContent) {
-        Box(surface.then(glassDrawing), content = providedContent)
+        Box(surface.then(glassDrawing), contentAlignment = contentAlignment, content = providedContent)
     } else {
-        Box(surface) {
+        Box(surface, contentAlignment = contentAlignment) {
             Box(Modifier.matchParentSize().then(glassDrawing))
-            Box(Modifier.zIndex(Theme.NavGlass.ForegroundZ), content = providedContent)
+            Box(Modifier.zIndex(Theme.NavGlass.ForegroundZ), contentAlignment = contentAlignment, content = providedContent)
         }
     }
 }

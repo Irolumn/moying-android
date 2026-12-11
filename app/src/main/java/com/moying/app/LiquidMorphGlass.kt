@@ -270,9 +270,10 @@ private class Api33LiquidMorphEffect(private val density: Float) : LiquidMorphEf
         val satScale = tuning.saturation * 2f
         shader.setFloatUniform("scrollSaturation", Theme.NavGlass.Saturation * satScale)
         shader.setFloatUniform("panelSaturation", 1.5f * satScale)
-        shader.setFloatUniform("panelBrightness", if (!Theme.isDark) 0.03f else 0f)
+        shader.setFloatUniform("panelBrightness", if (!Theme.isDark) 0.04f else 0f)
         shader.setFloatUniform("lightDirection", lightDirection.x, lightDirection.y)
-        shader.setFloatUniform("tintAlpha", tuning.tintStrength)
+        shader.setFloatUniform("scrollTintAlpha", opticalTintAlpha(CatalogGlassStyle.SCROLL, tuning))
+        shader.setFloatUniform("panelTintAlpha", opticalTintAlpha(CatalogGlassStyle.OSHIN_PANEL, tuning, 1f))
         shader.setColorUniform("tint", tint.toArgb())
 
         val scrollBlurDp = catalogBlurRadius(CatalogGlassStyle.SCROLL, 0f, tuning)
@@ -318,7 +319,8 @@ uniform float scrollSaturation;
 uniform float panelSaturation;
 uniform float panelBrightness;
 uniform float2 lightDirection;
-uniform float tintAlpha;
+uniform float scrollTintAlpha;
+uniform float panelTintAlpha;
 layout(color) uniform half4 tint;
 
 float sdRoundedRect(float2 p, float2 halfSize, float r) {
@@ -448,7 +450,7 @@ half4 main(float2 coord) {
     float sat = mix(scrollSaturation, panelSaturation, panelMix);
     color = mix(half3(luma), color, half(sat));
     color += half3(half(panelBrightness * panelMix));
-    color = mix(color, tint.rgb, half(tintAlpha));
+    color = mix(color, tint.rgb, half(mix(scrollTintAlpha, panelTintAlpha, panelMix)));
 
     // 与 NavigationGlassEffect 严格对齐：保留 3D 投影光长度与双边柔光瓣，零过零突变、零交接色差。
     float hw = max(highlightWidth, 0.5);
@@ -466,7 +468,7 @@ half4 main(float2 coord) {
         float plainWeight = panelMix;
         if (ambientWeight > 0.0) {
             half3 ambient = mix(color, half3(half(tone)), half(edge * clamp(lobe, 0.0, 1.0) * hl));
-            ambient += half3(half(edge * 0.10 * hl));
+            ambient += half3(half(edge * 0.16 * hl));
             color = mix(color, ambient, half(ambientWeight));
         }
         color += half3(half(edge * plainWeight * hl));

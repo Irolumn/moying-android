@@ -117,10 +117,10 @@ fun NavLiquidGlass(
     val density = LocalDensity.current
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     // Keep the compiled material and its last uniform snapshot across switch changes.
-    val material by remember(density.density) {
+    val material by remember(density.density, Theme.isDark) {
         lazy(LazyThreadSafetyMode.NONE) { createNavigationGlassEffect(density.density, CatalogGlassStyle.BOTTOM_TABS) }
     }
-    val blurredMaterial by remember(density.density) {
+    val blurredMaterial by remember(density.density, Theme.isDark) {
         lazy(LazyThreadSafetyMode.NONE) { createNavigationGlassEffect(density.density * .5f, CatalogGlassStyle.BOTTOM_TABS) }
     }
     val glassLayer = rememberGraphicsLayer()

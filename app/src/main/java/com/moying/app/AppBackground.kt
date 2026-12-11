@@ -181,11 +181,11 @@ private fun BackgroundReadabilityScrim(
         else -> .58f
     }
     val maxBodyAlpha = when {
-        darkTheme -> if (builtIn) .72f else Theme.Background.ImageMaxScrimAlpha
+        darkTheme -> if (builtIn) .44f else Theme.Background.ImageMaxScrimAlpha
         else -> .12f
     }
     val maxHeaderAlpha = when {
-        darkTheme -> if (builtIn) .80f else Theme.Background.ImageHeaderMaxAlpha
+        darkTheme -> if (builtIn) .52f else Theme.Background.ImageHeaderMaxAlpha
         else -> .22f
     }
     val softnessFloor = wallpaperSoftness.coerceIn(0f, 1f) * if (darkTheme) .28f else .10f

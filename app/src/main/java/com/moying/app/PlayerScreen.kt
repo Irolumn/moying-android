@@ -876,7 +876,15 @@ fun PlayerScreen(
                     if (active && !fullscreen) onVideoStageBounds?.invoke(coordinates.boundsInRoot())
                 },
         ) {
-            CompositionLocalProvider(LocalVideoBackdrop provides backdrop) {
+            val stagePosterBackdrop = rememberAmbientBackdrop()
+            val stageCoverVisible = surfaceVisible && !heroOpeningActive && (!active || !videoFrameReady)
+            val stageFallback = remember(stagePosterBackdrop, stageCoverVisible) {
+                VideoStageFallbackBackdrop(stagePosterBackdrop, preferOverVideo = stageCoverVisible)
+            }
+            CompositionLocalProvider(
+                LocalVideoBackdrop provides backdrop,
+                LocalVideoStageFallbackBackdrop provides stageFallback,
+            ) {
                 val panelWidth = if (widePlayer) Theme.Layout.PlayerPanelWidthWide else Theme.Size.PlayerPanelWidth
                 val panelMaxHeight = if (widePlayer) Theme.Layout.PlayerPanelMaxHeightWide else Theme.Size.PlayerPanelMaxHeight
                 val panelColumns = if (widePlayer) Theme.Layout.PlayerEpisodeColumnsWide else Theme.Size.PlayerEpisodeColumns
@@ -904,20 +912,35 @@ fun PlayerScreen(
             if (heroOpeningActive) {
                 Box(Modifier.matchParentSize().background(Theme.Colors.Black))
             }
-            val showPosterCover = surfaceVisible && movie.poster.isNotBlank() &&
-                !heroOpeningActive && (!active || !videoFrameReady)
             androidx.compose.animation.AnimatedVisibility(
-                visible = showPosterCover,
+                visible = stageCoverVisible,
                 modifier = Modifier.matchParentSize(),
                 enter = EnterTransition.None,
                 exit = fadeOut(if (reducedMotion) snap() else tween(durationMillis = 280)),
             ) {
-                AssetImage(
-                    asset = movie.poster,
-                    description = movie.title,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                )
+                // 将起播/切集/解析/缓冲期可见的封面图（或无海报时的影院径向光底）录进独立 GPU 层，让「正在缓冲…」等玻璃胶囊全程呈现真实液态玻璃折射。
+                AmbientBackdropHost(stagePosterBackdrop, Modifier.fillMaxSize()) {
+                    if (movie.poster.isNotBlank()) {
+                        AssetImage(
+                            asset = movie.poster,
+                            description = movie.title,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    } else {
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        lerp(Color(0xFF1A2538), Theme.Colors.Accent, 0.22f),
+                                        Color(0xFF0B1018),
+                                        Color(0xFF04060A),
+                                    ),
+                                ),
+                            ),
+                        )
+                    }
+                }
             }
             if (active) PlayerGestures(
                 controller = controller,
@@ -966,18 +989,29 @@ fun PlayerScreen(
                         else -> null
                     }
                     if (message != null) {
+                        val isLoadingMessage = resolving || (error == null && currentUrl.isNotBlank() && controller.isBuffering)
+                        val pillShape = RoundedCornerShape(Theme.Radius.Pill)
                         GlassSurface(
-                            shape = RoundedCornerShape(Theme.Radius.Pill),
+                            Modifier.appleFloatingShadow(pillShape, 14.dp),
+                            shape = pillShape,
                             tint = Theme.Glass.VideoGlassTint,
                             lightResponse = false,
-                            style = CatalogGlassStyle.SCROLL,
+                            style = CatalogGlassStyle.OSHIN_CONTROL,
                         ) {
-                            AppText(
-                                message,
-                                style = Theme.Type.Caption,
-                                color = Theme.Colors.OnMedia,
-                                modifier = Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
-                            )
+                            Row(
+                                Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                            ) {
+                                if (isLoadingMessage) {
+                                    BufferingGlassSpinner(reducedMotion = reducedMotion)
+                                }
+                                AppText(
+                                    message,
+                                    style = Theme.Type.Caption,
+                                    color = Theme.Colors.OnMedia,
+                                )
+                            }
                         }
                     }
                     if (active && error != null) {
@@ -1100,8 +1134,9 @@ fun PlayerScreen(
                 val landscape = windowLayout.isLandscape
                 val titleInsets = if (landscape) WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.End)
                     else WindowInsets.displayCutout
-                val titleStart = if (landscape) fullscreenBackStartPadding(cutoutTop) else Theme.Space.XSmall
-                Box(Modifier.fillMaxWidth()) {
+                val titleStart = if (landscape) fullscreenBackStartPadding(cutoutTop) else Theme.Space.Small
+                val topPill = RoundedCornerShape(Theme.Radius.Pill)
+                Box(Modifier.fillMaxWidth().padding(top = Theme.Space.Small)) {
                     PlayerStatusBar(
                         modifier = Modifier.windowInsetsPadding(WindowInsets.displayCutout)
                             .height(Theme.Size.Touch).padding(horizontal = Theme.Space.Page),
@@ -1124,64 +1159,82 @@ fun PlayerScreen(
                             }
                         } else null,
                     )
-                    Row(
+                    GlassSurface(
                         Modifier.windowInsetsPadding(titleInsets)
                             .padding(start = titleStart)
-                            .fillMaxWidth(Theme.Size.PlayerTitleFraction)
-                            .height(Theme.Size.Touch),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .widthIn(max = this@BoxWithConstraints.maxWidth * Theme.Size.PlayerTitleFraction)
+                            .height(Theme.Size.Touch)
+                            .appleFloatingShadow(topPill, 12.dp),
+                        shape = topPill,
+                        tint = Theme.Glass.VideoGlassTint,
+                        lightResponse = false,
+                        style = CatalogGlassStyle.OSHIN_CONTROL,
                     ) {
-                        IconAction("退出全屏", Theme.IconPaths.Back, onFullscreen,
-                            iconOffsetX = if (landscape) PlaybackToggleIconOffset else Theme.Space.None)
-                        val titleMarquee = if (reducedMotion) Modifier else Modifier.basicMarquee(initialDelayMillis = 1_500)
-                        AppText(
-                            "${movie.title} · ${currentEpisode?.name.orEmpty()}",
-                            style = Theme.Type.Label,
-                            maxLines = Playback.FirstEpisode,
-                            modifier = Modifier.weight(Theme.Size.Weight).then(titleMarquee),
-                        )
-                        Spacer(Modifier.width(Theme.Space.XSmall))
-                        EngineStatusCapsule(engineStatusLabel)
+                        Row(
+                            Modifier.fillMaxHeight().padding(end = Theme.Space.Medium),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconAction("退出全屏", Theme.IconPaths.Back, onFullscreen, cancelOnDrag = false)
+                            val titleMarquee = if (reducedMotion) Modifier else Modifier.basicMarquee(initialDelayMillis = 1_500)
+                            AppText(
+                                "${movie.title} · ${currentEpisode?.name.orEmpty()}",
+                                style = Theme.Type.Label,
+                                maxLines = Playback.FirstEpisode,
+                                modifier = Modifier.weight(Theme.Size.Weight, fill = false).then(titleMarquee),
+                            )
+                            Spacer(Modifier.width(Theme.Space.Small))
+                            EngineStatusCapsule(engineStatusLabel, glass = false)
+                        }
                     }
                 }
             }
             androidx.compose.animation.AnimatedVisibility(
                 visible = fullscreen && playbackControlsVisible,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(Theme.Space.Small),
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
                 enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
                     slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { it / 2 },
                 exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
                     slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 },
             ) {
                 val moveExtrasToTop = windowLayout.isLandscape
-                PlaybackControls(
-                    fullscreen = true,
-                    playbackKey = playbackKey,
-                    position = position,
-                    knownDuration = knownDuration,
-                    bufferedPosition = controller.bufferedPosition,
-                    playing = controller.playbackRequested,
-                    canNext = nextEpisode != null,
-                    speed = controller.speed,
-                    scaleModeLabel = if (moveExtrasToTop) null else scaleMode.label,
-                    sleepTimerLabel = if (moveExtrasToTop) null else sleepTimerLabel,
-                    detentFractions = seekDetents,
-                    markerFractions = seekMarkers,
-                    onSeek = ::seekTo,
-                    onPlayPause = { if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry() },
-                    onNext = { nextEpisode?.let { selectEpisode(it.number) } },
-                    onSpeed = { panel = null; controlsVisible = true; showSpeed = !showSpeed },
-                    onCycleScale = if (moveExtrasToTop) null else {
-                        {
-                            scaleMode = scaleMode.next()
-                            feedback = GestureFeedback("画面：${scaleMode.label}")
-                        }
-                    },
-                    onSleepTimer = if (!moveExtrasToTop && onSelectSleepTimer != null) { { togglePanel(SleepTimerPanel) } } else null,
-                    onEnterPip = onEnterPip,
-                    onPanel = { togglePanel(it) },
-                    onToggleFullscreen = onFullscreen,
-                )
+                val dockShape = RoundedCornerShape(26.dp)
+                GlassSurface(
+                    Modifier.fillMaxWidth().appleFloatingShadow(dockShape, 16.dp),
+                    shape = dockShape,
+                    tint = Theme.Glass.VideoGlassTint,
+                    lightResponse = false,
+                    style = CatalogGlassStyle.SCROLL,
+                ) {
+                    PlaybackControls(
+                        fullscreen = true,
+                        playbackKey = playbackKey,
+                        position = position,
+                        knownDuration = knownDuration,
+                        bufferedPosition = controller.bufferedPosition,
+                        playing = controller.playbackRequested,
+                        canNext = nextEpisode != null,
+                        speed = controller.speed,
+                        scaleModeLabel = if (moveExtrasToTop) null else scaleMode.label,
+                        sleepTimerLabel = if (moveExtrasToTop) null else sleepTimerLabel,
+                        detentFractions = seekDetents,
+                        markerFractions = seekMarkers,
+                        onSeek = ::seekTo,
+                        onPlayPause = { if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry() },
+                        onNext = { nextEpisode?.let { selectEpisode(it.number) } },
+                        onSpeed = { panel = null; controlsVisible = true; showSpeed = !showSpeed },
+                        onCycleScale = if (moveExtrasToTop) null else {
+                            {
+                                scaleMode = scaleMode.next()
+                                feedback = GestureFeedback("画面：${scaleMode.label}")
+                            }
+                        },
+                        onSleepTimer = if (!moveExtrasToTop && onSelectSleepTimer != null) { { togglePanel(SleepTimerPanel) } } else null,
+                        onEnterPip = onEnterPip,
+                        onPanel = { togglePanel(it) },
+                        onToggleFullscreen = onFullscreen,
+                    )
+                }
             }
             // 自动连播下一集 / 片尾跳过倒计时胶囊（带 RollingNumericText 数字滚动与弹簧进入）。
             val showAutoNext = active && !locked && autoNextCountdown != null && nextEpisode != null && panel == null
@@ -1254,7 +1307,7 @@ fun PlayerScreen(
                         Modifier.appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 12.dp),
                         shape = RoundedCornerShape(Theme.Radius.Pill),
                         tint = Theme.Glass.VideoGlassTint,
-                        style = CatalogGlassStyle.SCROLL,
+                        style = CatalogGlassStyle.OSHIN_CONTROL,
                         pressDeformation = true,
                     ) { PlayerChip(IntroSettingsPanel, { togglePanel(IntroSettingsPanel) }, jelly = false) }
                 }
@@ -1270,7 +1323,7 @@ fun PlayerScreen(
                     shape = RoundedCornerShape(Theme.Radius.Pill),
                     tint = Theme.Glass.VideoGlassTint,
                     lightResponse = false,
-                    style = CatalogGlassStyle.SCROLL,
+                    style = CatalogGlassStyle.OSHIN_CONTROL,
                 ) {
                     AppText(
                         nextBufferLabel.orEmpty(),
@@ -1295,7 +1348,7 @@ fun PlayerScreen(
                     Modifier.appleFloatingShadow(RoundedCornerShape(Theme.Radius.Pill), 12.dp),
                     shape = RoundedCornerShape(Theme.Radius.Pill),
                     tint = Theme.Glass.VideoGlassTint,
-                    style = CatalogGlassStyle.SCROLL,
+                    style = CatalogGlassStyle.OSHIN_CONTROL,
                 ) {
                     Row(Modifier.height(Theme.Size.PlayerControlsRow).padding(horizontal = Theme.Space.Small), horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
                         Playback.Speeds.forEach { speed -> PlayerChip("${speed}×", { controller.setSpeed(speed); showSpeed = false }, controller.speed == speed) }
@@ -1319,7 +1372,7 @@ fun PlayerScreen(
                     GlassSurface(
                         Modifier.appleFloatingShadow(RoundedCornerShape(if (isHoldHud) Theme.Radius.Pill else Theme.Radius.Card), 12.dp),
                         shape = RoundedCornerShape(if (isHoldHud) Theme.Radius.Pill else Theme.Radius.Card),
-                        tint = Theme.Glass.VideoGlassTint, lightResponse = false, style = CatalogGlassStyle.SCROLL,
+                        tint = Theme.Glass.VideoGlassTint, lightResponse = false, style = CatalogGlassStyle.OSHIN_CONTROL,
                     ) {
                         Column(
                             Modifier.padding(

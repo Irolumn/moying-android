@@ -37,8 +37,8 @@ internal fun catalogBlurRadius(
     CatalogGlassStyle.BOTTOM_TABS, CatalogGlassStyle.SCROLL -> Theme.GlassTuning.MaxBlur.value * tuning.blur
     CatalogGlassStyle.OSHIN_CONTROL -> adjustableBlur(tuning.blur, 2f, 14f)
     CatalogGlassStyle.OSHIN_PANEL -> {
-        val control = adjustableBlur(tuning.blur, 2f, 14f)
-        val panel = adjustableBlur(tuning.blur, if (Theme.isDark) 8f else 16f, 24f)
+        val control = adjustableBlur(tuning.blur, 2f, 12f)
+        val panel = adjustableBlur(tuning.blur, if (Theme.isDark) 6f else 8.5f, 18f)
         control + (panel - control) * panelExpansion
     }
     CatalogGlassStyle.OSHIN_POSTER -> adjustableBlur(tuning.blur, .75f, 3f)

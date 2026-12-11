@@ -62,7 +62,7 @@ internal fun PlayerDetailSection(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             WallpaperText(movie.title, style = Theme.Type.PageTitle, modifier = Modifier.weight(Theme.Size.Weight))
                             if (onToggleFavorite != null) FavoriteButton(isFavorite, onToggleFavorite)
-                            PlayerChip("换源", onOpenRoutes)
+                            PlayerChip("换源", onOpenRoutes, glass = true)
                         }
                         val metaLine = listOf(movie.year, movie.region, movie.genres).filter { it.isNotBlank() }.joinToString(" / ")
                         if (metaLine.isNotBlank()) {
@@ -88,15 +88,16 @@ internal fun PlayerDetailSection(
                             WallpaperText("选集", style = Theme.Type.Section)
                             WallpaperText("${episodes.size} 集", style = Theme.Type.Caption, color = Theme.Colors.Muted, modifier = Modifier.weight(Theme.Size.Weight).padding(start = Theme.Space.Small))
                             if (episodes.size > 1) {
-                                PlayerChip(if (reverseEpisodes) "倒序" else "正序", onToggleReverseEpisodes)
+                                PlayerChip(if (reverseEpisodes) "倒序" else "正序", onToggleReverseEpisodes, glass = true)
                             }
                             PlayerChip(
                                 if (downloadMode) "完成" else "缓存",
                                 onToggleDownloadMode,
                                 selected = downloadMode,
+                                glass = true,
                             )
                             if (downloadMode) {
-                                PlayerChip(if (allCached) "已全缓" else "整剧", { if (!allCached) onCacheAll(cacheable) }, allCached)
+                                PlayerChip(if (allCached) "已全缓" else "整剧", { if (!allCached) onCacheAll(cacheable) }, allCached, glass = true)
                             }
                         }
                         if (downloadMode) {

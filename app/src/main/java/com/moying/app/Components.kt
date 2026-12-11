@@ -166,6 +166,28 @@ fun IconAction(
 fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = true, enabled: Boolean = true) {
     val media = LocalVideoBackdrop.current != null
     val pill = RoundedCornerShape(Theme.Radius.Pill)
+    if (media && !primary) {
+        GlassSurface(
+            modifier = modifier.alpha(if (enabled) 1f else .45f)
+                .hapticClickable(enabled = enabled, pressScale = false, onClick = onClick),
+            shape = pill,
+            tint = Theme.Glass.VideoGlassTint,
+            lightResponse = enabled,
+            style = CatalogGlassStyle.OSHIN_CONTROL,
+            pressDeformation = enabled,
+            pressTier = JellyPressTier.LIGHT,
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.heightIn(min = Theme.Size.Touch)
+                    .padding(horizontal = Theme.Space.XLarge, vertical = Theme.Space.Medium),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppText(label, style = Theme.Type.Label, color = Theme.Colors.OnMedia)
+            }
+        }
+        return
+    }
     val interaction = rememberGlassTouchInteraction(enabled = enabled, tier = JellyPressTier.LIGHT)
     val reducedMotion = LocalReducedMotion.current
     Box(
@@ -175,7 +197,7 @@ fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifi
             .then(if (enabled && !reducedMotion) Modifier.liquidGlassJelly(interaction, tier = JellyPressTier.LIGHT) else Modifier)
             .heightIn(min = Theme.Size.Touch)
             .clip(pill)
-            .background(if (primary) Theme.Colors.Accent else if (media) Theme.Glass.RefractedTint else Theme.Colors.Elevated)
+            .background(if (primary) Theme.Colors.Accent else Theme.Colors.Elevated)
             .hapticClickableWithTouch(enabled = enabled, touchOwner = interaction, onClick = onClick)
             .padding(horizontal = Theme.Space.XLarge, vertical = Theme.Space.Medium),
         contentAlignment = Alignment.Center,

@@ -450,7 +450,7 @@ internal fun HomeScreen(
             ) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                        .background(Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.24f else 0.20f))
+                        .background(Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.06f else 0.08f))
                         .padding(horizontal = Theme.Space.Small),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),

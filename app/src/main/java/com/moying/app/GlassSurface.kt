@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -38,13 +39,40 @@ fun GlassSurface(
     materialProgress: Float? = null,
     pressDeformation: Boolean = false,
     pressTier: JellyPressTier = JellyPressTier.FULL,
+    contentAlignment: Alignment = Alignment.TopStart,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val backdrop = LocalVideoBackdrop.current
     if (backdrop == null) {
         AmbientGlassSurface(modifier = modifier, shape = shape, tint = tint, lightResponse = lightResponse,
             style = style, materialProgress = materialProgress, pressDeformation = pressDeformation,
-            pressTier = pressTier, content = content)
+            pressTier = pressTier, contentAlignment = contentAlignment, content = content)
+        return
+    }
+    // 输入面板底色；输出默认深色视频玻璃，浅色主题下仍托住恒白的播放文字。
+    val videoTint = when {
+        tint == Theme.Glass.Fill || tint == Theme.Colors.PlayerControls ->
+            if (style == CatalogGlassStyle.SCROLL || style == CatalogGlassStyle.OSHIN_CONTROL) Theme.Glass.VideoGlassTint
+            else Theme.Glass.RefractedTint
+        else -> tint
+    }
+    // 首帧未出、封面海报覆盖舞台（开播解析/起播缓冲/切集缓冲）时，直接折射海报 GPU 图层而非黑屏 SurfaceView，保留 LocalVideoBackdrop 以维持恒白前景。
+    val stageFallback = LocalVideoStageFallbackBackdrop.current
+    if (stageFallback != null && stageFallback.preferOverVideo) {
+        CompositionLocalProvider(LocalAmbientBackdrop provides stageFallback.backdrop) {
+            AmbientGlassSurface(
+                modifier = modifier,
+                shape = shape,
+                tint = videoTint,
+                lightResponse = lightResponse,
+                style = style,
+                materialProgress = materialProgress,
+                pressDeformation = pressDeformation,
+                pressTier = pressTier,
+                contentAlignment = contentAlignment,
+                content = content,
+            )
+        }
         return
     }
     val density = LocalDensity.current.density
@@ -52,12 +80,6 @@ fun GlassSurface(
     val glassLight = LocalGlassLight.current
     val refraction = remember(backdrop, density, Theme.isDark, style) { createVideoRefractionRenderer(density, style) }
     DisposableEffect(refraction) { onDispose { refraction?.dispose() } }
-    // 输入面板底色；输出默认深色视频玻璃，浅色主题下仍托住恒白的播放文字。
-    val videoTint = when {
-        tint == Theme.Glass.Fill || tint == Theme.Colors.PlayerControls ->
-            if (style == CatalogGlassStyle.SCROLL) Theme.Glass.VideoGlassTint else Theme.Glass.RefractedTint
-        else -> tint
-    }
     var surfaceBounds by remember { mutableStateOf(Rect.Zero) }
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
     val touchInteraction = rememberGlassTouchInteraction(lightResponse, tier = pressTier)
@@ -110,8 +132,8 @@ fun GlassSurface(
             }
             if (!drewRefraction) {
                 // 首帧采样尚未到达或旧系统降级时使用与折射着色器一致的轻盈半透磨砂底，绝不涂黑遮挡底层实时视频画面。
-                val fill = if (style.isTunable) videoTint.copy(alpha = (tuning.tintStrength * .72f).coerceIn(.14f, .38f))
-                    else tint.copy(alpha = (tint.alpha * .50f).coerceIn(.14f, .38f))
+                val fill = if (style.isTunable) videoTint.copy(alpha = (opticalTintAlpha(style, tuning) * .85f).coerceIn(.10f, .28f))
+                    else tint.copy(alpha = (tint.alpha * .45f).coerceIn(.10f, .28f))
                 drawOutline(outline, fill)
                 drawOutline(outline, innerEdge, style = Stroke(Theme.Glass.InnerEdge.toPx()))
                 drawOutline(outline, edge, style = Stroke(Theme.Glass.Edge.toPx()))
@@ -126,7 +148,7 @@ fun GlassSurface(
             // 所有材质和光线先画；最后才绘制按钮、进度与文字，防止被玻璃盖住。
             drawContent()
         }
-    }, content = if (pressDeformation) {
+    }, contentAlignment = contentAlignment, content = if (pressDeformation) {
         {
             androidx.compose.runtime.CompositionLocalProvider(LocalGlassTouchInteraction provides touchInteraction) {
                 content()

@@ -110,6 +110,24 @@ internal fun snapshotNavigationGlassFilter(shader: RuntimeShader, blur: RenderEf
     return if (blur == null) lens else RenderEffect.createChainEffect(lens, blur)
 }
 
+/** 光学底色混合强度：默认保持水感晶莹通透，同时随用户透明度滑块与场景预设单调响应。 */
+internal fun opticalTintAlpha(
+    style: CatalogGlassStyle,
+    tuning: GlassTuning,
+    panelExpansion: Float = 1f,
+): Float {
+    val base = tuning.tintStrength
+    return when (style) {
+        CatalogGlassStyle.DEFAULT -> Theme.NavGlass.TintAlpha * 0.65f
+        CatalogGlassStyle.BOTTOM_TABS -> base * 0.52f
+        CatalogGlassStyle.SCROLL -> base * 0.56f
+        CatalogGlassStyle.OSHIN_CONTROL -> base * 0.46f
+        CatalogGlassStyle.OSHIN_PANEL -> base * (0.56f + 0.14f * panelExpansion.coerceIn(0f, 1f))
+        CatalogGlassStyle.OSHIN_POSTER -> base * 0.24f
+        else -> 0f
+    }
+}
+
 /** 输入：局部像素几何、触点、可选胶囊和底色；输出：绑定同一套导航玻璃光学参数。 */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal fun bindNavigationGlassUniforms(
@@ -181,7 +199,8 @@ internal fun bindNavigationGlassUniforms(
     val dynamicDispersion = when (style) {
         CatalogGlassStyle.SLIDER_THUMB -> Theme.NavGlass.ChromaticSplit
         CatalogGlassStyle.BOTTOM_TABS -> (0.28f * capsuleStrength + 0.72f * pressure).coerceIn(0f, 1.0f)
-        CatalogGlassStyle.SCROLL, CatalogGlassStyle.OSHIN_CONTROL, CatalogGlassStyle.OSHIN_PANEL -> (0.78f * pressure).coerceIn(0f, 0.85f)
+        CatalogGlassStyle.OSHIN_CONTROL -> (0.16f + 0.70f * pressure).coerceIn(0f, 0.86f)
+        CatalogGlassStyle.SCROLL, CatalogGlassStyle.OSHIN_PANEL -> (0.10f + 0.72f * pressure).coerceIn(0f, 0.85f)
         else -> 0f
     }
     shader.setFloatUniform("dispersion", dynamicDispersion)
@@ -191,8 +210,9 @@ internal fun bindNavigationGlassUniforms(
         CatalogGlassStyle.PLAYGROUND -> Theme.CatalogGlass.PlainHighlight
         CatalogGlassStyle.SLIDER_THUMB -> Theme.CatalogGlass.AmbientHighlight * pressure
         CatalogGlassStyle.BOTTOM_TABS, CatalogGlassStyle.SCROLL -> Theme.GlassTuning.Highlight * (tuning.highlight * 2f)
-        CatalogGlassStyle.OSHIN_CONTROL, CatalogGlassStyle.OSHIN_PANEL -> Theme.CatalogGlass.PlainHighlight * (tuning.highlight * 2f)
-        CatalogGlassStyle.OSHIN_POSTER -> .10f * (tuning.highlight * 2f)
+        CatalogGlassStyle.OSHIN_CONTROL -> Theme.CatalogGlass.AmbientHighlight * (tuning.highlight * 2f)
+        CatalogGlassStyle.OSHIN_PANEL -> Theme.CatalogGlass.PlainHighlight * (tuning.highlight * 2f)
+        CatalogGlassStyle.OSHIN_POSTER -> .14f * (tuning.highlight * 2f)
         CatalogGlassStyle.SLIDER_TRACK -> 0f
         else -> Theme.NavGlass.Highlight
     })
@@ -213,17 +233,13 @@ internal fun bindNavigationGlassUniforms(
         else -> Theme.NavGlass.Saturation
     }
     shader.setFloatUniform("saturation", if (tunable) baseSaturation * (tuning.saturation * 2f) else baseSaturation)
-    shader.setFloatUniform("brightness", if (style == CatalogGlassStyle.OSHIN_PANEL && !Theme.isDark) .03f * panelExpansion else 0f)
+    shader.setFloatUniform("brightness", if (style == CatalogGlassStyle.OSHIN_PANEL && !Theme.isDark) .04f * panelExpansion else 0f)
     shader.setFloatUniform("touchRadius", size.height * Theme.NavGlass.TouchRadius)
     shader.setFloatUniform("touchBulge", Theme.NavGlass.TouchBulge * lensScale)
     shader.setFloatUniform("lightDirection", lightDirection.x, lightDirection.y)
     shader.setFloatUniform("tintAlpha", when (style) {
-        CatalogGlassStyle.DEFAULT -> Theme.NavGlass.TintAlpha
-        CatalogGlassStyle.BOTTOM_TABS, CatalogGlassStyle.SCROLL,
-        CatalogGlassStyle.OSHIN_CONTROL, CatalogGlassStyle.OSHIN_PANEL -> tuning.tintStrength
-        CatalogGlassStyle.OSHIN_POSTER -> tuning.tintStrength * .28f
         CatalogGlassStyle.PLAYGROUND -> surfaceTint?.alpha ?: 0f
-        else -> 0f
+        else -> opticalTintAlpha(style, tuning, panelExpansion)
     })
     shader.setColorUniform("tint", (surfaceTint ?: Theme.NavGlass.Tint).toArgb())
 }
@@ -247,15 +263,18 @@ private class Api33NavigationGlassEffect(private val density: Float, private val
     private var previousTuning = GlassTuning.Default
     private var previousLight = Offset.Unspecified
     private var previousPanelExpansion = Float.NaN
+    private var previousDark: Boolean? = null
 
     override fun update(size: Size, padding: Float, capsule: Rect, touch: Offset, press: Float,
         cornerRadii: FloatArray?, selectionLens: Boolean, surfaceTint: Color?, releaseProgress: Float,
         tuning: GlassTuning, lightDirection: Offset, panelExpansion: Float) {
+        val currentDark = Theme.isDark
         val radiiUnchanged = if (cornerRadii == null) previousRadii == null else previousRadii?.contentEquals(cornerRadii) == true
         if (size == previousSize && padding == previousPadding && capsule == previousCapsule &&
             touch == previousTouch && press == previousPress && releaseProgress == previousRelease &&
             radiiUnchanged && selectionLens == previousSelectionLens && surfaceTint == previousTint &&
-            tuning == previousTuning && lightDirection == previousLight && panelExpansion == previousPanelExpansion) return
+            tuning == previousTuning && lightDirection == previousLight && panelExpansion == previousPanelExpansion &&
+            previousDark == currentDark) return
         val idleSharable = !selectionLens && press == 0f && releaseProgress == 0f
         if (idleSharable) {
             val defaultR = size.height / 2f
@@ -306,6 +325,7 @@ private class Api33NavigationGlassEffect(private val density: Float, private val
         previousTuning = tuning
         previousLight = lightDirection
         previousPanelExpansion = panelExpansion
+        previousDark = currentDark
     }
 }
 
@@ -515,8 +535,8 @@ half4 main(float2 coord) {
     if (ambientHighlightWeight > 0.0) {
         half3 ambient = mix(color, half3(half(shellLight.x)), half(shellLight.y * highlight));
         ambient = mix(ambient, half3(half(capsuleLight.x)), half(capsuleLight.y * highlight));
-        // 常驻微弱玻璃边底光，确保手机平放方向光趋零时边缘仍保持通透轮廓。
-        ambient += half3(half(shellLight.z * 0.10 * highlight));
+        // 常驻微弱玻璃边底光，确保手机平放方向光趋零时边缘仍保持通透晶莹轮廓。
+        ambient += half3(half(shellLight.z * 0.16 * highlight));
         color = mix(color, ambient, half(ambientHighlightWeight));
     }
     float directionalAdd = 1.0 - ambientHighlightWeight - plainHighlightWeight;
