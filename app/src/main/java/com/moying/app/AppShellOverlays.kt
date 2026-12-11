@@ -228,13 +228,11 @@ internal fun MovieQuickActionOverlay(
             displayedQuickMovie?.let { target ->
                 val fav = repository.isFavorite(target.id)
                 val shape = RoundedCornerShape(Theme.Appearance.PanelRadius)
-                val rim = Brush.verticalGradient(listOf(Theme.Glass.RimLight, Theme.Colors.Border.copy(alpha = .5f), Theme.Glass.RimBottom))
                 val cardInteraction = remember { MutableInteractionSource() }
                 CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
                     AmbientGlassSurface(
                         Modifier.widthIn(max = 420.dp).fillMaxWidth()
                             .appleFloatingShadow(shape, elevation = 24.dp)
-                            .border(Theme.Space.Hairline, rim, shape)
                             .clickable(interactionSource = cardInteraction, indication = null) {},
                         shape = shape,
                         lightResponse = false,

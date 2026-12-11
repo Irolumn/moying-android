@@ -376,13 +376,6 @@ internal fun TabletNavigationRail(
     val itemHeight = 60.dp
     val itemGap = 10.dp
     val pitchDp = itemHeight + itemGap
-    val rimBrush = Brush.verticalGradient(
-        listOf(
-            Theme.Glass.RimLight,
-            Theme.Colors.Border.copy(alpha = 0.42f),
-            Theme.Glass.RimBottom,
-        ),
-    )
     val feedback = LocalInteractionHaptics.current
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
@@ -463,8 +456,7 @@ internal fun TabletNavigationRail(
                 scaleY = 1f + squash * 0.045f
                 scaleX = 1f - squash * 0.03f
             }
-            .appleFloatingShadow(railShape, elevation = 20.dp)
-            .border(Theme.Space.Hairline, rimBrush, railShape),
+            .appleFloatingShadow(railShape, elevation = 20.dp),
         shape = railShape,
         lightResponse = true,
         style = CatalogGlassStyle.SCROLL,

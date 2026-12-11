@@ -265,7 +265,7 @@ private class Api33LiquidMorphEffect(private val density: Float) : LiquidMorphEf
         val panelHighlight = Theme.CatalogGlass.PlainHighlight * (tuning.highlight * 2f)
         shader.setFloatUniform("scrollHighlight", scrollHighlight)
         shader.setFloatUniform("panelHighlight", panelHighlight)
-        shader.setFloatUniform("neckSheen", (if (Theme.isDark) 0.06f else 0.11f) * bridgeStrength)
+        shader.setFloatUniform("neckSheen", (if (Theme.isDark) 0.03f else 0.06f) * bridgeStrength)
 
         val satScale = tuning.saturation * 2f
         shader.setFloatUniform("scrollSaturation", Theme.NavGlass.Saturation * satScale)
@@ -452,26 +452,22 @@ half4 main(float2 coord) {
     color += half3(half(panelBrightness * panelMix));
     color = mix(color, tint.rgb, half(mix(scrollTintAlpha, panelTintAlpha, panelMix)));
 
-    // 与 NavigationGlassEffect 严格对齐：保留 3D 投影光长度与双边柔光瓣，零过零突变、零交接色差。
+    // 与 NavigationGlassEffect 严格对齐：定向高次幂角光微闪，无整圈白框、零交接色差。
     float hw = max(highlightWidth, 0.5);
     if (-sd < hw * 1.6) {
         float edge = 1.0 - smoothstep(hw * 0.5, hw * 1.5, max(-sd, 0.0));
         float lightLen = length(lightDirection);
         float2 light = lightLen > 1.0 ? (lightDirection / lightLen) : lightDirection;
         float dLight = dot(grad, light);
-        float bright = smoothstep(0.0, 0.45, dLight);
-        float dark = smoothstep(0.0, 0.55, -dLight) * 0.38;
+        float bright = smoothstep(0.08, 0.58, dLight);
+        float dark = smoothstep(0.08, 0.62, -dLight) * 0.24;
         float lobe = bright + dark;
-        float tone = lobe > 0.0001 ? (bright / lobe) : 0.5;
+        float tone = lobe > 0.0001 ? ((bright / lobe) * 0.88) : 0.44;
+        float clampedLobe = clamp(lobe, 0.0, 1.0);
+        float falloff = clampedLobe > 0.0001 ? pow(clampedLobe, 2.2) : 0.0;
         float hl = mix(scrollHighlight, panelHighlight, panelMix);
-        float ambientWeight = 1.0 - panelMix;
-        float plainWeight = panelMix;
-        if (ambientWeight > 0.0) {
-            half3 ambient = mix(color, half3(half(tone)), half(edge * clamp(lobe, 0.0, 1.0) * hl));
-            ambient += half3(half(edge * 0.16 * hl));
-            color = mix(color, ambient, half(ambientWeight));
-        }
-        color += half3(half(edge * plainWeight * hl));
+        color = mix(color, half3(half(tone)), half(edge * falloff * hl));
+        color += half3(half(edge * 0.025 * hl));
         color += half3(half(edge * neckSheen * neckFactor));
     }
 

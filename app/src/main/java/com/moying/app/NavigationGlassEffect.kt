@@ -212,19 +212,17 @@ internal fun bindNavigationGlassUniforms(
         CatalogGlassStyle.BOTTOM_TABS, CatalogGlassStyle.SCROLL -> Theme.GlassTuning.Highlight * (tuning.highlight * 2f)
         CatalogGlassStyle.OSHIN_CONTROL -> Theme.CatalogGlass.AmbientHighlight * (tuning.highlight * 2f)
         CatalogGlassStyle.OSHIN_PANEL -> Theme.CatalogGlass.PlainHighlight * (tuning.highlight * 2f)
-        CatalogGlassStyle.OSHIN_POSTER -> .14f * (tuning.highlight * 2f)
+        CatalogGlassStyle.OSHIN_POSTER -> .06f * (tuning.highlight * 2f)
         CatalogGlassStyle.SLIDER_TRACK -> 0f
         else -> Theme.NavGlass.Highlight
     })
     shader.setFloatUniform("plainHighlightWeight", when (style) {
         CatalogGlassStyle.PLAYGROUND -> 1f
-        CatalogGlassStyle.OSHIN_PANEL -> panelExpansion
         else -> 0f
     })
     shader.setFloatUniform("ambientHighlightWeight", when (style) {
         CatalogGlassStyle.SLIDER_THUMB, CatalogGlassStyle.BOTTOM_TABS, CatalogGlassStyle.SCROLL,
-        CatalogGlassStyle.OSHIN_CONTROL, CatalogGlassStyle.OSHIN_POSTER -> 1f
-        CatalogGlassStyle.OSHIN_PANEL -> 1f - panelExpansion
+        CatalogGlassStyle.OSHIN_CONTROL, CatalogGlassStyle.OSHIN_PANEL, CatalogGlassStyle.OSHIN_POSTER -> 1f
         else -> 0f
     })
     shader.setFloatUniform("highlightFalloff", Theme.NavGlass.HighlightFalloff)
@@ -455,10 +453,10 @@ float3 catalogHighlight(float2 point, float2 halfSize, float radius, float sd, f
     float2 grad = gradSdRoundedRect(point, halfSize, gradRadius);
     float d = dot(grad, light);
     float edge = 1.0 - smoothstep(width * 0.5, width * 1.5, max(-sd, 0.0));
-    float bright = smoothstep(0.0, 0.45, d);
-    float dark = smoothstep(0.0, 0.55, -d) * 0.38;
+    float bright = smoothstep(0.08, 0.58, d);
+    float dark = smoothstep(0.08, 0.62, -d) * 0.24;
     float lobe = bright + dark;
-    float tone = lobe > 0.0001 ? (bright / lobe) : 0.5;
+    float tone = lobe > 0.0001 ? ((bright / lobe) * 0.88) : 0.44;
     float clampedLobe = clamp(lobe, 0.0, 1.0);
     float falloff = clampedLobe > 0.0001 ? pow(clampedLobe, highlightFalloff) : 0.0;
     return float3(tone, edge * falloff, edge);
@@ -535,8 +533,8 @@ half4 main(float2 coord) {
     if (ambientHighlightWeight > 0.0) {
         half3 ambient = mix(color, half3(half(shellLight.x)), half(shellLight.y * highlight));
         ambient = mix(ambient, half3(half(capsuleLight.x)), half(capsuleLight.y * highlight));
-        // 常驻微弱玻璃边底光，确保手机平放方向光趋零时边缘仍保持通透晶莹轮廓。
-        ambient += half3(half(shellLight.z * 0.16 * highlight));
+        // 极轻的玻璃边缘微光底衬，不勾整圈白边，仅靠折射与定向角光自然界定轮廓。
+        ambient += half3(half(shellLight.z * 0.025 * highlight));
         color = mix(color, ambient, half(ambientHighlightWeight));
     }
     float directionalAdd = 1.0 - ambientHighlightWeight - plainHighlightWeight;

@@ -210,8 +210,7 @@ private fun SettingsTabBar(
                 .fillMaxWidth()
                 .height(trackHeight)
                 .clip(pill)
-                .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.34f else 0.30f))
-                .border(Theme.Space.Hairline, Theme.Glass.RimLight, pill),
+                .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.30f else 0.24f)),
         )
         AmbientGlassSurface(
             modifier = Modifier

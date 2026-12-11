@@ -453,8 +453,8 @@ internal fun PlayerChip(
         else -> Theme.Colors.Transparent
     }
     val chipBorder = when {
-        selected -> Theme.Colors.Accent.copy(alpha = 0.48f)
-        onMedia -> Color.White.copy(alpha = 0.16f)
+        selected -> Theme.Colors.Accent.copy(alpha = 0.42f)
+        onMedia -> Color.White.copy(alpha = 0.06f)
         else -> Color.Transparent
     }
     Box(

@@ -1750,7 +1750,7 @@ fun PlayerScreen(
                                 .aspectRatio(stageAspect)
                                 .appleFloatingShadow(stageShape, elevation = 18.dp)
                                 .clip(stageShape)
-                                .border(Theme.Space.Hairline, Theme.Glass.RimLight, stageShape),
+                                .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = if (Theme.isDark) 0.28f else 0.35f), stageShape),
                         )
                         Box(Modifier.width(stageWidth.coerceAtLeast(minOf(paneMaxWidth, 560.dp)))) {
                             controlsBar()

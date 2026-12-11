@@ -377,9 +377,9 @@ object Theme {
         val SelectedFill get() = if (isOriginal) {
             if (isDark) Color(0x7A354E73) else Color(0x995B9DDD)
         } else palette.accentSurface.copy(alpha = if (isDark) .72f else .82f)
-        val RimLight get() = if (isDark) Color(0x14FFFFFF) else Color(0xD9FFFFFF)
-        val RimQuiet get() = if (isDark) Color(0x0AFFFFFF) else Color(0x24647892)
-        val RimBottom get() = if (isDark) Color(0x26000000) else Color(0x50849AB4)
+        val RimLight get() = if (isDark) Color(0x10FFFFFF) else Color(0x48FFFFFF)
+        val RimQuiet get() = if (isDark) Color(0x06FFFFFF) else Color(0x18647892)
+        val RimBottom get() = if (isDark) Color(0x1E000000) else Color(0x28849AB4)
         val InnerLight get() = if (isDark) Color(0x14FFFFFF) else Color(0x80FFFFFF)
         val InnerShade get() = if (isDark) Color(0x55000000) else Color(0x12607490)
         val TouchLight get() = if (isDark) Color(0x1FFFFFFF) else Color(0x66FFFFFF)
@@ -444,9 +444,9 @@ object Theme {
         val CapsuleStroke = .5.dp
         const val TintAlpha = .4f
         const val ChromaticSplit = 1f
-        // 深浅模式均保持清透灵动的玻璃边沿镜面高光（仅作用于 1–1.5dp 棱边，绝不泛白糊底）。
-        val Highlight get() = if (isDark) .36f else .50f
-        const val HighlightFalloff = 1f
+        // 克制的定向转角玻璃微光：高次幂衰减只点亮迎光圆角，彻底告别生硬白边。
+        val Highlight get() = if (isDark) .12f else .20f
+        const val HighlightFalloff = 2.2f
         const val Saturation = 1.14f
         const val LightX = .70710678f
         const val LightY = .70710678f
@@ -510,15 +510,15 @@ object Theme {
         val SliderNominalHeight = 24.dp
         const val PlaygroundLensFraction = .1f
         const val PlaygroundRefractionFraction = .2f
-        // 棱边高光与通透度平衡：暗色保持晶莹棱边反射，浅色清脆不泛白雾。
-        val PlainHighlight get() = if (isDark) .28f else .38f
-        val AmbientHighlight get() = if (isDark) .34f else .42f
+        // 克制自然的液态玻璃迎光反光，不画整圈白框。
+        val PlainHighlight get() = if (isDark) .08f else .14f
+        val AmbientHighlight get() = if (isDark) .12f else .18f
     }
     object GlassTuning {
         val MaxBlur = 12.dp
         val MaxRefraction = 44.dp
-        val HighlightWidth = 1.dp
-        val Highlight get() = if (isDark) .46f else .50f
+        val HighlightWidth = .75.dp
+        val Highlight get() = if (isDark) .16f else .22f
     }
     object BottomTabsGlass {
         const val RestLensStrength = .46f
