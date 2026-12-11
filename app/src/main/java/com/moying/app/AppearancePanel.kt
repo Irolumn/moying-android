@@ -65,6 +65,7 @@ fun AppearancePanelContent(
     onExportBackup: (() -> Unit)? = null,
     onImportBackup: (() -> Unit)? = null,
     backupStatus: String? = null,
+    updateController: AppUpdateController? = null,
     ready: Boolean = true,
 ) {
     var activeTab by rememberSaveable { mutableStateOf(SettingsTab.APPEARANCE) }
@@ -191,6 +192,7 @@ fun AppearancePanelContent(
                     onExportBackup = onExportBackup,
                     onImportBackup = onImportBackup,
                     backupStatus = backupStatus,
+                    updateController = updateController,
                 )
             }
         }
@@ -435,6 +437,7 @@ private fun NetworkStorageTabBody(
     onExportBackup: (() -> Unit)? = null,
     onImportBackup: (() -> Unit)? = null,
     backupStatus: String? = null,
+    updateController: AppUpdateController? = null,
 ) {
     Column(
         Modifier.fillMaxWidth().verticalScroll(scrollState).padding(Theme.Space.Large),
@@ -601,6 +604,9 @@ private fun NetworkStorageTabBody(
                     )
                 }
             }
+        }
+        if (updateController != null) {
+            AppUpdateSettingsSection(updateController)
         }
     }
 }

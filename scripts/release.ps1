@@ -225,6 +225,37 @@ try {
         if ($null -ne $oldHttps) { $env:HTTPS_PROXY = $oldHttps }
     }
 
+    # 6. 正式发布复核通过后，更新仓库根目录 update.json 并推送到 main（不改动已打好的 v<ver> 标签），供国内客户端零服务器检测新版。
+    $notesText = if ($NotesFile -and (Test-Path -LiteralPath $NotesFile -PathType Leaf)) {
+        (Get-Content -LiteralPath $NotesFile -Raw -Encoding UTF8).Trim() `
+            -replace '\{\{APK_SHA256\}\}', $apkSha256 `
+            -replace '\{\{APK_SIZE\}\}', $apkSize `
+            -replace '\{\{VERSION_CODE\}\}', $versionCode `
+            -replace '\{\{COMMIT\}\}', $headCommit
+    } else {
+        "墨映 $tagName 正式版"
+    }
+    $updateManifest = [ordered]@{
+        versionName = $versionName
+        versionCode = [int]$versionCode
+        apkSize     = [long]$apkSize
+        apkSha256   = $apkSha256
+        apkUrl      = "https://github.com/$Owner/$Repo/releases/download/$tagName/$assetName"
+        htmlUrl     = "https://github.com/$Owner/$Repo/releases/tag/$tagName"
+        notes       = $notesText
+    }
+    $updateJsonPath = Join-Path $repoRoot 'update.json'
+    [IO.File]::WriteAllText($updateJsonPath, ($updateManifest | ConvertTo-Json -Depth 4) + "`n", [Text.UTF8Encoding]::new($false))
+    $updateDirty = (& git status --porcelain -- update.json | Out-String).Trim()
+    if ($updateDirty) {
+        & git add update.json
+        & git commit -m "chore(release): publish update.json for $tagName"
+        if ($LASTEXITCODE -eq 0) {
+            Run-GitDirect @('push', 'origin', 'main') | Out-Null
+            Write-Host "已同步更新并推送 update.json（$tagName）"
+        }
+    }
+
     if ($InstallDevice) {
         $adbExe = Join-Path $sdk 'platform-tools\adb.exe'
         if (Test-Path -LiteralPath $adbExe -PathType Leaf) {

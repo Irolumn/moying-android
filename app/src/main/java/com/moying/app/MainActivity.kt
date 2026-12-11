@@ -512,6 +512,14 @@ class MainActivity : ComponentActivity() {
         val solidFlatBackground = background == AppBackgroundStyle.SOLID && !timeTheme && !cinemaTheme && stylePack.ambientMotif == AmbientMotif.NONE
         SideEffect { ambientBackdrop.flatSolid = solidFlatBackground }
         val interactionHaptics = rememberInteractionHaptics()
+        val updateController = remember(applicationContext) {
+            AppUpdateController(applicationContext, scope, toastHost::show)
+        }
+        LaunchedEffect(applicationContext) {
+            withContext(Dispatchers.IO) { AppUpdateManager.cleanupStaleApks(applicationContext) }
+            delay(3_500L)
+            updateController.checkIfAutoDue()
+        }
         PlaybackWindowBridge(
             controller = controller,
             playerActive = playerActive,
@@ -930,6 +938,7 @@ class MainActivity : ComponentActivity() {
                                 backupImporter.launch(arrayOf("application/json", "text/plain", "*/*"))
                             },
                             backupStatus = backupStatus,
+                            updateController = updateController,
                             onReset = {
                                 appearance.setThemeMode(AppThemeMode.DARK)
                                 appearance.setStylePack(AppStylePack.ORIGINAL)
@@ -981,6 +990,12 @@ class MainActivity : ComponentActivity() {
             )
             LiquidConfirmDialogOverlay(
                 host = confirmDialogHost,
+                reducedMotion = reducedMotion,
+                appearance = appearance,
+                modifier = Modifier.matchParentSize(),
+            )
+            AppUpdateDialogOverlay(
+                controller = updateController,
                 reducedMotion = reducedMotion,
                 appearance = appearance,
                 modifier = Modifier.matchParentSize(),

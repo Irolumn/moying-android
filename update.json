@@ -1,0 +1,9 @@
+{
+  "versionName": "2.2.18",
+  "versionCode": 143,
+  "apkSize": 5271934,
+  "apkSha256": "ba3812a9cd8b0908307046a2d4c754ac10ea667e8ecb9cc404975913b9103834",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.18/moying-2.2.18.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.18",
+  "notes": "1. 新增本地数据备份与即时热恢复\n2. 新增外挂字幕（SRT/ASS/VTT）样式自定义与 Media3 多音轨/内嵌字幕切换\n3. 新增零依赖局域网 DLNA 电视投屏\n4. 播放器模块化拆分与自动化发布脚本"
+}
