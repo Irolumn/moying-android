@@ -1,9 +1,9 @@
 {
-  "versionName": "2.2.19",
-  "versionCode": 144,
-  "apkSize": 5338126,
-  "apkSha256": "680f8aac756dbe67ccbf2b26c13ea9f3795b39409a0aeb6595b306ff36514ad0",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.19/moying-2.2.19.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.19",
-  "notes": "1. DLNA 投屏升级：多目标组播发现、电视实时进度拖动与音量静音控制、离线缓存/鉴权流/外挂字幕局域网直推\n2. TVBox 订阅解码增强：支持 Base64/AES 加密配置、JSON5 注释容错、多行订阅批量导入与清晰去重提示\n3. 新增纯 Kotlin csp_XBPQ 网页规则引擎与沙盒无界面 WebView 媒体嗅探（免 JAR 执行）\n4. 新增零服务器国内多路加速内置自动更新（强制 SHA-256 与签名证书双重校验）"
+  "versionName": "2.2.20",
+  "versionCode": 145,
+  "apkSize": 5339145,
+  "apkSha256": "eabff2b73a50f1669d2acd32a39ab7a3a32eacd99193073f590ccef8f7364945",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.20/moying-2.2.20.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.20",
+  "notes": "## 墨映 2.2.20\n\n- 更新桌面图标。播放键嵌入「M」字形，搭配浅紫、冰蓝和薄荷青渐变，以及亮色小星。\n- 同步应用内品牌标识、Android 主题图标和 GitHub README 标志。\n\n版本编号：145\n源码提交：886845232c456581e18d4ab68cf3494d605915d2\nAPK 大小：5339145 字节\nAPK SHA-256：eabff2b73a50f1669d2acd32a39ab7a3a32eacd99193073f590ccef8f7364945"
 }
