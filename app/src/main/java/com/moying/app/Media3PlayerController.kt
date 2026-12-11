@@ -17,12 +17,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -142,6 +146,12 @@ class Media3PlayerController(context: Context) : PlayerController {
         private set
     override var nextPreloadMessage: String? by mutableStateOf(null)
         private set
+    override var audioTracks: List<MediaTrackOption> by mutableStateOf(emptyList())
+        private set
+    override var embeddedSubtitleTracks: List<MediaTrackOption> by mutableStateOf(emptyList())
+        private set
+    override var activeEmbeddedCueText: String? by mutableStateOf(null)
+        private set
     override val speed: Float get() = playbackSpeed
     override val playbackRequested: Boolean get() = playRequested
 
@@ -237,9 +247,97 @@ class Media3PlayerController(context: Context) : PlayerController {
             }
         }
 
+        override fun onTracksChanged(tracks: Tracks) {
+            refreshTrackOptions(tracks)
+        }
+
+        override fun onCues(cueGroup: CueGroup) {
+            val combined = cueGroup.cues
+                .mapNotNull { it.text?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+                .joinToString("\n")
+                .ifBlank { null }
+            activeEmbeddedCueText = combined
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             handlePlayerError(error)
         }
+    }
+
+    private fun refreshTrackOptions(tracks: Tracks) {
+        val audio = ArrayList<MediaTrackOption>()
+        val subs = ArrayList<MediaTrackOption>()
+        tracks.groups.forEachIndexed { groupIdx, group ->
+            if (group.type != C.TRACK_TYPE_AUDIO && group.type != C.TRACK_TYPE_TEXT) return@forEachIndexed
+            for (trackIdx in 0 until group.length) {
+                if (!group.isTrackSupported(trackIdx)) continue
+                val fmt = group.getTrackFormat(trackIdx)
+                val selected = group.isTrackSelected(trackIdx)
+                val option = MediaTrackOption(
+                    id = "${group.type}:$groupIdx:$trackIdx",
+                    label = formatTrackLabel(fmt, group.type, if (group.type == C.TRACK_TYPE_AUDIO) audio.size + 1 else subs.size + 1),
+                    selected = selected,
+                    groupIndex = groupIdx,
+                    trackIndex = trackIdx,
+                )
+                if (group.type == C.TRACK_TYPE_AUDIO) audio += option else subs += option
+            }
+        }
+        audioTracks = audio
+        embeddedSubtitleTracks = subs
+    }
+
+    private fun formatTrackLabel(format: Format, trackType: Int, ordinal: Int): String {
+        val rawLabel = format.label?.trim()?.takeIf { it.isNotEmpty() }
+        val lang = format.language?.takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) }?.let { code ->
+            runCatching { java.util.Locale.forLanguageTag(code).getDisplayLanguage(java.util.Locale.SIMPLIFIED_CHINESE) }
+                .getOrNull()?.takeIf { it.isNotBlank() } ?: code.uppercase(java.util.Locale.ROOT)
+        }
+        val base = when {
+            rawLabel != null && lang != null && !rawLabel.contains(lang, ignoreCase = true) -> "$lang · $rawLabel"
+            rawLabel != null -> rawLabel
+            lang != null -> lang
+            trackType == C.TRACK_TYPE_AUDIO -> "音轨 $ordinal"
+            else -> "内嵌字幕 $ordinal"
+        }
+        if (trackType == C.TRACK_TYPE_AUDIO && format.channelCount > 0) {
+            val ch = when (format.channelCount) {
+                1 -> "单声道"
+                2 -> "立体声"
+                6 -> "5.1"
+                8 -> "7.1"
+                else -> "${format.channelCount}ch"
+            }
+            return "$base · $ch"
+        }
+        return base
+    }
+
+    override fun selectAudioTrack(option: MediaTrackOption) {
+        val player = exoPlayer ?: return
+        val group = player.currentTracks.groups.getOrNull(option.groupIndex) ?: return
+        if (group.type != C.TRACK_TYPE_AUDIO || option.trackIndex !in 0 until group.length) return
+        val params = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .addOverride(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
+            .build()
+        player.trackSelectionParameters = params
+    }
+
+    override fun selectEmbeddedSubtitleTrack(option: MediaTrackOption?) {
+        val player = exoPlayer ?: return
+        val builder = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        if (option == null) {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            activeEmbeddedCueText = null
+        } else {
+            val group = player.currentTracks.groups.getOrNull(option.groupIndex) ?: return
+            if (group.type != C.TRACK_TYPE_TEXT || option.trackIndex !in 0 until group.length) return
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            builder.addOverride(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
+        }
+        player.trackSelectionParameters = builder.build()
     }
 
     private val analyticsListener = object : AnalyticsListener {
@@ -412,6 +510,9 @@ class Media3PlayerController(context: Context) : PlayerController {
         hasRenderedVideoFrame = false
         videoAspectRatio = null
         bufferedPosition = Playback.Start
+        audioTracks = emptyList()
+        embeddedSubtitleTracks = emptyList()
+        activeEmbeddedCueText = null
         engineBadge = "Media3"
         playRequested = source.isNotBlank()
         isBuffering = playRequested

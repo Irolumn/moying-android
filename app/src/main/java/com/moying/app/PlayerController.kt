@@ -3,6 +3,15 @@ package com.moying.app
 import android.view.Surface
 import android.view.SurfaceHolder
 
+/** 供播放器界面展示的可选音轨 / 内嵌字幕轨描述。 */
+data class MediaTrackOption(
+    val id: String,
+    val label: String,
+    val selected: Boolean,
+    val groupIndex: Int,
+    val trackIndex: Int,
+)
+
 /**
  * UI 唯一的播放器入口。
  * 界面通过这个接口控制实际播放器，不接触解码 SDK。
@@ -27,6 +36,14 @@ interface PlayerController {
     val engineBadge: String get() = if (engine == PlaybackEngine.MEDIA3) "Media3" else "系统内核"
     /** 热切换播放内核并无缝保留当前集、进度、倍速与画布；persist=true 时同时写入全局偏好。 */
     fun switchEngine(target: PlaybackEngine, persist: Boolean = false) { }
+    /** 当前片源检测到的可选音轨列表（Media3 内核支持切换）。 */
+    val audioTracks: List<MediaTrackOption> get() = emptyList()
+    /** 当前片源检测到的内嵌字幕轨列表（Media3 内核支持切换）。 */
+    val embeddedSubtitleTracks: List<MediaTrackOption> get() = emptyList()
+    /** 当前时刻激活的内嵌字幕文本（由 Media3 onCues 推送）。 */
+    val activeEmbeddedCueText: String? get() = null
+    fun selectAudioTrack(option: MediaTrackOption) { }
+    fun selectEmbeddedSubtitleTrack(option: MediaTrackOption?) { }
     val errorMessage: String? get() = null
     val videoAspectRatio: Float? get() = null
     /** 系统网络缓冲回调换算出的媒体位置（毫秒），不是磁盘缓存大小。 */

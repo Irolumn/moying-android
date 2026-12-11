@@ -178,6 +178,8 @@ internal fun PlaybackControls(
     onToggleFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
     onIntroSettings: (() -> Unit)? = null,
+    onSubtitle: (() -> Unit)? = null,
+    subtitleActive: Boolean = false,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall)) {
         // 按实际控件容器宽度与字号决定单排还是双排：平板宽容器走单排大间距释放视频高度，手机竖屏走双排布局。
@@ -257,6 +259,7 @@ internal fun PlaybackControls(
                 if (fullscreen || wideSingleRow) {
                     val useGlassPills = !fullscreen && wideSingleRow
                     PlayerChip("${speed}×", onSpeed, selected = abs(speed - 1f) > 0.01f, glass = useGlassPills)
+                    onSubtitle?.let { PlayerChip("字幕", it, selected = subtitleActive, glass = useGlassPills) }
                     onIntroSettings?.let { PlayerChip("片头", it, glass = useGlassPills) }
                     if (fullscreen) {
                         scaleModeLabel?.let { label -> onCycleScale?.let { PlayerChip(label, it) } }
@@ -367,6 +370,14 @@ internal fun PlaybackControls(
                         onClick = onSpeed,
                         modifier = Modifier.weight(Theme.Size.Weight),
                     )
+                    onSubtitle?.let { openSubtitle ->
+                        PortraitControlPill(
+                            text = "字幕",
+                            selected = subtitleActive,
+                            onClick = openSubtitle,
+                            modifier = Modifier.weight(Theme.Size.Weight),
+                        )
+                    }
                     onIntroSettings?.let { introSettings ->
                         PortraitControlPill(
                             text = "片头",

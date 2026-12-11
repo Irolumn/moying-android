@@ -56,6 +56,13 @@ class SwitchablePlayerController(context: Context) : PlayerController {
     override val nextBufferedBytes: Long get() = delegate.nextBufferedBytes
     override val nextPreloadDuration: Long get() = delegate.nextPreloadDuration
     override val nextPreloadMessage: String? get() = delegate.nextPreloadMessage
+    override val audioTracks: List<MediaTrackOption> get() = delegate.audioTracks
+    override val embeddedSubtitleTracks: List<MediaTrackOption> get() = delegate.embeddedSubtitleTracks
+    override val activeEmbeddedCueText: String? get() = delegate.activeEmbeddedCueText
+
+    override fun selectAudioTrack(option: MediaTrackOption) = delegate.selectAudioTrack(option)
+
+    override fun selectEmbeddedSubtitleTrack(option: MediaTrackOption?) = delegate.selectEmbeddedSubtitleTrack(option)
 
     override fun switchEngine(target: PlaybackEngine, persist: Boolean) {
         if (Looper.myLooper() != Looper.getMainLooper()) {

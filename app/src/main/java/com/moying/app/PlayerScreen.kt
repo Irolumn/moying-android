@@ -7,6 +7,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateColorAsState
@@ -79,6 +81,7 @@ import kotlinx.coroutines.withContext
 
 private const val IntroSettingsPanel = "片头设置"
 private const val SleepTimerPanel = "定时关闭"
+private const val SubtitlePanel = "字幕与音轨"
 private const val ConfirmSwitchPanel = "确认目标集数"
 private const val MinimumIntroEndMillis = 1_000L
 private const val MinimumOutroMillis = 5_000L
@@ -219,6 +222,26 @@ fun PlayerScreen(
     val introReference = nextIntroReference
         ?: episodes.getOrNull(currentIndex - 1)?.takeIf { it.url.isNotBlank() && it.url != currentUrl }
     val playbackKey = ContentCacheKey.root(movie.id, routeId, episode)
+    var externalSubtitle by remember(playbackKey) { mutableStateOf<SubtitleTrack?>(null) }
+    var subtitleNotice by remember(playbackKey) { mutableStateOf<String?>(null) }
+    var subtitleStyle by remember(context) { mutableStateOf(SubtitleStylePreferences.read(context)) }
+    val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val loaded = runCatching {
+                    withContext(Dispatchers.IO) { SubtitleParser.loadFromUri(context, uri) }
+                }
+                loaded.onSuccess { track ->
+                    externalSubtitle = track
+                    subtitleNotice = null
+                    feedback = GestureFeedback("已加载字幕：${track.name}")
+                }.onFailure { err ->
+                    subtitleNotice = err.message ?: "无法解析字幕文件"
+                }
+            }
+        }
+    }
+    val hasActiveSubtitle = externalSubtitle != null || controller.embeddedSubtitleTracks.any { it.selected }
     val needsResolution = currentEpisode?.resolver != null
     val canResolve = !needsResolution || playbackSession.isForeground(playbackOwner)
     var resolutionAttempt by remember(playbackKey, currentEpisode) { mutableIntStateOf(0) }
@@ -976,6 +999,17 @@ fun PlayerScreen(
                     }
                 } else null,
             )
+            val activeSubtitleText = externalSubtitle?.activeTextAt(position, subtitleStyle.offsetMillis)
+                ?: controller.activeEmbeddedCueText
+            if (!heroOpeningActive && !pipMode) {
+                SubtitleOverlay(
+                    text = activeSubtitleText,
+                    style = subtitleStyle,
+                    controlsVisible = playbackControlsVisible,
+                    fullscreen = fullscreen,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
             val error = resolutionError ?: controller.errorMessage.takeUnless { resolving }
             if (!heroOpeningActive) {
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
@@ -1233,6 +1267,8 @@ fun PlayerScreen(
                         onEnterPip = onEnterPip,
                         onPanel = { togglePanel(it) },
                         onToggleFullscreen = onFullscreen,
+                        onSubtitle = { togglePanel(SubtitlePanel) },
+                        subtitleActive = hasActiveSubtitle,
                     )
                 }
             }
@@ -1493,6 +1529,33 @@ fun PlayerScreen(
                                     controlsVisible = true
                                 },
                             )
+                        } else if (activePanelName == SubtitlePanel) {
+                            SubtitleAndTracksPanelContent(
+                                externalTrack = externalSubtitle,
+                                externalNotice = subtitleNotice,
+                                audioTracks = controller.audioTracks,
+                                embeddedSubtitles = controller.embeddedSubtitleTracks,
+                                style = subtitleStyle,
+                                onImportExternal = {
+                                    subtitlePicker.launch(arrayOf("*/*"))
+                                },
+                                onClearExternal = {
+                                    externalSubtitle = null
+                                    subtitleNotice = null
+                                },
+                                onSelectAudio = { option ->
+                                    controller.selectAudioTrack(option)
+                                    feedback = GestureFeedback("音轨：${option.label}")
+                                },
+                                onSelectEmbeddedSubtitle = { option ->
+                                    controller.selectEmbeddedSubtitleTrack(option)
+                                    feedback = GestureFeedback(if (option == null) "已关闭内嵌字幕" else "字幕：${option.label}")
+                                },
+                                onStyleChange = { updated ->
+                                    subtitleStyle = updated
+                                    SubtitleStylePreferences.write(context, updated)
+                                },
+                            )
                         } else if (activePanelName == IntroSettingsPanel) {
                             val remainingMillis = (knownDuration - position).coerceAtLeast(0L)
                             IntroSkipSettings(
@@ -1690,6 +1753,8 @@ fun PlayerScreen(
                     onPanel = { togglePanel(it) },
                     onToggleFullscreen = onFullscreen,
                     onIntroSettings = { togglePanel(IntroSettingsPanel) },
+                    onSubtitle = { togglePanel(SubtitlePanel) },
+                    subtitleActive = hasActiveSubtitle,
                 )
             }
         }
