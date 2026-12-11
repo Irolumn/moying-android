@@ -92,4 +92,19 @@ class LiquidGlassOpticsTest {
         assertTrue(fastX > 1.38f && fastX <= 1.75f)
         assertTrue(fastY < 1.38f && fastY >= 0.78f)
     }
+
+    @Test
+    fun performanceModeAndLightDeadband_reduceOffscreenLayersAndIgnoreMicroJitter() {
+        val base = Offset(0.707f, 0.707f)
+        assertFalse(highlightLightChanged(base, Offset(0.709f, 0.706f)))
+        assertTrue(highlightLightChanged(base, Offset(0.720f, 0.707f)))
+
+        assertNull(defaultLiquidGlassShadow(CatalogGlassStyle.SLIDER_THUMB, isDark = false, lowPower = true))
+        val standardScroll = requireNotNull(defaultLiquidGlassShadow(CatalogGlassStyle.SCROLL, isDark = false, lowPower = false))
+        val lowPowerScroll = requireNotNull(defaultLiquidGlassShadow(CatalogGlassStyle.SCROLL, isDark = false, lowPower = true))
+        assertTrue(lowPowerScroll.radius < standardScroll.radius)
+
+        assertNull(defaultLiquidGlassInnerShadow(CatalogGlassStyle.OSHIN_CONTROL, isDark = false, lowPower = true))
+        assertNull(defaultLiquidGlassHighlight(CatalogGlassStyle.OSHIN_CONTROL, isDark = false, GlassTuning.Default, base, lowPower = true))
+    }
 }

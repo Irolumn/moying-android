@@ -1,5 +1,6 @@
 package com.moying.app
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -9,14 +10,56 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 
 private const val GlassFollowsTiltKey = "glass-light-follows-tilt"
 private const val GlassLightAngleKey = "glass-light-angle"
+private const val GlassPerformanceModeKey = "glass-performance-mode"
 private const val DefaultGlassLightAngle = 45f
 internal const val MaxGlassLightAngle = 359L
+
+/** 临时缓存总上限预算拆解（在线播放缓存 + 海报缩略图缓存之和不超过用户所选上限）。 */
+internal data class CacheBudgetAllocation(
+    val totalMaxBytes: Long,
+    val playbackBudgetBytes: Long,
+    val posterBudgetBytes: Long,
+    val posterTrimTargetBytes: Long,
+)
+
+internal object CacheLimitTuning {
+    val OptionsMb = listOf(128, 256, 512, 1024, 2048)
+    const val DefaultLimitMb = 256
+    private const val MiB = 1024L * 1024L
+
+    fun normalizeLimitMb(limitMb: Int): Int =
+        OptionsMb.minByOrNull { kotlin.math.abs(it - limitMb) } ?: DefaultLimitMb
+
+    fun indexForLimitMb(limitMb: Int): Int =
+        OptionsMb.indexOf(normalizeLimitMb(limitMb)).coerceAtLeast(0)
+
+    fun limitMbForIndex(index: Int): Int =
+        OptionsMb[index.coerceIn(0, OptionsMb.lastIndex)]
+
+    fun formatLimitLabel(limitMb: Int): String =
+        if (limitMb >= 1024 && limitMb % 1024 == 0) "${limitMb / 1024} GB" else "$limitMb MB"
+
+    fun allocateCacheBudget(limitMb: Int): CacheBudgetAllocation {
+        val safeMb = limitMb.coerceIn(OptionsMb.first(), OptionsMb.last())
+        val total = safeMb.toLong() * MiB
+        val poster = (total / 4L).coerceIn(32L * MiB, 256L * MiB)
+        val playback = (total - poster).coerceAtLeast(64L * MiB)
+        val posterTrim = (poster * 85L) / 100L
+        return CacheBudgetAllocation(
+            totalMaxBytes = total,
+            playbackBudgetBytes = playback,
+            posterBudgetBytes = poster,
+            posterTrimTargetBytes = posterTrim,
+        )
+    }
+}
 
 enum class AppThemeMode(val label: String) {
     DARK("深色"), LIGHT("浅色"), SYSTEM("跟随系统")
@@ -155,6 +198,7 @@ internal object PlaybackNetworkPreferences {
     private const val PlaybackEngineKey = "playback-engine"
     private const val DownloadConcurrencyKey = "download-concurrency"
     private const val MultiStreamBufferKey = "multi-stream-buffer"
+    private const val CacheLimitMbKey = "temp-cache-limit-mb"
 
     /** 默认仅 Wi-Fi 预缓存，移动数据下只按播放进度缓存当前集。 */
     fun read(context: Context): Boolean =
@@ -228,6 +272,18 @@ internal object PlaybackNetworkPreferences {
 
     fun writeMultiStreamBuffer(context: Context, enabled: Boolean) {
         context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putBoolean(MultiStreamBufferKey, enabled).apply()
+    }
+
+    /** 临时缓存总上限（MB），默认 256 MB，超额时自动淘汰最旧缓存。 */
+    fun readCacheLimitMb(context: Context): Int {
+        val raw = context.getSharedPreferences(FileName, Context.MODE_PRIVATE)
+            .getInt(CacheLimitMbKey, CacheLimitTuning.DefaultLimitMb)
+        return CacheLimitTuning.normalizeLimitMb(raw)
+    }
+
+    fun writeCacheLimitMb(context: Context, limitMb: Int) {
+        val safe = CacheLimitTuning.normalizeLimitMb(limitMb)
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putInt(CacheLimitMbKey, safe).apply()
     }
 }
 
@@ -353,6 +409,17 @@ class AppAppearanceState internal constructor(private val context: Context) {
         get() = if (selectedIconPack == IconPack.FOLLOW_THEME) selectedStylePack.defaultIconPack else selectedIconPack
     private var selectedNavigationGlassEnabled by mutableStateOf(preferences.getBoolean("navigation-glass-enabled", true))
     val navigationGlassEnabled: Boolean get() = selectedNavigationGlassEnabled
+    private val defaultLowPowerGlass = runCatching {
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+    }.getOrDefault(false)
+    private var selectedGlassPerformanceMode by mutableStateOf(
+        if (preferences.contains(GlassPerformanceModeKey)) {
+            preferences.getBoolean(GlassPerformanceModeKey, defaultLowPowerGlass)
+        } else {
+            defaultLowPowerGlass
+        },
+    )
+    val glassPerformanceMode: Boolean get() = selectedGlassPerformanceMode
     var customImageUri by mutableStateOf(preferences.getString("background-image", "").orEmpty())
         private set
     private var selectedBackground by mutableStateOf(readBackground())
@@ -379,6 +446,8 @@ class AppAppearanceState internal constructor(private val context: Context) {
     val downloadConcurrency: DownloadConcurrencyMode get() = selectedDownloadConcurrency
     private var selectedMultiStreamBuffer by mutableStateOf(PlaybackNetworkPreferences.readMultiStreamBuffer(context))
     val multiStreamBuffer: Boolean get() = selectedMultiStreamBuffer
+    private var selectedCacheLimitMb by mutableIntStateOf(PlaybackNetworkPreferences.readCacheLimitMb(context))
+    val cacheLimitMb: Int get() = selectedCacheLimitMb
     private var selectedWallpaperSoftness by mutableFloatStateOf(
         preferences.getFloat("wallpaper-softness", 0f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f,
     )
@@ -441,6 +510,19 @@ class AppAppearanceState internal constructor(private val context: Context) {
         if (selectedMultiStreamBuffer == enabled) return
         selectedMultiStreamBuffer = enabled
         PlaybackNetworkPreferences.writeMultiStreamBuffer(context, enabled)
+    }
+
+    fun setCacheLimitMb(limitMb: Int) {
+        val safe = CacheLimitTuning.normalizeLimitMb(limitMb)
+        if (selectedCacheLimitMb == safe) return
+        selectedCacheLimitMb = safe
+        PlaybackNetworkPreferences.writeCacheLimitMb(context, safe)
+    }
+
+    fun setGlassPerformanceMode(enabled: Boolean) {
+        if (selectedGlassPerformanceMode == enabled) return
+        selectedGlassPerformanceMode = enabled
+        preferences.edit().putBoolean(GlassPerformanceModeKey, enabled).apply()
     }
 
     fun setWallpaperSoftness(value: Float) {

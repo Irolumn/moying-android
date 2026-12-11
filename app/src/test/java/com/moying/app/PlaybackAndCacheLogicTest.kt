@@ -93,4 +93,26 @@ class PlaybackAndCacheLogicTest {
         assertEquals(2, prefix.resources.size)
         assertEquals("https://cdn.example.com/v/low/seg1.ts", prefix.resources[0].url)
     }
+
+    @Test
+    fun cacheLimitTuning_normalizesOptionsAndAllocatesBalancedBudgets() {
+        assertEquals(128, CacheLimitTuning.normalizeLimitMb(64))
+        assertEquals(256, CacheLimitTuning.normalizeLimitMb(250))
+        assertEquals(1024, CacheLimitTuning.normalizeLimitMb(900))
+        assertEquals(2048, CacheLimitTuning.normalizeLimitMb(4096))
+
+        assertEquals("128 MB", CacheLimitTuning.formatLimitLabel(128))
+        assertEquals("512 MB", CacheLimitTuning.formatLimitLabel(512))
+        assertEquals("1 GB", CacheLimitTuning.formatLimitLabel(1024))
+        assertEquals("2 GB", CacheLimitTuning.formatLimitLabel(2048))
+
+        CacheLimitTuning.OptionsMb.forEachIndexed { idx, mb ->
+            assertEquals(idx, CacheLimitTuning.indexForLimitMb(mb))
+            assertEquals(mb, CacheLimitTuning.limitMbForIndex(idx))
+            val alloc = CacheLimitTuning.allocateCacheBudget(mb)
+            assertEquals(mb.toLong() * 1024L * 1024L, alloc.totalMaxBytes)
+            assertEquals(alloc.totalMaxBytes, alloc.playbackBudgetBytes + alloc.posterBudgetBytes)
+            assertTrue(alloc.posterTrimTargetBytes in 1L until alloc.posterBudgetBytes)
+        }
+    }
 }

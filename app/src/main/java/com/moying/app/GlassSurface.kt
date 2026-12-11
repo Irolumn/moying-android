@@ -48,9 +48,10 @@ fun GlassSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val backdrop = LocalVideoBackdrop.current
+    val lowPower = LocalGlassPerformanceMode.current
     if (backdrop == null) {
-        val resolvedShadow = shadow ?: { defaultLiquidGlassShadow(style, Theme.isDark) }
-        val resolvedInnerShadow = innerShadow ?: { defaultLiquidGlassInnerShadow(style, Theme.isDark) }
+        val resolvedShadow = shadow ?: defaultLiquidGlassShadow(style, Theme.isDark, lowPower)?.let { s -> { s } }
+        val resolvedInnerShadow = if (lowPower) null else (innerShadow ?: defaultLiquidGlassInnerShadow(style, Theme.isDark, lowPower = false)?.let { s -> { s } })
         AmbientGlassSurface(
             modifier = modifier,
             shape = shape,
@@ -62,15 +63,16 @@ fun GlassSurface(
             pressTier = pressTier,
             shadow = resolvedShadow,
             innerShadow = resolvedInnerShadow,
-            highlight = highlight,
+            highlight = if (lowPower) null else highlight,
+            disableDefaultShadow = resolvedShadow == null,
             surfaceOverlay = surfaceOverlay,
             contentAlignment = contentAlignment,
             content = content,
         )
         return
     }
-    val resolvedVideoShadow = shadow ?: { defaultLiquidGlassShadow(style, isDark = true) }
-    val resolvedVideoInnerShadow = innerShadow ?: { defaultLiquidGlassInnerShadow(style, isDark = true) }
+    val resolvedVideoShadow = shadow ?: defaultLiquidGlassShadow(style, isDark = true, lowPower = lowPower)?.let { s -> { s } }
+    val resolvedVideoInnerShadow = if (lowPower) null else innerShadow
     // 输入面板底色；输出默认深色视频玻璃，浅色主题下仍托住恒白的播放文字。
     val videoTint = when {
         tint == Theme.Glass.Fill || tint == Theme.Colors.PlayerControls ->
@@ -93,7 +95,8 @@ fun GlassSurface(
                 pressTier = pressTier,
                 shadow = resolvedVideoShadow,
                 innerShadow = resolvedVideoInnerShadow,
-                highlight = highlight,
+                highlight = if (lowPower) null else highlight,
+                disableDefaultShadow = resolvedVideoShadow == null,
                 surfaceOverlay = surfaceOverlay,
                 contentAlignment = contentAlignment,
                 content = content,
@@ -116,9 +119,9 @@ fun GlassSurface(
     val deformation = if (pressDeformation) {
         Modifier.liquidGlassJelly(touchInteraction, tier = pressTier, swellScale = 1.08f, reducedMotion = reducedMotion)
     } else Modifier
-    val shadowModifier = Modifier.liquidGlassShadow({ shape }, resolvedVideoShadow)
-    val innerShadowModifier = Modifier.liquidGlassInnerShadow({ shape }, resolvedVideoInnerShadow)
-    val highlightModifier = if (highlight != null) Modifier.liquidGlassHighlight({ shape }, highlight) else Modifier
+    val shadowModifier = if (resolvedVideoShadow != null) Modifier.liquidGlassShadow({ shape }, resolvedVideoShadow) else Modifier
+    val innerShadowModifier = if (resolvedVideoInnerShadow != null) Modifier.liquidGlassInnerShadow({ shape }, resolvedVideoInnerShadow) else Modifier
+    val highlightModifier = if (!lowPower && highlight != null) Modifier.liquidGlassHighlight({ shape }, highlight) else Modifier
     Box(modifier.then(response).then(deformation).then(shadowModifier).onGloballyPositioned {
         coordinates = it
         surfaceBounds = Rect(it.localToRoot(Offset.Zero), Size(it.size.width.toFloat(), it.size.height.toFloat()))

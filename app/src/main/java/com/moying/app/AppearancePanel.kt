@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -29,11 +30,15 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 private enum class SettingsTab(val label: String) {
     APPEARANCE("外观"),
@@ -87,6 +92,21 @@ fun AppearancePanelContent(
             OfflineCacheManager.get(appContext).refreshAvailableSpace()
             clearNotice = if (freed > 0L) "已释放 ${formatSize(freed)} 临时缓存" else "当前已无待清理缓存"
             clearingCache = false
+        }
+    }
+    fun applyCacheLimitMb(limitMb: Int) {
+        val safeMb = CacheLimitTuning.normalizeLimitMb(limitMb)
+        appearance.setCacheLimitMb(safeMb)
+        panelScope.launch {
+            val freed = withContext(Dispatchers.IO) { AppStorageCleaner.applyCacheLimit(appContext, safeMb) }
+            cacheUsage = withContext(Dispatchers.IO) { AppStorageCleaner.measure(appContext) }
+            OfflineCacheManager.get(appContext).refreshAvailableSpace()
+            val label = CacheLimitTuning.formatLimitLabel(safeMb)
+            clearNotice = if (freed > 0L) {
+                "上限已调至 $label，已自动淘汰 ${formatSize(freed)} 最旧缓存"
+            } else {
+                "上限已设为 $label，超出后将自动清理最旧缓存"
+            }
         }
     }
     BackHandler(enabled = ready && subpage != null) { subpage = null }
@@ -164,6 +184,7 @@ fun AppearancePanelContent(
                     clearingCache = clearingCache,
                     clearNotice = clearNotice,
                     onClearCache = ::triggerClearCache,
+                    onSelectCacheLimit = ::applyCacheLimitMb,
                 )
             }
         }
@@ -404,60 +425,122 @@ private fun NetworkStorageTabBody(
     clearingCache: Boolean,
     clearNotice: String?,
     onClearCache: () -> Unit,
+    onSelectCacheLimit: (Int) -> Unit,
 ) {
     Column(
         Modifier.fillMaxWidth().verticalScroll(scrollState).padding(Theme.Space.Large),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
     ) {
-        AppearanceSection("临时缓存") {
+        AppearanceSection("存储与缓存") {
             val usage = cacheUsage
-            Row(
+            val limitMb = appearance.cacheLimitMb
+            val limitLabel = CacheLimitTuning.formatLimitLabel(limitMb)
+            val limitBytes = CacheLimitTuning.allocateCacheBudget(limitMb).totalMaxBytes
+            val playbackColor = Theme.Colors.Accent
+            val posterColor = if (Theme.isDark) Color(0xFFFFB84D) else Color(0xFFD98218)
+            val tempColor = Theme.Colors.Muted
+            val trackColor = Theme.Colors.Border.copy(alpha = if (Theme.isDark) 0.48f else 0.58f)
+
+            Column(
                 Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
             ) {
-                Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
-                    AppText("清理临时缓存", style = Theme.Type.Body)
-                    AppText(
-                        if (usage == null) "正在统计缓存占用…"
-                        else "播放缓存 ${formatSize(usage.playbackBytes)} · 海报与临时 ${formatSize(usage.posterBytes + usage.tempBytes)}",
-                        style = Theme.Type.NumericCaption,
-                        color = Theme.Colors.Secondary,
-                    )
-                    AppText(
-                        clearNotice ?: "自动限额 256 MB，不影响离线剧集、片源与观看记录",
-                        style = Theme.Type.Caption,
-                        color = if (clearNotice != null) Theme.Colors.Accent else Theme.Colors.Muted,
-                    )
-                }
-                val canClear = !clearingCache && (usage == null || usage.clearableBytes > 0L)
-                val pillShape = RoundedCornerShape(Theme.Radius.Pill)
-                AmbientGlassSurface(
-                    shape = pillShape,
-                    tint = if (canClear) Theme.Colors.AccentSurface else Theme.Glass.Fill,
-                    lightResponse = canClear,
-                    style = CatalogGlassStyle.OSHIN_CONTROL,
-                    pressDeformation = canClear,
-                    pressTier = JellyPressTier.LIGHT,
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                 ) {
-                    Box(
-                        Modifier.heightIn(min = 38.dp)
-                            .hapticClickable(enabled = canClear, pressScale = false, onClick = onClearCache)
-                            .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.XSmall),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
+                        AppText("临时缓存占用", style = Theme.Type.Body)
                         AppText(
-                            when {
-                                clearingCache -> "清理中"
-                                usage != null && usage.clearableBytes == 0L -> "已清理"
-                                else -> "清理"
-                            },
-                            style = Theme.Type.Label,
-                            color = if (canClear) Theme.Colors.Accent else Theme.Colors.Muted,
+                            if (usage == null) "正在统计缓存占用…"
+                            else "已用 ${formatSize(usage.clearableBytes)} / 上限 $limitLabel",
+                            style = Theme.Type.NumericCaption,
+                            color = Theme.Colors.Secondary,
+                        )
+                        AppText(
+                            clearNotice ?: "超额自动按最旧淘汰，不影响离线剧集、片源与观看记录",
+                            style = Theme.Type.Caption,
+                            color = if (clearNotice != null) Theme.Colors.Accent else Theme.Colors.Muted,
+                        )
+                    }
+                    val canClear = !clearingCache && (usage == null || usage.clearableBytes > 0L)
+                    val pillShape = RoundedCornerShape(Theme.Radius.Pill)
+                    AmbientGlassSurface(
+                        shape = pillShape,
+                        tint = if (canClear) Theme.Colors.AccentSurface else Theme.Glass.Fill,
+                        lightResponse = canClear,
+                        style = CatalogGlassStyle.OSHIN_CONTROL,
+                        pressDeformation = canClear,
+                        pressTier = JellyPressTier.LIGHT,
+                    ) {
+                        Box(
+                            Modifier.heightIn(min = 38.dp)
+                                .hapticClickable(enabled = canClear, pressScale = false, onClick = onClearCache)
+                                .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.XSmall),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AppText(
+                                when {
+                                    clearingCache -> "清理中"
+                                    usage != null && usage.clearableBytes == 0L -> "已清理"
+                                    else -> "清理"
+                                },
+                                style = Theme.Type.Label,
+                                color = if (canClear) Theme.Colors.Accent else Theme.Colors.Muted,
+                            )
+                        }
+                    }
+                }
+
+                // 分项占比进度条：直观展示在线播放、海报与临时文件相对于所选上限的占用。
+                Canvas(
+                    Modifier.fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill)),
+                ) {
+                    drawRect(trackColor)
+                    if (usage != null && limitBytes > 0L) {
+                        val denom = maxOf(limitBytes, usage.clearableBytes).toFloat()
+                        var cursor = 0f
+                        fun drawSegment(bytes: Long, color: Color) {
+                            if (bytes <= 0L) return
+                            val segWidth = (size.width * (bytes.toFloat() / denom))
+                                .coerceAtLeast(3.dp.toPx())
+                                .coerceAtMost((size.width - cursor).coerceAtLeast(0f))
+                            if (segWidth > 0f) {
+                                drawRect(color, topLeft = Offset(cursor, 0f), size = Size(segWidth, size.height))
+                                cursor += segWidth
+                            }
+                        }
+                        drawSegment(usage.playbackBytes, playbackColor)
+                        drawSegment(usage.posterBytes, posterColor)
+                        drawSegment(usage.tempBytes, tempColor)
+                    }
+                }
+
+                if (usage != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StorageBreakdownRow(playbackColor, "在线播放缓存", formatSize(usage.playbackBytes))
+                        StorageBreakdownRow(posterColor, "海报缩略图缓存", formatSize(usage.posterBytes))
+                        if (usage.tempBytes > 0L) {
+                            StorageBreakdownRow(tempColor, "片头识别临时文件", formatSize(usage.tempBytes))
+                        }
+                        StorageBreakdownRow(
+                            dotColor = Theme.Colors.Secondary.copy(alpha = 0.55f),
+                            label = "离线下载剧集（独立保留）",
+                            value = formatSize(usage.offlineBytes),
+                            muted = true,
                         )
                     }
                 }
             }
+
+            SettingsDivider()
+            CacheLimitSlider(
+                currentLimitMb = limitMb,
+                onCommitLimitMb = onSelectCacheLimit,
+            )
         }
         AppearanceSection("在线播放") {
             MoyingSwitch(
@@ -544,6 +627,104 @@ internal fun AppearanceSection(title: String? = null, content: @Composable Colum
             style = CatalogGlassStyle.SCROLL,
         ) {
             Column(Modifier.fillMaxWidth(), content = content)
+        }
+    }
+}
+
+@Composable
+private fun StorageBreakdownRow(
+    dotColor: Color,
+    label: String,
+    value: String,
+    muted: Boolean = false,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+    ) {
+        Box(
+            Modifier.size(8.dp)
+                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                .background(dotColor),
+        )
+        AppText(
+            label,
+            style = Theme.Type.Caption,
+            color = if (muted) Theme.Colors.Muted else Theme.Colors.Secondary,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+        )
+        AppText(
+            value,
+            style = Theme.Type.NumericCaption,
+            color = if (muted) Theme.Colors.Muted else Theme.Colors.Text,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun CacheLimitSlider(
+    currentLimitMb: Int,
+    onCommitLimitMb: (Int) -> Unit,
+) {
+    val maxIndex = CacheLimitTuning.OptionsMb.lastIndex
+    val savedIndex = CacheLimitTuning.indexForLimitMb(currentLimitMb)
+    var previewIndex by remember(currentLimitMb) { mutableStateOf<Int?>(null) }
+    val shownIndex = previewIndex ?: savedIndex
+    val shownLimitMb = CacheLimitTuning.limitMbForIndex(shownIndex)
+    val detentFractions = remember(maxIndex) {
+        (0..maxIndex).map { it.toFloat() / maxIndex.coerceAtLeast(1).toFloat() }
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            AppText("最大临时缓存上限", style = Theme.Type.Body)
+            AppText(
+                CacheLimitTuning.formatLimitLabel(shownLimitMb),
+                style = Theme.Type.NumericLabel,
+                color = Theme.Colors.Accent,
+            )
+        }
+        LiquidSlider(
+            position = (shownIndex * 100L),
+            duration = (maxIndex * 100L),
+            onSeek = { raw ->
+                val snapped = (raw / 100f).roundToInt().coerceIn(0, maxIndex)
+                previewIndex = null
+                onCommitLimitMb(CacheLimitTuning.limitMbForIndex(snapped))
+            },
+            contentLabel = "最大临时缓存上限",
+            describeValue = { raw ->
+                val snapped = (raw / 100f).roundToInt().coerceIn(0, maxIndex)
+                CacheLimitTuning.formatLimitLabel(CacheLimitTuning.limitMbForIndex(snapped))
+            },
+            onPreviewChange = { raw ->
+                previewIndex = raw?.let { (it / 100f).roundToInt().coerceIn(0, maxIndex) }
+            },
+            detentFractions = detentFractions,
+            markerFractions = detentFractions,
+            skin = SliderSkin.LIQUID_GLASS,
+        )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            CacheLimitTuning.OptionsMb.forEachIndexed { idx, mb ->
+                val active = idx == shownIndex
+                AppText(
+                    if (mb >= 1024) "${mb / 1024}G" else "${mb}M",
+                    style = Theme.Type.NumericMicro,
+                    color = if (active) Theme.Colors.Accent else Theme.Colors.Muted,
+                )
+            }
         }
     }
 }

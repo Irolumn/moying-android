@@ -25,6 +25,7 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -58,6 +59,16 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.ceil
+
+/** 流畅性能模式开关：中低 RAM 设备默认开启，也可在设置中手动切换，减少离屏图层与单卡背景采样开销。 */
+internal val LocalGlassPerformanceMode = staticCompositionLocalOf { false }
+
+/** 倾斜高光向量量化死区：过滤陀螺仪微抖，避免静止或微晃时 120Hz 反复重录 HighlightLayer。 */
+internal const val HighlightLightQuantizeEpsilon = 0.006f
+
+internal fun highlightLightChanged(previous: Offset, current: Offset): Boolean =
+    abs(previous.x - current.x) > HighlightLightQuantizeEpsilon ||
+        abs(previous.y - current.y) > HighlightLightQuantizeEpsilon
 
 /** 中空外投影几何布局（供单元测试与 ShadowNode 共用）。 */
 internal data class HollowShadowLayout(
@@ -125,50 +136,52 @@ data class LiquidGlassHighlight(
         get() = if (mode == LiquidGlassHighlightMode.DEFAULT_PLUS) BlendMode.Plus else DrawScope.DefaultBlendMode
 }
 
-/** 按材质预设与深浅模式生成 Kyant0 风格默认中空外投影。 */
+/** 按材质预设与深浅模式生成 Kyant0 风格默认中空外投影；流畅模式下收缩模糊半径并省去嵌套小胶囊外影以降低离屏带宽。 */
 internal fun defaultLiquidGlassShadow(
     style: CatalogGlassStyle,
     isDark: Boolean,
+    lowPower: Boolean = false,
 ): LiquidGlassShadow? = when (style) {
     CatalogGlassStyle.OSHIN_POSTER, CatalogGlassStyle.SLIDER_TRACK, CatalogGlassStyle.PLAYGROUND -> null
-    CatalogGlassStyle.SLIDER_THUMB -> LiquidGlassShadow(
+    CatalogGlassStyle.SLIDER_THUMB -> if (lowPower) null else LiquidGlassShadow(
         radius = 4.dp,
         offset = DpOffset(0.dp, 1.5.dp),
         color = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f),
     )
     CatalogGlassStyle.OSHIN_CONTROL -> LiquidGlassShadow(
-        radius = 11.dp,
-        offset = DpOffset(0.dp, 2.5.dp),
+        radius = if (lowPower) 6.dp else 11.dp,
+        offset = DpOffset(0.dp, if (lowPower) 1.5.dp else 2.5.dp),
         color = Color.Black.copy(alpha = if (isDark) 0.30f else 0.14f),
     )
     CatalogGlassStyle.SCROLL -> LiquidGlassShadow(
-        radius = 16.dp,
-        offset = DpOffset(0.dp, 3.dp),
+        radius = if (lowPower) 9.dp else 16.dp,
+        offset = DpOffset(0.dp, if (lowPower) 2.dp else 3.dp),
         color = Color.Black.copy(alpha = if (isDark) 0.28f else 0.12f),
     )
     CatalogGlassStyle.BOTTOM_TABS -> LiquidGlassShadow(
-        radius = 22.dp,
-        offset = DpOffset(0.dp, 4.dp),
+        radius = if (lowPower) 12.dp else 22.dp,
+        offset = DpOffset(0.dp, if (lowPower) 2.5.dp else 4.dp),
         color = Color.Black.copy(alpha = if (isDark) 0.38f else 0.15f),
     )
     CatalogGlassStyle.OSHIN_PANEL -> LiquidGlassShadow(
-        radius = 26.dp,
-        offset = DpOffset(0.dp, 5.dp),
+        radius = if (lowPower) 14.dp else 26.dp,
+        offset = DpOffset(0.dp, if (lowPower) 3.dp else 5.dp),
         color = Color.Black.copy(alpha = if (isDark) 0.42f else 0.16f),
     )
     CatalogGlassStyle.DEFAULT -> LiquidGlassShadow(
-        radius = 14.dp,
-        offset = DpOffset(0.dp, 2.5.dp),
+        radius = if (lowPower) 8.dp else 14.dp,
+        offset = DpOffset(0.dp, if (lowPower) 2.dp else 2.5.dp),
         color = Color.Black.copy(alpha = if (isDark) 0.24f else 0.11f),
     )
 }
 
-/** 浅色模式下为小型液态按钮和胶囊补上克制的内壁厚度阴影，解决纯色亮底边界感弱的问题。 */
+/** 浅色模式下为小型液态按钮和胶囊补上克制的内壁厚度阴影；流畅模式跳过以省去每张卡片一层 Offscreen BlurEffect。 */
 internal fun defaultLiquidGlassInnerShadow(
     style: CatalogGlassStyle,
     isDark: Boolean,
+    lowPower: Boolean = false,
 ): LiquidGlassInnerShadow? = when {
-    isDark -> null
+    isDark || lowPower -> null
     style == CatalogGlassStyle.OSHIN_CONTROL -> LiquidGlassInnerShadow(
         radius = 5.dp,
         offset = DpOffset(0.dp, 1.5.dp),
@@ -187,14 +200,15 @@ internal fun defaultLiquidGlassInnerShadow(
     else -> null
 }
 
-/** 按材质预设、深浅模式与用户高光滑块生成 Kyant0 柔化定向高光。 */
+/** 按材质预设、深浅模式与用户高光滑块生成 Kyant0 柔化定向高光；流畅模式返回 null 并回退至单 Pass 着色器内高光。 */
 internal fun defaultLiquidGlassHighlight(
     style: CatalogGlassStyle,
     isDark: Boolean,
     tuning: GlassTuning,
     lightDirection: Offset,
+    lowPower: Boolean = false,
 ): LiquidGlassHighlight? {
-    if (style == CatalogGlassStyle.OSHIN_POSTER || style == CatalogGlassStyle.SLIDER_TRACK || style == CatalogGlassStyle.PLAYGROUND) {
+    if (lowPower || style == CatalogGlassStyle.OSHIN_POSTER || style == CatalogGlassStyle.SLIDER_TRACK || style == CatalogGlassStyle.PLAYGROUND) {
         return null
     }
     val highlightScale = if (style.isTunable) (tuning.highlight * 2f).coerceIn(0f, 1.6f) else 1f
@@ -319,12 +333,16 @@ private class LiquidGlassShadowNode(
     private var lastColorArgb = 0
     private var lastLayout = HollowShadowLayout(0f, 0f, 1, 1)
 
+    private fun ensureLayer(): GraphicsLayer = shadowLayer ?: requireGraphicsContext().createGraphicsLayer().apply {
+        compositingStrategy = CompositingStrategy.Offscreen
+    }.also { shadowLayer = it }
+
     override fun ContentDrawScope.draw() {
         val current = shadow()
-        val layer = shadowLayer
-        if (current != null && layer != null && current.alpha > 0.001f && size.width > 0f && size.height > 0f) {
+        if (current != null && current.alpha > 0.001f && size.width > 0f && size.height > 0f) {
             val radiusPx = current.radius.toPx()
             if (radiusPx > 0.01f) {
+                val layer = ensureLayer()
                 val offsetX = current.offset.x.toPx()
                 val offsetY = current.offset.y.toPx()
                 val outline = shape().createOutline(size, layoutDirection, this)
@@ -364,12 +382,6 @@ private class LiquidGlassShadowNode(
             }
         }
         drawContent()
-    }
-
-    override fun onAttach() {
-        shadowLayer = requireGraphicsContext().createGraphicsLayer().apply {
-            compositingStrategy = CompositingStrategy.Offscreen
-        }
     }
 
     override fun onDetach() {
@@ -431,14 +443,18 @@ private class LiquidGlassInnerShadowNode(
     private var lastOffsetY = Float.NaN
     private var lastColorArgb = 0
 
+    private fun ensureLayer(): GraphicsLayer = shadowLayer ?: requireGraphicsContext().createGraphicsLayer().apply {
+        compositingStrategy = CompositingStrategy.Offscreen
+    }.also { shadowLayer = it }
+
     override fun ContentDrawScope.draw() {
         drawContent()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val current = shadow() ?: return
-        val layer = shadowLayer ?: return
         if (current.alpha <= 0.001f || size.width <= 0f || size.height <= 0f) return
         val radiusPx = current.radius.toPx()
         if (radiusPx <= 0.01f) return
+        val layer = ensureLayer()
         val offsetX = current.offset.x.toPx()
         val offsetY = current.offset.y.toPx()
         val outline = shape().createOutline(size, layoutDirection, this)
@@ -482,12 +498,6 @@ private class LiquidGlassInnerShadowNode(
         canvas.clipOutlineCompat(outline, path)
         drawLayer(layer)
         canvas.restore()
-    }
-
-    override fun onAttach() {
-        shadowLayer = requireGraphicsContext().createGraphicsLayer().apply {
-            compositingStrategy = CompositingStrategy.Offscreen
-        }
     }
 
     override fun onDetach() {
@@ -552,17 +562,32 @@ private class LiquidGlassHighlightNode(
     private var lastOutline: Outline? = null
     private var lastHighlight: LiquidGlassHighlight? = null
 
+    private fun ensureLayer(): GraphicsLayer = highlightLayer ?: requireGraphicsContext().createGraphicsLayer().also {
+        highlightLayer = it
+    }
+
+    private fun highlightConfigChanged(prev: LiquidGlassHighlight?, curr: LiquidGlassHighlight): Boolean {
+        if (prev == null) return true
+        return prev.width != curr.width ||
+            prev.blurRadius != curr.blurRadius ||
+            prev.mode != curr.mode ||
+            prev.color != curr.color ||
+            prev.falloff != curr.falloff ||
+            prev.darkWeight != curr.darkWeight ||
+            highlightLightChanged(prev.lightDirection, curr.lightDirection)
+    }
+
     override fun ContentDrawScope.draw() {
         drawContent()
         val current = highlight() ?: return
-        val layer = highlightLayer ?: return
         if (current.alpha <= 0.001f || current.width.value <= 0f || size.width <= 0f || size.height <= 0f) return
+        val layer = ensureLayer()
 
         val outline = shape().createOutline(size, layoutDirection, this)
         val path = if (outline is Outline.Rounded) {
             clipPath ?: Path().also { clipPath = it }
         } else null
-        val dirty = size != lastSize || outline != lastOutline || current != lastHighlight
+        val dirty = size != lastSize || outline != lastOutline || highlightConfigChanged(lastHighlight, current)
         if (dirty) {
             configurePaint(current, outline)
             val safeSize = IntSize(
@@ -625,10 +650,6 @@ private class LiquidGlassHighlightNode(
         } else {
             paint.shader = null
         }
-    }
-
-    override fun onAttach() {
-        highlightLayer = requireGraphicsContext().createGraphicsLayer()
     }
 
     override fun onDetach() {

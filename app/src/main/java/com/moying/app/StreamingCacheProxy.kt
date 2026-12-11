@@ -107,9 +107,12 @@ internal data class OfflineCacheOwner(val url: String, val contentKey: String, v
 internal class StreamingCacheProxy(
     context: Context,
     private val offlinePolicyOverride: (() -> Boolean)? = null,
-    private val playbackBudgetBytes: Long = StreamCacheTuning.BudgetBytes,
+    playbackBudgetBytes: Long = CacheLimitTuning.allocateCacheBudget(
+        PlaybackNetworkPreferences.readCacheLimitMb(context.applicationContext),
+    ).playbackBudgetBytes,
     private val diskAvailableBytesOverride: (() -> Long)? = null,
 ) : Closeable {
+    @Volatile private var playbackBudgetBytes: Long = playbackBudgetBytes.coerceAtLeast(1L)
     private data class RequestIdentity(val url: String, val fingerprint: String)
 
     private class Entry(val request: RequestIdentity, val id: String, initialDir: File, headers: Map<String, String>?) {
@@ -2953,7 +2956,8 @@ internal class StreamingCacheProxy(
         bytes: Long = 0L,
         diskBytes: Long = bytes,
     ) {
-        val target = playbackBudgetBytes - min(StreamCacheTuning.CurrentAheadBytes, playbackBudgetBytes / 4)
+        val target = (playbackBudgetBytes - min(StreamCacheTuning.CurrentAheadBytes, playbackBudgetBytes / 4))
+            .coerceAtLeast(0L)
         fun needsSpace() = !diskHasSpace(diskBytes) || (!offline && playbackBytes.get() + bytes > target)
         if (!needsSpace()) return
         val candidates = entries.values.filter {
@@ -2998,6 +3002,17 @@ internal class StreamingCacheProxy(
                 }
             }
         }
+    }
+
+    /** 运行时动态调整在线播放缓存上限，并在超出新上限时立即按最旧优先逐出，返回释放字节数。 */
+    fun updatePlaybackBudget(budgetBytes: Long): Long {
+        val safe = budgetBytes.coerceAtLeast(1L)
+        playbackBudgetBytes = safe
+        val before = playbackBytes.get()
+        if (before > safe) {
+            trim(null)
+        }
+        return (before - playbackBytes.get()).coerceAtLeast(0L)
     }
 
     override fun close() {
@@ -3069,6 +3084,20 @@ internal object AppStorageCleaner {
         freed += runCatching { proxy.clearPlaybackCache() }.getOrDefault(0L)
         freed += runCatching { PosterLoader.clearDiskCache(app) }.getOrDefault(0L)
         freed += runCatching { IntroAudioExtractor.purgeOrphanTempFiles(app) }.getOrDefault(0L)
+        return freed
+    }
+
+    /** 持久化新的临时缓存上限并立即按最旧优先裁剪超额缓存，返回当次自动释放的字节数。 */
+    fun applyCacheLimit(context: Context, limitMb: Int): Long {
+        val app = context.applicationContext
+        val safeMb = CacheLimitTuning.normalizeLimitMb(limitMb)
+        PlaybackNetworkPreferences.writeCacheLimitMb(app, safeMb)
+        val allocation = CacheLimitTuning.allocateCacheBudget(safeMb)
+        var freed = 0L
+        freed += runCatching { StreamingCacheProxy.get(app).updatePlaybackBudget(allocation.playbackBudgetBytes) }.getOrDefault(0L)
+        freed += runCatching {
+            PosterLoader.updateDiskBudget(app, allocation.posterBudgetBytes, allocation.posterTrimTargetBytes)
+        }.getOrDefault(0L)
         return freed
     }
 }

@@ -1,0 +1,55 @@
+# Moying Android Baseline Profile
+# Pre-compiles cold startup, Home poster-grid scrolling, Liquid Glass shader/layer
+# hot paths, and playback/cache session startup on ART (Android 9+).
+
+# App entry, appearance, theme & shell overlays
+HSPLcom/moying/app/MainActivity;->**(**)**
+HSPLcom/moying/app/MainActivity$**;->**(**)**
+HSPLcom/moying/app/AppAppearance*;->**(**)**
+HSPLcom/moying/app/AppBackground*;->**(**)**
+HSPLcom/moying/app/AppShellOverlays*;->**(**)**
+HSPLcom/moying/app/Theme*;->**(**)**
+HSPLcom/moying/app/WindowLayout*;->**(**)**
+HSPLcom/moying/app/ScreenPagerState*;->**(**)**
+
+# Home grid, poster loading & shimmer scroll paths
+HSPLcom/moying/app/HomeScreen*;->**(**)**
+HSPLcom/moying/app/HomeState*;->**(**)**
+HSPLcom/moying/app/PlaygroundMovieCard*;->**(**)**
+HSPLcom/moying/app/PosterLoader*;->**(**)**
+HSPLcom/moying/app/Components*;->**(**)**
+HSPLcom/moying/app/AppleMotion*;->**(**)**
+HSPLcom/moying/app/ScrollGlassContainer*;->**(**)**
+HSPLcom/moying/app/ScrollNavigationState*;->**(**)**
+HSPLcom/moying/app/CatalogFilters*;->**(**)**
+HSPLcom/moying/app/CategoryTabs*;->**(**)**
+HSPLcom/moying/app/HistoryScreen*;->**(**)**
+
+# Liquid Glass rendering & interaction hot paths
+HSPLcom/moying/app/AmbientGlass*;->**(**)**
+HSPLcom/moying/app/AmbientBackdrop*;->**(**)**
+HSPLcom/moying/app/GlassSurface*;->**(**)**
+HSPLcom/moying/app/LiquidGlassOptics*;->**(**)**
+HSPLcom/moying/app/LiquidGlassShadow*;->**(**)**
+HSPLcom/moying/app/LiquidGlassInnerShadow*;->**(**)**
+HSPLcom/moying/app/LiquidGlassHighlight*;->**(**)**
+HSPLcom/moying/app/LiquidTouchSpotlight*;->**(**)**
+HSPLcom/moying/app/NavigationGlassEffect*;->**(**)**
+HSPLcom/moying/app/NavLiquidGlass*;->**(**)**
+HSPLcom/moying/app/PageBackdrop*;->**(**)**
+HSPLcom/moying/app/GlassTouchInteraction*;->**(**)**
+HSPLcom/moying/app/GlassLight*;->**(**)**
+HSPLcom/moying/app/GlassTuning*;->**(**)**
+HSPLcom/moying/app/CatalogGlassStyle*;->**(**)**
+HSPLcom/moying/app/LiquidSlider*;->**(**)**
+HSPLcom/moying/app/LiquidToggle*;->**(**)**
+HSPLcom/moying/app/LiquidMorphGlass*;->**(**)**
+HSPLcom/moying/app/CapsulePanel*;->**(**)**
+
+# Playback & cache repository hot paths
+HSPLcom/moying/app/PlayerScreen*;->**(**)**
+HSPLcom/moying/app/PlayerControls*;->**(**)**
+HSPLcom/moying/app/PlaybackSession*;->**(**)**
+HSPLcom/moying/app/StreamingCacheProxy*;->**(**)**
+HSPLcom/moying/app/TvBoxMovieRepository*;->**(**)**
+HSPLcom/moying/app/OfflineCacheManager*;->**(**)**

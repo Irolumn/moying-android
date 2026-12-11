@@ -171,9 +171,10 @@ internal fun PlaybackHistoryGlassContainer(
 
     val cardShape = RoundedCornerShape(cardRadius)
     val isDarkCard = Theme.isDark
+    val lowPowerCard = LocalGlassPerformanceMode.current
     Box(
         modifier.fillMaxWidth()
-            .liquidGlassShadow({ cardShape }) { defaultLiquidGlassShadow(CatalogGlassStyle.SCROLL, isDarkCard) }
+            .liquidGlassShadow({ cardShape }) { defaultLiquidGlassShadow(CatalogGlassStyle.SCROLL, isDarkCard, lowPowerCard) }
             .clip(cardShape),
     ) {
         if (allowSwipe && swipeOffset.value < -4f) {
@@ -239,7 +240,7 @@ internal fun PlaybackHistoryGlassContainer(
                 .then(dragModifier),
             shape = cardShape,
             style = CatalogGlassStyle.SCROLL,
-            shadow = null,
+            disableDefaultShadow = true,
         ) {
             Row(
                 Modifier.fillMaxWidth()

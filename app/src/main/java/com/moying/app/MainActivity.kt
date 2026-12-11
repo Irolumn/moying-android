@@ -690,6 +690,7 @@ class MainActivity : ComponentActivity() {
             LocalWindowLayout provides windowLayout,
             LocalInteractionHaptics provides interactionHaptics,
             LocalReducedMotion provides reducedMotion,
+            LocalGlassPerformanceMode provides appearance.glassPerformanceMode,
             LocalConfirmDialogHost provides confirmDialogHost) {
         Box(Modifier.fillMaxSize().background(windowColor)) {
             PageBackdropHost(pageBackdrop, Modifier.fillMaxSize().nestedScroll(scrollNavigation.connection)
@@ -888,7 +889,7 @@ class MainActivity : ComponentActivity() {
                                 appearance.setSliderSkin(SliderSkin.FOLLOW_THEME)
                                 appearance.setIconPack(IconPack.FOLLOW_THEME)
                                 appearance.setNavigationGlassEnabled(true)
-                                appearance.setWallpaperSoftness(0.25f)
+                                appearance.setWallpaperSoftness(0f)
                                 appearance.resetAllGlassTuning()
                                 appearance.clearCustomImage()
                                 appearance.setBackground(AppBackgroundStyle.SOLID)

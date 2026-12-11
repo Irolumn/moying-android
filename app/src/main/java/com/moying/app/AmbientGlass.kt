@@ -110,9 +110,10 @@ internal fun AmbientGlassSurface(
     pressDeformation: Boolean = false,
     pressTier: JellyPressTier = JellyPressTier.FULL,
     panelExpansionProvider: (() -> Float)? = null,
-    shadow: (() -> LiquidGlassShadow?)? = { defaultLiquidGlassShadow(style, Theme.isDark) },
-    innerShadow: (() -> LiquidGlassInnerShadow?)? = { defaultLiquidGlassInnerShadow(style, Theme.isDark) },
+    shadow: (() -> LiquidGlassShadow?)? = null,
+    innerShadow: (() -> LiquidGlassInnerShadow?)? = null,
     highlight: (() -> LiquidGlassHighlight?)? = null,
+    disableDefaultShadow: Boolean = false,
     surfaceOverlay: (DrawScope.(Outline) -> Unit)? = null,
     contentAlignment: Alignment = Alignment.TopStart,
     content: @Composable BoxScope.() -> Unit,
@@ -122,23 +123,48 @@ internal fun AmbientGlassSurface(
     val tunable = style.isTunable
     val tuningState = LocalGlassTuning.current
     val light = LocalGlassLight.current
+    val lowPower = LocalGlassPerformanceMode.current
     // The poster and its lens share local coordinates and move as a unit.
     val posterStyle = style == CatalogGlassStyle.OSHIN_POSTER
     val alignedBackdrop = style == CatalogGlassStyle.PLAYGROUND || (posterStyle && posterMaterial != null)
-    val useExternalHighlight = highlight != null || (
-        !posterStyle &&
-            style != CatalogGlassStyle.PLAYGROUND &&
-            style != CatalogGlassStyle.SLIDER_TRACK &&
-            style != CatalogGlassStyle.SLIDER_THUMB
-        )
-    val effectiveHighlight: (() -> LiquidGlassHighlight?)? = highlight ?: if (useExternalHighlight) {
-        {
-            val currentTuning = if (tunable) tuningState.value else GlassTuning.Default
-            val currentLight = if (tunable && currentTuning.highlight > 0f) light.value
-            else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY)
-            defaultLiquidGlassHighlight(style, Theme.isDark, currentTuning, currentLight)
+    val effectiveShadow: (() -> LiquidGlassShadow?)? = when {
+        shadow != null -> shadow
+        disableDefaultShadow -> null
+        else -> {
+            val isDark = Theme.isDark
+            defaultLiquidGlassShadow(style, isDark, lowPower)?.let { resolved -> { resolved } }
         }
-    } else null
+    }
+    val effectiveInnerShadow: (() -> LiquidGlassInnerShadow?)? = when {
+        lowPower -> null
+        innerShadow != null -> innerShadow
+        else -> {
+            val isDark = Theme.isDark
+            defaultLiquidGlassInnerShadow(style, isDark, lowPower = false)?.let { resolved -> { resolved } }
+        }
+    }
+    // 流畅模式下跳过独立离屏 HighlightLayer，无缝回退至主着色器单 Pass 高光，少一层离屏渲染目标切换。
+    val useExternalHighlight = !lowPower && (
+        highlight != null || (
+            !posterStyle &&
+                style != CatalogGlassStyle.PLAYGROUND &&
+                style != CatalogGlassStyle.SLIDER_TRACK &&
+                style != CatalogGlassStyle.SLIDER_THUMB
+            )
+        )
+    val effectiveHighlight: (() -> LiquidGlassHighlight?)? = when {
+        lowPower -> null
+        highlight != null -> highlight
+        useExternalHighlight -> {
+            {
+                val currentTuning = if (tunable) tuningState.value else GlassTuning.Default
+                val currentLight = if (tunable && currentTuning.highlight > 0f) light.value
+                else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY)
+                defaultLiquidGlassHighlight(style, Theme.isDark, currentTuning, currentLight, lowPower = false)
+            }
+        }
+        else -> null
+    }
     val touchSpotlight = remember(lightResponse) { if (lightResponse) LiquidTouchSpotlight() else null }
     val sampleScale = if (style == CatalogGlassStyle.SCROLL && !alignedBackdrop && !refractContent) {
         val scaleState = remember(tuningState, style) {
@@ -285,8 +311,8 @@ internal fun AmbientGlassSurface(
     val deformation = if (pressDeformation) {
         Modifier.liquidGlassJelly(touchInteraction, tier = pressTier, swellScale = swellScale, reducedMotion = reducedMotion)
     } else Modifier
-    val shadowModifier = if (shadow != null) Modifier.liquidGlassShadow({ shape }, shadow) else Modifier
-    val innerShadowModifier = if (innerShadow != null) Modifier.liquidGlassInnerShadow({ shape }, innerShadow) else Modifier
+    val shadowModifier = if (effectiveShadow != null) Modifier.liquidGlassShadow({ shape }, effectiveShadow) else Modifier
+    val innerShadowModifier = if (effectiveInnerShadow != null) Modifier.liquidGlassInnerShadow({ shape }, effectiveInnerShadow) else Modifier
     val highlightModifier = if (effectiveHighlight != null) Modifier.liquidGlassHighlight({ shape }, effectiveHighlight) else Modifier
     val surface = modifier.then(touchModifier).then(deformation).then(shadowModifier).then(projection).clip(shape)
     val providedContent: @Composable BoxScope.() -> Unit = if (pressDeformation) {

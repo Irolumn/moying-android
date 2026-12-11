@@ -347,10 +347,11 @@ fun BottomNavigation(
     val selectedIndex = destinations.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     val navPillShape = RoundedCornerShape(Theme.Radius.Pill)
     val isDarkNav = Theme.isDark
+    val lowPowerNav = LocalGlassPerformanceMode.current
     NavLiquidGlass(selectedIndex, destinations.size,
         navWidth.fillMaxWidth().padding(horizontal = Theme.BottomTabsGlass.SideInset).navigationBarsPadding()
             .padding(bottom = Theme.Space.Small).height(Theme.Size.NavHeight)
-            .liquidGlassShadow({ navPillShape }) { defaultLiquidGlassShadow(CatalogGlassStyle.BOTTOM_TABS, isDarkNav) }
+            .liquidGlassShadow({ navPillShape }) { defaultLiquidGlassShadow(CatalogGlassStyle.BOTTOM_TABS, isDarkNav, lowPowerNav) }
             .then(verticalDrag),
         scrollState = scrollState,
         onSelected = { index -> destinations.getOrNull(index)?.let { onNavigate(it.first) } },

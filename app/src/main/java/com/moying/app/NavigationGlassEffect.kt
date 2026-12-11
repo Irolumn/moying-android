@@ -84,8 +84,8 @@ private data class IdleGlassEffectKey(
 /** 静止态玻璃效果共享缓存：同尺寸同参数的海报/滚动卡片复用同一不可变 Skia RenderEffect，避免滑屏时反复创建滤镜。 */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private object SharedIdleGlassEffects {
-    private const val MAX_ENTRIES = 24
-    private val cache = object : LinkedHashMap<IdleGlassEffectKey, androidx.compose.ui.graphics.RenderEffect>(32, 0.75f, true) {
+    private const val MAX_ENTRIES = 64
+    private val cache = object : LinkedHashMap<IdleGlassEffectKey, androidx.compose.ui.graphics.RenderEffect>(80, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<IdleGlassEffectKey, androidx.compose.ui.graphics.RenderEffect>?): Boolean =
             size > MAX_ENTRIES
     }

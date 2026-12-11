@@ -81,16 +81,17 @@ internal fun PlaygroundMovieCard(
     onClick: () -> Unit,
 ) {
     val parentBackdrop = LocalAmbientBackdrop.current
-    val needsBackdropMargin = parentBackdrop != null && !parentBackdrop.flatSolid
-    val posterBackdrop = rememberAmbientBackdrop()
+    val lowPower = LocalGlassPerformanceMode.current
+    val needsBackdropMargin = !lowPower && parentBackdrop != null && !parentBackdrop.flatSolid
+    val posterBackdrop = if (lowPower) null else rememberAmbientBackdrop()
     val density = LocalDensity.current.density
     val reducedMotion = LocalReducedMotion.current
-    val posterMaterial = remember(density) {
+    val posterMaterial = if (lowPower) null else remember(density) {
         createNavigationGlassEffect(density, CatalogGlassStyle.OSHIN_POSTER)
     }
-    val marginSample = remember(parentBackdrop) { PosterMarginSample() }
+    val marginSample = remember(parentBackdrop, lowPower) { if (lowPower) null else PosterMarginSample() }
     SideEffect {
-        if (needsBackdropMargin && !loadingDeferred) marginSample.refresh(parentBackdrop)
+        if (needsBackdropMargin && !loadingDeferred) marginSample?.refresh(parentBackdrop)
     }
     val interaction = rememberGlassTouchInteraction(enabled = !loadingDeferred)
     val feedback = LocalInteractionHaptics.current
@@ -168,119 +169,133 @@ internal fun PlaygroundMovieCard(
             },
         verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
     ) {
+        val posterOverlay: @Composable () -> Unit = {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.matchParentSize().drawWithCache {
+                    onDrawBehind {
+                        val pressure = interaction.pressProgress
+                        if (pressure > Theme.Size.EmptyFraction) {
+                            val point = interaction.touch ?: Offset(
+                                size.width * Theme.Size.CenterFraction,
+                                size.height * Theme.Size.CenterFraction,
+                            )
+                            val contact = Offset(
+                                point.x.coerceIn(Theme.Size.EmptyFraction, size.width),
+                                point.y.coerceIn(Theme.Size.EmptyFraction, size.height),
+                            )
+                            drawRect(Theme.Colors.OnMedia.copy(alpha = Theme.PlaygroundGlass.PressWash * pressure), blendMode = BlendMode.Plus)
+                            drawRect(
+                                Brush.radialGradient(
+                                    listOf(Theme.Colors.OnMedia.copy(alpha = Theme.PlaygroundGlass.PressSpotlight * pressure), Color.Transparent),
+                                    center = contact,
+                                    radius = size.minDimension * Theme.PlaygroundGlass.TouchRadius,
+                                ),
+                                blendMode = BlendMode.Plus,
+                            )
+                        }
+                    }
+                })
+                if (movie.score.isNotBlank()) {
+                    AppText(
+                        movie.score,
+                        modifier = Modifier.align(Alignment.TopStart).padding(Theme.Space.Small)
+                            .clip(RoundedCornerShape(Theme.Radius.Pill)).background(Theme.PlaygroundGlass.ScoreTint)
+                            .padding(horizontal = Theme.PlaygroundGlass.ScoreHorizontal, vertical = Theme.PlaygroundGlass.ScoreVertical),
+                        style = Theme.Type.Micro,
+                        color = Theme.Colors.OnMedia,
+                        maxLines = Theme.Size.SingleLine,
+                    )
+                }
+                if (isFavorite) {
+                    Box(
+                        Modifier.align(Alignment.TopEnd).padding(Theme.Space.Small)
+                            .size(22.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
+                            .background(Theme.PlaygroundGlass.ScoreTint),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppIcon(Theme.IconPaths.Bookmark, Modifier.size(12.dp), tint = Theme.Colors.Accent, filled = true)
+                    }
+                }
+                if (movie.status.isNotBlank()) {
+                    Box(
+                        Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                            .background(PosterStatusGradient)
+                            .padding(
+                                start = Theme.Space.Small,
+                                end = Theme.Space.Small,
+                                top = Theme.Space.Large,
+                                bottom = Theme.Space.Small,
+                            ),
+                    ) {
+                        AppText(
+                            movie.status,
+                            style = Theme.Type.Micro,
+                            color = Theme.Colors.OnMedia,
+                            maxLines = Theme.Size.SingleLine,
+                        )
+                    }
+                }
+            }
+        }
         Box(
             Modifier.fillMaxWidth().aspectRatio(Theme.Size.CoverAspect)
                 .heroPosterAnchor(heroState, movie.id)
                 .clip(RoundedCornerShape(Theme.PlaygroundGlass.PosterRadius)),
         ) {
-            AmbientBackdropHost(
-                posterBackdrop,
-                Modifier.matchParentSize().then(
-                    if (needsBackdropMargin) {
-                        Modifier.onGloballyPositioned { coordinates ->
-                            marginSample.coordinates = coordinates
-                            if (!loadingDeferred || marginSample.projection == null) marginSample.refresh(parentBackdrop)
-                        }
-                    } else Modifier
-                ),
-                trackPosition = false,
-                captureOnly = posterMaterial != null,
-            ) {
-                Box(Modifier.fillMaxSize().drawWithContent {
-                    drawRect(Theme.Colors.Background)
-                    if (needsBackdropMargin) {
-                        val projection = marginSample.projection
-                        if (parentBackdrop.ready && projection != null) {
-                            translate(projection.origin.x, projection.origin.y) {
-                                scale(projection.scaleX, projection.scaleY, pivot = Offset.Zero) { drawLayer(parentBackdrop.layer) }
+            if (lowPower || posterBackdrop == null) {
+                // 流畅性能模式：跳过单卡离屏 Backdrop 录制与 OSHIN_POSTER 着色器，整屏海报墙立省 20+ 离屏图层。
+                AssetImage(
+                    movie.poster,
+                    movie.title,
+                    Modifier.fillMaxSize(),
+                    loadingDeferred = loadingDeferred,
+                )
+                posterOverlay()
+            } else {
+                AmbientBackdropHost(
+                    posterBackdrop,
+                    Modifier.matchParentSize().then(
+                        if (needsBackdropMargin && marginSample != null) {
+                            Modifier.onGloballyPositioned { coordinates ->
+                                marginSample.coordinates = coordinates
+                                if (!loadingDeferred || marginSample.projection == null) marginSample.refresh(parentBackdrop)
                             }
-                        }
-                    }
-                    drawContent()
-                }) {
-                    AssetImage(
-                        movie.poster,
-                        movie.title,
-                        Modifier.fillMaxSize().padding(Theme.PlaygroundGlass.MaskInset)
-                            .clip(RoundedCornerShape(Theme.PlaygroundGlass.PanelRadius)),
-                        loadingDeferred = loadingDeferred,
-                    )
-                }
-            }
-            CompositionLocalProvider(LocalAmbientBackdrop provides posterBackdrop) {
-                AmbientGlassSurface(
-                    modifier = Modifier.matchParentSize(),
-                    shape = RoundedCornerShape(Theme.PlaygroundGlass.PosterRadius),
-                    lightResponse = false,
-                    style = CatalogGlassStyle.OSHIN_POSTER,
-                    posterMaterial = posterMaterial,
-                    materialProgressProvider = remember(interaction) { { interaction.pressProgress } },
+                        } else Modifier
+                    ),
+                    trackPosition = false,
+                    captureOnly = posterMaterial != null,
                 ) {
-                    Box(Modifier.fillMaxSize()) {
-                        Box(Modifier.matchParentSize().drawWithCache {
-                            onDrawBehind {
-                                val pressure = interaction.pressProgress
-                                if (pressure > Theme.Size.EmptyFraction) {
-                                    val point = interaction.touch ?: Offset(
-                                        size.width * Theme.Size.CenterFraction,
-                                        size.height * Theme.Size.CenterFraction,
-                                    )
-                                    val contact = Offset(
-                                        point.x.coerceIn(Theme.Size.EmptyFraction, size.width),
-                                        point.y.coerceIn(Theme.Size.EmptyFraction, size.height),
-                                    )
-                                    drawRect(Theme.Colors.OnMedia.copy(alpha = Theme.PlaygroundGlass.PressWash * pressure), blendMode = BlendMode.Plus)
-                                    drawRect(
-                                        Brush.radialGradient(
-                                            listOf(Theme.Colors.OnMedia.copy(alpha = Theme.PlaygroundGlass.PressSpotlight * pressure), Color.Transparent),
-                                            center = contact,
-                                            radius = size.minDimension * Theme.PlaygroundGlass.TouchRadius,
-                                        ),
-                                        blendMode = BlendMode.Plus,
-                                    )
+                    Box(Modifier.fillMaxSize().drawWithContent {
+                        drawRect(Theme.Colors.Background)
+                        if (needsBackdropMargin) {
+                            val projection = marginSample?.projection
+                            if (parentBackdrop.ready && projection != null) {
+                                translate(projection.origin.x, projection.origin.y) {
+                                    scale(projection.scaleX, projection.scaleY, pivot = Offset.Zero) { drawLayer(parentBackdrop.layer) }
                                 }
                             }
-                        })
-                        if (movie.score.isNotBlank()) {
-                            AppText(
-                                movie.score,
-                                modifier = Modifier.align(Alignment.TopStart).padding(Theme.Space.Small)
-                                    .clip(RoundedCornerShape(Theme.Radius.Pill)).background(Theme.PlaygroundGlass.ScoreTint)
-                                    .padding(horizontal = Theme.PlaygroundGlass.ScoreHorizontal, vertical = Theme.PlaygroundGlass.ScoreVertical),
-                                style = Theme.Type.Micro,
-                                color = Theme.Colors.OnMedia,
-                                maxLines = Theme.Size.SingleLine,
-                            )
                         }
-                        if (isFavorite) {
-                            Box(
-                                Modifier.align(Alignment.TopEnd).padding(Theme.Space.Small)
-                                    .size(22.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
-                                    .background(Theme.PlaygroundGlass.ScoreTint),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                AppIcon(Theme.IconPaths.Bookmark, Modifier.size(12.dp), tint = Theme.Colors.Accent, filled = true)
-                            }
-                        }
-                        if (movie.status.isNotBlank()) {
-                            Box(
-                                Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                                    .background(PosterStatusGradient)
-                                    .padding(
-                                        start = Theme.Space.Small,
-                                        end = Theme.Space.Small,
-                                        top = Theme.Space.Large,
-                                        bottom = Theme.Space.Small,
-                                    ),
-                            ) {
-                                AppText(
-                                    movie.status,
-                                    style = Theme.Type.Micro,
-                                    color = Theme.Colors.OnMedia,
-                                    maxLines = Theme.Size.SingleLine,
-                                )
-                            }
-                        }
+                        drawContent()
+                    }) {
+                        AssetImage(
+                            movie.poster,
+                            movie.title,
+                            Modifier.fillMaxSize().padding(Theme.PlaygroundGlass.MaskInset)
+                                .clip(RoundedCornerShape(Theme.PlaygroundGlass.PanelRadius)),
+                            loadingDeferred = loadingDeferred,
+                        )
+                    }
+                }
+                CompositionLocalProvider(LocalAmbientBackdrop provides posterBackdrop) {
+                    AmbientGlassSurface(
+                        modifier = Modifier.matchParentSize(),
+                        shape = RoundedCornerShape(Theme.PlaygroundGlass.PosterRadius),
+                        lightResponse = false,
+                        style = CatalogGlassStyle.OSHIN_POSTER,
+                        posterMaterial = posterMaterial,
+                        materialProgressProvider = remember(interaction) { { interaction.pressProgress } },
+                    ) {
+                        posterOverlay()
                     }
                 }
             }

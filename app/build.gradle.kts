@@ -11,8 +11,8 @@ android {
         applicationId = "com.moying.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 141
-        versionName = "2.2.16"
+        versionCode = 142
+        versionName = "2.2.17"
         testInstrumentationRunner = "com.moying.app.SourceDeletionInstrumentation"
     }
     buildFeatures { compose = true }
@@ -48,6 +48,8 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.runtime:runtime")
     implementation("androidx.compose.ui:ui-tooling-preview")
+    // 预编译 Baseline Profile 安装器，加快冷启动与首次瀑布流滑动 AOT 命中率。
+    implementation("androidx.profileinstaller:profileinstaller:1.3.1")
     // 窗口尺寸类：按窗口宽度/高度断点分支，不依赖设备型号。
     implementation("androidx.window:window-core:1.5.0")
     // Media3 ExoPlayer 核心与 HLS 支持（不引入 media3-ui，严控包体增量）。

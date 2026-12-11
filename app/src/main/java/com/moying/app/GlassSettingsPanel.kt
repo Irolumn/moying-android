@@ -132,6 +132,13 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
                 onCheckedChange = appearance::setNavigationGlassEnabled,
             )
             SettingsDivider()
+            MoyingSwitch(
+                label = "流畅性能模式",
+                subtitle = "减少离屏阴影与海报单卡玻璃采样，中低端机滑屏更顺滑省电",
+                checked = appearance.glassPerformanceMode,
+                onCheckedChange = appearance::setGlassPerformanceMode,
+            )
+            SettingsDivider()
             Row(
                 Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
                     .hapticClickable(pressScale = false) { showAdvanced = !showAdvanced }

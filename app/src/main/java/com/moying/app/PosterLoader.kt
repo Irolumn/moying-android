@@ -35,8 +35,11 @@ internal object PosterLoader {
     private val memoryBudgetBytes = (Runtime.getRuntime().maxMemory() / 12L)
         .coerceIn(20L * 1024 * 1024, 36L * 1024 * 1024).toInt()
     private const val ENCODED_MEMORY_BYTES = 10 * 1024 * 1024
-    private const val DISK_BYTES = 64L * 1024 * 1024
-    private const val TRIM_DISK_BYTES = 54L * 1024 * 1024
+    private const val DEFAULT_DISK_BYTES = 64L * 1024 * 1024
+    private const val DEFAULT_TRIM_DISK_BYTES = 54L * 1024 * 1024
+    @Volatile private var diskLimitBytes = DEFAULT_DISK_BYTES
+    @Volatile private var trimDiskTargetBytes = DEFAULT_TRIM_DISK_BYTES
+    @Volatile private var diskBudgetInitialized = false
     private const val DISK_ENTRY_BYTES = 2 * 1024 * 1024
     private const val MAX_DECODE_PIXELS = 4L * 1024 * 1024
     private const val MAX_TARGET_EDGE = 1536
@@ -218,6 +221,14 @@ internal object PosterLoader {
 
     // 只保存已经下采样的 JPEG。初始化和超额时才扫描目录，避免每次写入都遍历整个缓存。
     private fun directory(context: Context): File {
+        if (!diskBudgetInitialized) {
+            val allocation = CacheLimitTuning.allocateCacheBudget(
+                PlaybackNetworkPreferences.readCacheLimitMb(context.applicationContext),
+            )
+            diskLimitBytes = allocation.posterBudgetBytes
+            trimDiskTargetBytes = allocation.posterTrimTargetBytes
+            diskBudgetInitialized = true
+        }
         diskDirectory?.let { return it }
         val directory = File(context.cacheDir, "poster-thumbnails-v2")
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("无法创建海报缓存")
@@ -286,13 +297,30 @@ internal object PosterLoader {
         }
     }
 
-    private fun trimDisk(directory: File) {
-        if (diskSize <= DISK_BYTES) return
+    private fun trimDisk(directory: File): Long {
+        if (diskSize <= diskLimitBytes) return 0L
+        var freed = 0L
         for (file in directory.listFiles()?.filter { it.isFile && it.name.endsWith(".jpg") }?.sortedBy { it.lastModified() }.orEmpty()) {
             val length = file.length()
-            if (file.delete()) diskSize = (diskSize - length).coerceAtLeast(0)
-            if (diskSize <= TRIM_DISK_BYTES) break
+            if (file.delete()) {
+                diskSize = (diskSize - length).coerceAtLeast(0L)
+                freed += length
+            }
+            if (diskSize <= trimDiskTargetBytes) break
         }
+        return freed
+    }
+
+    /** 运行时调整海报缩略图磁盘上限，并立即按最旧访问时间裁剪超额文件，返回释放字节数。 */
+    fun updateDiskBudget(context: Context, maxBytes: Long, trimTargetBytes: Long): Long = synchronized(diskLock) {
+        diskLimitBytes = maxBytes.coerceAtLeast(8L * 1024L * 1024L)
+        trimDiskTargetBytes = trimTargetBytes.coerceIn(4L * 1024L * 1024L, diskLimitBytes)
+        diskBudgetInitialized = true
+        val dir = File(context.applicationContext.cacheDir, "poster-thumbnails-v2")
+        if (!dir.isDirectory) return@synchronized 0L
+        diskSize = dir.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".jpg") }.sumOf { it.length() }
+        diskDirectory = dir
+        trimDisk(dir)
     }
 
     /** 统计海报缩略图磁盘缓存占用，不触发目录创建。 */
