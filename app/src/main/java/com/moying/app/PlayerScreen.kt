@@ -79,13 +79,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val IntroSettingsPanel = "片头设置"
-private const val SleepTimerPanel = "定时关闭"
-private const val SubtitlePanel = "字幕与音轨"
-private const val ConfirmSwitchPanel = "确认目标集数"
-private const val MinimumIntroEndMillis = 1_000L
-private const val MinimumOutroMillis = 5_000L
-private const val MaximumOutroMillis = 600_000L
+internal const val IntroSettingsPanel = "片头设置"
+internal const val SleepTimerPanel = "定时关闭"
+internal const val SubtitlePanel = "字幕与音轨"
+internal const val CastPanel = "投屏"
+internal const val ConfirmSwitchPanel = "确认目标集数"
+internal const val MinimumIntroEndMillis = 1_000L
+internal const val MinimumOutroMillis = 5_000L
+internal const val MaximumOutroMillis = 600_000L
 private const val EpisodeRangeThreshold = 30
 
 @Composable
@@ -244,6 +245,15 @@ fun PlayerScreen(
     val hasActiveSubtitle = externalSubtitle != null || controller.embeddedSubtitleTracks.any { it.selected }
     val needsResolution = currentEpisode?.resolver != null
     val canResolve = !needsResolution || playbackSession.isForeground(playbackOwner)
+    var dlnaDevices by remember { mutableStateOf<List<DlnaDevice>>(emptyList()) }
+    var dlnaScanning by remember { mutableStateOf(false) }
+    var castDevice by remember { mutableStateOf<DlnaDevice?>(null) }
+    var castStatus by remember { mutableStateOf<String?>(null) }
+    var castPositionMillis by remember(playbackKey) { mutableLongStateOf(position) }
+    val castMediaUrl = playbackSession.selection
+        ?.takeIf { it.key == playbackKey && it.url.startsWith("http", ignoreCase = true) }
+        ?.url
+        ?: currentUrl.takeIf { !needsResolution && it.startsWith("http", ignoreCase = true) }
     var resolutionAttempt by remember(playbackKey, currentEpisode) { mutableIntStateOf(0) }
     var resolutionError by remember(playbackKey, currentEpisode, resolutionAttempt) { mutableStateOf<String?>(null) }
     val resolving = needsResolution && loadedPlaybackKey != playbackKey && resolutionError == null
@@ -307,6 +317,7 @@ fun PlayerScreen(
         autoNextCountdown != null ||
         lockButtonVisible ||
         showIntroSkip ||
+        castDevice != null ||
         !controller.playbackRequested ||
         controller.isBuffering ||
         resolving ||
@@ -595,6 +606,73 @@ fun PlayerScreen(
             OfflineStatus.PAUSED, OfflineStatus.FAILED ->
                 offlineCache.resume(ContentCacheKey.root(movie.id, routeId, track.number))
             OfflineStatus.COMPLETED -> cacheNotice = "${track.name} 已完成缓存"
+        }
+    }
+    fun scanDlnaDevices() {
+        if (dlnaScanning) return
+        dlnaScanning = true
+        castStatus = null
+        scope.launch {
+            try {
+                val found = withContext(Dispatchers.IO) { DlnaCastClient.discover(context.applicationContext) }
+                dlnaDevices = found
+                if (found.isEmpty()) castStatus = "未扫描到局域网电视设备"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                castStatus = "局域网扫描失败，请检查 Wi-Fi 连接"
+            } finally {
+                dlnaScanning = false
+            }
+        }
+    }
+    fun startCastTo(device: DlnaDevice) {
+        val url = castMediaUrl
+        if (url.isNullOrBlank()) {
+            castStatus = "当前片源暂无可投屏的网络直链"
+            return
+        }
+        refreshProgress()
+        val startPos = position.coerceAtLeast(Playback.Start)
+        val castTitle = listOf(movie.title, currentEpisode?.name.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ")
+        castStatus = "正在连接到 ${device.name}…"
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    DlnaCastClient.castMedia(device, url, castTitle, startPos)
+                }
+                castDevice = device
+                castPositionMillis = startPos
+                castStatus = "已在电视端起播（${formatTime(startPos)}）"
+                if (controller.playbackRequested) {
+                    controller.pause()
+                    saveProgress()
+                }
+                feedback = GestureFeedback("已投屏到 ${device.name}")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                castStatus = error.message ?: "投屏失败，请确认电视支持该视频格式"
+            }
+        }
+    }
+    fun runCastCommand(successStatus: String, block: (DlnaDevice) -> Unit) {
+        val device = castDevice ?: return
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { block(device) }
+                castStatus = successStatus
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                castStatus = error.message ?: "遥控电视失败"
+            }
+        }
+    }
+
+    LaunchedEffect(panel) {
+        if (panel == CastPanel && dlnaDevices.isEmpty() && !dlnaScanning) {
+            scanDlnaDevices()
         }
     }
 
@@ -1080,6 +1158,35 @@ fun PlayerScreen(
             ) {
                 EngineStatusCapsule(engineStatusLabel)
             }
+            // 已连接电视投屏时在画面左上角显示常驻轻巧玻璃状态胶囊，点按可随时打开遥控面板。
+            androidx.compose.animation.AnimatedVisibility(
+                visible = active && !pipMode && !heroOpeningActive && castDevice != null && (!fullscreen || !playbackControlsVisible),
+                modifier = Modifier.align(Alignment.TopStart).padding(Theme.Space.Medium),
+                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
+                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+            ) {
+                castDevice?.let { activeTv ->
+                    GlassSurface(
+                        shape = RoundedCornerShape(Theme.Radius.Pill),
+                        tint = lerp(Theme.Glass.VideoGlassTint, Theme.Colors.Accent, 0.22f),
+                        lightResponse = false,
+                        style = CatalogGlassStyle.OSHIN_CONTROL,
+                        pressDeformation = true,
+                    ) {
+                        Box(
+                            Modifier.hapticClickable { togglePanel(CastPanel) }
+                                .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
+                        ) {
+                            AppText(
+                                "投屏中 · ${activeTv.name}",
+                                style = Theme.Type.Micro,
+                                color = Theme.Colors.OnMedia,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
             // 显式暂停时在画面中央给出克制的玻璃播放按钮（弹簧缩放淡入淡出）。
             val showCenterPausePlay = active && !locked && !controller.playbackRequested && !controller.isBuffering &&
                 !resolving && error == null && currentUrl.isNotBlank() && panel == null &&
@@ -1186,6 +1293,11 @@ fun PlayerScreen(
                                 if (onToggleFavorite != null) {
                                     FavoriteButton(isFavorite, onToggleFavorite, title = movie.title)
                                 }
+                                PlayerChip(
+                                    "投屏",
+                                    { togglePanel(CastPanel) },
+                                    selected = castDevice != null,
+                                )
                                 PlayerChip(scaleMode.label, {
                                     scaleMode = scaleMode.next()
                                     feedback = GestureFeedback("画面：${scaleMode.label}")
@@ -1269,6 +1381,8 @@ fun PlayerScreen(
                         onToggleFullscreen = onFullscreen,
                         onSubtitle = { togglePanel(SubtitlePanel) },
                         subtitleActive = hasActiveSubtitle,
+                        onCast = if (moveExtrasToTop) null else { { togglePanel(CastPanel) } },
+                        castActive = castDevice != null,
                     )
                 }
             }
@@ -1556,6 +1670,45 @@ fun PlayerScreen(
                                     SubtitleStylePreferences.write(context, updated)
                                 },
                             )
+                        } else if (activePanelName == CastPanel) {
+                            DlnaCastPanelContent(
+                                devices = dlnaDevices,
+                                scanning = dlnaScanning,
+                                connectedDevice = castDevice,
+                                statusMessage = castStatus,
+                                canCastCurrent = !castMediaUrl.isNullOrBlank(),
+                                onRescan = ::scanDlnaDevices,
+                                onSelectDevice = ::startCastTo,
+                                onPlay = { runCastCommand("已发送电视播放指令", DlnaCastClient::play) },
+                                onPause = { runCastCommand("已发送电视暂停指令", DlnaCastClient::pause) },
+                                onSeekDelta = { delta ->
+                                    val maxDur = knownDuration.takeIf { it > Playback.Start } ?: Long.MAX_VALUE
+                                    val target = (castPositionMillis + delta).coerceIn(Playback.Start, maxDur)
+                                    castPositionMillis = target
+                                    runCastCommand("已定位至 ${formatTime(target)}") { tv ->
+                                        DlnaCastClient.seek(tv, target)
+                                    }
+                                },
+                                onSyncPosition = {
+                                    refreshProgress()
+                                    val target = position.coerceAtLeast(Playback.Start)
+                                    castPositionMillis = target
+                                    runCastCommand("已同步本地进度 ${formatTime(target)}") { tv ->
+                                        DlnaCastClient.seek(tv, target)
+                                    }
+                                },
+                                onDisconnect = {
+                                    val activeTv = castDevice
+                                    castDevice = null
+                                    castStatus = "已退出投屏"
+                                    if (activeTv != null) {
+                                        scope.launch {
+                                            runCatching { withContext(Dispatchers.IO) { DlnaCastClient.stop(activeTv) } }
+                                        }
+                                    }
+                                    feedback = GestureFeedback("已断开电视投屏")
+                                },
+                            )
                         } else if (activePanelName == IntroSettingsPanel) {
                             val remainingMillis = (knownDuration - position).coerceAtLeast(0L)
                             IntroSkipSettings(
@@ -1755,6 +1908,8 @@ fun PlayerScreen(
                     onIntroSettings = { togglePanel(IntroSettingsPanel) },
                     onSubtitle = { togglePanel(SubtitlePanel) },
                     subtitleActive = hasActiveSubtitle,
+                    onCast = { togglePanel(CastPanel) },
+                    castActive = castDevice != null,
                 )
             }
         }

@@ -180,11 +180,14 @@ internal fun PlaybackControls(
     onIntroSettings: (() -> Unit)? = null,
     onSubtitle: (() -> Unit)? = null,
     subtitleActive: Boolean = false,
+    onCast: (() -> Unit)? = null,
+    castActive: Boolean = false,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall)) {
         // 按实际控件容器宽度与字号决定单排还是双排：平板宽容器走单排大间距释放视频高度，手机竖屏走双排布局。
-        val wideSingleRow = !fullscreen && maxWidth >= 560.dp && LocalDensity.current.fontScale <= 1.15f
-        val portraitWindowGap = if (maxWidth >= 340.dp) Theme.Space.Medium else 9.dp
+        val controlsWidth = maxWidth
+        val wideSingleRow = !fullscreen && controlsWidth >= 560.dp && LocalDensity.current.fontScale <= 1.15f
+        val portraitWindowGap = if (controlsWidth >= 340.dp) Theme.Space.Medium else 9.dp
         Column(Modifier.fillMaxWidth()) {
             key(playbackKey) {
                 SeekBar(
@@ -260,6 +263,7 @@ internal fun PlaybackControls(
                     val useGlassPills = !fullscreen && wideSingleRow
                     PlayerChip("${speed}×", onSpeed, selected = abs(speed - 1f) > 0.01f, glass = useGlassPills)
                     onSubtitle?.let { PlayerChip("字幕", it, selected = subtitleActive, glass = useGlassPills) }
+                    onCast?.let { PlayerChip("投屏", it, selected = castActive, glass = useGlassPills) }
                     onIntroSettings?.let { PlayerChip("片头", it, glass = useGlassPills) }
                     if (fullscreen) {
                         scaleModeLabel?.let { label -> onCycleScale?.let { PlayerChip(label, it) } }
@@ -358,14 +362,20 @@ internal fun PlaybackControls(
                         .height(Theme.Space.Hairline)
                         .background(Theme.Colors.Border.copy(alpha = 0.45f)),
                 )
+                val portraitPillGap = if (controlsWidth >= 380.dp) Theme.Space.Small else 6.dp
                 Row(
                     Modifier.fillMaxWidth().height(36.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                    horizontalArrangement = Arrangement.spacedBy(portraitPillGap),
                 ) {
                     val speedSelected = abs(speed - 1f) > 0.01f
+                    val speedLabel = when {
+                        onCast == null || controlsWidth >= 420.dp -> "倍速 ${speed}×"
+                        speedSelected -> "${speed}×"
+                        else -> "倍速"
+                    }
                     PortraitControlPill(
-                        text = "倍速 ${speed}×",
+                        text = speedLabel,
                         selected = speedSelected,
                         onClick = onSpeed,
                         modifier = Modifier.weight(Theme.Size.Weight),
@@ -375,6 +385,14 @@ internal fun PlaybackControls(
                             text = "字幕",
                             selected = subtitleActive,
                             onClick = openSubtitle,
+                            modifier = Modifier.weight(Theme.Size.Weight),
+                        )
+                    }
+                    onCast?.let { openCast ->
+                        PortraitControlPill(
+                            text = "投屏",
+                            selected = castActive,
+                            onClick = openCast,
                             modifier = Modifier.weight(Theme.Size.Weight),
                         )
                     }
@@ -452,7 +470,7 @@ private fun PortraitControlPill(
         Box(
             Modifier.fillMaxSize()
                 .hapticClickable(pressScale = false, onClick = onClick)
-                .padding(horizontal = Theme.Space.Small),
+                .padding(horizontal = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
             AppText(
