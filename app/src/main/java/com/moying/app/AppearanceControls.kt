@@ -338,6 +338,15 @@ internal fun HoldSpeedSelector(selected: Float, onSelect: (Float) -> Unit) {
     }
 }
 
+private data class PreviewColors(val background: Color, val accent: Color, val surface: Color)
+
+private val dynamicPreviewColors = mapOf(
+    AmbientMotif.CINEMA_LIGHT to PreviewColors(Color(0xFF141126), Color(0xFFFF7A9E), Color(0xFF3E2960)),
+    AmbientMotif.TIME_LIGHT to PreviewColors(Color(0xFF1E2248), Color(0xFFF3B896), Color(0xFF6B5994)),
+    AmbientMotif.FILM_GRAIN_LIGHT to PreviewColors(Color(0xFF14110F), Color(0xFFF2A65A), Color(0xFF452C1B)),
+    AmbientMotif.AURORA_RIBBON to PreviewColors(Color(0xFF071119), Color(0xFF4AF2A1), Color(0xFF123E38)),
+)
+
 @Composable
 internal fun StylePackChoices(packs: List<AppStylePack>, selected: AppStylePack, onSelect: (AppStylePack) -> Unit) {
     AppearancePreviewGrid(packs, Modifier) { pack, previewHeight, modifier ->
@@ -348,8 +357,8 @@ internal fun StylePackChoices(packs: List<AppStylePack>, selected: AppStylePack,
             previewHeight = previewHeight,
             modifier = modifier,
             swatch = Theme.previewSwatchFor(pack),
-            timePreview = pack == AppStylePack.TIME,
-            cinemaPreview = pack == AppStylePack.CINEMA,
+            dynamicMotif = pack.ambientMotif.takeIf { it in dynamicPreviewColors },
+            showPlayBadge = pack == AppStylePack.CINEMA,
         ) { onSelect(pack) }
     }
 }
@@ -401,8 +410,8 @@ private fun AppearancePreview(
     previewHeight: Dp,
     modifier: Modifier,
     swatch: Theme.PackPreviewSwatch? = null,
-    timePreview: Boolean = false,
-    cinemaPreview: Boolean = false,
+    dynamicMotif: AmbientMotif? = null,
+    showPlayBadge: Boolean = false,
     onSelect: () -> Unit,
 ) {
     val feedback = LocalInteractionHaptics.current
@@ -422,31 +431,28 @@ private fun AppearancePreview(
                 .border(if (selected) 1.5.dp else Theme.Space.Hairline, rimColor, shape),
             contentAlignment = Alignment.Center,
         ) {
-            if (cinemaPreview || timePreview) {
+            if (dynamicMotif != null) {
                 val reduced = LocalReducedMotion.current
-                var previewSeconds by remember(cinemaPreview, timePreview, reduced) { mutableFloatStateOf(0f) }
-                LaunchedEffect(cinemaPreview, timePreview, reduced) {
+                var previewSeconds by remember(dynamicMotif, reduced) { mutableFloatStateOf(0f) }
+                LaunchedEffect(dynamicMotif, reduced) {
                     if (reduced) return@LaunchedEffect
                     var start = 0L
                     var last = 0L
                     while (true) {
                         val now = withFrameNanos { it }
                         if (start == 0L) start = now
-                        if (now - last >= 45_000_000L) {
+                        if (now - last >= 33_000_000L) {
                             last = now
                             previewSeconds = (now - start) / 1_000_000_000f
                         }
                     }
                 }
-                val motif = if (cinemaPreview) AmbientMotif.CINEMA_LIGHT else AmbientMotif.TIME_LIGHT
-                val baseBg = if (cinemaPreview) Color(0xFF141126) else Color(0xFF1E2248)
-                val previewAccent = if (cinemaPreview) Color(0xFFFF7A9E) else Color(0xFFF3B896)
-                val previewSurface = if (cinemaPreview) Color(0xFF3E2960) else Color(0xFF6B5994)
+                val (baseBg, previewAccent, previewSurface) = dynamicPreviewColors.getValue(dynamicMotif)
                 Canvas(Modifier.matchParentSize().background(baseBg)) {
-                    drawDynamicLightBackdrop(motif, previewSeconds, isDark = true, accent = previewAccent, accentSurface = previewSurface)
-                    drawAmbientMotifParticles(motif, previewSeconds, isDark = true, accent = previewAccent)
+                    drawDynamicLightBackdrop(dynamicMotif, previewSeconds, isDark = true, accent = previewAccent, accentSurface = previewSurface)
+                    drawAmbientMotifParticles(dynamicMotif, previewSeconds, isDark = true, accent = previewAccent)
                 }
-                if (cinemaPreview) {
+                if (showPlayBadge) {
                     AppIcon(Theme.IconPaths.Play, Modifier.size(20.dp), tint = Color(0xFFF6E7D8), filled = true)
                 }
             } else if (swatch != null) {

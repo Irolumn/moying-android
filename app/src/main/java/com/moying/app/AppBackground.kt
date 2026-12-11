@@ -86,6 +86,8 @@ fun AppBackground(
     }
     val hasDynamicBackdrop = style == AppBackgroundStyle.SOLID && (
         effectiveMotif == AmbientMotif.CINEMA_LIGHT ||
+            effectiveMotif == AmbientMotif.FILM_GRAIN_LIGHT ||
+            effectiveMotif == AmbientMotif.AURORA_RIBBON ||
             effectiveMotif == AmbientMotif.TIME_LIGHT ||
             effectiveMotif == AmbientMotif.AURORA_BUBBLES ||
             effectiveMotif == AmbientMotif.SUNSET_ORBS

@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -21,6 +22,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -31,16 +33,19 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** 缓存 4 枚精绘透明背景二次元滑块挂件（每枚仅 192×192 WebP，内存占用极低、零重复解码）。 */
+/** 缓存精绘透明背景二次元滑块挂件（每枚仅 192×192 WebP，内存占用极低、零重复解码）。 */
 internal object SliderThumbSprites {
     private val cache = ConcurrentHashMap<SliderSkin, ImageBitmap>()
 
-    private fun assetPathFor(skin: SliderSkin): String? = when (skin) {
+    internal fun assetPathFor(skin: SliderSkin): String? = when (skin) {
         SliderSkin.SAKURA_PINWHEEL -> "thumbs/sakura.webp"
         SliderSkin.NEKO_EARS -> "thumbs/neko.webp"
         SliderSkin.STAR_COMET -> "thumbs/star.webp"
         SliderSkin.CYBER_PRISM -> "thumbs/cyber.webp"
-        else -> null
+        SliderSkin.INK_RIPPLE -> "thumbs/ink_ripple.webp"
+        SliderSkin.JELLY_GLOW -> "thumbs/jelly_glow.webp"
+        SliderSkin.FILM_REEL -> "thumbs/film_reel.webp"
+        SliderSkin.LIQUID_GLASS, SliderSkin.FOLLOW_THEME -> null
     }
 
     fun get(context: Context, skin: SliderSkin): ImageBitmap? {
@@ -150,6 +155,16 @@ internal class SliderTrailState {
             val rad = slot.size * scope.density * (1f - 0.35f * t)
             val rot = slot.rotation + slot.spin * t
             when (skin) {
+                SliderSkin.INK_RIPPLE -> {
+                    val center = Offset(px, py)
+                    val ripple = slot.size * scope.density * (0.45f + 1.6f * t)
+                    val ringStroke = Stroke(width = (1.3f * scope.density * (1f - 0.35f * t)).coerceAtLeast(1f))
+                    val innerStroke = Stroke(width = (0.95f * scope.density * (1f - 0.35f * t)).coerceAtLeast(0.8f))
+                    scope.drawCircle(Jade.copy(alpha = alpha * 0.68f), ripple, center, style = ringStroke)
+                    scope.drawCircle(Mint.copy(alpha = alpha * 0.50f), ripple * 0.65f, center, style = innerStroke)
+                }
+                SliderSkin.JELLY_GLOW -> scope.drawBubble(Offset(px, py), rad, slot.variant, alpha)
+                SliderSkin.FILM_REEL -> scope.drawFilmDust(Offset(px, py), rad * 0.68f, alpha)
                 SliderSkin.SAKURA_PINWHEEL -> {
                     val color = if (slot.variant % 2 == 0) Color(0xFFFFA6D6) else Color(0xFFFFDAE9)
                     scope.rotate(rot, Offset(px, py)) {
@@ -259,6 +274,19 @@ internal fun DrawScope.drawSkinnedPlayedTrack(
             drawLine(brush, Offset(startX, trackY), Offset(endX, trackY), strokeWidth, StrokeCap.Round)
             drawFlowSheen(startX, endX, trackY, strokeWidth, waveCenter, waveHalf, Color(0xFFB5FFFF).copy(alpha = 0.75f))
         }
+        SliderSkin.INK_RIPPLE, SliderSkin.JELLY_GLOW, SliderSkin.FILM_REEL -> {
+            val colors = when (skin) {
+                SliderSkin.INK_RIPPLE -> JadeTrack
+                SliderSkin.JELLY_GLOW -> JellyTrack
+                else -> FilmTrack
+            }
+            val start = Offset(startX, trackY)
+            val end = Offset(endX, trackY)
+            val glow = if (skin == SliderSkin.JELLY_GLOW) SeaCyan else colors[1]
+            drawLine(glow.copy(alpha = 0.16f + 0.2f * pressProgress), start, end, strokeWidth * 2.2f, StrokeCap.Round)
+            drawLine(Brush.horizontalGradient(colors, minX, minX + span), start, end, strokeWidth, StrokeCap.Round)
+            drawFlowSheen(startX, endX, trackY, strokeWidth, waveCenter, waveHalf, colors.last().copy(alpha = 0.62f))
+        }
         else -> {
             drawLine(fallbackColor, Offset(startX, trackY), Offset(endX, trackY), strokeWidth, StrokeCap.Round)
             if (span > 16f * density) {
@@ -320,6 +348,9 @@ internal fun DrawScope.drawSliderFlowParticles(
                 SliderSkin.CYBER_PRISM -> rotate(45f + flowSeconds * 120f, Offset(px, py)) {
                     drawCyberDiamond(Offset(px, py), r * 1.1f, (if (i % 2 == 0) Color(0xFF3BF5FF) else Color(0xFFFF4FD8)).copy(alpha = 0.88f * edgeFade))
                 }
+                SliderSkin.INK_RIPPLE -> drawDew(Offset(px, py), r, edgeFade)
+                SliderSkin.JELLY_GLOW -> drawBubble(Offset(px, py), r, i, edgeFade)
+                SliderSkin.FILM_REEL -> drawFilmDust(Offset(px, py), r, edgeFade)
                 else -> drawCircle(accentColor.copy(alpha = 0.60f * edgeFade), r * 0.75f, Offset(px, py))
             }
         }
@@ -340,7 +371,13 @@ internal fun DrawScope.drawSliderFlowParticles(
                 SliderSkin.CYBER_PRISM -> if (k == 0) Color(0xFF3BF5FF) else Color(0xFFFF4FD8)
                 else -> accentColor
             }
-            drawSparkleStar(Offset(ox, oy), r * 1.25f, color.copy(alpha = 0.78f * twinkle))
+            val center = Offset(ox, oy)
+            when (skin) {
+                SliderSkin.INK_RIPPLE -> drawDew(center, r, twinkle)
+                SliderSkin.JELLY_GLOW -> drawBubble(center, r, k, twinkle)
+                SliderSkin.FILM_REEL -> drawFilmDust(center, r, twinkle)
+                else -> drawSparkleStar(center, r * 1.25f, color.copy(alpha = 0.78f * twinkle))
+            }
         }
     }
 }
@@ -357,12 +394,37 @@ internal fun DrawScope.drawAnimatedSliderThumb(
     sprite: ImageBitmap? = null,
 ) {
     val radius = baseRadius * (1f + 0.34f * pressProgress)
+    val skinAngle = when {
+        reducedMotion -> 0f
+        skin == SliderSkin.INK_RIPPLE -> (-velocity * 5.5f).coerceIn(-12f, 12f)
+        skin == SliderSkin.JELLY_GLOW -> (-velocity * 9f).coerceIn(-18f, 18f)
+        skin == SliderSkin.FILM_REEL -> fraction * 720f + (velocity * 18f).coerceIn(-40f, 40f)
+        else -> 0f
+    }
+    if (pressProgress > 0.05f && (skin == SliderSkin.INK_RIPPLE || skin == SliderSkin.JELLY_GLOW)) {
+        val ink = skin == SliderSkin.INK_RIPPLE
+        drawCircle(
+            (if (ink) Jade else SeaCyan).copy(alpha = 0.42f * pressProgress),
+            radius * (1.18f + 0.23f * pressProgress),
+            center,
+            style = Stroke(width = 1.35f * density),
+        )
+        drawCircle(
+            (if (ink) Mint else Opal).copy(alpha = 0.26f * pressProgress),
+            radius * (1.32f + 0.38f * pressProgress),
+            center,
+            style = Stroke(width = 0.95f * density),
+        )
+    }
     if (sprite != null && skin != SliderSkin.LIQUID_GLASS && skin != SliderSkin.FOLLOW_THEME) {
         val haloColor = when (skin) {
             SliderSkin.SAKURA_PINWHEEL -> Color(0xFFFF9BD0)
             SliderSkin.NEKO_EARS -> Color(0xFFFFE08A)
             SliderSkin.STAR_COMET -> Color(0xFF4BF5D3)
             SliderSkin.CYBER_PRISM -> Color(0xFFFF4FD8)
+            SliderSkin.INK_RIPPLE -> Jade
+            SliderSkin.JELLY_GLOW -> SeaCyan
+            SliderSkin.FILM_REEL -> Amber
             else -> Color.White
         }
         val haloRadius = radius * 1.75f
@@ -381,7 +443,7 @@ internal fun DrawScope.drawAnimatedSliderThumb(
             skin == SliderSkin.NEKO_EARS -> (-velocity * 8.5f).coerceIn(-18f, 18f)
             skin == SliderSkin.STAR_COMET -> (-velocity * 6.5f).coerceIn(-15f, 15f)
             skin == SliderSkin.CYBER_PRISM -> (-velocity * 9.5f).coerceIn(-20f, 20f)
-            else -> 0f
+            else -> skinAngle
         }
         val spriteSizePx = (radius * 2.55f).roundToInt().coerceAtLeast(16)
         val half = spriteSizePx / 2
@@ -396,6 +458,9 @@ internal fun DrawScope.drawAnimatedSliderThumb(
         return
     }
     when (skin) {
+        SliderSkin.INK_RIPPLE, SliderSkin.JELLY_GLOW, SliderSkin.FILM_REEL -> rotate(skinAngle, center) {
+            drawCreativeEmblem(skin, center, radius)
+        }
         SliderSkin.SAKURA_PINWHEEL -> {
             val spin = if (reducedMotion) 0f else fraction * 540f + (velocity * 12f).coerceIn(-24f, 24f)
             // 柔和樱花光晕
@@ -542,6 +607,30 @@ internal fun DrawScope.drawSwitchSkinEmblem(skin: SliderSkin, tint: Color) {
     val center = Offset(size.width * 0.5f, size.height * 0.5f)
     val r = size.minDimension * 0.28f
     when (skin) {
+        SliderSkin.INK_RIPPLE -> {
+            // 迷你翡翠玉璧圆环（尊重开关 ON/OFF 语义色）
+            drawCircle(tint, r * 0.80f, center, style = Stroke(width = r * 0.42f))
+            drawCircle(tint.copy(alpha = tint.alpha * 0.55f), r * 0.26f, center, style = Stroke(width = r * 0.14f))
+        }
+        SliderSkin.JELLY_GLOW -> {
+            // 迷你海月水母伞盖与三缕短须
+            drawArc(tint, 180f, 180f, true, Offset(center.x - r * 0.92f, center.y - r * 0.86f), Size(r * 1.84f, r * 1.56f))
+            val tendrilStroke = Stroke(width = (r * 0.17f).coerceAtLeast(1f), cap = StrokeCap.Round)
+            for (i in -1..1) {
+                val tx = center.x + i * r * 0.44f
+                val ty = center.y + r * 0.04f
+                drawLine(tint.copy(alpha = tint.alpha * 0.82f), Offset(tx, ty), Offset(tx + i * r * 0.08f, ty + r * 0.78f), tendrilStroke.width, StrokeCap.Round)
+            }
+        }
+        SliderSkin.FILM_REEL -> {
+            // 迷你三孔电影胶盘
+            drawCircle(tint, r * 0.88f, center, style = Stroke(width = (r * 0.22f).coerceAtLeast(1f)))
+            repeat(3) { i ->
+                val a = (i * 120.0 - 90.0) * PI / 180.0
+                drawCircle(tint, r * 0.20f, Offset(center.x + (cos(a) * r * 0.46f).toFloat(), center.y + (sin(a) * r * 0.46f).toFloat()))
+            }
+            drawCircle(tint.copy(alpha = tint.alpha * 0.72f), r * 0.16f, center)
+        }
         SliderSkin.SAKURA_PINWHEEL -> {
             for (i in 0 until 5) {
                 rotate(i * 72f, center) {
@@ -570,6 +659,90 @@ internal fun DrawScope.drawSwitchSkinEmblem(skin: SliderSkin, tint: Color) {
             drawPath(bolt, tint)
         }
         else -> Unit
+    }
+}
+
+private val Jade = Color(0xFF4CE0B3)
+private val Mint = Color(0xFFA7F3DC)
+private val SeaCyan = Color(0xFF3EE7FF)
+private val Opal = Color(0xFFC07DFF)
+private val Amber = Color(0xFFF2A65A)
+private val Gold = Color(0xFFFFE2B0)
+private val JadeTrack = listOf(Color(0xFF167B65), Jade, Color(0xFFD9F7EC))
+private val JellyTrack = listOf(SeaCyan, Color(0xFF8C7BFF), Color(0xFFE6B8FF))
+private val FilmTrack = listOf(Color(0xFFB85228), Amber, Gold)
+
+private val JadePolish = Brush.linearGradient(JadeTrack, Offset(-0.7f, 0.6f), Offset(0.7f, -0.6f))
+private val BrushedGold = Brush.linearGradient(
+    listOf(Amber, Gold, Color(0xFFAE6E37), Gold, Amber), Offset(-0.85f, -0.65f), Offset(0.85f, 0.65f),
+)
+
+private fun DrawScope.drawDew(center: Offset, r: Float, alpha: Float) {
+    drawCircle(Jade.copy(alpha = alpha * 0.65f), r, center)
+    drawCircle(Mint.copy(alpha = alpha), r * 0.38f, center - Offset(r * 0.24f, r * 0.24f))
+}
+
+private fun DrawScope.drawBubble(center: Offset, r: Float, index: Int, alpha: Float) {
+    val color = if (index % 2 == 0) SeaCyan else Opal
+    drawCircle(color.copy(alpha = alpha * 0.18f), r, center)
+    drawCircle(color.copy(alpha = alpha * 0.76f), r, center, style = Stroke(width = (1.05f * density).coerceAtLeast(1f)))
+    drawCircle(Color.White.copy(alpha = alpha * 0.85f), r * 0.20f, center - Offset(r * 0.30f, r * 0.34f))
+}
+
+private fun DrawScope.drawFilmDust(center: Offset, r: Float, alpha: Float) {
+    drawCircle(Amber.copy(alpha = alpha * 0.22f), r, center)
+    drawCircle(Gold.copy(alpha = alpha * 0.75f), r * 0.46f, center)
+}
+
+// 统一在单位圆内绘制，开关徽标与缺失贴图时的滑块共用细节。
+private fun DrawScope.drawCreativeEmblem(skin: SliderSkin, center: Offset, radius: Float) {
+    withTransform({
+        translate(center.x, center.y)
+        scale(radius, radius, Offset.Zero)
+    }) {
+        when (skin) {
+            SliderSkin.INK_RIPPLE -> {
+                drawCircle(Color(0xFF167B65), 0.72f, Offset.Zero, style = JadeRim)
+                drawCircle(JadePolish, 0.74f, Offset.Zero, style = JadeBand)
+                drawArc(Mint, 195f, 116f, false, Offset(-0.82f, -0.82f), Size(1.64f, 1.64f), style = FineRim)
+                drawCircle(Mint, 0.48f, Offset.Zero, style = FineRim)
+            }
+            SliderSkin.JELLY_GLOW -> {
+                for (i in -1..1) {
+                    withTransform({ translate(i * 0.44f, if (i == 0) 0f else -0.13f) }) {
+                        drawPath(JellyTendril, if (i == 0) SeaCyan else Opal, style = TendrilStroke)
+                    }
+                }
+                drawArc(SeaCyan, 180f, 180f, true, Offset(-0.92f, -0.9f), Size(1.84f, 1.8f))
+                drawOval(Opal, Offset(-0.91f, -0.18f), Size(1.82f, 0.36f))
+                drawOval(Color.White.copy(alpha = 0.8f), Offset(-0.48f, -0.59f), Size(0.44f, 0.17f))
+            }
+            SliderSkin.FILM_REEL -> {
+                drawCircle(Gold, 1f, Offset.Zero)
+                drawCircle(BrushedGold, 0.91f, Offset.Zero)
+                drawCircle(Gold, 0.80f, Offset.Zero, style = FineRim)
+                repeat(3) { i ->
+                    rotate(i * 120f, Offset.Zero) {
+                        drawCircle(Gold, 0.29f, Offset(0f, -0.53f))
+                        drawCircle(Color(0xFF453329), 0.23f, Offset(0f, -0.54f))
+                    }
+                }
+                drawCircle(Color(0xFF965021), 0.22f, Offset.Zero)
+                drawCircle(Gold, 0.13f, Offset.Zero)
+            }
+            else -> Unit
+        }
+    }
+}
+
+private val JadeRim = Stroke(0.54f)
+private val JadeBand = Stroke(0.30f)
+private val FineRim = Stroke(0.065f)
+private val TendrilStroke = Stroke(0.10f, cap = StrokeCap.Round)
+private val JellyTendril by lazy {
+    Path().apply {
+        moveTo(0f, 0f)
+        cubicTo(0.30f, 0.34f, -0.29f, 0.63f, 0.06f, 0.98f)
     }
 }
 
@@ -619,7 +792,21 @@ private fun DrawScope.drawCyberDiamond(center: Offset, radius: Float, color: Col
     drawPath(path, color)
 }
 
-/** 动态光影实时流动光斑与光束（供「影院氛围」「时间主题」「汽水」「蜜桃」背景渲染）。 */
+// 竹叶使用单位坐标缓存几何，每帧只更新位移、旋转与缩放。
+private val BambooLeaf by lazy {
+    Path().apply {
+        moveTo(-1f, 0.18f)
+        cubicTo(-0.56f, -0.20f, 0.18f, -0.27f, 1f, -0.12f)
+        cubicTo(0.36f, -0.04f, -0.22f, 0.32f, -1f, 0.18f)
+        close()
+    }
+}
+
+private val AuroraEmerald = Color(0xFF4AF2A1)
+private val AuroraCyan = Color(0xFF46C9FF)
+private val AuroraViolet = Color(0xFF9D7AFF)
+
+/** 页面与设置缩略卡共用的动态背景。 */
 internal fun DrawScope.drawDynamicLightBackdrop(
     motif: AmbientMotif,
     elapsedSeconds: Float,
@@ -632,6 +819,134 @@ internal fun DrawScope.drawDynamicLightBackdrop(
     if (w <= 0f || h <= 0f) return
     val maxD = size.maxDimension
     when (motif) {
+        AmbientMotif.FILM_GRAIN_LIGHT -> {
+            // 暗房 35mm 胶片氛围：右侧琥珀漏光 + 左下酒红暗角晕影 + 缓慢拂过的暖金放映机斜向光幕（全像素坐标无畸变）。
+            val leakAlpha = (if (isDark) 0.34f else 0.20f) * (0.86f + 0.14f * sin(elapsedSeconds * 0.42f))
+            val wineAlpha = if (isDark) 0.26f else 0.15f
+            val leakCenter = Offset(w * 1.04f, h * (0.30f + 0.07f * sin(elapsedSeconds * 0.30f)))
+            val leakRadius = maxD * 0.64f
+            drawCircle(
+                Brush.radialGradient(
+                    0f to Amber.copy(alpha = leakAlpha),
+                    0.48f to Color(0xFFD96B38).copy(alpha = leakAlpha * 0.45f),
+                    1f to Color.Transparent,
+                    center = leakCenter,
+                    radius = leakRadius,
+                ),
+                leakRadius,
+                leakCenter,
+            )
+            val wineCenter = Offset(w * 0.06f, h * (0.86f + 0.05f * cos(elapsedSeconds * 0.24f)))
+            val wineRadius = maxD * 0.58f
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(Color(0xFFB84354).copy(alpha = wineAlpha), Color.Transparent),
+                    wineCenter,
+                    wineRadius,
+                ),
+                wineRadius,
+                wineCenter,
+            )
+            val warmGlowCenter = Offset(w * (0.28f + 0.10f * sin(elapsedSeconds * 0.18f)), h * 0.18f)
+            val warmGlowRadius = maxD * 0.52f
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(accentSurface.copy(alpha = if (isDark) 0.40f else 0.24f), Color.Transparent),
+                    warmGlowCenter,
+                    warmGlowRadius,
+                ),
+                warmGlowRadius,
+                warmGlowCenter,
+            )
+            val sweep = 0.28f * sin(elapsedSeconds * 0.18f)
+            drawRect(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Gold.copy(alpha = if (isDark) 0.08f else 0.11f),
+                        Amber.copy(alpha = if (isDark) 0.05f else 0.06f),
+                        Color.Transparent,
+                    ),
+                    start = Offset(w * (0.08f + sweep), 0f),
+                    end = Offset(w * (0.86f + sweep), h),
+                ),
+            )
+        }
+        AmbientMotif.AURORA_RIBBON -> {
+            // 琉璃极光：全羽化双层波浪极光绸带（零硬边裁剪）+ 柔和极地天际微光。
+            val strength = if (isDark) 0.28f else 0.18f
+            val horizonCenter = Offset(w * 0.50f, h * 0.36f)
+            val horizonRadius = maxD * 0.72f
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(AuroraCyan.copy(alpha = strength * 0.42f), Color.Transparent),
+                    horizonCenter,
+                    horizonRadius,
+                ),
+                horizonRadius,
+                horizonCenter,
+            )
+            // 上层翡翠-冰青极光绸带（7 团重叠羽化光羽沿正弦脊线流动）
+            val upperPhase = elapsedSeconds * 0.38f
+            val upperRadius = maxD * 0.34f
+            for (i in 0 until 7) {
+                val u = i / 6f
+                val cx = w * (-0.06f + u * 1.12f)
+                val cy = h * (0.24f + 0.08f * sin(u * 4.4f + upperPhase) + 0.04f * cos(u * 2.5f - upperPhase * 0.7f))
+                val tint = when {
+                    i < 3 -> AuroraEmerald
+                    i < 5 -> AuroraCyan
+                    else -> AuroraViolet
+                }
+                val pulse = 0.78f + 0.22f * sin(upperPhase * 1.2f + i * 1.1f)
+                drawCircle(
+                    Brush.radialGradient(
+                        0f to tint.copy(alpha = strength * 0.78f * pulse),
+                        0.55f to tint.copy(alpha = strength * 0.24f * pulse),
+                        1f to Color.Transparent,
+                        center = Offset(cx, cy),
+                        radius = upperRadius,
+                    ),
+                    upperRadius,
+                    Offset(cx, cy),
+                )
+            }
+            // 下层极光紫-冰青反相绸带
+            val lowerPhase = elapsedSeconds * 0.30f + 2.1f
+            val lowerRadius = maxD * 0.32f
+            for (i in 0 until 6) {
+                val u = i / 5f
+                val cx = w * (-0.04f + u * 1.08f)
+                val cy = h * (0.46f + 0.07f * cos(u * 3.8f - lowerPhase) + 0.03f * sin(u * 2.2f + lowerPhase))
+                val tint = if (i % 2 == 0) AuroraViolet else AuroraCyan
+                val pulse = 0.76f + 0.24f * cos(lowerPhase + i * 1.3f)
+                drawCircle(
+                    Brush.radialGradient(
+                        0f to tint.copy(alpha = strength * 0.62f * pulse),
+                        0.55f to tint.copy(alpha = strength * 0.18f * pulse),
+                        1f to Color.Transparent,
+                        center = Offset(cx, cy),
+                        radius = lowerRadius,
+                    ),
+                    lowerRadius,
+                    Offset(cx, cy),
+                )
+            }
+            // 极地斜向柔光天幕扫影
+            val drift = 0.14f * sin(elapsedSeconds * 0.22f)
+            drawRect(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        AuroraEmerald.copy(alpha = strength * 0.24f),
+                        AuroraCyan.copy(alpha = strength * 0.18f),
+                        Color.Transparent,
+                    ),
+                    start = Offset(w * (0.12f + drift), 0f),
+                    end = Offset(w * (0.88f - drift), h * 0.78f),
+                ),
+            )
+        }
         AmbientMotif.CINEMA_LIGHT -> {
             // 3 团柔和呼吸并沿平滑利萨如轨迹流转的影院体积光晕 + 缓慢斜向放映机光束扫影
             val p1 = Offset(w * (0.58f + 0.24f * sin(elapsedSeconds * 0.28f)), h * (0.18f + 0.12f * cos(elapsedSeconds * 0.21f)))
@@ -841,6 +1156,54 @@ internal fun DrawScope.drawAmbientMotifParticles(
                     Offset(cx, cy),
                 )
             }
+        }
+        AmbientMotif.BAMBOO_LEAVES -> for (i in 0 until 6) {
+            val fall = (i * 0.37f + elapsedSeconds * (0.023f + i * 0.001f)) % 1f
+            val sway = sin(elapsedSeconds * 0.48f + i)
+            val x = width * ((i * 0.173f + 0.18f * fall) % 1f) + sway * 7f * density
+            val y = height * (1.12f * fall - 0.06f)
+            val r = (7f + i % 3) * density
+            withTransform({
+                translate(x, y)
+                rotate(32f + 21f * sway, Offset.Zero)
+                scale(r, r, Offset.Zero)
+            }) {
+                drawPath(BambooLeaf, if (isDark) Mint else JadeTrack[0], alpha = 0.32f)
+            }
+        }
+        AmbientMotif.DEEP_BUBBLES -> for (i in 0 until 7) {
+            val rise = (i * 0.39f + elapsedSeconds * (0.022f + i * 0.0015f)) % 1f
+            val x = width * (0.06f + i * 0.145f) + sin(elapsedSeconds * 0.45f + i) * 8f * density
+            drawBubble(Offset(x, height * (1.06f - 1.12f * rise)), (3f + i % 4) * density,
+                i, if (isDark) 0.48f else 0.37f)
+        }
+        AmbientMotif.FILM_GRAIN_LIGHT -> for (i in 0 until 6) {
+            val phase = elapsedSeconds * 0.6f + i * 2.31f
+            val x = width * (0.09f + i * 0.16f) + 8f * density * cos(phase)
+            val rise = (elapsedSeconds * 0.019f + i * 0.37f) % 1f
+            val pulse = 0.65f + 0.32f * sin(phase)
+            drawFilmDust(Offset(x, height * (1.06f - 1.12f * rise)), (2.2f + i % 3) * density,
+                pulse * (if (isDark) 0.6f else 0.42f))
+        }
+        AmbientMotif.AURORA_RIBBON -> for (i in 0 until 6) {
+            val twinkle = 0.35f + 0.65f * (0.5f + 0.5f * sin(elapsedSeconds * (1.15f + (i % 3) * 0.35f) + i * 1.7f))
+            val center = Offset(
+                width * (0.08f + i * 0.165f) + sin(elapsedSeconds * 0.45f + i) * 6f * density,
+                height * (0.08f + (i * 0.17f) % 0.44f),
+            )
+            val r = (3.8f + (i % 3) * 1.6f) * density * (0.82f + 0.26f * twinkle)
+            val color = when (i % 3) {
+                0 -> if (isDark) AuroraEmerald else Color(0xFF0F8278)
+                1 -> if (isDark) AuroraCyan else Color(0xFF0A75AD)
+                else -> if (isDark) Color(0xFFC8B2FF) else Color(0xFF6B4EC9)
+            }
+            val alpha = (if (isDark) 0.42f else 0.28f) * twinkle
+            drawCircle(
+                Brush.radialGradient(listOf(color.copy(alpha = alpha * 0.55f), Color.Transparent), center, r * 2.0f),
+                r * 2.0f,
+                center,
+            )
+            drawSparkleStar(center, r, color.copy(alpha = alpha))
         }
         AmbientMotif.NONE -> Unit
     }

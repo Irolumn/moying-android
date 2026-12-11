@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 private data class StylePackGroup(val title: String, val packs: List<AppStylePack>)
 
 private val StylePackGroups = listOf(
+    StylePackGroup("意境壁纸", listOf(AppStylePack.INK_BAMBOO, AppStylePack.ABYSS_JELLY)),
     StylePackGroup(
         "二次元与动画",
         listOf(
@@ -21,7 +22,7 @@ private val StylePackGroups = listOf(
             AppStylePack.NEKO_STARLIGHT, AppStylePack.GOAT_AND_WOLF,
         ),
     ),
-    StylePackGroup("动态光影", listOf(AppStylePack.CINEMA, AppStylePack.TIME)),
+    StylePackGroup("动态光影", listOf(AppStylePack.CINEMA, AppStylePack.TIME, AppStylePack.VINYL_FILM, AppStylePack.PRISM_AURORA)),
     StylePackGroup("纯色", listOf(AppStylePack.ORIGINAL, AppStylePack.OBSIDIAN, AppStylePack.WARM_PAPER)),
 )
 

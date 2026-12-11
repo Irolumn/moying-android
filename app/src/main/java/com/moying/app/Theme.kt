@@ -142,6 +142,39 @@ object Theme {
         Color(0xFF153444), Color(0xFF305666), Color(0xFF406272), Color(0xFF14614D), Color(0xFFCCEDCE),
     )
 
+    private val inkBambooDark = Palette(
+        Color(0xFF0A1413), Color(0xFF132220), Color(0xFF1C302D), Color(0xFF2D4B46),
+        Color(0xFFF0F8F4), Color(0xFFB0CFC6), Color(0xFF7EA298), Color(0xFF4CE0B3), Color(0xFF153D34),
+    )
+    private val inkBambooLight = Palette(
+        Color(0xFFECF3EE), Color(0xFFF7FBF8), Color(0xFFDCEBE3), Color(0xFFB8D4C7),
+        Color(0xFF142622), Color(0xFF365951), Color(0xFF4E736A), Color(0xFF167B65), Color(0xFFC8ECE0),
+    )
+    private val abyssJellyDark = Palette(
+        Color(0xFF06111F), Color(0xFF0E1F36), Color(0xFF172E4E), Color(0xFF294A75),
+        Color(0xFFEFF9FF), Color(0xFFA6CBE8), Color(0xFF729CC0), Color(0xFF3EE7FF), Color(0xFF133B57),
+    )
+    private val abyssJellyLight = Palette(
+        Color(0xFFE7F5FA), Color(0xFFF7FCFE), Color(0xFFD2ECF6), Color(0xFFAAD2E4),
+        Color(0xFF0E2538), Color(0xFF2E5673), Color(0xFF47728F), Color(0xFF0A75AD), Color(0xFFC5E8F7),
+    )
+    private val vinylFilmDark = Palette(
+        Color(0xFF14110F), Color(0xFF201A17), Color(0xFF2D2420), Color(0xFF473932),
+        Color(0xFFFAF3EB), Color(0xFFD6C2B2), Color(0xFFA68E7D), Color(0xFFF2A65A), Color(0xFF452C1B),
+    )
+    private val vinylFilmLight = Palette(
+        Color(0xFFF3ECE1), Color(0xFFFAF6EE), Color(0xFFE7DAC7), Color(0xFFD0BD9F),
+        Color(0xFF2E2017), Color(0xFF634836), Color(0xFF7D614D), Color(0xFFB85228), Color(0xFFF3D5C0),
+    )
+    private val prismAuroraDark = Palette(
+        Color(0xFF071119), Color(0xFF101F2D), Color(0xFF182E42), Color(0xFF294A66),
+        Color(0xFFECFCF6), Color(0xFFA7D2CA), Color(0xFF75A39E), Color(0xFF4AF2A1), Color(0xFF123E38),
+    )
+    private val prismAuroraLight = Palette(
+        Color(0xFFE9F6F5), Color(0xFFF6FCFC), Color(0xFFD4EFEA), Color(0xFFABD6CF),
+        Color(0xFF102A2C), Color(0xFF2F5E62), Color(0xFF4A787C), Color(0xFF0F8278), Color(0xFFC2ECE4),
+    )
+
     private data class TimeAnchor(val hour: Int, val light: Palette, val dark: Palette)
 
     private val timeAnchors = listOf(
@@ -224,6 +257,10 @@ object Theme {
     val isAnimeIcons: Boolean get() = appearance.iconPack == IconPack.ANIME
     private val isOriginal: Boolean get() = appearance.stylePack == AppStylePack.ORIGINAL
     private val targetPalette: Palette get() = when (appearance.stylePack) {
+        AppStylePack.INK_BAMBOO -> if (isDark) inkBambooDark else inkBambooLight
+        AppStylePack.ABYSS_JELLY -> if (isDark) abyssJellyDark else abyssJellyLight
+        AppStylePack.VINYL_FILM -> if (isDark) vinylFilmDark else vinylFilmLight
+        AppStylePack.PRISM_AURORA -> if (isDark) prismAuroraDark else prismAuroraLight
         AppStylePack.ORIGINAL -> if (isDark) originalDark else originalLight
         AppStylePack.OBSIDIAN -> if (isDark) obsidianDark else obsidianLight
         AppStylePack.WARM_PAPER -> if (isDark) warmPaperDark else warmPaperLight

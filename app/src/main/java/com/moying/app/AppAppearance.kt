@@ -27,6 +27,8 @@ enum class AppBackgroundStyle(val label: String) {
 }
 
 enum class BuiltInWallpaper(val label: String, val asset: String) {
+    INK_BAMBOO("青绿墨韵", "wallpapers/ink-bamboo.webp"),
+    ABYSS_JELLY("深海浮鲸", "wallpapers/abyss-jelly.webp"),
     SAKURA_ANIME("樱漫物语", "wallpapers/sakura-anime.webp"),
     CYBER_POP("电音赛博", "wallpapers/cyber-pop.webp"),
     NEKO_STARLIGHT("星夜喵电台", "wallpapers/neko-starlight.webp"),
@@ -40,6 +42,9 @@ enum class SliderSkin(val label: String, val tag: String) {
     NEKO_EARS("萌喵星耳", "动感"),
     STAR_COMET("星轨彗星", "星尘"),
     CYBER_PRISM("电音棱镜", "霓虹"),
+    INK_RIPPLE("墨韵涟漪", "水墨"),
+    JELLY_GLOW("荧光海月", "水母"),
+    FILM_REEL("电影胶盘", "胶片"),
     LIQUID_GLASS("液态玻璃", "经典"),
 }
 
@@ -60,6 +65,10 @@ enum class AmbientMotif {
     TIME_LIGHT,
     AURORA_BUBBLES,
     SUNSET_ORBS,
+    BAMBOO_LEAVES,
+    DEEP_BUBBLES,
+    FILM_GRAIN_LIGHT,
+    AURORA_RIBBON,
 }
 
 enum class AppStylePack(val label: String, val wallpaper: BuiltInWallpaper?) {
@@ -73,6 +82,10 @@ enum class AppStylePack(val label: String, val wallpaper: BuiltInWallpaper?) {
     CINEMA("影院氛围", null),
     TIME("时间主题", null),
     GOAT_AND_WOLF("喜羊羊与灰太狼", BuiltInWallpaper.GOAT_AND_WOLF),
+    INK_BAMBOO("青绿墨韵", BuiltInWallpaper.INK_BAMBOO),
+    ABYSS_JELLY("深海浮鲸", BuiltInWallpaper.ABYSS_JELLY),
+    VINYL_FILM("黑胶胶片", null),
+    PRISM_AURORA("琉璃极光", null),
     ;
 
     val wallpaperAsset: String? get() = wallpaper?.asset
@@ -82,13 +95,16 @@ enum class AppStylePack(val label: String, val wallpaper: BuiltInWallpaper?) {
             SAKURA_ANIME -> SliderSkin.SAKURA_PINWHEEL
             CYBER_POP -> SliderSkin.CYBER_PRISM
             NEKO_STARLIGHT, GOAT_AND_WOLF -> SliderSkin.NEKO_EARS
-            OBSIDIAN, CINEMA, TIME -> SliderSkin.STAR_COMET
+            INK_BAMBOO -> SliderSkin.INK_RIPPLE
+            ABYSS_JELLY -> SliderSkin.JELLY_GLOW
+            VINYL_FILM -> SliderSkin.FILM_REEL
+            OBSIDIAN, CINEMA, TIME, PRISM_AURORA -> SliderSkin.STAR_COMET
             else -> SliderSkin.LIQUID_GLASS
         }
 
     val defaultIconPack: IconPack
         get() = when (this) {
-            SAKURA_ANIME, CYBER_POP, NEKO_STARLIGHT, GOAT_AND_WOLF -> IconPack.ANIME
+            SAKURA_ANIME, CYBER_POP, NEKO_STARLIGHT, GOAT_AND_WOLF, ABYSS_JELLY -> IconPack.ANIME
             else -> IconPack.MINIMAL
         }
 
@@ -97,6 +113,10 @@ enum class AppStylePack(val label: String, val wallpaper: BuiltInWallpaper?) {
             SAKURA_ANIME -> AmbientMotif.SAKURA
             CYBER_POP -> AmbientMotif.CYBER_MOTES
             NEKO_STARLIGHT -> AmbientMotif.STARLIGHT
+            INK_BAMBOO -> AmbientMotif.BAMBOO_LEAVES
+            ABYSS_JELLY -> AmbientMotif.DEEP_BUBBLES
+            VINYL_FILM -> AmbientMotif.FILM_GRAIN_LIGHT
+            PRISM_AURORA -> AmbientMotif.AURORA_RIBBON
             CINEMA -> AmbientMotif.CINEMA_LIGHT
             TIME -> AmbientMotif.TIME_LIGHT
             OBSIDIAN -> AmbientMotif.AURORA_BUBBLES
@@ -508,4 +528,3 @@ class AppAppearanceState internal constructor(private val context: Context) {
         }
     }
 }
-
