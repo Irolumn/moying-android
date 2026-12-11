@@ -98,4 +98,20 @@ class GlassTuningAndMotionTest {
         // 仅在重度雾面模糊时才启用 0.5x 降采样
         assertEquals(0.5f, glassSampleScale(8f), 1e-6f)
     }
+
+    @Test
+    fun posterShimmerAndPaginationSkeletons_alignPhaseAndCompleteGridRows() {
+        assertEquals(0, posterShimmerInitialOffsetMillis(0L, 1250))
+        assertEquals(250, posterShimmerInitialOffsetMillis(1500L, 1250))
+        assertEquals(1000, posterShimmerInitialOffsetMillis(-250L, 1250))
+        assertEquals(0, posterShimmerInitialOffsetMillis(500L, 0))
+
+        // 无论当前列表条数是否整除列数，续页骨架都补齐末行并再铺满一整行
+        assertEquals(3, paginationSkeletonCount(itemCount = 18, columns = 3))
+        assertEquals(5, paginationSkeletonCount(itemCount = 19, columns = 3))
+        assertEquals(4, paginationSkeletonCount(itemCount = 20, columns = 3))
+        assertEquals(5, paginationSkeletonCount(itemCount = 20, columns = 5))
+        assertEquals(8, paginationSkeletonCount(itemCount = 22, columns = 5))
+        assertEquals(0, paginationSkeletonCount(itemCount = 10, columns = 0))
+    }
 }

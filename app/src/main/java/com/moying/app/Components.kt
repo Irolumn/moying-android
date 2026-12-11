@@ -262,10 +262,17 @@ fun AssetImage(asset: String, description: String, modifier: Modifier = Modifier
     var bitmap by remember(asset) { mutableStateOf(PosterLoader.peek(asset)) }
     val imageAlpha = remember(asset) { Animatable(if (bitmap != null) Theme.Size.FullFraction else Theme.Size.EmptyFraction) }
     var revealComplete by remember(asset) { mutableStateOf(bitmap != null) }
+    var loadSettled by remember(asset) { mutableStateOf(bitmap != null || asset.isBlank()) }
     val deferNewRequest by rememberUpdatedState(loadingDeferred)
     LaunchedEffect(context, asset, requestedSize) {
         if (requestedSize.width > 0 && requestedSize.height > 0) {
-            PosterLoader.load(context, asset, requestedSize.width, requestedSize.height, deferNewRequest)?.let { bitmap = it }
+            if (asset.isBlank()) {
+                loadSettled = true
+            } else {
+                val loaded = PosterLoader.load(context, asset, requestedSize.width, requestedSize.height, deferNewRequest)
+                if (loaded != null) bitmap = loaded
+                loadSettled = true
+            }
         }
     }
     // Cache hits appear immediately. A newly arrived image fades in once;
@@ -284,10 +291,20 @@ fun AssetImage(asset: String, description: String, modifier: Modifier = Modifier
         if (bounded != requestedSize) requestedSize = bounded
     }
     val shown = bitmap
+    // 图像尚在下载/排队或正在淡入时复用同频斜向光扫；加载失败或无地址则安静退回静态兜底，不白耗电。
+    val showLoadingShimmer = !revealComplete && (!loadSettled || shown != null)
     // 输入缓存/解码结果；输出同一测量节点，图像到达时只替换内部绘制，避免重新归零尺寸。
     Box(measuredModifier.semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
-        if (!revealComplete) Box(Modifier.matchParentSize().background(Theme.Colors.PosterFallback), contentAlignment = Alignment.Center) {
-            AppIcon(Theme.IconPaths.Play, modifier = Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Muted.copy(alpha = .28f), filled = true)
+        if (!revealComplete) {
+            Box(
+                Modifier.matchParentSize()
+                    .posterShimmerBackground(active = showLoadingShimmer, baseFill = Theme.Colors.PosterFallback),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!showLoadingShimmer) {
+                    AppIcon(Theme.IconPaths.Play, modifier = Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Muted.copy(alpha = .28f), filled = true)
+                }
+            }
         }
         if (shown != null) Image(shown, contentDescription = null, modifier = Modifier.matchParentSize().graphicsLayer { alpha = imageAlpha.value }, contentScale = contentScale)
     }

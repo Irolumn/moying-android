@@ -366,6 +366,10 @@ internal fun HomeScreen(
                 }
             }
         }
+        val showPaginationSkeletons = state.movies.isNotEmpty() &&
+            state.loadError == null &&
+            state.crossSourceTotal == 0 &&
+            (state.loading || state.hasMore)
         if (state.loading && state.movies.isEmpty()) {
             items(columns * 2, key = { "skeleton-$it" }, contentType = { "skeleton" }) {
                 PosterSkeletonCard()
@@ -385,6 +389,15 @@ internal fun HomeScreen(
                     ) {
                         onOpenMovie(movie, historyByMovieId[movie.id])
                     }
+                }
+            }
+            if (showPaginationSkeletons) {
+                items(
+                    count = paginationSkeletonCount(state.movies.size, columns),
+                    key = { "page-skeleton-$it" },
+                    contentType = { "skeleton" },
+                ) {
+                    PosterSkeletonCard()
                 }
             }
         }
@@ -410,7 +423,7 @@ internal fun HomeScreen(
                 if (state.loadError != null) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
                     WallpaperText(state.loadError.orEmpty(), style = Theme.Type.Caption, color = Theme.Colors.Muted)
                     ActionButton("点击重试", state::retryLoad, primary = false)
-                } else if (state.loading || (state.movies.isEmpty() && state.hasMore)) {
+                } else if (!showPaginationSkeletons && (state.loading || (state.movies.isEmpty() && state.hasMore))) {
                     WallpaperText("加载中…", style = Theme.Type.Caption, color = Theme.Colors.Muted)
                 } else if (state.movies.isEmpty() && state.crossSourceTotal == 0) {
                     val searchOtherSources = if (tvBox != null && state.query.isNotBlank() &&

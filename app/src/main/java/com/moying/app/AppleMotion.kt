@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
@@ -11,6 +12,8 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.StartOffsetType
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -36,7 +39,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -206,31 +211,63 @@ internal fun RollingNumericText(
     }
 }
 
-/** 与三列海报等比例的低对比斜向光扫 Shimmer 骨架占位块（尊重减弱动画设置）。 */
+internal const val PosterShimmerDurationMillis = 1250
+
+/** 将不同时间入屏的海报骨架光扫对齐到同一全局相位，让整屏未加载海报同频流动。 */
+internal fun posterShimmerInitialOffsetMillis(
+    uptimeMillis: Long,
+    durationMillis: Int = PosterShimmerDurationMillis,
+): Int {
+    if (durationMillis <= 0) return 0
+    val mod = uptimeMillis % durationMillis.toLong()
+    return (if (mod < 0L) mod + durationMillis else mod).toInt()
+}
+
+/** 计算瀑布流底部续页骨架数量：先补齐当前末行空位，再追加一整行，保证底部队列始终齐整可见。 */
+internal fun paginationSkeletonCount(itemCount: Int, columns: Int): Int {
+    if (columns <= 0) return 0
+    val safeCount = itemCount.coerceAtLeast(0)
+    val padToFullRow = (columns - (safeCount % columns)) % columns
+    return padToFullRow + columns
+}
+
+private val StaticShimmerState: State<Float> = mutableFloatStateOf(-1f)
+
+/** 仅在挂载且未开启减弱动画时驱动光扫；返回 State 供 draw 阶段读取，滑屏期间零重组。 */
 @Composable
-internal fun PosterSkeletonCard(modifier: Modifier = Modifier) {
+internal fun rememberSynchronizedShimmerProgress(active: Boolean): State<Float> {
     val reduced = LocalReducedMotion.current
-    val shimmerProgress = if (reduced) {
-        -1f
-    } else {
-        val transition = rememberInfiniteTransition(label = "poster-shimmer")
-        transition.animateFloat(
-            initialValue = -0.6f,
-            targetValue = 1.6f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1250),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "poster-shimmer-sweep",
-        ).value
-    }
-    val baseFill = Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.44f else 0.56f)
-    val sheenColor = (if (Theme.isDark) Color.White else Color.White).copy(alpha = if (Theme.isDark) 0.11f else 0.34f)
-    val shimmerMod = if (reduced) Modifier.background(baseFill) else Modifier.drawWithCache {
+    if (!active || reduced) return StaticShimmerState
+    val startOffsetMillis = remember { posterShimmerInitialOffsetMillis(SystemClock.uptimeMillis()) }
+    val transition = rememberInfiniteTransition(label = "poster-shimmer")
+    return transition.animateFloat(
+        initialValue = -0.6f,
+        targetValue = 1.6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = PosterShimmerDurationMillis),
+            repeatMode = RepeatMode.Restart,
+            initialStartOffset = StartOffset(startOffsetMillis, StartOffsetType.FastForward),
+        ),
+        label = "poster-shimmer-sweep",
+    )
+}
+
+/** 统一的海报斜向光扫加载底纹（供首屏骨架、翻页续载骨架与未下载完的海报图共用）。 */
+@Composable
+internal fun Modifier.posterShimmerBackground(
+    active: Boolean = true,
+    baseFill: Color = Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.44f else 0.56f),
+): Modifier {
+    val shimmerState = rememberSynchronizedShimmerProgress(active)
+    val reduced = LocalReducedMotion.current
+    if (!active || reduced) return background(baseFill)
+    val sheenColor = Color.White.copy(alpha = if (Theme.isDark) 0.12f else 0.36f)
+    return drawWithCache {
         onDrawBehind {
             drawRect(baseFill)
+            val progress = shimmerState.value
             val span = size.width * 0.72f
-            val centerX = size.width * shimmerProgress
+            val centerX = size.width * progress
             drawRect(
                 Brush.linearGradient(
                     0f to Color.Transparent,
@@ -242,6 +279,13 @@ internal fun PosterSkeletonCard(modifier: Modifier = Modifier) {
             )
         }
     }
+}
+
+/** 与三列海报等比例的低对比斜向光扫 Shimmer 骨架占位块（尊重减弱动画设置）。 */
+@Composable
+internal fun PosterSkeletonCard(modifier: Modifier = Modifier) {
+    val baseFill = Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.44f else 0.56f)
+    val shimmerMod = Modifier.posterShimmerBackground(active = true, baseFill = baseFill)
     Column(
         modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
