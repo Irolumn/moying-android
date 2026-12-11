@@ -15,11 +15,11 @@
 [![Kotlin & Compose](https://img.shields.io/badge/Kotlin%20%2B%20Compose-Native-7F52FF?style=flat-square&labelColor=0D1728)](#技术与液态玻璃实现)
 [![License](https://img.shields.io/github/license/Irolumn/moying-android?style=flat-square&color=64748B&labelColor=0D1728)](LICENSE)
 
-[**下载最新 APK**](https://github.com/Irolumn/moying-android/releases/latest) · [核心亮点](#核心亮点) · [真机界面](#真机界面) · [片源与播放](#片源与播放能力) · [技术实现](#技术与液态玻璃实现) · [源码构建](#源码构建)
+[**下载最新 APK**](https://github.com/Irolumn/moying-android/releases/latest) · [核心亮点](#核心亮点) · [界面演示](#界面演示) · [片源与播放](#片源与播放能力) · [技术实现](#技术与液态玻璃实现) · [源码构建](#源码构建)
 
 <br />
 
-<img src="docs/assets/social-preview.png" width="100%" alt="墨映 Moying Android 原生液态玻璃视频播放器界面展示：首页 AGSL 光学折射、播放页与多主题外观设置" />
+<img src="docs/assets/social-preview.png" width="100%" alt="墨映 Moying 的新图标与樱漫物语主题，展示首页、播放页和外观设置的清透液态玻璃效果" />
 
 </div>
 
@@ -40,13 +40,15 @@
 | **沉浸手势与整剧离线缓存** | 支持左右亮度/音量、横滑快进、双击暂停、长按临时 3× 倍速、横屏防误触玻璃锁屏、定时关闭、单集/整剧断点离线缓存、观看历史与收藏管理。 |
 | **Apple 风格流体交互** | 遵循 [DESIGN.md](DESIGN.md) 视觉与动效规范，临界阻尼弹簧动效、卡片长按同窗口玻璃菜单、面板 1:1 拖动手势收起与动态影院/时间主题。 |
 
-## 真机界面
+## 界面演示
 
-以下为墨映在 Android 13 上的实机渲染效果，支持切换深浅色模式、多套内置主题套装、动态影院取色及自定义壁纸：
+以下截图来自 Android 13 模拟器上运行的墨映 v2.2.20，使用浅色「樱漫物语」主题和全局「清透」玻璃预设。
 
-| 首页与底栏液态玻璃 | 视频播放与选集缓存 | 观看历史与续播 | 多主题与外观调节 |
+| 首页与底栏液态玻璃 | 视频播放与控制 | 片库与观看进度 | 主题与外观设置 |
 | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/home.jpg" width="210" alt="墨映首页液态玻璃底栏、分类胶囊与海报网格"> | <img src="docs/screenshots/player.jpg" width="210" alt="墨映播放页视频画面、进度控制、跳过片头与整剧缓存"> | <img src="docs/screenshots/history.jpg" width="210" alt="墨映观看历史与续播进度卡片"> | <img src="docs/screenshots/appearance.jpg" width="210" alt="墨映外观设置中的主题套装与液态玻璃预览"> |
+| <img src="docs/screenshots/home.jpg" width="210" alt="墨映首页液态玻璃底栏、分类胶囊与海报网格"> | <img src="docs/screenshots/player.jpg" width="210" alt="墨映播放页视频画面、进度控制、跳过片头与整剧缓存"> | <img src="docs/screenshots/history.jpg" width="210" alt="墨映观看历史与续播进度卡片"> | <img src="docs/screenshots/appearance.jpg" width="210" alt="墨映外观设置，选中樱漫物语主题"> |
+
+演示影片为 Blender Foundation 的开放电影，包括《大雄兔》和《辛特尔》。[《辛特尔》预告片](https://media.w3.org/2010/05/sintel/trailer.webm) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
 
 ## 快速安装与使用
 

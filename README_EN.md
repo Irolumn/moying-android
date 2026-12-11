@@ -19,7 +19,7 @@
 
 <br />
 
-<img src="docs/assets/social-preview.png" width="100%" alt="Moying native Android Liquid Glass video player showcase featuring real-time AGSL optical refraction, playback UI, and theme studio" />
+<img src="docs/assets/social-preview.png" width="100%" alt="Moying’s new icon and Sakura theme with the Clear Liquid Glass preset on Home, Player, and Appearance" />
 
 </div>
 
@@ -42,11 +42,13 @@
 
 ## Screenshots
 
-Captured on Android 13 showing real-time AGSL Liquid Glass refraction over live wallpapers and video playback:
+Captured in Moying v2.2.20 on an Android 13 emulator using the light Sakura theme and the Clear Liquid Glass preset.
 
-| Home & Floating Glass Nav | Player & Episode Cache | Watch History & Resume | Theme Studio & Glass Tuning |
+| Home & Floating Glass Nav | Player & Controls | Library & Watch Progress | Theme & Appearance |
 | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/home.jpg" width="210" alt="Moying Home screen with Liquid Glass navigation capsule and poster grid"> | <img src="docs/screenshots/player.jpg" width="210" alt="Moying Player screen with playback controls, intro skip, and batch cache"> | <img src="docs/screenshots/history.jpg" width="210" alt="Moying Watch History with resume progress"> | <img src="docs/screenshots/appearance.jpg" width="210" alt="Moying Appearance studio with theme packs and Liquid Glass preview"> |
+| <img src="docs/screenshots/home.jpg" width="210" alt="Moying Home screen with Liquid Glass navigation capsule and poster grid"> | <img src="docs/screenshots/player.jpg" width="210" alt="Moying Player screen with the Sakura seek bar, subtitle and cast controls"> | <img src="docs/screenshots/history.jpg" width="210" alt="Moying Watch History with resume progress"> | <img src="docs/screenshots/appearance.jpg" width="210" alt="Moying Appearance settings with the Sakura theme selected"> |
+
+The screenshots show Blender Foundation open movies, including Big Buck Bunny and Sintel. [Sintel trailer](https://media.w3.org/2010/05/sintel/trailer.webm) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
 
 ## Download & Install
 
