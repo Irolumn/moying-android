@@ -535,7 +535,7 @@ class SourceDeletionInstrumentation : Instrumentation() {
               "spider":"https://plugins.invalid/spider.jar",
               "sites":[
                 {"name":"Fixture CMS","type":1,"api":"https://cms.invalid/api","header":{"Referer":"https://cms.invalid/"}},
-                {"name":"Fixture plugin","type":3,"api":"csp_XBPQ","ext":"./plugin.json"}
+                {"name":"Fixture plugin","type":3,"api":"csp_UnsupportedJar","ext":"./plugin.json"}
               ],
               "lives":[{"name":"Fixture live","type":0,"url":"./live.txt","ua":"FixtureUA"}]
             }

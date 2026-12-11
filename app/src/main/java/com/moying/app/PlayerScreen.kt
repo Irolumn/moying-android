@@ -120,10 +120,19 @@ fun PlayerScreen(
     onVideoStageBounds: ((Rect) -> Unit)? = null,
     heroOpeningActive: Boolean = false,
 ) {
-    val routes = remember(movie.id, routesOverride) {
-        routesOverride?.takeIf { it.isNotEmpty() } ?: repository.getPlaybackRoutes(movie.id).ifEmpty {
-            listOf(PlaybackRoute("default", "默认线路", repository.getEpisodes(movie.id)))
-        }
+    var detailRoutes by remember(movie.id, routesOverride) { mutableStateOf<List<PlaybackRoute>?>(null) }
+    var displayMovie by remember(movie.id) { mutableStateOf(movie) }
+    var detailAttempt by remember(movie.id) { mutableIntStateOf(0) }
+    var detailLoading by remember(movie.id) { mutableStateOf(false) }
+    var detailError by remember(movie.id) { mutableStateOf<String?>(null) }
+    val baseRoutes = remember(movie.id, routesOverride, detailRoutes) {
+        routesOverride?.takeIf { it.isNotEmpty() }
+            ?: detailRoutes?.takeIf { it.isNotEmpty() }
+            ?: repository.getPlaybackRoutes(movie.id)
+    }
+    val needsDetailFetch = routesOverride == null && baseRoutes.isEmpty()
+    val routes = remember(baseRoutes, movie.id) {
+        baseRoutes.ifEmpty { listOf(PlaybackRoute("default", "默认线路", repository.getEpisodes(movie.id))) }
     }
     val retained = remember(movie.id, routesOverride) {
         if (routesOverride != null) null else playbackSession.selection?.takeIf { it.movieId == movie.id }
@@ -234,7 +243,33 @@ fun PlayerScreen(
         ?: currentEpisode?.headers.orEmpty()
     var resolutionAttempt by remember(playbackKey, currentEpisode) { mutableIntStateOf(0) }
     var resolutionError by remember(playbackKey, currentEpisode, resolutionAttempt) { mutableStateOf<String?>(null) }
-    val resolving = needsResolution && loadedPlaybackKey != playbackKey && resolutionError == null
+    val effectiveResolutionError = detailError ?: resolutionError
+    val resolving = detailLoading || (needsResolution && loadedPlaybackKey != playbackKey && resolutionError == null)
+    LaunchedEffect(movie.id, needsDetailFetch, active, detailAttempt) {
+        if (!active || !needsDetailFetch) return@LaunchedEffect
+        detailLoading = true
+        detailError = null
+        try {
+            val fetched = withContext(Dispatchers.IO) { repository.ensureMovieDetailLoaded(movie.id) }
+            if (fetched.isNotEmpty()) {
+                detailRoutes = fetched
+                repository.getMovie(movie.id)?.let { displayMovie = it }
+                val preferredRoute = fetched.firstOrNull { it.id == requestedRouteId } ?: fetched.first()
+                routeId = preferredRoute.id
+                val preferredTrack = preferredRoute.episodes.firstOrNull { it.number == requestedEpisode && it.url.isNotBlank() }
+                    ?: preferredRoute.episodes.firstOrNull { it.url.isNotBlank() }
+                if (preferredTrack != null) episode = preferredTrack.number
+            } else {
+                detailError = "未能从该网页提取到剧集，请重试或换源"
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            detailError = error.message ?: "无法加载该片源详情，请重试或换源"
+        } finally {
+            detailLoading = false
+        }
+    }
     val introPreferences = remember(context, movie.id, route.id) {
         IntroSkipPreferences(context.applicationContext, movie.id, route.id)
     }
@@ -258,7 +293,7 @@ fun PlayerScreen(
         controller.errorMessage == null && !controller.isBuffering
     val videoFrameReady = allowRevealVideo && loadedPlaybackKey == playbackKey &&
         playbackSession.selection?.key == playbackKey &&
-        controller.hasRenderedVideoFrame && controller.errorMessage == null && resolutionError == null
+        controller.hasRenderedVideoFrame && controller.errorMessage == null && effectiveResolutionError == null
     var nextIntroFinished by rememberSaveable(playbackKey, currentUrl, nextIntroReference) { mutableStateOf(false) }
     var nextIntroAttempts by rememberSaveable(playbackKey, currentUrl, nextIntroReference) { mutableIntStateOf(0) }
     var nextIntroRunning by remember(playbackKey, currentEpisode, nextIntroReference) { mutableStateOf(false) }
@@ -299,7 +334,7 @@ fun PlayerScreen(
         !controller.playbackRequested ||
         controller.isBuffering ||
         resolving ||
-        resolutionError != null ||
+        effectiveResolutionError != null ||
         controller.errorMessage != null
     var keepBackdropAlive by remember { mutableStateOf(hasVideoGlassConsumer) }
     LaunchedEffect(hasVideoGlassConsumer) {
@@ -392,7 +427,9 @@ fun PlayerScreen(
         if (!activeNow.value || resolving) return
         autoNextCountdown = null
         handledCompletionForKey = null
-        if (resolutionError != null || (needsResolution && controller.errorMessage != null)) {
+        if (detailError != null) {
+            detailAttempt++
+        } else if (resolutionError != null || (needsResolution && controller.errorMessage != null)) {
             resolutionAttempt++
         } else {
             controller.play()
@@ -1100,13 +1137,13 @@ fun PlayerScreen(
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
-            val error = resolutionError ?: controller.errorMessage.takeUnless { resolving }
+            val error = effectiveResolutionError ?: controller.errorMessage.takeUnless { resolving }
             PlayerCenterStatusOverlay(
                 heroOpeningActive = heroOpeningActive,
                 active = active,
                 resolving = resolving,
                 error = error,
-                resolutionError = resolutionError,
+                resolutionError = effectiveResolutionError,
                 currentUrl = currentUrl,
                 isBuffering = controller.isBuffering,
                 bufferingBytesPerSecond = controller.bufferingBytesPerSecond,
@@ -1560,7 +1597,7 @@ fun PlayerScreen(
         }
         val details: @Composable (Modifier) -> Unit = { detailsModifier ->
             PlayerDetailSection(
-                movie = movie,
+                movie = displayMovie,
                 route = route,
                 nextBufferLabel = nextBufferLabel,
                 episodes = episodes,

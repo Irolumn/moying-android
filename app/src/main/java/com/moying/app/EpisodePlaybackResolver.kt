@@ -17,9 +17,12 @@ import java.net.URLEncoder
 
 internal class PlaybackResolutionException(message: String) : IOException(message)
 
-/** 播放、缓存或片头识别需要媒体时才请求 JSON 接口。解析请求头与媒体请求头独立。 */
+/** 播放、缓存或片头识别需要媒体时才请求 JSON 接口或网页规则免嗅/WebView 嗅探。解析请求头与媒体请求头独立。 */
 internal suspend fun resolvePlaybackEpisode(episode: Episode): Episode {
     val resolver = episode.resolver ?: return episode
+    if (XbpqRuleEngine.isSniffResolver(resolver)) {
+        return resolveXbpqPlayPage(episode, resolver)
+    }
     try {
         val endpoint = EpisodePlaybackResolver.endpoint(resolver.urlTemplate, episode.url)
         return SourceRequests.run(EpisodePlaybackResolver.TimeoutMillis) {
@@ -33,6 +36,40 @@ internal suspend fun resolvePlaybackEpisode(episode: Episode): Episode {
         throw PlaybackResolutionException("解析地址超时，请重试或换源")
     } catch (_: Exception) {
         throw PlaybackResolutionException("暂时无法获取播放地址，请重试或换源")
+    }
+}
+
+private suspend fun resolveXbpqPlayPage(episode: Episode, resolver: PlaybackResolver): Episode {
+    val sniffKeywords = resolver.urlField.split('#', '|', ',').map { it.trim() }.filter { it.isNotEmpty() }
+    val requestHeaders = SourceImport.mergePlaybackHeaders(resolver.requestHeaders, episode.headers)
+    try {
+        // 1. 优先尝试极速 HTTP 免嗅（player_aaaa / 页面内嵌 .m3u8），无需启动 WebView。
+        val direct = runCatching {
+            SourceRequests.run(8_000L) {
+                val html = SourceImport.downloadWithHeaders(episode.url, requestHeaders)
+                XbpqRuleEngine.extractDirectMediaFromPlayHtml(html, episode.url, sniffKeywords, requestHeaders)
+            }
+        }.getOrNull()
+        if (direct != null) {
+            val mergedHeaders = SourceImport.mergePlaybackHeaders(requestHeaders, direct.headers)
+            return episode.copy(url = direct.url, headers = mergedHeaders, resolver = null)
+        }
+        // 2. 网页采用 JS / iframe 动态加载播放器时，回退到沙盒无界面 WebView 嗅探真实流地址与请求头。
+        val sniffed = WebViewMediaSniffer.sniff(
+            pageUrl = episode.url,
+            headers = requestHeaders,
+            sniffKeywords = sniffKeywords,
+        ) ?: throw PlaybackResolutionException("未能嗅探到该网页的视频流地址，请重试或换源")
+        val mergedHeaders = SourceImport.mergePlaybackHeaders(requestHeaders, sniffed.headers)
+        return episode.copy(url = sniffed.url, headers = mergedHeaders, resolver = null)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: PlaybackResolutionException) {
+        throw error
+    } catch (_: SocketTimeoutException) {
+        throw PlaybackResolutionException("嗅探播放地址超时，请重试或换源")
+    } catch (_: Exception) {
+        throw PlaybackResolutionException("暂时无法解析该网页播放地址，请重试或换源")
     }
 }
 

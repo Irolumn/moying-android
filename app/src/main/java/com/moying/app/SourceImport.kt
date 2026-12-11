@@ -106,6 +106,7 @@ internal object SourceImport {
 
     private fun resolverTemplate(value: String): String? {
         val template = value.trim()
+        if (template.equals(XbpqRuleEngine.SniffResolverTemplate, ignoreCase = true)) return XbpqRuleEngine.SniffResolverTemplate
         if (template.length > 2048 || template.indexOf(RESOLVER_TOKEN) < 0 ||
             template.indexOf(RESOLVER_TOKEN) != template.lastIndexOf(RESOLVER_TOKEN)
         ) return null
@@ -118,7 +119,12 @@ internal object SourceImport {
     fun readPlaybackResolver(row: JSONObject?): PlaybackResolver? {
         if (row == null) return null
         val template = resolverTemplate(row.optString("urlTemplate")) ?: return null
-        val urlField = row.optString("urlField", "url").takeIf { it.length <= 100 && resolverResponsePath.matches(it) } ?: return null
+        val rawField = row.optString("urlField", "url")
+        val urlField = if (template.startsWith("xbpq://", ignoreCase = true)) {
+            rawField.take(240)
+        } else {
+            rawField.takeIf { it.length <= 100 && resolverResponsePath.matches(it) } ?: return null
+        }
         return PlaybackResolver(template, urlField, playbackHeaders(row.opt("requestHeaders")))
     }
 
@@ -210,6 +216,18 @@ internal object SourceImport {
     fun download(address: String, userAgent: String? = null): String =
         downloadText(address, userAgent ?: DEFAULT_USER_AGENT, SystemClock.elapsedRealtime() + DOWNLOAD_TIMEOUT).text
 
+    /** 支持自定义请求头（User-Agent/Referer/Cookie）的受控 HTTP(S) 文本下载，供 XBPQ 规则页与播放页抓取使用。 */
+    fun downloadWithHeaders(address: String, headers: Map<String, String>): String {
+        val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+            ?.takeIf { it.isNotBlank() } ?: XbpqRuleEngine.DefaultBrowserUserAgent
+        return downloadText(
+            address = address,
+            userAgent = ua,
+            deadline = SystemClock.elapsedRealtime() + DOWNLOAD_TIMEOUT,
+            extraHeaders = headers,
+        ).text
+    }
+
     internal fun directSubscriptionAddress(address: String): String? {
         val uri = runCatching { URI(address) }.getOrNull() ?: return null
         if (!uri.scheme.equals("https", true) || !uri.host.equals("xh.159e.cn", true) ||
@@ -259,7 +277,13 @@ internal object SourceImport {
         return okHttpCompat
     }
 
-    private fun downloadText(address: String, userAgent: String, deadline: Long, allowRedirects: Boolean = true): DownloadedText {
+    private fun downloadText(
+        address: String,
+        userAgent: String,
+        deadline: Long,
+        allowRedirects: Boolean = true,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): DownloadedText {
         require(validUrl(address)) { "只支持 HTTP(S) 订阅地址" }
         var current = address
         repeat(5) {
@@ -270,6 +294,11 @@ internal object SourceImport {
                 connection.connectTimeout = SourceRequests.timeout(6000, deadline)
                 connection.readTimeout = SourceRequests.timeout(8000, deadline)
                 connection.instanceFollowRedirects = false
+                extraHeaders.forEach { (key, value) ->
+                    if (!key.equals("User-Agent", ignoreCase = true) && !key.equals("Host", ignoreCase = true) && value.isNotBlank()) {
+                        connection.setRequestProperty(key, value)
+                    }
+                }
                 connection.setRequestProperty("User-Agent", userAgent)
                 val code = connection.responseCode
                 SourceRequests.timeout(8000, deadline)
@@ -375,6 +404,36 @@ internal object SourceImport {
                         val row = sites.optJSONObject(i)
                         if (row == null) { batch.skipped++; continue }
                         val type = row.optInt("type", -1)
+                        if (type == 3 && row.optString("api").trim().equals("csp_XBPQ", ignoreCase = true)) {
+                            val rawExt = when (val ext = row.opt("ext")) {
+                                is JSONObject -> ext.toString()
+                                is String -> ext.trim()
+                                else -> ""
+                            }
+                            val xbpqApi = when {
+                                rawExt.startsWith("{") -> rawExt
+                                rawExt.isNotBlank() -> configAddress(rawExt, from)
+                                else -> null
+                            }
+                            if (xbpqApi == null || batch.sources.size >= MAX_SOURCES) {
+                                batch.skipped++
+                                continue
+                            }
+                            val xbpqHeaders = mergePlaybackHeaders(
+                                mapOf("User-Agent" to row.optString("ua")),
+                                declaredPlaybackHeaders(row),
+                            )
+                            batch.sources += TvBoxSource(
+                                id = "import:" + hash(sourceKey(xbpqApi)),
+                                name = clean(row.optString("name")).ifBlank { "网页规则源" },
+                                api = xbpqApi,
+                                type = 3,
+                                origin = from,
+                                format = "xbpq",
+                                playbackHeaders = xbpqHeaders,
+                            )
+                            continue
+                        }
                         if (type !in 0..1) {
                             if (type == 3) batch.skippedPluginSites++
                             batch.skipped++

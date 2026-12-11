@@ -38,6 +38,10 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     private val playlists = ConcurrentHashMap<String, List<Movie>>()
     private val types = ConcurrentHashMap<String, Map<String, String>>()
     private val cmsCatalogs = ConcurrentHashMap<String, CmsSourceCatalog>()
+    private val xbpqRules = ConcurrentHashMap<String, XbpqRule>()
+    private val xbpqCatalogs = ConcurrentHashMap<String, SourceCatalog>()
+    private data class XbpqDetailRef(val source: TvBoxSource, val detailUrl: String)
+    private val xbpqDetails = ConcurrentHashMap<String, XbpqDetailRef>()
     private data class ObservedCatalog(
         val categories: List<SourceCmsCategory>,
         val facets: Map<String, List<CatalogFacet>>,
@@ -68,6 +72,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     override suspend fun checkSource(source: TvBoxSource): SourceCheckResult = SourceAvailabilityProbe.check(source)
 
     init {
+        WebViewMediaSniffer.init(appContext)
         reloadFromPreferences(bumpRevision = false)
     }
 
@@ -81,6 +86,9 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         playlists.clear()
         types.clear()
         cmsCatalogs.clear()
+        xbpqRules.clear()
+        xbpqCatalogs.clear()
+        xbpqDetails.clear()
         observedCatalogs.clear()
         catalogPages.clear()
         val bundled = appContext.assets.open("TvBoxSources.json").bufferedReader().use { JSONObject(it.readText()).getJSONArray("sites") }
@@ -171,10 +179,16 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         val row = array.optJSONObject(i) ?: return@mapNotNull null
         val type = row.optInt("type", 1)
         val api = row.optString("api")
-        if (type !in listOf(0, 1) || !SourceImport.validUrl(api)) null else TvBoxSource(
+        val format = row.optString("format", "cms")
+        val validXbpq = type == 3 && format == "xbpq" && (SourceImport.validUrl(api) || api.trimStart().startsWith("{"))
+        val validDirect = type in listOf(0, 1) && SourceImport.validUrl(api)
+        if (!validDirect && !validXbpq) null else TvBoxSource(
             row.optString("key").ifBlank { "import:" + SourceImport.hash(SourceImport.sourceKey(api)) },
-            SourceImport.clean(row.optString("name")).ifBlank { Uri.parse(api).host.orEmpty() }, api, type,
-            row.optString("config", row.optString("origin")), row.optString("format", "cms"),
+            SourceImport.clean(row.optString("name")).ifBlank {
+                runCatching { Uri.parse(api).host.orEmpty() }.getOrDefault("").ifBlank { "网页规则源" }
+            },
+            api, type,
+            row.optString("config", row.optString("origin")), format,
             playbackHeaders = SourceImport.declaredPlaybackHeaders(row),
             playbackResolver = SourceImport.readPlaybackResolver(row.optJSONObject("playbackResolver")),
             playbackResolversByFlag = SourceImport.readFlagResolvers(row.optJSONObject("playbackResolversByFlag")),
@@ -210,8 +224,11 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             playlists.remove(id)
             types.remove(id)
             cmsCatalogs.remove(id)
+            xbpqRules.remove(id)
+            xbpqCatalogs.remove(id)
             observedCatalogs.remove(id)
         }
+        xbpqDetails.entries.removeAll { it.value.source.id in removedIds }
         Snapshot.withMutableSnapshot {
             sourceState.value = remaining
             selectedState.value = selected
@@ -310,6 +327,14 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         val key = "${source.id}|$category|${query.trim()}|$page"
         pages[key]?.let { return it }
         if (source.format == "m3u") return playlistPage(source, page, category, query).also { chunk -> cacheIfActive(source) { pages[key] = chunk } }
+        if (source.format == "xbpq") {
+            return xbpqLegacyPage(source, page, category, query.trim()).also { chunk ->
+                cacheIfActive(source) {
+                    if (pages.size >= 256) pages.clear()
+                    pages[key] = chunk
+                }
+            }
+        }
         if (category != categories.first() && !types.containsKey(source.id)) {
             rememberTypes(source, SourceImport.cmsDocument(SourceImport.download(cmsRequestUrl(source.api, "list"))))
         }
@@ -326,6 +351,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         return when {
             source.id == "local" -> local.getSourceCatalog()
             source.format == "m3u" -> buildLocalCatalog(playlistMovies(source))
+            source.format == "xbpq" -> xbpqCatalog(source)
             else -> cmsCatalog(source).directory
         }
     }
@@ -340,6 +366,17 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         val source = catalogSource(sourceId)
         if (source.id == "local") return local.getCatalogMovies(page, channelId, query, filters)
         if (source.format == "m3u") return localCatalogPage(playlistMovies(source), page, channelId, query, filters)
+        if (source.format == "xbpq") {
+            val cateId = channelId.removePrefix("xbpq:").takeIf { channelId.startsWith("xbpq:") }
+            val key = CatalogPageKey(sourceId, page, cateId, query.trim(), emptyMap())
+            catalogPages[key]?.let { return it }
+            return xbpqCatalogPage(source, page, cateId, key.query).also { chunk ->
+                cacheIfActive(source) {
+                    if (catalogPages.size >= 256) catalogPages.clear()
+                    catalogPages[key] = chunk
+                }
+            }
+        }
 
         val directory = if (channelId == CatalogRecommend) null else cmsCatalog(source)
         val facets = directory?.directory?.facets(channelId, filters).orEmpty()
@@ -461,6 +498,103 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         return movie
     }
 
+    private fun xbpqRule(source: TvBoxSource): XbpqRule {
+        xbpqRules[source.id]?.let { return it }
+        val rawJson = if (source.api.trimStart().startsWith("{")) {
+            source.api
+        } else {
+            val ua = source.playbackHeaders["User-Agent"].orEmpty().ifBlank { "okhttp/3.15" }
+            SourceImport.download(source.api, ua)
+        }
+        val parsed = XbpqRuleEngine.parseRule(rawJson) ?: error("该 XBPQ 规则文件无效，请检查片源")
+        cacheIfActive(source) { xbpqRules[source.id] = parsed }
+        return parsed
+    }
+
+    private fun xbpqCatalog(source: TvBoxSource): SourceCatalog {
+        xbpqCatalogs[source.id]?.let { return it }
+        val rule = xbpqRule(source)
+        val channels = listOf(CatalogChannel(CatalogRecommend, CatalogRecommend)) +
+            rule.categories.map { CatalogChannel("xbpq:${it.id}", it.name) }
+        return SourceCatalog(channels).also { cat -> cacheIfActive(source) { xbpqCatalogs[source.id] = cat } }
+    }
+
+    private fun xbpqLegacyPage(source: TvBoxSource, page: Int, category: String, query: String): MoviePage {
+        val rule = xbpqRule(source)
+        val cateId = if (category == categories.first()) null else {
+            rule.categories.firstOrNull { it.name.contains(category) || category.contains(it.name) }?.id
+        }
+        return xbpqCatalogPage(source, page, cateId, query)
+    }
+
+    private fun xbpqCatalogPage(source: TvBoxSource, page: Int, categoryId: String?, query: String): MoviePage {
+        val rule = xbpqRule(source)
+        val pageOne = page.coerceAtLeast(0) + 1
+        val isSearch = query.isNotBlank()
+        val url = if (isSearch) {
+            XbpqRuleEngine.buildSearchUrl(rule, query, pageOne) ?: return MoviePage(emptyList(), false)
+        } else {
+            XbpqRuleEngine.buildCategoryUrl(rule, categoryId, pageOne)
+        }
+        val html = SourceImport.downloadWithHeaders(url, rule.headers)
+        val items = XbpqRuleEngine.parseListPage(rule, html, url, isSearch = isSearch)
+        val categoryLabel = rule.categories.firstOrNull { it.id == categoryId }?.name ?: "影视"
+        val movies = items.map { item ->
+            val id = "xbpq:${source.id}:${SourceImport.hash(item.detailUrl)}"
+            val existing = library[id]
+            val movie = existing?.movie ?: Movie(
+                id = id,
+                title = item.title,
+                category = categoryLabel,
+                year = "",
+                region = "",
+                genres = categoryLabel,
+                durationMillis = 0L,
+                score = "",
+                status = item.subtitle.ifBlank { "网页规则源" },
+                poster = item.posterUrl,
+                backdrop = item.posterUrl,
+                synopsis = "",
+                episodeCount = 1,
+                sourceCredit = "片源：${source.name}",
+            )
+            cacheIfActive(source) {
+                library.putIfAbsent(id, Entry(movie, existing?.routes.orEmpty()))
+                xbpqDetails[id] = XbpqDetailRef(source, item.detailUrl)
+            }
+            movie
+        }
+        val hasMore = items.isNotEmpty() && (!isSearch || rule.searchUrlTemplate.contains("{pg}") || rule.searchUrlTemplate.contains("{catePg}"))
+        return MoviePage(movies, hasMore)
+    }
+
+    override fun ensureMovieDetailLoaded(id: String): List<PlaybackRoute> {
+        val existing = library[id]
+        if (existing != null && existing.routes.isNotEmpty()) return existing.routes
+        val ref = xbpqDetails[id] ?: return getPlaybackRoutes(id)
+        val rule = xbpqRule(ref.source)
+        val html = SourceImport.downloadWithHeaders(ref.detailUrl, rule.headers)
+        val detail = XbpqRuleEngine.parseDetailPage(rule, html, ref.detailUrl)
+        if (detail.routes.isEmpty()) return emptyList()
+        val baseMovie = existing?.movie ?: return detail.routes
+        val enriched = baseMovie.copy(
+            year = detail.year.ifBlank { baseMovie.year },
+            region = detail.region.ifBlank { baseMovie.region },
+            genres = detail.genres.ifBlank { baseMovie.genres },
+            status = detail.status.ifBlank { "共 ${detail.routes.first().episodes.size} 集" },
+            episodeCount = detail.routes.first().episodes.size,
+            synopsis = buildString {
+                if (detail.director.isNotBlank()) append("导演：${detail.director}\n")
+                if (detail.actor.isNotBlank()) append("主演：${detail.actor}\n")
+                append(detail.synopsis.ifBlank { baseMovie.synopsis })
+            }.trim(),
+        )
+        cacheIfActive(ref.source) {
+            library[id] = Entry(enriched, detail.routes)
+        }
+        return detail.routes
+    }
+
     override fun getMovie(id: String): Movie? = library[id]?.movie ?: local.getMovie(id)
     override fun getEpisodes(id: String): List<Episode> = library[id]?.routes?.firstOrNull()?.episodes ?: local.getEpisodes(id)
     override fun getPlaybackRoutes(id: String): List<PlaybackRoute> = library[id]?.routes ?: local.getPlaybackRoutes(id)
@@ -544,7 +678,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             .put("synopsis", movie.synopsis)
             .put("durationMillis", movie.durationMillis)
             .put("credit", movie.sourceCredit)
-            .put("episodes", SourceImport.episodesJson(entry.routes.first().episodes))
+            .put("episodes", SourceImport.episodesJson(entry.routes.firstOrNull()?.episodes.orEmpty()))
             .put("routes", SourceImport.routesJson(entry.routes))
     }
 

@@ -97,7 +97,10 @@ internal object SourceAvailabilityProbe {
     suspend fun check(source: TvBoxSource): SourceCheckResult {
         val started = SystemClock.elapsedRealtime()
         if (source.id == "local") return result(source, started, SourceAvailability.LOCAL, "本地片库无需联网检测")
-        if (source.type !in listOf(0, 1) || source.format !in listOf("cms", "m3u") || !SourceImport.validUrl(source.api)) {
+        val isXbpq = source.type == 3 && source.format == "xbpq" &&
+            (SourceImport.validUrl(source.api) || source.api.trimStart().startsWith("{"))
+        val isCmsOrM3u = source.type in listOf(0, 1) && source.format in listOf("cms", "m3u") && SourceImport.validUrl(source.api)
+        if (!isCmsOrM3u && !isXbpq) {
             return result(source, started, SourceAvailability.UNSUPPORTED, "当前版本不支持此片源格式")
         }
         return try {
@@ -107,12 +110,16 @@ internal object SourceAvailabilityProbe {
                     try {
                         val future = workers.submit {
                             val checked = try {
-                                val playlist = source.format == "m3u"
-                                val address = if (playlist) source.api else cmsRequestUrl(source.api, "detail", omitTimeWindow = true)
-                                val userAgent = source.playbackHeaders["User-Agent"].takeIf { playlist } ?: Limits.USER_AGENT
-                                val body = download(request, address, userAgent)
-                                request.check()
-                                inspect(source, body, started)
+                                if (isXbpq) {
+                                    inspectXbpq(request, source, started)
+                                } else {
+                                    val playlist = source.format == "m3u"
+                                    val address = if (playlist) source.api else cmsRequestUrl(source.api, "detail", omitTimeWindow = true)
+                                    val userAgent = source.playbackHeaders["User-Agent"].takeIf { playlist } ?: Limits.USER_AGENT
+                                    val body = download(request, address, userAgent)
+                                    request.check()
+                                    inspect(source, body, started)
+                                }
                             } catch (cancelled: CancellationException) {
                                 continuation.cancel(cancelled)
                                 return@submit
@@ -139,7 +146,12 @@ internal object SourceAvailabilityProbe {
     }
 
     /** 输入：受取消/总时限约束的 HTTP(S) 请求；输出：最多 4MiB 文本，沿用系统 TLS 校验。 */
-    private fun download(request: Request, address: String, userAgent: String): String {
+    private fun download(
+        request: Request,
+        address: String,
+        userAgent: String,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): String {
         var current = address
         for (redirect in 0..Limits.MAX_REDIRECTS) {
             request.check()
@@ -151,6 +163,11 @@ internal object SourceAvailabilityProbe {
                 connection.readTimeout = request.timeout()
                 connection.instanceFollowRedirects = false
                 connection.useCaches = false
+                extraHeaders.forEach { (key, value) ->
+                    if (!key.equals("User-Agent", ignoreCase = true) && !key.equals("Host", ignoreCase = true) && value.isNotBlank()) {
+                        connection.setRequestProperty(key, value)
+                    }
+                }
                 connection.setRequestProperty("User-Agent", userAgent)
                 connection.setRequestProperty("Accept", "application/json, application/xml, text/xml, application/x-mpegURL, text/plain, */*")
                 connection.setRequestProperty("Accept-Encoding", "identity")
@@ -186,6 +203,35 @@ internal object SourceAvailabilityProbe {
             }
         }
         throw ProbeFailure(SourceAvailability.FAILED, "片源跳转次数过多")
+    }
+
+    private fun inspectXbpq(request: Request, source: TvBoxSource, started: Long): SourceCheckResult {
+        val ruleJson = if (source.api.trimStart().startsWith("{")) {
+            source.api
+        } else {
+            val ua = source.playbackHeaders["User-Agent"].orEmpty().ifBlank { "okhttp/3.15" }
+            download(request, source.api, ua)
+        }
+        request.check()
+        val rule = XbpqRuleEngine.parseRule(ruleJson)
+            ?: return result(source, started, SourceAvailability.UNSUPPORTED, "XBPQ 规则文件格式无效或不是 JSON")
+        val targetUrl = XbpqRuleEngine.buildCategoryUrl(rule, rule.categories.firstOrNull()?.id, 1)
+        if (!SourceImport.validUrl(targetUrl)) {
+            return result(source, started, SourceAvailability.UNSUPPORTED, "XBPQ 规则缺少有效站点地址")
+        }
+        val html = download(
+            request = request,
+            address = targetUrl,
+            userAgent = rule.headers["User-Agent"] ?: XbpqRuleEngine.DefaultBrowserUserAgent,
+            extraHeaders = rule.headers,
+        )
+        request.check()
+        val items = XbpqRuleEngine.parseListPage(rule, html, targetUrl)
+        return if (items.isNotEmpty()) {
+            result(source, started, SourceAvailability.AVAILABLE, "网页规则可读，首页含${items.size}部影片样本；播放时按需免嗅/嗅探")
+        } else {
+            result(source, started, SourceAvailability.EMPTY, "网页可访问，但未按规则提取到影片条目")
+        }
     }
 
     /** 输入：实际接口文本；输出：当前解析器是否获得可用目录样本，不把 HTTP 200 等同于可播放。 */

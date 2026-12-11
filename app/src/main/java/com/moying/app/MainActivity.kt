@@ -808,8 +808,8 @@ class MainActivity : ComponentActivity() {
                                         offlineCache.routesFor(selected.id).sortedBy { if (it.id == offlineRouteId) 0 else 1 }
                                     } else null,
                                     isFavorite = repository.isFavorite(selected.id),
-                                    onToggleFavorite = if (repository.getPlaybackRoutes(selected.id).isNotEmpty()) {
-                                        { repository.setFavorite(selected, !repository.isFavorite(selected.id)) }
+                                    onToggleFavorite = if (repository.getPlaybackRoutes(selected.id).isNotEmpty() || selected.id.startsWith("xbpq:")) {
+                                        { repository.setFavorite(repository.getMovie(selected.id) ?: selected, !repository.isFavorite(selected.id)) }
                                     } else null,
                                     appearance = appearance,
                                     pipMode = inPipMode,
