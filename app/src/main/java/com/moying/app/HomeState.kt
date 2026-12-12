@@ -507,7 +507,10 @@ fun rememberHomeState(repository: MovieRepository): HomeState {
             if (key.query.isNotEmpty()) delay(Theme.Motion.SearchDebounceMillis)
             val chunk = SourceRequests.run {
                 if (tvBox == null) repository.getMovies(requestedPage, key.category, key.query)
-                else tvBox.getCatalogMovies(key.sourceId, requestedPage, key.category, key.query, key.filters, refresh)
+                else {
+                    val page = tvBox.getCatalogMovies(key.sourceId, requestedPage, key.category, key.query, key.filters, refresh)
+                    if (key.isRecommendation) tvBox.personalize(page) else page
+                }
             }
             if (state.catalogKey == key) state.accept(chunk, requestedPage)
         } catch (cancelled: CancellationException) {

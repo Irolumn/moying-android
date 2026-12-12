@@ -218,6 +218,14 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
 
     fun isFavorite(movieId: String): Boolean = favoriteEntries.value.any { it.movie.id == movieId }
 
+    internal fun personalize(page: MoviePage): MoviePage {
+        val watched = records.toList().asSequence()
+            .filter { it.positionMillis >= 30_000L }
+            .take(24).mapNotNull { getMovie(it.movieId) }.toList()
+        val favorites = favoriteEntries.value.take(24).map { it.movie }
+        return page.copy(items = rankHomePage(page.items, watched, favorites))
+    }
+
     /** Keeps a playable copy of a favorite independently of source and watch history. */
     @Synchronized
     fun setFavorite(movie: Movie, favorite: Boolean): Boolean {
