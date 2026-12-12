@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Offset
@@ -26,6 +27,7 @@ import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 
 private const val SamplePeriodMicros = 20_000
 private const val GravityFilterWeight = 0.62f
@@ -89,12 +91,14 @@ internal fun rememberGlassLight(
             var lastFrameNanos = 0L
             var settledNanos = 0L
             while (true) {
-                val frameNanos = withFrameNanos { it }
                 if (paused()) {
+                    // 滚动期间只等状态变化，传感器继续保留最新方向。恢复后从当前光向平滑过渡。
+                    snapshotFlow { paused() }.first { !it }
                     lastFrameNanos = 0L
                     settledNanos = 0L
-                    continue
                 }
+                val frameNanos = withFrameNanos { it }
+                if (paused()) continue
                 if (tracker.resetClock) {
                     tracker.resetClock = false
                     lastFrameNanos = frameNanos

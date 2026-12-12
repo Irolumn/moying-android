@@ -235,7 +235,8 @@ internal fun AmbientGlassSurface(
                     material.update(sampleSize, samplePadding, Rect.Zero, contact * sampleScale, progress, cornerRadii = sampleRadii,
                         selectionLens = false, surfaceTint = surfaceTint, releaseProgress = touchInteraction.releaseProgress,
                         tuning = tuning,
-                        lightDirection = if (tunable && tuning.highlight > 0f) light.value
+                        // 独立高光层已跟踪倾斜，折射层的 highlight 为零，不再随传感器重建滤镜。
+                        lightDirection = if (!useExternalHighlight && tunable && tuning.highlight > 0f) light.value
                             else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY),
                         panelExpansion = panelExpansionProvider?.invoke() ?: 1f,
                         externalHighlight = useExternalHighlight)

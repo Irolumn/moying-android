@@ -503,7 +503,7 @@ half4 main(float2 coord) {
                 float dispersionIntensity = dispersion * ((capsulePoint.x * capsulePoint.y) / max(capsuleHalf.x * capsuleHalf.y, 1.0));
                 dispersedCoord = displacement * dispersionIntensity;
             }
-            capsuleLight = catalogHighlight(capsulePoint, capsuleHalf, capsuleHalf.y, csd, light);
+            if (highlight > 0.0) capsuleLight = catalogHighlight(capsulePoint, capsuleHalf, capsuleHalf.y, csd, light);
             capsuleLight.y *= capsuleMask * capsuleStrength;
             capsuleLight.z *= capsuleMask * capsuleStrength;
         }
@@ -537,7 +537,8 @@ half4 main(float2 coord) {
     color = mix(half3(luma), color, half(saturation));
     color += half3(half(brightness));
     color = mix(color, tint.rgb, half(tintAlpha));
-    float3 shellLight = catalogHighlight(centered, halfSize, radius, sd, light);
+    float3 shellLight = float3(0.0);
+    if (highlight > 0.0) shellLight = catalogHighlight(centered, halfSize, radius, sd, light);
     if (ambientHighlightWeight > 0.0) {
         half3 ambient = mix(color, half3(half(shellLight.x)), half(shellLight.y * highlight));
         ambient = mix(ambient, half3(half(capsuleLight.x)), half(capsuleLight.y * highlight));
