@@ -173,7 +173,15 @@ fun PlayerScreen(
     var panel by remember { mutableStateOf<String?>(null) }
     var locked by remember { mutableStateOf(false) }
     var lockButtonVisible by remember { mutableStateOf(false) }
-    var scaleMode by rememberSaveable { mutableStateOf(VideoScaleMode.FIT) }
+    val context = LocalContext.current
+    val movieSettings = remember(context, movie.id) { MoviePlaybackSettings(context, movie.id) }
+    var scaleMode by remember(movieSettings) { mutableStateOf(movieSettings.scale) }
+    fun selectScale(next: VideoScaleMode) {
+        if (next == scaleMode) return
+        scaleMode = next
+        movieSettings.scale = next
+        feedback = GestureFeedback("画面：${next.label}")
+    }
     var reverseEpisodes by rememberSaveable(movie.id) { mutableStateOf(false) }
     var downloadMode by rememberSaveable(movie.id) { mutableStateOf(false) }
     var selectedRangeIndex by rememberSaveable(movie.id, routeId) { mutableIntStateOf(0) }
@@ -209,7 +217,6 @@ fun PlayerScreen(
         }
     }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val offlineCache = remember(context) { OfflineCacheManager.get(context.applicationContext) }
     val offlineState = offlineCache.state
     var cacheNotice by remember { mutableStateOf<String?>(null) }
@@ -1137,11 +1144,7 @@ fun PlayerScreen(
                 locked = fullscreen && locked,
                 onPinchZoom = if (fullscreen) {
                     { zoomIn ->
-                        val next = if (zoomIn) VideoScaleMode.FILL else VideoScaleMode.FIT
-                        if (scaleMode != next) {
-                            scaleMode = next
-                            feedback = GestureFeedback("画面：${next.label}")
-                        }
+                        selectScale(if (zoomIn) VideoScaleMode.FILL else VideoScaleMode.FIT)
                     }
                 } else null,
             )
@@ -1225,10 +1228,7 @@ fun PlayerScreen(
                 castActive = castDevice != null,
                 onOpenCast = { togglePanel(CastPanel) },
                 scaleModeLabel = scaleMode.label,
-                onCycleScale = {
-                    scaleMode = scaleMode.next()
-                    feedback = GestureFeedback("画面：${scaleMode.label}")
-                },
+                onCycleScale = { selectScale(scaleMode.next()) },
                 sleepTimerLabel = sleepTimerLabel,
                 onOpenSleepTimer = if (onSelectSleepTimer != null) { { togglePanel(SleepTimerPanel) } } else null,
                 onExitFullscreen = onFullscreen,
@@ -1255,10 +1255,7 @@ fun PlayerScreen(
                 onPlayPause = { if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry() },
                 onNext = { nextEpisode?.let { selectEpisode(it.number) } },
                 onSpeed = { panel = null; controlsVisible = true; showSpeed = !showSpeed },
-                onCycleScale = {
-                    scaleMode = scaleMode.next()
-                    feedback = GestureFeedback("画面：${scaleMode.label}")
-                },
+                onCycleScale = { selectScale(scaleMode.next()) },
                 onOpenSleepTimer = if (onSelectSleepTimer != null) { { togglePanel(SleepTimerPanel) } } else null,
                 onEnterPip = onEnterPip,
                 onOpenPanel = { togglePanel(it) },
@@ -1304,6 +1301,8 @@ fun PlayerScreen(
                 reducedMotion = reducedMotion,
                 onSelectSpeed = { speed ->
                     controller.setSpeed(speed)
+                    // 只有手动确认的倍速才保存，长按临时加速不改写偏好。
+                    if (controller.speed == speed) movieSettings.speed = speed
                     showSpeed = false
                 },
             )

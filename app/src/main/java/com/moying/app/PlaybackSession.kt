@@ -17,6 +17,33 @@ private object PlaybackRetention {
     const val PlayerIdleMillis = 180_000L
 }
 
+/** 按影片而非单集保存，沿用已有备份设置。默认值不占记录，不落盘播放地址。 */
+internal class MoviePlaybackSettings(context: Context, movieId: String) {
+    private val prefs = context.applicationContext.getSharedPreferences("moying-playback", Context.MODE_PRIVATE)
+    private val prefix = "movie-" + SourceImport.hash(movieId)
+
+    var speed: Float
+        get() = prefs.getFloat("$prefix-speed", Playback.DefaultSpeed)
+            .takeIf { it in Playback.Speeds } ?: Playback.DefaultSpeed
+        set(value) {
+            if (value !in Playback.Speeds) return
+            val edit = prefs.edit()
+            if (value == Playback.DefaultSpeed) edit.remove("$prefix-speed") else edit.putFloat("$prefix-speed", value)
+            edit.apply()
+        }
+
+    var scale: VideoScaleMode
+        get() {
+            val saved = prefs.getString("$prefix-scale", null)
+            return VideoScaleMode.entries.firstOrNull { it.name == saved } ?: VideoScaleMode.FIT
+        }
+        set(value) {
+            val edit = prefs.edit()
+            if (value == VideoScaleMode.FIT) edit.remove("$prefix-scale") else edit.putString("$prefix-scale", value.name)
+            edit.apply()
+        }
+}
+
 /** 只保留最后一部影片；不持有 Activity、View、仓库或 Compose 回调。 */
 data class RetainedPlayback(
     val movieId: String,
@@ -32,6 +59,7 @@ data class RetainedPlayback(
 
 /** 输入：应用上下文；输出：跨页面与 Activity 重建复用的单一播放会话。 */
 class PlaybackSession private constructor(context: Context) {
+    private val appContext = context.applicationContext
     val controller: PlayerController = SwitchablePlayerController(context.applicationContext)
     var selection by mutableStateOf<RetainedPlayback?>(null)
         private set
@@ -122,6 +150,8 @@ class PlaybackSession private constructor(context: Context) {
         active = desiredActive()
         cancelIdleCleanup()
         controller.setDataSource(media.url, startMillis, media.key, media.headers)
+        val savedSpeed = MoviePlaybackSettings(appContext, media.movieId).speed
+        if (controller.speed != savedSpeed) controller.setSpeed(savedSpeed)
         controller.prepare(durationMillis, startMillis)
         if (active && resumeRequested) controller.play()
         if (!active) { controller.pause(); scheduleIdleCleanup() }
