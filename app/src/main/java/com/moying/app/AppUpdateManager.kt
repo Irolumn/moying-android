@@ -10,16 +10,26 @@ import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 @Immutable
 data class AppReleaseInfo(
@@ -37,6 +47,53 @@ internal data class UpdateRouteCandidate(
     val mirrorPrefix: String,
     val url: String,
 )
+
+/** 官方发布和首选镜像同时查。其余节点错峰启动，共用一个截止时间，不让旧镜像抢答。 */
+internal suspend fun resolveUpdate(
+    candidates: List<UpdateRouteCandidate>,
+    customMirror: String,
+    timeoutMillis: Long = 6_000L,
+    staggerMillis: Long = 450L,
+    fetch: suspend (String) -> String?,
+): Triple<AppReleaseInfo, String, String>? = coroutineScope {
+    val official = UpdateRouteCandidate("GitHub API", customMirror, AppUpdateProtocol.GITHUB_LATEST_API_URL)
+    val routes = listOf(official) + candidates
+    val responses = Channel<Pair<UpdateRouteCandidate, AppReleaseInfo?>>(routes.size)
+    val jobs = routes.mapIndexed { index, route ->
+        launch {
+            if (index > 1) delay((index - 1) * staggerMillis)
+            val info = try {
+                fetch(route.url)?.let {
+                    if (route === official) AppUpdateProtocol.parseGithubLatestReleaseJson(it)
+                    else AppUpdateProtocol.parseUpdateJson(it)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            responses.send(route to info)
+        }
+    }
+    var best: Triple<AppReleaseInfo, String, String>? = null
+    try {
+        withTimeoutOrNull(timeoutMillis) {
+            for (i in routes.indices) {
+                val (route, info) = responses.receive()
+                if (info == null) continue
+                val previous = best?.first
+                if (route === official || previous == null ||
+                    AppUpdateProtocol.isNewerRelease(info, previous.versionName, previous.versionCode.toLong())) {
+                    best = Triple(info, route.mirrorPrefix, route.label)
+                }
+                if (route === official) break
+            }
+        }
+    } finally {
+        jobs.forEach { it.cancel() }
+    }
+    best
+}
 
 internal sealed interface UpdateCheckOutcome {
     data class UpdateAvailable(val info: AppReleaseInfo, val matchedMirrorPrefix: String, val routeLabel: String) : UpdateCheckOutcome
@@ -74,7 +131,7 @@ internal object AppUpdateProtocol {
         "国内加速镜像 2" to "https://ghfast.top/",
     )
 
-    private val VersionCodeNotesRegex = Regex("""versionCode[`:\s"']*[:=]\s*[`"']*(\d+)""", RegexOption.IGNORE_CASE)
+    private val VersionCodeNotesRegex = Regex("""(?:versionCode|版本编号)[`\s"']*[:：=]\s*[`"']*(\d+)""", RegexOption.IGNORE_CASE)
     private val Sha256HexRegex = Regex("""(?<![0-9a-fA-F])([0-9a-fA-F]{64})(?![0-9a-fA-F])""")
     private val ApkShaLineRegex = Regex("""(?i)(?:apk\s*sha-?256|sha-?256)\s*[:：]\s*[`"']*([0-9a-fA-F]{64})""")
 
@@ -162,7 +219,7 @@ internal object AppUpdateProtocol {
     /** 兜底解析 GitHub Releases Latest API JSON（不依赖 org.json，便于 JVM 单测）。 */
     fun parseGithubLatestReleaseJson(rawJson: String): AppReleaseInfo? {
         val root = XbpqRuleEngine.parseFlatJsonStringMap(rawJson) ?: return null
-        if (root["draft"]?.equals("true", ignoreCase = true) == true) return null
+        if (root["draft"].toBoolean() || root["prerelease"].toBoolean()) return null
         val tagName = root["tag_name"].orEmpty().trim()
         val versionName = normalizeVersion(tagName)
         if (versionName.isBlank()) return null
@@ -171,9 +228,7 @@ internal object AppUpdateProtocol {
             "https://github.com/$REPO_OWNER/$REPO_NAME/releases/tag/$tagName"
         }
         val assetsRaw = root["assets"].orEmpty()
-        val (apkUrl, apkSize) = extractApkAssetFromJsonArray(assetsRaw) ?: (
-            "https://github.com/$REPO_OWNER/$REPO_NAME/releases/download/$tagName/moying-$versionName.apk" to 0L
-        )
+        val (apkUrl, apkSize) = extractApkAssetFromJsonArray(assetsRaw) ?: return null
         val versionCode = VersionCodeNotesRegex.find(notes)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
         val sha256 = extractApkSha256FromNotes(notes)
         return AppReleaseInfo(
@@ -312,7 +367,7 @@ internal object AppUpdateManager {
         }
     }
 
-    fun checkForUpdate(context: Context, manual: Boolean): UpdateCheckOutcome {
+    suspend fun checkForUpdate(context: Context, manual: Boolean): UpdateCheckOutcome {
         val appContext = context.applicationContext
         val (localName, localCode) = currentVersion(appContext)
         val customMirror = AppUpdatePreferences.readCustomMirror(appContext)
@@ -321,22 +376,7 @@ internal object AppUpdateManager {
             customMirrorPrefix = customMirror,
         )
 
-        var resolved: Triple<AppReleaseInfo, String, String>? = null
-        for (route in candidates) {
-            val body = fetchText(route.url) ?: continue
-            val parsed = AppUpdateProtocol.parseUpdateJson(body) ?: continue
-            resolved = Triple(parsed, route.mirrorPrefix, route.label)
-            break
-        }
-
-        if (resolved == null) {
-            // 若仓库尚未提交 update.json 或 Raw 通道全超时，回退请求 GitHub Releases Latest API。
-            val apiBody = fetchText(AppUpdateProtocol.GITHUB_LATEST_API_URL)
-            val parsed = apiBody?.let(AppUpdateProtocol::parseGithubLatestReleaseJson)
-            if (parsed != null) {
-                resolved = Triple(parsed, customMirror, "GitHub API")
-            }
-        }
+        val resolved = resolveUpdate(candidates, customMirror, fetch = ::fetchText)
 
         if (resolved == null) {
             return UpdateCheckOutcome.Failed("检查更新失败，请检查网络连接或在设置中更换国内加速前缀")
@@ -518,19 +558,34 @@ internal object AppUpdateManager {
         runCatching { context.startActivity(intent) }
     }
 
-    private fun fetchText(url: String): String? = runCatching {
-        val req = Request.Builder()
+    private suspend fun fetchText(url: String): String? = suspendCancellableCoroutine { result ->
+        val req = try { Request.Builder()
             .url(url)
             .header("User-Agent", "Moying-Updater/1.0")
             .header("Accept", "application/json, text/plain, */*")
             .get()
             .build()
-        checkHttp.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@use null
-            val body = resp.body?.string().orEmpty()
-            body.takeIf { it.length <= 512 * 1024 && it.trimStart().startsWith("{") }
+        } catch (_: IllegalArgumentException) {
+            result.resume(null)
+            return@suspendCancellableCoroutine
         }
-    }.getOrNull()
+        val call = checkHttp.newCall(req)
+        result.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = result.resume(null)
+
+            override fun onResponse(call: Call, response: Response) {
+                val text = runCatching {
+                    response.use { resp ->
+                        val body = resp.body ?: return@use null
+                        if (!resp.isSuccessful || body.source().request(512L * 1024 + 1)) return@use null
+                        body.string().takeIf { it.trimStart().startsWith("{") }
+                    }
+                }.getOrNull()
+                result.resume(text)
+            }
+        })
+    }
 
     private fun computeFileSha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")

@@ -5,8 +5,40 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
 
 class AppUpdateManagerTest {
+    private val mirrors = listOf("old", "new").map { UpdateRouteCandidate(it, it, it) }
+
+    @Test fun oldMirrorDoesNotHideANewerRelease() = runBlocking {
+        val result = resolveUpdate(mirrors, "", staggerMillis = 0) { url ->
+            when (url) {
+                "old" -> """{"versionName":"2.2.19","apkUrl":"https://example.org/old.apk"}"""
+                "new" -> """{"versionName":"2.2.22","apkUrl":"https://example.org/new.apk"}"""
+                else -> null
+            }
+        }
+        assertEquals("2.2.22", result?.first?.versionName)
+        assertEquals("new", result?.second)
+    }
+
+    @Test fun officialReleaseCancelsStalledMirror() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        var cancelled = false
+        val result = resolveUpdate(mirrors.take(1), "") { url ->
+            if (url == "old") {
+                started.complete(Unit)
+                try { awaitCancellation() } finally { cancelled = true }
+            }
+            started.await()
+            """{"tag_name":"v2.2.21","body":"版本编号：146","assets":[{"name":"app.apk","browser_download_url":"https://example.org/app.apk"}]}"""
+        }
+        assertEquals(146, result?.first?.versionCode)
+        assertTrue(cancelled)
+    }
+
 
     @Test
     fun versionComparison_handlesSemanticVersionsAndVersionCodeTieBreak() {
