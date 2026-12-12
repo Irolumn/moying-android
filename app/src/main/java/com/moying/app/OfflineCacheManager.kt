@@ -28,6 +28,16 @@ import java.util.concurrent.TimeUnit
 /** 主动缓存状态；未出现在队列中即“未缓存”。 */
 internal enum class OfflineStatus { QUEUED, DOWNLOADING, WAITING, PAUSED, COMPLETED, FAILED }
 
+internal enum class QueueAction(val label: String) {
+    PAUSE("全部暂停"), RESUME("全部继续"), RETRY("重试失败");
+
+    fun accepts(status: OfflineStatus) = when (this) {
+        PAUSE -> status == OfflineStatus.QUEUED || status == OfflineStatus.WAITING || status == OfflineStatus.DOWNLOADING
+        RESUME -> status == OfflineStatus.PAUSED
+        RETRY -> status == OfflineStatus.FAILED
+    }
+}
+
 /** 一条单集离线缓存记录；cacheKey 直接复用 ContentCacheKey.content 身份。 */
 internal data class OfflineRecord(
     val cacheKey: String,
@@ -190,38 +200,38 @@ internal class OfflineCacheManager internal constructor(
         return networkNotice ?: "已加入缓存队列（$total 集）"
     }
 
-    /** 输入：缓存键；输出：暂停并保留已下载前缀。 */
-    fun pause(cacheKey: String) {
-        val record = synchronized(lock) {
-            val current = records[cacheKey] ?: return
-            if (current.status == OfflineStatus.COMPLETED || current.status == OfflineStatus.PAUSED || current.status == OfflineStatus.FAILED) return
-            records[cacheKey] = current.copy(
-                status = OfflineStatus.PAUSED,
-                message = "已暂停",
-                bytesPerSecond = 0L,
-                activeConnections = 0,
-                segmented = false,
-                throttled = false,
-                updatedAt = System.currentTimeMillis(),
-            )
-            cancelledKeys += cacheKey
-            current
-        }
-        pauseActive(record)
-        publish(true)
-        wake()
-    }
+    fun pause(cacheKey: String) = applyQueueAction(QueueAction.PAUSE, cacheKey)
+    fun resume(cacheKey: String) = applyQueueAction(QueueAction.RESUME, cacheKey)
 
-    /** 输入：缓存键；输出：从暂停/失败/等待状态重新排队，磁盘前缀用于续传。 */
-    fun resume(cacheKey: String) {
+    /** 整批在同一把锁下改变状态，只中断正在执行的一集、持久化一次。 */
+    fun applyQueueAction(action: QueueAction, cacheKey: String? = null) {
+        var interrupt: OfflineRecord? = null
         synchronized(lock) {
-            val current = records[cacheKey] ?: return
-            if (current.status == OfflineStatus.COMPLETED || current.status == OfflineStatus.QUEUED ||
-                current.status == OfflineStatus.DOWNLOADING) return
-            records[cacheKey] = current.copy(status = OfflineStatus.QUEUED, message = null, updatedAt = System.currentTimeMillis())
-            cancelledKeys -= cacheKey
+            val targets = if (cacheKey == null) records.values else listOfNotNull(records[cacheKey])
+            val now = System.currentTimeMillis()
+            var changed = false
+            for (record in targets) {
+                val singleRetry = cacheKey != null && action == QueueAction.RESUME &&
+                    (record.status == OfflineStatus.FAILED || record.status == OfflineStatus.WAITING)
+                if (!singleRetry && !action.accepts(record.status)) continue
+                val key = record.cacheKey
+                val pause = action == QueueAction.PAUSE
+                if (pause) {
+                    cancelledKeys += key
+                    if (record.status == OfflineStatus.DOWNLOADING) interrupt = record
+                } else cancelledKeys -= key
+                records[key] = record.copy(
+                    status = if (pause) OfflineStatus.PAUSED else OfflineStatus.QUEUED,
+                    message = if (pause) "已暂停" else null,
+                    bytesPerSecond = 0L, activeConnections = 0, segmented = false, throttled = false,
+                    updatedAt = now,
+                )
+                changed = true
+            }
+            if (!changed) return
             lock.notifyAll()
         }
+        interrupt?.let(::pauseActive)
         publish(true)
     }
 

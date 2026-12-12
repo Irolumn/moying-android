@@ -105,6 +105,22 @@ internal fun OfflineCacheContent(
                     }
                 }
                 WallpaperText(storageHint, style = Theme.Type.NumericCaption, color = Theme.Colors.Secondary)
+                val actions = QueueAction.entries.filter { action -> state.records.any { action.accepts(it.status) } }
+                if (actions.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                        actions.forEach { action ->
+                            Box(
+                                Modifier.weight(1f).heightIn(min = Theme.Size.Touch)
+                                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                    .background(Theme.Colors.Accent.copy(alpha = .12f))
+                                    .hapticClickable { cache.applyQueueAction(action) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AppText(action.label, style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                            }
+                        }
+                    }
+                }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Theme.Colors.Border.copy(alpha = .24f)))
                 Row(
                     Modifier.fillMaxWidth(),
