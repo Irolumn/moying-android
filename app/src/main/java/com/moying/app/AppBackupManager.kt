@@ -42,6 +42,8 @@ internal data class AppBackupSnapshot(
     val stores: Map<String, Map<String, BackupValue>>,
 )
 
+internal const val PROGRESS_STORE = "moying-last-progress"
+
 /**
  * 纯 Kotlin 零依赖 JSON 备份编解码器（同时支持 Android 与 JVM 单元测试）：
  * 无损保留 SharedPreferences 的 String / Int / Long / Float / Boolean / StringSet 六种类型，
@@ -54,6 +56,7 @@ internal object AppBackupCodec {
 
     val SUPPORTED_STORES = listOf(
         "moying_tvbox_v1",
+        PROGRESS_STORE,
         "moying-appearance",
         "moying-playback",
         "moying-intro-skip",
@@ -446,6 +449,10 @@ internal object AppBackupManager {
 
     fun restoreToPreferences(context: Context, snapshot: AppBackupSnapshot) {
         val app = context.applicationContext
+        // 旧版备份只包含完整历史，恢复时不能混入本机的增量进度。
+        if ("moying_tvbox_v1" in snapshot.stores && PROGRESS_STORE !in snapshot.stores) {
+            app.getSharedPreferences(PROGRESS_STORE, Context.MODE_PRIVATE).edit().clear().commit()
+        }
         for (storeName in AppBackupCodec.SUPPORTED_STORES) {
             val entries = snapshot.stores[storeName] ?: continue
             val sanitized = AppBackupCodec.sanitizeStoreForPortability(storeName, entries)

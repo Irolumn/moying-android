@@ -177,7 +177,12 @@ class SourceDeletionInstrumentation : Instrumentation() {
                     assertThat(repository.history.single { it.movieId == movie.id } == record, "deletion preserves watch progress")
 
                     val laterRecord = record.copy(positionMillis = 24_680L, watchedAt = record.watchedAt + 1)
+                    val prefs = isolated.getSharedPreferences("moying_tvbox_v1", Context.MODE_PRIVATE)
+                    val originalSnapshot = prefs.getString("history", null)
                     repository.saveHistory(laterRecord)
+                    assertThat(prefs.getString("history", null) == originalSnapshot, "progress tick leaves full snapshot untouched")
+                    repository.saveHistory(laterRecord.copy(watchedAt = laterRecord.watchedAt + 1))
+                    assertThat(repository.history.first() == laterRecord, "unchanged progress is not rewritten")
                     val restarted = TvBoxMovieRepository(isolated)
                     assertThat(restarted.sources.none { it.api == fixture.api }, "watch progress does not restore deleted source")
                     assertThat(restarted.getMovie(movie.id) == movie, "watched metadata survives process recreation")
@@ -191,6 +196,8 @@ class SourceDeletionInstrumentation : Instrumentation() {
                     val restoredRestart = TvBoxMovieRepository(isolated)
                     assertThat(restoredRestart.sources.count { it.api == fixture.api } == 1, "reimported CMS persists without duplicates")
                     assertThat(restoredRestartedSelection(restoredRestart, restored.id), "reimported CMS selection survives restart")
+                    restoredRestart.deleteHistory(movie.id)
+                    assertThat(TvBoxMovieRepository(isolated).history.none { it.movieId == movie.id }, "incremental progress cannot resurrect a deletion")
                 }
             }
 

@@ -31,6 +31,10 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     private val appContext = context.applicationContext
     private val local = SourceMovieRepository(appContext)
     private val preferences = appContext.getSharedPreferences("moying_tvbox_v1", Context.MODE_PRIVATE)
+    // 单独一份小文件，避免 SharedPreferences 每次推进几秒就重写所有剧集 URL。
+    private val progress = appContext.getSharedPreferences(PROGRESS_STORE, Context.MODE_PRIVATE)
+    private var persistedHead: WatchHistory? = null
+    private var persistedEntry: Entry? = null
     private val deletedSourceKeys = mutableSetOf<String>()
     private data class Entry(val movie: Movie, val routes: List<PlaybackRoute>)
     private val library = ConcurrentHashMap<String, Entry>()
@@ -122,6 +126,21 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
                     id, row.getInt("episode"), row.getLong("position"),
                     row.getLong("duration"), row.getLong("watchedAt"),
                     routeId = row.optString("routeId").ifBlank { null },
+                )
+            }
+        }
+        persistedHead = loadedRecords.firstOrNull()
+        persistedEntry = persistedHead?.let { library[it.movieId] }
+        persistedHead?.let { head ->
+            // 只覆盖对应快照的第一条，旧进度不能复活已删除记录，也不能串到其他影片。
+            if (progress.getString("movieId", null) == head.movieId &&
+                progress.getLong("base", -1L) == head.watchedAt) {
+                loadedRecords[0] = head.copy(
+                    episode = progress.getInt("episode", head.episode),
+                    routeId = progress.getString("route", null),
+                    positionMillis = progress.getLong("position", head.positionMillis),
+                    durationMillis = progress.getLong("duration", head.durationMillis),
+                    watchedAt = progress.getLong("at", head.watchedAt),
                 )
             }
         }
@@ -642,6 +661,17 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
 
     @Synchronized
     override fun saveHistory(record: WatchHistory) {
+        val head = persistedHead
+        if (head != null && head.movieId == record.movieId && persistedEntry === library[record.movieId]) {
+            val previous = records.firstOrNull()
+            if (previous != null && previous.copy(watchedAt = record.watchedAt) == record) return
+            Snapshot.withMutableSnapshot { records[0] = record }
+            progress.edit().putString("movieId", record.movieId).putLong("base", head.watchedAt)
+                .putInt("episode", record.episode).putString("route", record.routeId)
+                .putLong("position", record.positionMillis).putLong("duration", record.durationMillis)
+                .putLong("at", record.watchedAt).apply()
+            return
+        }
         Snapshot.withMutableSnapshot {
             records.removeAll { it.movieId == record.movieId }
             records.add(0, record)
@@ -660,6 +690,9 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             library[record.movieId]?.let { watched.put(writeMovie(it)) }
         }
         preferences.edit().putString("history", history.toString()).putString("watchedMovies", watched.toString()).apply()
+        persistedHead = records.firstOrNull()
+        persistedEntry = persistedHead?.let { library[it.movieId] }
+        progress.edit().clear().apply()
     }
 
     private fun writeMovie(entry: Entry): JSONObject {

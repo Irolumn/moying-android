@@ -934,7 +934,7 @@ fun PlayerScreen(
                 playbackSession.preload(RetainedPlayback(movie.id, routeId, nextEpisode?.number ?: episode,
                     next?.url.orEmpty(), next?.headers.orEmpty()))
             }
-            if (System.currentTimeMillis() - lastSave >= Theme.Motion.HistorySaveMillis) {
+            if (controller.isPlaying && System.currentTimeMillis() - lastSave >= Theme.Motion.HistorySaveMillis) {
                 saveProgress(); lastSave = System.currentTimeMillis()
             }
             delay(Theme.Motion.PlayerPollMillis)
