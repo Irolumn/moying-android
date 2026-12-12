@@ -156,6 +156,26 @@ class SourceDeletionInstrumentation : Instrumentation() {
                 assertThat(TvBoxMovieRepository(isolated).sources.none { it.api == original.api }, "second deletion also survives restart")
             }
 
+            testCase("explicit refresh bypasses cached pages without losing other searches") { isolated ->
+                val count = AtomicInteger()
+                CmsFixture { _ ->
+                    val id = count.incrementAndGet()
+                    """{"pagecount":3,"list":[{"vod_id":"$id","vod_name":"title-$id","vod_play_url":"http://127.0.0.1/a.mp4"}]}"""
+                }.use { fixture ->
+                    val repository = TvBoxMovieRepository(isolated)
+                    val source = importSite(repository, "Refresh", fixture.api)
+                    fun page(page: Int = 0, query: String = "", refresh: Boolean = false) =
+                        repository.getCatalogMovies(source.id, page, CatalogRecommend, query, emptyMap(), refresh).items.single().id
+                    val one = page()
+                    val two = page(1)
+                    val searched = page(query = "different")
+                    assertThat(page() == one, "normal browse reuses first page")
+                    val fresh = page(refresh = true)
+                    assertThat(fresh != one && page() == fresh, "refresh replaces first page")
+                    assertThat(page(1) != two && page(query = "different") == searched, "only matching pages are invalidated")
+                }
+            }
+
             testCase("history and playback routes remain after deleting a fetched source") { isolated ->
                 CmsFixture().use { fixture ->
                     val repository = TvBoxMovieRepository(isolated)

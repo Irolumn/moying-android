@@ -3,8 +3,14 @@ package com.moying.app
 import java.text.Normalizer
 
 /** 轮流展示各分类，同一分类内保留片源顺序。 */
-internal fun mixHomeRecommendations(movies: List<Movie>): List<Movie> {
+internal fun mixHomeRecommendations(movies: List<Movie>, previousTop: Set<String> = emptySet()): List<Movie> {
     if (movies.size < 2) return movies
+    if (previousTop.isNotEmpty()) {
+        val (fresh, repeated) = movies.partition { it.id !in previousTop }
+        // 小片单也要能换首屏，保留所有候选，不影响分类和搜索排序。
+        if (fresh.isEmpty()) return movies.drop(1) + movies.first()
+        return mixHomeRecommendations(fresh) + mixHomeRecommendations(repeated)
+    }
 
     val categories = movies.groupBy { it.category.trim().ifBlank { "未分类" } }
     val broadGroups = movies.groupBy { movie ->

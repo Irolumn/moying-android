@@ -119,6 +119,9 @@ class HomeState internal constructor(
     private val seenMovieIds = hashSetOf<String>()
     private val seenRecommendationTitles = hashSetOf<Pair<String, String>>()
     private val revealedRecommendationIds = hashSetOf<String>()
+    private var consecutiveEmptyPages = 0
+    internal var refreshRequested by mutableStateOf(false)
+        private set
     internal var replacingRecommendations by mutableStateOf(false)
         private set
     internal val canReplaceRecommendations: Boolean
@@ -213,6 +216,7 @@ class HomeState internal constructor(
 
     private fun changeCatalog(next: CatalogKey, scrollToTop: Boolean = true) {
         if (next == catalogKey) return
+        refreshRequested = false
         resetCrossSourceSearch()
         catalogKey = next
         page = Catalog.FirstPage
@@ -226,6 +230,7 @@ class HomeState internal constructor(
     }
 
     private fun clearMovies() {
+        consecutiveEmptyPages = 0
         movies.clear()
         seenMovieIds.clear()
         seenRecommendationTitles.clear()
@@ -233,6 +238,10 @@ class HomeState internal constructor(
     }
 
     internal fun accept(chunk: MoviePage, requestedPage: Int) {
+        val previousTop = if (refreshRequested && catalogKey.isRecommendation) {
+            movies.take(6).mapTo(hashSetOf()) { it.id }
+        } else emptySet()
+        refreshRequested = false
         // An empty page from a remote source still advances pagination, but keeps the current batch visible.
         val replace = replacingRecommendations && chunk.items.isNotEmpty()
         if (replace || (requestedPage == Catalog.FirstPage && !replacingRecommendations)) clearMovies()
@@ -241,9 +250,11 @@ class HomeState internal constructor(
             seenMovieIds.add(movie.id) &&
                 (!isRecommendation || seenRecommendationTitles.add(movie.recommendationTitleKey()))
         }
-        movies.addAll(if (isRecommendation) mixHomeRecommendations(unique) else unique)
+        movies.addAll(if (isRecommendation) mixHomeRecommendations(unique, previousTop) else unique)
         loadedPage = requestedPage
-        hasMore = chunk.hasMore
+        // 部分 CMS 忽略页码且没有 pagecount，列表不增长时避免在页尾持续发请求。
+        consecutiveEmptyPages = if (unique.isEmpty()) consecutiveEmptyPages + 1 else 0
+        hasMore = chunk.hasMore && consecutiveEmptyPages < 2
         replacingRecommendations = false
         if (replace) scrollReset++
     }
@@ -274,7 +285,7 @@ class HomeState internal constructor(
         loadedPage = Catalog.FirstPage - 1
         hasMore = false
         replacingRecommendations = false
-        clearMovies()
+        refreshRequested = true
         loading = true
         loadError = null
         retry++
@@ -488,6 +499,7 @@ fun rememberHomeState(repository: MovieRepository): HomeState {
         val key = state.catalogKey
         val requestedPage = state.page
         val replacing = state.replacingRecommendations
+        val refresh = state.refreshRequested
         if (requestedPage <= state.loadedPage && !replacing) return@LaunchedEffect
         state.loading = true
         state.loadError = null
@@ -495,13 +507,15 @@ fun rememberHomeState(repository: MovieRepository): HomeState {
             if (key.query.isNotEmpty()) delay(Theme.Motion.SearchDebounceMillis)
             val chunk = SourceRequests.run {
                 if (tvBox == null) repository.getMovies(requestedPage, key.category, key.query)
-                else tvBox.getCatalogMovies(key.sourceId, requestedPage, key.category, key.query, key.filters)
+                else tvBox.getCatalogMovies(key.sourceId, requestedPage, key.category, key.query, key.filters, refresh)
             }
             if (state.catalogKey == key) state.accept(chunk, requestedPage)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            if (state.catalogKey == key) state.loadError = if (replacing) {
+            if (state.catalogKey == key) state.loadError = if (refresh && state.movies.isNotEmpty()) {
+                "刷新失败，已保留原片单"
+            } else if (replacing) {
                 "暂时无法换一批，可重试"
             } else {
                 "片源暂时不可用，可切换片源或点击重试"

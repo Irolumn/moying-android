@@ -194,6 +194,11 @@ internal fun HomeScreen(
                 if (state.importBusy || state.importMessage != null) {
                     WallpaperText(if (state.importBusy) "正在导入片源…" else state.importMessage.orEmpty(), style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.padding(top = Theme.Space.Small))
                 }
+                if (state.refreshRequested && state.movies.isNotEmpty()) {
+                    WallpaperText(if (state.loading) "正在刷新…" else state.loadError.orEmpty(),
+                        style = Theme.Type.Caption, color = Theme.Colors.Secondary,
+                        modifier = Modifier.padding(top = Theme.Space.Small))
+                }
                 if (state.query.isNotBlank()) {
                     Row(Modifier.fillMaxWidth().padding(top = Theme.Space.Medium), verticalAlignment = Alignment.CenterVertically) {
                         WallpaperText("正在搜索 · ${state.query}", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(Theme.Size.Weight).hapticClickable { panels.open(HomePanel.SEARCH) }, maxLines = Theme.Size.SingleLine)

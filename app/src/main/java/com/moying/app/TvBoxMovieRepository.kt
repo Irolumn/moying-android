@@ -381,19 +381,17 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         channelId: String,
         query: String,
         filters: Map<String, String>,
+        refresh: Boolean = false,
     ): MoviePage {
         val source = catalogSource(sourceId)
         if (source.id == "local") return local.getCatalogMovies(page, channelId, query, filters)
-        if (source.format == "m3u") return localCatalogPage(playlistMovies(source), page, channelId, query, filters)
+        if (source.format == "m3u") return localCatalogPage(playlistMovies(source, refresh), page, channelId, query, filters)
         if (source.format == "xbpq") {
             val cateId = channelId.removePrefix("xbpq:").takeIf { channelId.startsWith("xbpq:") }
             val key = CatalogPageKey(sourceId, page, cateId, query.trim(), emptyMap())
-            catalogPages[key]?.let { return it }
+            if (!refresh) catalogPages[key]?.let { return it }
             return xbpqCatalogPage(source, page, cateId, key.query).also { chunk ->
-                cacheIfActive(source) {
-                    if (catalogPages.size >= 256) catalogPages.clear()
-                    catalogPages[key] = chunk
-                }
+                cacheCatalogPage(source, key, chunk, refresh)
             }
         }
 
@@ -408,16 +406,22 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             value?.let { facet.key to it }
         }.toMap()
         val key = CatalogPageKey(sourceId, page, type, query.trim(), nativeFilters)
-        catalogPages[key]?.let { return it }
+        if (!refresh) catalogPages[key]?.let { return it }
         return fetchType(source, page, type, key.query, nativeFilters) { row ->
             SourceImport.clean(row.optString("type_name")).ifBlank {
                 directory?.directory?.channels?.firstOrNull { it.id == channelId }?.label ?: "未分类"
             }
-        }.also { chunk ->
-            cacheIfActive(source) {
-                if (catalogPages.size >= 256) catalogPages.clear()
-                catalogPages[key] = chunk
+        }.also { chunk -> cacheCatalogPage(source, key, chunk, refresh) }
+    }
+
+    private fun cacheCatalogPage(source: TvBoxSource, key: CatalogPageKey, chunk: MoviePage, refresh: Boolean) {
+        cacheIfActive(source) {
+            // 刷新成功后才淘汰同一筛选条件的旧分页，失败仍可浏览原来的片单。
+            if (refresh) catalogPages.keys.removeAll {
+                it.sourceId == key.sourceId && it.type == key.type && it.query == key.query && it.filters == key.filters
             }
+            if (catalogPages.size >= 256) catalogPages.clear()
+            catalogPages[key] = chunk
         }
     }
 
@@ -493,8 +497,8 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         else -> "电影"
     }
 
-    private fun playlistMovies(source: TvBoxSource): List<Movie> =
-        playlists[source.id] ?: SourceImport.playlistRows(
+    private fun playlistMovies(source: TvBoxSource, refresh: Boolean = false): List<Movie> =
+        (if (refresh) null else playlists[source.id]) ?: SourceImport.playlistRows(
             SourceImport.download(source.api, source.playbackHeaders["User-Agent"]), source.api, source.playbackHeaders,
         ).first.mapNotNull { row ->
             row.put("id", "tvbox:${source.id}:${SourceImport.hash(row.getJSONArray("episodes").getJSONObject(0).getString("url"))}")
