@@ -103,8 +103,30 @@ class HomeState internal constructor(
             .take(4)
     }
     internal data class OtherSourceMatch(val source: TvBoxSource, val movie: Movie)
-    private val otherSourceMatches = mutableStateListOf<OtherSourceMatch>()
-    internal val crossSourceMatches: List<OtherSourceMatch> get() = otherSourceMatches
+    internal data class SearchGroup(val matches: List<OtherSourceMatch>) {
+        val first get() = matches.first()
+    }
+    private val searchGroups = mutableStateListOf<SearchGroup>()
+    internal val crossSourceGroups: List<SearchGroup> get() = searchGroups
+    private val groupIndices = hashMapOf<Pair<String, String>, Int>()
+    private var searchOrigin: TvBoxSource? = null
+
+    // 按首次到达的位置合并；后来的片源只补充已有行，不移动用户正在看的结果。
+    private fun appendMatches(source: TvBoxSource, items: List<Movie>) {
+        for (movie in items) {
+            val key = movie.recommendationTitleKey()
+            val index = groupIndices.getOrPut(key) { searchGroups.size }
+            val match = OtherSourceMatch(source, movie)
+            if (index == searchGroups.size) {
+                searchGroups.add(SearchGroup(listOf(match)))
+            } else {
+                val group = searchGroups[index]
+                if (group.matches.none { it.movie.id == movie.id }) {
+                    searchGroups[index] = SearchGroup(group.matches + match)
+                }
+            }
+        }
+    }
     internal var crossSourceTotal by mutableIntStateOf(0)
         private set
     internal var crossSourceCompleted by mutableIntStateOf(0)
@@ -251,6 +273,7 @@ class HomeState internal constructor(
                 (!isRecommendation || seenRecommendationTitles.add(movie.recommendationTitleKey()))
         }
         movies.addAll(if (isRecommendation) mixHomeRecommendations(unique, previousTop) else unique)
+        searchOrigin?.let { appendMatches(it, unique) }
         loadedPage = requestedPage
         // 部分 CMS 忽略页码且没有 pagecount，列表不增长时避免在页尾持续发请求。
         consecutiveEmptyPages = if (unique.isEmpty()) consecutiveEmptyPages + 1 else 0
@@ -298,6 +321,8 @@ class HomeState internal constructor(
         if (targets.isEmpty()) return
         val keyword = query.trim()
         resetCrossSourceSearch()
+        searchOrigin = repository.sources.firstOrNull { it.id == sourceId }
+        searchOrigin?.let { appendMatches(it, movies) }
         crossSourceTotal = targets.size
         crossSourceRunning = true
         crossSourceJob = scope.launch {
@@ -321,7 +346,7 @@ class HomeState internal constructor(
                         if (page == null) {
                             crossSourceFailed++
                         } else {
-                            otherSourceMatches.addAll(page.items.distinctBy { it.id }.map { OtherSourceMatch(source, it) })
+                            appendMatches(source, page.items)
                         }
                         crossSourceCompleted++
                     }
@@ -340,10 +365,12 @@ class HomeState internal constructor(
         crossSourceStopped = true
     }
 
-    private fun resetCrossSourceSearch() {
+    internal fun resetCrossSourceSearch() {
         crossSourceJob?.cancel()
         crossSourceJob = null
-        otherSourceMatches.clear()
+        searchOrigin = null
+        groupIndices.clear()
+        searchGroups.clear()
         crossSourceTotal = 0
         crossSourceCompleted = 0
         crossSourceFailed = 0

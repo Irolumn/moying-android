@@ -255,17 +255,50 @@ internal fun CatalogEmptyState(state: HomeState, onSearchOtherSources: (() -> Un
 }
 
 @Composable
+internal fun CrossSourceResult(group: HomeState.SearchGroup, onOpen: (Movie) -> Unit) {
+    val (source, movie) = group.first
+    val count = group.matches.size
+    var expanded by rememberSaveable(movie.id) { mutableStateOf(false) }
+    val detail = when {
+        count == 1 -> source.name
+        expanded -> "收起 $count 条线路"
+        else -> "$count 条线路 · 选择片源"
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+        SearchCandidateRow(movie.title, listOf(movie.year, detail).filter { it.isNotBlank() }.joinToString(" · ")) {
+            if (count == 1) onOpen(movie) else expanded = !expanded
+        }
+        if (expanded && count > 1) {
+            Column(Modifier.padding(start = Theme.Space.Medium)) {
+                group.matches.forEach { match ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
+                            .hapticClickable { onOpen(match.movie) }.padding(horizontal = Theme.Space.Small),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                    ) {
+                        WallpaperText(match.source.name, Modifier.weight(1f), style = Theme.Type.Label, maxLines = 1)
+                        WallpaperText(match.movie.status.ifBlank { "播放" }, style = Theme.Type.Caption,
+                            color = Theme.Colors.Accent, maxLines = 1, modifier = Modifier.widthIn(max = 112.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun CrossSourceSearchStatus(state: HomeState, onRetry: () -> Unit) {
-    val resultCount = state.crossSourceMatches.size
+    val resultCount = state.crossSourceGroups.size
     val failed = state.crossSourceFailed
     val progress = "${state.crossSourceCompleted}/${state.crossSourceTotal} 个片源"
     val message = when {
         state.crossSourceRunning -> "正在搜索其他片源 · $progress"
         state.crossSourceStopped -> "已停止搜索 · $progress"
-        failed == state.crossSourceTotal -> "其他片源暂时无法搜索"
-        resultCount == 0 && failed == 0 -> "其他片源也没有找到相关影片"
+        failed == state.crossSourceTotal && resultCount == 0 -> "其他片源暂时无法搜索"
+        resultCount == 0 && failed == 0 -> "暂未找到相关影片"
         resultCount == 0 -> "已完成的片源未找到相关影片"
-        else -> "其他片源找到 $resultCount 部影片"
+        else -> "合计 $resultCount 部影片"
     }
     Row(
         Modifier.fillMaxWidth(),

@@ -338,7 +338,7 @@ internal fun HomeScreen(
                         if (state.query.isNotBlank() && state.crossSourceTotal == 0) "${state.movies.size} 部" else null,
                         Modifier.weight(Theme.Size.Weight),
                     )
-                    if (canSearchOtherSources && !state.crossSourceRunning && state.crossSourceTotal == 0) {
+                    if (canSearchOtherSources) {
                         CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                             AmbientGlassSurface(
                                 shape = RoundedCornerShape(Theme.Radius.Pill),
@@ -348,11 +348,15 @@ internal fun HomeScreen(
                             ) {
                                 Box(
                                     Modifier.heightIn(min = 40.dp)
-                                        .hapticClickable { tvBox?.let(state::searchOtherSources) }
+                                        .hapticClickable {
+                                            if (state.crossSourceTotal > 0) state.resetCrossSourceSearch()
+                                            else tvBox?.let(state::searchOtherSources)
+                                        }
                                         .padding(horizontal = Theme.Space.Medium),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    AppText("搜其他源", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                                    AppText(if (state.crossSourceTotal > 0) "仅当前源" else "搜其他源",
+                                        style = Theme.Type.Caption, color = Theme.Colors.Accent)
                                 }
                             }
                         }
@@ -379,7 +383,21 @@ internal fun HomeScreen(
             state.loadError == null &&
             state.crossSourceTotal == 0 &&
             (state.loading || state.hasMore)
-        if (state.loading && state.movies.isEmpty()) {
+        if (tvBox != null && state.crossSourceTotal > 0) {
+            item(key = "cross-source-status", span = { GridItemSpan(maxLineSpan) }) {
+                CrossSourceSearchStatus(state) { state.searchOtherSources(tvBox) }
+            }
+            items(
+                state.crossSourceGroups,
+                key = { "cross-source:${it.first.movie.id}" },
+                span = { GridItemSpan(maxLineSpan) },
+                contentType = { "search-candidate" },
+            ) { group ->
+                CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
+                    CrossSourceResult(group) { movie -> onOpenMovie(movie, historyByMovieId[movie.id]) }
+                }
+            }
+        } else if (state.loading && state.movies.isEmpty()) {
             items(columns * 2, key = { "skeleton-$it" }, contentType = { "skeleton" }) {
                 PosterSkeletonCard()
             }
@@ -407,23 +425,6 @@ internal fun HomeScreen(
                     contentType = { "skeleton" },
                 ) {
                     PosterSkeletonCard()
-                }
-            }
-        }
-        if (tvBox != null && state.crossSourceTotal > 0) {
-            item(key = "cross-source-status", span = { GridItemSpan(maxLineSpan) }) {
-                CrossSourceSearchStatus(state) { state.searchOtherSources(tvBox) }
-            }
-            items(
-                state.crossSourceMatches,
-                key = { "cross-source:${it.source.id}:${it.movie.id}" },
-                span = { GridItemSpan(maxLineSpan) },
-                contentType = { "search-candidate" },
-            ) { (source, movie) ->
-                CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
-                    SearchCandidateRow(movie.title, source.name) {
-                        onOpenMovie(movie, historyByMovieId[movie.id])
-                    }
                 }
             }
         }
