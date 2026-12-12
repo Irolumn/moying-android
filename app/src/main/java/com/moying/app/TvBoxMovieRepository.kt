@@ -31,6 +31,30 @@ data class TvBoxSource(
     val playbackResolversByFlag: Map<String, PlaybackResolver> = emptyMap(),
 )
 
+/** 只决定先请求哪些站点，不重排已展示的结果，也不把目录可达当作影片可播放。 */
+internal fun prioritizeSources(
+    sources: List<TvBoxSource>,
+    recent: List<WatchHistory>,
+    checks: Map<String, SourceCheckResult>,
+    now: Long,
+): List<TvBoxSource> {
+    val played = recent.asSequence().filter {
+        it.positionMillis >= 10_000L && now - it.watchedAt in 0L..14L * 86_400_000L
+    }.take(32).map { it.movieId }.toList()
+    val scores = sources.associate { source ->
+        val check = checks[source.id]?.takeIf { now - it.checkedAtMillis in 0L..1_800_000L }
+        val used = played.any { it.startsWith("tvbox:${source.id}:") || it.startsWith("xbpq:${source.id}:") }
+        val tier = when {
+            check?.status == SourceAvailability.FAILED || check?.status == SourceAvailability.UNSUPPORTED -> 3
+            used -> 0
+            check?.status == SourceAvailability.AVAILABLE -> 1
+            else -> 2
+        }
+        source.id to (tier to (check?.latencyMillis ?: Long.MAX_VALUE))
+    }
+    return sources.sortedWith(compareBy({ scores.getValue(it.id).first }, { scores.getValue(it.id).second }))
+}
+
 /** 直接兼容 AppleCMS JSON/XML 与 M3U；不执行 TVBox Spider/Jar。网络由调用方调度到 IO。 */
 class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabilityRepository {
     private val appContext = context.applicationContext
@@ -82,7 +106,15 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     val fallbackMovie: Movie? get() = local.getMovies(Catalog.FirstPage, categories.first()).items.firstOrNull()
 
     /** 输入：独立片源配置；输出：真实接口检测结果，不更改当前选择、片单或观看记录。 */
-    override suspend fun checkSource(source: TvBoxSource): SourceCheckResult = SourceAvailabilityProbe.check(source)
+    private val sourceResponses = ConcurrentHashMap<String, SourceCheckResult>()
+
+    override suspend fun checkSource(source: TvBoxSource): SourceCheckResult =
+        SourceAvailabilityProbe.check(source).also { result ->
+            cacheIfActive(source) { sourceResponses[source.id] = result }
+        }
+
+    internal fun preferredSources(candidates: List<TvBoxSource>): List<TvBoxSource> =
+        prioritizeSources(candidates, history.toList(), sourceResponses.toMap(), System.currentTimeMillis())
 
     init {
         WebViewMediaSniffer.init(appContext)
@@ -127,6 +159,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         deletedSourceKeys.clear()
         deletedSourceKeys.addAll(preferences.getStringSet("deletedSourceKeys", emptySet()).orEmpty())
         library.clear()
+        sourceResponses.clear()
         alternateIds.clear()
         nextSweepSize = 512
         pages.clear()
@@ -291,6 +324,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         pages.keys.removeAll { key -> prefixes.any { key.startsWith(it) } }
         catalogPages.keys.removeAll { it.sourceId in removedIds }
         removedIds.forEach { id ->
+            sourceResponses.remove(id)
             playlists.remove(id)
             types.remove(id)
             cmsCatalogs.remove(id)
@@ -681,7 +715,9 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         if (title.isBlank()) return
         val yearPattern = Regex("(?:19|20)\\d{2}")
         val year = yearPattern.find(original.year)?.value.orEmpty()
-        val targets = sources.filter { it.id != "local" && it.format == "cms" && !movieId.startsWith("tvbox:${it.id}:") }.take(8)
+        val targets = preferredSources(sources.filter {
+            it.id != "local" && it.format == "cms" && !movieId.startsWith("tvbox:${it.id}:")
+        }).take(8)
         if (targets.isEmpty()) return
         val slots = Semaphore(3)
         val responded = AtomicBoolean()
@@ -689,6 +725,13 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             for (source in targets) launch {
                 slots.withPermit {
                     if (sources.none { it === source }) return@withPermit
+                    val started = android.os.SystemClock.elapsedRealtime()
+                    fun recordResponse(status: SourceAvailability) {
+                        val elapsed = android.os.SystemClock.elapsedRealtime() - started
+                        cacheIfActive(source) {
+                            sourceResponses[source.id] = SourceCheckResult(source.id, status, elapsed, "", System.currentTimeMillis())
+                        }
+                    }
                     val matches = try {
                         SourceRequests.run(timeoutMillis = 7_000L) {
                             fetch(source, 0, categories.first(), original.title).items.filter { item ->
@@ -701,9 +744,11 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
+                        recordResponse(SourceAvailability.FAILED)
                         return@withPermit
                     }
                     ensureActive()
+                    recordResponse(SourceAvailability.AVAILABLE)
                     if (sources.any { it === source }) {
                         responded.set(true)
                         if (matches.isNotEmpty()) {

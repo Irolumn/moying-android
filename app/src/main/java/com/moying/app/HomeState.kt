@@ -317,7 +317,7 @@ class HomeState internal constructor(
     /** 只要有搜索词即可一键聚合检索其他片源，不再要求当前源必须 0 结果。 */
     internal fun searchOtherSources(repository: TvBoxMovieRepository) {
         if (query.isBlank() || crossSourceRunning || repository.sourceRevision != catalogKey.revision) return
-        val targets = repository.sources.filterNot { it.id == sourceId }
+        val targets = repository.preferredSources(repository.sources.filterNot { it.id == sourceId })
         if (targets.isEmpty()) return
         val keyword = query.trim()
         resetCrossSourceSearch()
