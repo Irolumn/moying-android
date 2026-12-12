@@ -3,6 +3,8 @@ package com.moying.app
 import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
@@ -41,8 +43,8 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     private val deletedSourceKeys = mutableSetOf<String>()
     private data class Entry(val movie: Movie, val routes: List<PlaybackRoute>)
     private val library = ConcurrentHashMap<String, Entry>()
-    private val pages = ConcurrentHashMap<String, MoviePage>()
-    private val playlists = ConcurrentHashMap<String, List<Movie>>()
+    private val pages = recentPages<String, MoviePage>(16)
+    private val playlists = recentPages<String, List<Movie>>(3)
     private val types = ConcurrentHashMap<String, Map<String, String>>()
     private val cmsCatalogs = ConcurrentHashMap<String, CmsSourceCatalog>()
     private val xbpqRules = ConcurrentHashMap<String, XbpqRule>()
@@ -61,7 +63,11 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         val query: String,
         val filters: Map<String, String>,
     )
-    private val catalogPages = ConcurrentHashMap<CatalogPageKey, MoviePage>()
+    private val catalogPages = recentPages<CatalogPageKey, MoviePage>(32)
+    private var nextSweepSize = 512
+    private val alternateIds = hashSetOf<String>()
+    private var activeLookups by mutableIntStateOf(0)
+    internal val catalogBusy: Boolean get() = activeLookups != 0
     private val records = mutableStateListOf<WatchHistory>()
     private val favoriteEntries = mutableStateOf<List<Entry>>(emptyList())
     private val sourceState = mutableStateOf<List<TvBoxSource>>(emptyList())
@@ -83,12 +89,46 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         reloadFromPreferences(bumpRevision = false)
     }
 
+    // 所有写入在仓库锁内；命中页会改变访问顺序，因此读取也需要同步。
+    private fun <K, V> recentPages(limit: Int): MutableMap<K, V> =
+        object : LinkedHashMap<K, V>(limit, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?) = size > limit
+        }
+
+    /** 只在片单和跨站搜索落定后回收；保留所有能从界面、页缓存或持久化记录打开的线路。 */
+    @Synchronized
+    internal fun compactCatalog(pressure: Boolean, visibleIds: () -> HashSet<String>) {
+        if (activeLookups != 0 || (!pressure && library.size < nextSweepSize)) return
+        if (pressure) {
+            pages.clear()
+            catalogPages.clear()
+            playlists.clear()
+        }
+        val keep = visibleIds()
+        records.mapTo(keep) { it.movieId }
+        favoriteEntries.value.mapTo(keep) { it.movie.id }
+        keep.addAll(alternateIds)
+        pages.values.forEach { page -> page.items.mapTo(keep) { it.id } }
+        catalogPages.values.forEach { page -> page.items.mapTo(keep) { it.id } }
+        playlists.values.forEach { list -> list.mapTo(keep) { it.id } }
+        library.keys.retainAll(keep)
+        xbpqDetails.keys.retainAll(keep)
+        nextSweepSize = library.size + 256
+    }
+
+    private inline fun <T> duringLookup(block: () -> T): T {
+        synchronized(this) { activeLookups++ }
+        try { return block() } finally { synchronized(this) { activeLookups-- } }
+    }
+
     /** 备份恢复后无需重启，热重载片源、观看历史与收藏列表并刷新界面。 */
     @Synchronized
     fun reloadFromPreferences(bumpRevision: Boolean = true) {
         deletedSourceKeys.clear()
         deletedSourceKeys.addAll(preferences.getStringSet("deletedSourceKeys", emptySet()).orEmpty())
         library.clear()
+        alternateIds.clear()
+        nextSweepSize = 512
         pages.clear()
         playlists.clear()
         types.clear()
@@ -343,16 +383,15 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         }
     }
 
-    override fun getMovies(page: Int, category: String, query: String): MoviePage {
+    override fun getMovies(page: Int, category: String, query: String): MoviePage = duringLookup {
         val source = sources.firstOrNull { it.id == selectedSourceId } ?: sources.last()
         if (source.id == "local") return local.getMovies(page, category, query)
         val key = "${source.id}|$category|${query.trim()}|$page"
-        pages[key]?.let { return it }
+        synchronized(this) { pages[key] }?.let { return it }
         if (source.format == "m3u") return playlistPage(source, page, category, query).also { chunk -> cacheIfActive(source) { pages[key] = chunk } }
         if (source.format == "xbpq") {
             return xbpqLegacyPage(source, page, category, query.trim()).also { chunk ->
                 cacheIfActive(source) {
-                    if (pages.size >= 256) pages.clear()
                     pages[key] = chunk
                 }
             }
@@ -362,13 +401,12 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         }
         return fetch(source, page, category, query.trim()).also { chunk ->
             cacheIfActive(source) {
-                if (pages.size >= 256) pages.clear()
                 pages[key] = chunk
             }
         }
     }
 
-    internal fun getSourceCatalog(sourceId: String): SourceCatalog {
+    internal fun getSourceCatalog(sourceId: String): SourceCatalog = duringLookup {
         val source = catalogSource(sourceId)
         return when {
             source.id == "local" -> local.getSourceCatalog()
@@ -385,14 +423,14 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         query: String,
         filters: Map<String, String>,
         refresh: Boolean = false,
-    ): MoviePage {
+    ): MoviePage = duringLookup {
         val source = catalogSource(sourceId)
         if (source.id == "local") return local.getCatalogMovies(page, channelId, query, filters)
         if (source.format == "m3u") return localCatalogPage(playlistMovies(source, refresh), page, channelId, query, filters)
         if (source.format == "xbpq") {
             val cateId = channelId.removePrefix("xbpq:").takeIf { channelId.startsWith("xbpq:") }
             val key = CatalogPageKey(sourceId, page, cateId, query.trim(), emptyMap())
-            if (!refresh) catalogPages[key]?.let { return it }
+            if (!refresh) synchronized(this) { catalogPages[key] }?.let { return it }
             return xbpqCatalogPage(source, page, cateId, key.query).also { chunk ->
                 cacheCatalogPage(source, key, chunk, refresh)
             }
@@ -409,7 +447,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             value?.let { facet.key to it }
         }.toMap()
         val key = CatalogPageKey(sourceId, page, type, query.trim(), nativeFilters)
-        if (!refresh) catalogPages[key]?.let { return it }
+        if (!refresh) synchronized(this) { catalogPages[key] }?.let { return it }
         return fetchType(source, page, type, key.query, nativeFilters) { row ->
             SourceImport.clean(row.optString("type_name")).ifBlank {
                 directory?.directory?.channels?.firstOrNull { it.id == channelId }?.label ?: "未分类"
@@ -423,7 +461,6 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             if (refresh) catalogPages.keys.removeAll {
                 it.sourceId == key.sourceId && it.type == key.type && it.query == key.query && it.filters == key.filters
             }
-            if (catalogPages.size >= 256) catalogPages.clear()
             catalogPages[key] = chunk
         }
     }
@@ -501,7 +538,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     }
 
     private fun playlistMovies(source: TvBoxSource, refresh: Boolean = false): List<Movie> =
-        (if (refresh) null else playlists[source.id]) ?: SourceImport.playlistRows(
+        (if (refresh) null else synchronized(this) { playlists[source.id] }) ?: SourceImport.playlistRows(
             SourceImport.download(source.api, source.playbackHeaders["User-Agent"]), source.api, source.playbackHeaders,
         ).first.mapNotNull { row ->
             row.put("id", "tvbox:${source.id}:${SourceImport.hash(row.getJSONArray("episodes").getJSONObject(0).getString("url"))}")
@@ -629,7 +666,8 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     }
 
     /** 最多并发三个站点查询，同名且年份不冲突才视为候选，不更改当前片源。 */
-    override suspend fun findAlternatives(movieId: String, onMatches: (List<Movie>) -> Unit) {
+    override suspend fun findAlternatives(movieId: String, onMatches: (List<Movie>) -> Unit): Unit = duringLookup {
+        synchronized(this) { alternateIds.clear() }
         val original = getMovie(movieId) ?: return
         val title = comparableTitle(original.title)
         if (title.isBlank()) return
@@ -660,7 +698,10 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
                     ensureActive()
                     if (sources.any { it === source }) {
                         responded.set(true)
-                        if (matches.isNotEmpty()) onMatches(matches)
+                        if (matches.isNotEmpty()) {
+                            synchronized(this@TvBoxMovieRepository) { matches.mapTo(alternateIds) { it.id } }
+                            onMatches(matches)
+                        }
                     }
                 }
             }

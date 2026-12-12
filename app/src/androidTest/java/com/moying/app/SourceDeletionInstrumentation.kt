@@ -173,6 +173,13 @@ class SourceDeletionInstrumentation : Instrumentation() {
                     val fresh = page(refresh = true)
                     assertThat(fresh != one && page() == fresh, "refresh replaces first page")
                     assertThat(page(1) != two && page(query = "different") == searched, "only matching pages are invalidated")
+                    repository.saveHistory(WatchHistory(one, 1, 100L, 900L, 123L))
+                    assertThat(repository.setFavorite(repository.getMovie(two)!!, true), "favorite stored")
+                    repository.compactCatalog(pressure = true) { hashSetOf(fresh) }
+                    assertThat(listOf(one, two, fresh).all { repository.getEpisodes(it).isNotEmpty() },
+                        "history, favorite and visible items retain playable routes")
+                    assertThat(repository.getMovie(searched) == null && page(query = "different") != searched,
+                        "idle search entries are discarded and refetched on demand")
                 }
             }
 

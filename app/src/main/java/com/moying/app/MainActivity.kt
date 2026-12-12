@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
     private val controller: PlayerController get() = playbackSession.controller
     private val playbackOwner = Any()
     private val repository by lazy { TvBoxMovieRepository(applicationContext) }
+    private var catalogTrimRequested by mutableStateOf(false)
     private var hostStarted = false
     private var playbackKeepsScreenOn = false
     private var windowBackgroundColor: Int? = null
@@ -273,6 +274,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        catalogTrimRequested = true
         trimBackgroundMemory()
         PosterLoader.trimMemory(level)
         playbackSession.trimMemory(level)
@@ -280,6 +282,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onLowMemory() {
         super.onLowMemory()
+        catalogTrimRequested = true
         trimBackgroundMemory()
         PosterLoader.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
         playbackSession.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
@@ -490,6 +493,22 @@ class MainActivity : ComponentActivity() {
         val background = appearance.background
         val windowColor = if (fullscreen || inPipMode) Theme.Colors.Black else Theme.Colors.Background
         val homeState = rememberHomeState(repository)
+        LaunchedEffect(homeState) {
+            snapshotFlow {
+                if (homeState.loading || homeState.crossSourceRunning || homeState.catalogLoading || repository.catalogBusy) null
+                else Triple(homeState.catalogKey, homeState.loadedPage, catalogTrimRequested)
+            }.collect { settled ->
+                if (settled == null) return@collect
+                repository.compactCatalog(catalogTrimRequested) {
+                    homeState.movies.mapTo(hashSetOf(movieId)) { it.id }.apply {
+                        homeState.crossSourceMatches.mapTo(this) { it.movie.id }
+                        quickActionMovie?.let { add(it.id) }
+                        playbackSession.selection?.let { add(it.movieId) }
+                    }
+                }
+                catalogTrimRequested = false
+            }
+        }
         val historyGridState = rememberLazyGridState()
         val favoritesGridState = rememberLazyGridState()
         val offlineGridState = rememberLazyGridState()
