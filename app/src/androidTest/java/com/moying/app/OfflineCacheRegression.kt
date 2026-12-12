@@ -495,8 +495,11 @@ internal object OfflineCacheRegression {
             while (true) { val line = reader.readLine() ?: break; if (line.isEmpty()) break; if (line.startsWith("Range:", true)) range = line.substringAfter(':').trim() }
             val requestedStart = range?.substringAfter("bytes=")?.substringBefore('-')?.toLongOrNull() ?: 0L
             requests += Request(path, requestedStart)
-            val truncate = path == truncateThenFull && truncated.compareAndSet(false, true)
-            if (path in ignoreRangeFor || (path == truncateThenFull && !truncate)) range = null
+            // The accelerator probes byte zero before starting the real transfer.
+            // Only interrupt the first body that can actually deliver the saved prefix.
+            val probe = range == "bytes=0-0"
+            val truncate = path == truncateThenFull && !probe && truncated.compareAndSet(false, true)
+            if (path in ignoreRangeFor || (path == truncateThenFull && !probe && !truncate)) range = null
             val start = if (range == null) 0L else requestedStart
             responseGates[path]?.let { check(it.await(10, TimeUnit.SECONDS)) }
             val output = socket.getOutputStream()
