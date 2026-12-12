@@ -30,17 +30,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -93,41 +90,6 @@ internal fun HomeScreen(
     val canPull = LocalPageActive.current && LocalWindowInfo.current.isWindowFocused
     var pullDistance by remember(canPull, state.catalogKey) { mutableFloatStateOf(0f) }
     var pullArmed by remember(canPull, state.catalogKey) { mutableStateOf(false) }
-    val pullConnection = remember(state, refreshTriggerPx, refreshMaxPx, feedback, canPull, state.catalogKey) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (canPull && source == NestedScrollSource.UserInput && pullDistance > 0f && available.y < 0f) {
-                    val consumed = maxOf(available.y, -pullDistance)
-                    pullDistance = (pullDistance + consumed).coerceAtLeast(0f)
-                    pullArmed = pullDistance >= refreshTriggerPx
-                    return Offset(0f, consumed)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (canPull && source == NestedScrollSource.UserInput && available.y > 0f && !state.loading &&
-                    state.gridState.firstVisibleItemIndex == 0 && state.gridState.firstVisibleItemScrollOffset == 0
-                ) {
-                    val next = (pullDistance + available.y * .45f).coerceAtMost(refreshMaxPx)
-                    if (!pullArmed && next >= refreshTriggerPx) feedback.detent()
-                    pullDistance = next
-                    pullArmed = next >= refreshTriggerPx
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (canPull && pullDistance >= refreshTriggerPx && !state.loading) {
-                    feedback.confirm()
-                    state.refresh()
-                }
-                pullDistance = 0f
-                pullArmed = false
-                return Velocity.Zero
-            }
-        }
-    }
     val pullIndicatorOffset by animateFloatAsState(
         if (pullDistance > 4f) pullDistance else 0f,
         spring(dampingRatio = .78f, stiffness = 420f),
@@ -153,12 +115,41 @@ internal fun HomeScreen(
     }
 
     CompositionLocalProvider(LocalViewConfiguration provides gridTouch) {
-    BoxWithConstraints(Modifier.fillMaxSize().nestedScroll(pullConnection).pointerInput(pullConnection) {
-        // 取消手势时不保证收到 onPreFling。新触摸只清除遗留位移，不消费任何指针事件。
+    BoxWithConstraints(Modifier.fillMaxSize().pointerInput(canPull, state.catalogKey, refreshTriggerPx, refreshMaxPx) {
+        if (!canPull) return@pointerInput
+        // 从顶部起手时观察原始位移。系统回弹可能吃掉剩余滚动量，松手也不一定触发 fling。
+        // 全程不消费事件，让列表、海报及横向分类独立处理手势。
         awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            pullDistance = 0f
-            pullArmed = false
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (state.loading || state.gridState.canScrollBackward) return@awaitEachGesture
+            val slop = viewConfiguration.touchSlop
+            var pulling = false
+            try {
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+                    if (change.id != down.id || state.loading || state.gridState.canScrollBackward) break
+                    val delta = change.position - down.position
+                    if (!pulling) {
+                        if (delta.getDistance() <= slop && change.pressed) continue
+                        if (delta.y <= slop || delta.y <= kotlin.math.abs(delta.x)) break
+                        pulling = true
+                    }
+                    val distance = ((delta.y - slop) * .45f).coerceIn(0f, refreshMaxPx)
+                    if (!pullArmed && distance >= refreshTriggerPx) feedback.detent()
+                    pullDistance = distance
+                    pullArmed = distance >= refreshTriggerPx
+                    if (!change.pressed) {
+                        if (change.changedToUp() && pullArmed) {
+                            feedback.confirm()
+                            state.refresh()
+                        }
+                        break
+                    }
+                }
+            } finally {
+                pullDistance = 0f
+                pullArmed = false
+            }
         }
     }) {
     val wideContent = maxWidth >= 680.dp
