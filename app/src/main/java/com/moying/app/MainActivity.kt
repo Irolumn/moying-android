@@ -273,12 +273,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        trimBackgroundMemory()
         PosterLoader.trimMemory(level)
         playbackSession.trimMemory(level)
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
+        trimBackgroundMemory()
         PosterLoader.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
         playbackSession.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
     }

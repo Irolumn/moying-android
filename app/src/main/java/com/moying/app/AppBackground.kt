@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -43,6 +44,17 @@ import kotlin.math.sqrt
 // A native bitmap decode may finish after its Compose request is cancelled.
 private val backgroundDecodeLock = Mutex()
 
+// 内置资源在一次进程生命周期内不可变；尺寸也决定居中裁剪区域和明暗采样。
+private data class WallpaperKey(val asset: String, val size: IntSize)
+private val wallpaperCache = object : LruCache<WallpaperKey, BackgroundImage>(
+    (Runtime.getRuntime().maxMemory() / 16).coerceAtMost(24L * 1024 * 1024).toInt()
+) {
+    override fun sizeOf(key: WallpaperKey, value: BackgroundImage) = value.bytes
+}
+
+// 只释放额外引用，屏幕和玻璃图层可能仍在使用这张位图。
+internal fun trimBackgroundMemory() = wallpaperCache.evictAll()
+
 /** 绘制当前窗口的环境背景，供玻璃卡片取样。 */
 @Composable
 fun AppBackground(
@@ -60,13 +72,20 @@ fun AppBackground(
     val source = if (style == AppBackgroundStyle.CUSTOM) customImageUri else ""
     var target by remember { mutableStateOf(IntSize.Zero) }
     val wallpaper = builtInWallpaper.takeIf { style == AppBackgroundStyle.BUILT_IN }
-    var image by remember(source, wallpaper) { mutableStateOf<BackgroundImage?>(null) }
+    var image by remember(source, wallpaper) {
+        mutableStateOf(wallpaper?.let { wallpaperCache.get(WallpaperKey(it.asset, target)) })
+    }
     LaunchedEffect(source, wallpaper, target) {
         val size = target
         image = if (size.width > 0 && size.height > 0 && (wallpaper != null || source.isNotBlank())) {
             backgroundDecodeLock.withLock {
                 if (wallpaper != null) {
-                    loadBackground(size, readOrientation = false) { context.assets.open(wallpaper.asset) }
+                    val key = WallpaperKey(wallpaper.asset, size)
+                    wallpaperCache.get(key) ?: loadBackground(size, readOrientation = false) {
+                        context.assets.open(wallpaper.asset)
+                    }?.also { loaded ->
+                        if (loaded.bytes <= wallpaperCache.maxSize()) wallpaperCache.put(key, loaded)
+                    }
                 } else {
                     loadBackground(size) { context.contentResolver.openInputStream(Uri.parse(source)) }
                 }
@@ -277,7 +296,7 @@ private suspend fun loadBackground(
         ensureActive()
         val brightness = sampleBackgroundBrightness(result, target)
         ensureActive()
-        BackgroundImage(result.asImageBitmap(), brightness).also { unpublishedBitmap = null }
+        BackgroundImage(result.asImageBitmap(), brightness, result.allocationByteCount).also { unpublishedBitmap = null }
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -289,7 +308,7 @@ private suspend fun loadBackground(
     }
 }
 
-private data class BackgroundImage(val bitmap: ImageBitmap, val brightness: BackgroundBrightness)
+private data class BackgroundImage(val bitmap: ImageBitmap, val brightness: BackgroundBrightness, val bytes: Int)
 
 private data class BackgroundBrightness(val bright: Float, val dark: Float, val topBright: Float, val topDark: Float)
 
