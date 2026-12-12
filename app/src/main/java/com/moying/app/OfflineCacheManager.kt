@@ -8,6 +8,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.util.AtomicFile
+import androidx.core.util.writeBytes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,6 +22,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.Closeable
 import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** 主动缓存状态；未出现在队列中即“未缓存”。 */
 internal enum class OfflineStatus { QUEUED, DOWNLOADING, WAITING, PAUSED, COMPLETED, FAILED }
@@ -90,6 +94,14 @@ internal class OfflineCacheManager internal constructor(
     private val cancelledKeys = mutableSetOf<String>()
     private val pendingDeletes = mutableMapOf<String, OfflineRecord>()
     private val stateFile = File(appContext.filesDir, "offline-cache.json")
+    private val backupFile = File(appContext.filesDir, "offline-cache.backup.json")
+    private val indexWriter = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "Moying-OfflineIndex").apply { isDaemon = true }
+    }
+    private var pendingSnapshot: List<OfflineRecord>? = null
+    private var writerScheduled = false
+    var indexUnavailable by mutableStateOf(false)
+        private set
 
     var state by mutableStateOf(OfflineCacheState(availableBytes = cache.availableDiskBytes()))
         private set
@@ -110,13 +122,16 @@ internal class OfflineCacheManager internal constructor(
 
     init {
         loadRecords()
-        publish(true)
-        registerNetworkCallback()
-        worker.start()
+        publish(false)
+        if (!indexUnavailable) {
+            registerNetworkCallback()
+            worker.start()
+        }
     }
 
     /** 输入：单集/整剧请求；输出：入队提示文案，UI 据此给出明确反馈。 */
     fun enqueue(requests: List<OfflineRequest>): String {
+        if (indexUnavailable) return "离线记录读取失败，已暂停下载以保护本地文件"
         var added = 0
         var resumed = 0
         var existing = 0
@@ -318,6 +333,11 @@ internal class OfflineCacheManager internal constructor(
         if (integrityChanged) publish(true)
         while (running) {
             val deletes = synchronized(lock) {
+                // 没有待处理任务时由入队、删除或网络变化唤醒，不轮询系统网络服务。
+                while (running && pendingDeletes.isEmpty() && records.values.none { it.needsWorker() }) {
+                    lock.wait()
+                }
+                if (!running) return
                 val values = pendingDeletes.values.toList()
                 pendingDeletes.clear()
                 values
@@ -326,13 +346,17 @@ internal class OfflineCacheManager internal constructor(
                 runCacheMaintenance("Delete offline cache") { cache.deleteOffline(record.url, record.cacheKey, record.headers) }
             }
 
-            val next = synchronized(lock) { pickNextLocked() }
+            val next = synchronized(lock) {
+                if (records.values.any { it.needsWorker() }) pickNextLocked() else null
+            }
             if (dirty) {
                 dirty = false
                 publish(true)
             }
             if (next == null) {
-                synchronized(lock) { if (running) lock.wait(500L) }
+                synchronized(lock) {
+                    if (running && pendingDeletes.isEmpty() && records.values.any { it.status == OfflineStatus.WAITING }) lock.wait(500L)
+                }
                 continue
             }
             runDownload(next)
@@ -376,6 +400,8 @@ internal class OfflineCacheManager internal constructor(
         }
         return null
     }
+
+    private fun OfflineRecord.needsWorker() = status == OfflineStatus.QUEUED || status == OfflineStatus.WAITING
 
     private fun runDownload(record: OfflineRecord) {
         val key = record.cacheKey
@@ -608,35 +634,60 @@ internal class OfflineCacheManager internal constructor(
         worker.interrupt()
         wake()
         if (Thread.currentThread() !== worker) runCatching { worker.join(2_000L) }
+        synchronized(lock) { indexWriter.shutdown() }
+        indexWriter.awaitTermination(2, TimeUnit.SECONDS)
     }
 
     private fun loadRecords() {
-        recordsLoadedCleanly = runCatching {
-            if (!stateFile.exists()) return@runCatching true
-            val root = JSONObject(stateFile.readText())
-            val array = root.optJSONArray("records") ?: return@runCatching true
+        // 先完整解析，再一次性接纳。缺字段、重复键或坏行都不能授权清理离线目录。
+        fun read(file: File): Map<String, OfflineRecord>? = runCatching {
+            val root = JSONObject(AtomicFile(file).readFully().toString(Charsets.UTF_8))
+            require(root.optInt("version", 1) == 1)
+            val array = root.getJSONArray("records")
+            val parsed = LinkedHashMap<String, OfflineRecord>()
             for (index in 0 until array.length()) {
-                val record = array.optJSONObject(index)?.toRecord() ?: continue
-                // 进程被杀时记录仍是“下载中”，重启后回到队列继续断点续传。
-                records[record.cacheKey] = if (record.status == OfflineStatus.DOWNLOADING) {
+                val row = array.getJSONObject(index)
+                val record = requireNotNull(row.toRecord())
+                require(parsed.put(record.cacheKey, if (record.status == OfflineStatus.DOWNLOADING) {
                     record.copy(status = OfflineStatus.QUEUED, message = null)
-                } else record
+                } else record) == null)
             }
-            true
-        }.getOrDefault(false)
+            parsed
+        }.getOrNull()
+        val primary = read(stateFile)
+        recordsLoadedCleanly = primary != null
+        val restored = primary ?: read(backupFile)
+        if (restored == null) {
+            indexUnavailable = stateFile.exists() || backupFile.exists()
+            return
+        }
+        records.putAll(restored)
+        if (primary == null || !backupFile.exists()) synchronized(lock) { persistLocked() }
     }
 
     private fun persistLocked() {
+        if (indexUnavailable || indexWriter.isShutdown) return
         lastPersist = SystemClock.uptimeMillis()
-        runCatching {
-            val array = JSONArray()
-            records.values.forEach { array.put(it.toJson()) }
-            val root = JSONObject().put("version", 1).put("records", array)
-            val temp = File(appContext.filesDir, "offline-cache.json.tmp")
-            temp.writeText(root.toString())
-            if (!temp.renameTo(stateFile)) {
-                stateFile.writeText(root.toString())
-                temp.delete()
+        pendingSnapshot = records.values.toList()
+        if (writerScheduled) return
+        writerScheduled = true
+        indexWriter.execute {
+            while (true) {
+                val snapshot = synchronized(lock) {
+                    val next = pendingSnapshot
+                    pendingSnapshot = null
+                    if (next == null) writerScheduled = false
+                    next
+                } ?: break
+                try {
+                    val array = JSONArray()
+                    snapshot.forEach { array.put(it.toJson()) }
+                    val bytes = JSONObject().put("version", 1).put("records", array).toString().toByteArray()
+                    AtomicFile(stateFile).writeBytes(bytes)
+                    AtomicFile(backupFile).writeBytes(bytes)
+                } catch (failure: Exception) {
+                    Log.w("Moying-OfflineQueue", "Index write failed (${failure.javaClass.simpleName})")
+                }
             }
         }
     }
@@ -701,7 +752,7 @@ internal class OfflineCacheManager internal constructor(
             episode = optInt("episode", 1),
             episodeName = optString("episodeName"),
             url = optString("url"),
-            status = runCatching { OfflineStatus.valueOf(optString("status")) }.getOrDefault(OfflineStatus.QUEUED),
+            status = OfflineStatus.valueOf(getString("status")),
             bytes = optLong("bytes"),
             message = optString("message").takeIf { it.isNotBlank() },
             updatedAt = optLong("updatedAt"),

@@ -176,8 +176,12 @@ internal fun OfflineCacheContent(
                     verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium, Alignment.CenterVertically),
                 ) {
                     AppIcon(Theme.IconPaths.Download, tint = Theme.Colors.Muted)
-                    WallpaperText("暂无离线缓存", style = Theme.Type.Label, color = Theme.Colors.Secondary)
-                    WallpaperText("可在播放页选集区点「缓存」选择剧集下载。", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                    WallpaperText(if (cache.indexUnavailable) "离线记录读取失败" else "暂无离线缓存", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                    WallpaperText(
+                        if (cache.indexUnavailable) "已保留本地文件并暂停下载。请重启墨映重试。"
+                        else "可在播放页选集区点「缓存」选择剧集下载。",
+                        style = Theme.Type.Caption, color = Theme.Colors.Muted,
+                    )
                 }
             }
         }

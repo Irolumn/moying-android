@@ -34,6 +34,32 @@ internal object OfflineCacheRegression {
         private val failures = mutableListOf<String>()
 
         fun run(only: String?) {
+            case("index_recovery", only) { context ->
+                val primary = File(context.filesDir, "offline-cache.json")
+                val backup = File(context.filesDir, "offline-cache.backup.json")
+                val source = "http://127.0.0.1:9/test.mp4"
+                val request = OfflineRequest(movie("recovery"), "route", "Route", 1, Episode(1, "One", source), source)
+                withProxy(context) { proxy ->
+                    OfflineCacheManager(context, proxy, { false }, { false }).use { queue ->
+                        queue.enqueue(listOf(request))
+                        await("queue wakes for first job") { queue.state.recordFor(request.cacheKey)?.status == OfflineStatus.WAITING }
+                    }
+                    checkThat(primary.readText() == backup.readText(), "backup includes latest queue")
+                    primary.writeText("{")
+                    OfflineCacheManager(context, proxy, { false }, { false }).use { queue ->
+                        await("backup restores job") { queue.state.recordFor(request.cacheKey) != null }
+                    }
+                    checkThat(primary.readText() == backup.readText(), "primary repaired")
+                    val bad = """{"version":1,"records":[{}]}"""
+                    primary.writeText(bad)
+                    backup.writeText("{}")
+                    OfflineCacheManager(context, proxy, { true }, { true }).use { queue ->
+                        checkThat(queue.indexUnavailable, "invalid rows block cleanup")
+                        checkThat(queue.enqueue(listOf(request)).contains("暂停"), "queue refuses destructive overwrite")
+                    }
+                    checkThat(primary.readText() == bad && backup.readText() == "{}", "preserve both damaged indexes")
+                }
+            }
             case("offline_above_playback_budget", only) { context ->
                 Origin().use { origin ->
                     val budget = 128L * 1024L
