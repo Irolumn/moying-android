@@ -9,13 +9,15 @@ class HomeRecommendationsTest {
     @Test fun refreshPrefersUnseenMoviesWithoutDroppingTitles() {
         val movies = listOf("a", "b", "c", "d").map(::movie)
         assertEquals(listOf("b", "d", "a", "c"),
-            mixHomeRecommendations(movies, setOf("a", "c")).map { it.id })
+            mixHomeRecommendations(movies, listOf("a", "c")).map { it.id })
         assertEquals(movies, mixHomeRecommendations(movies))
     }
 
     @Test fun shortListsStillChangeTheirFirstPoster() {
         val movies = listOf(movie("a"), movie("b"))
-        assertEquals(movies.reversed(), mixHomeRecommendations(movies, setOf("a", "b")))
-        assertEquals(emptyList<Movie>(), mixHomeRecommendations(emptyList(), setOf("a")))
+        val refreshed = mixHomeRecommendations(movies, listOf("a", "b"))
+        assertEquals(movies.reversed(), refreshed)
+        assertEquals(movies, mixHomeRecommendations(movies, refreshed.map { it.id }))
+        assertEquals(emptyList<Movie>(), mixHomeRecommendations(emptyList(), listOf("a")))
     }
 }

@@ -239,8 +239,8 @@ class HomeState internal constructor(
 
     internal fun accept(chunk: MoviePage, requestedPage: Int) {
         val previousTop = if (refreshRequested && catalogKey.isRecommendation) {
-            movies.take(6).mapTo(hashSetOf()) { it.id }
-        } else emptySet()
+            movies.take(6).map { it.id }
+        } else emptyList()
         refreshRequested = false
         // An empty page from a remote source still advances pagination, but keeps the current batch visible.
         val replace = replacingRecommendations && chunk.items.isNotEmpty()
