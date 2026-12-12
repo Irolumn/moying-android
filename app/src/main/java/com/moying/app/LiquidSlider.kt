@@ -161,8 +161,10 @@ fun LiquidSlider(
     val trailState = rememberSliderTrailState(resolvedSkin, tracking, reducedMotion)
     val thumbSprite = if (useAnimatedSkin) rememberSliderThumbSprite(resolvedSkin) else null
     var flowSeconds by remember(resolvedSkin, enabled, reducedMotion) { mutableFloatStateOf(0f) }
-    LaunchedEffect(resolvedSkin, enabled, reducedMotion) {
-        if (!enabled || reducedMotion) {
+    val runFlow = enabled && !reducedMotion && LocalPageActive.current &&
+        androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(resolvedSkin, runFlow) {
+        if (!runFlow) {
             flowSeconds = 0f
             return@LaunchedEffect
         }

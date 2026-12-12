@@ -10,6 +10,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -31,6 +33,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
@@ -85,12 +90,13 @@ internal fun HomeScreen(
     val density = LocalDensity.current
     val refreshTriggerPx = with(density) { 72.dp.toPx() }
     val refreshMaxPx = with(density) { 104.dp.toPx() }
-    var pullDistance by remember { mutableFloatStateOf(0f) }
-    var pullArmed by remember { mutableStateOf(false) }
-    val pullConnection = remember(state, refreshTriggerPx, refreshMaxPx, feedback) {
+    val canPull = LocalPageActive.current && LocalWindowInfo.current.isWindowFocused
+    var pullDistance by remember(canPull, state.catalogKey) { mutableFloatStateOf(0f) }
+    var pullArmed by remember(canPull, state.catalogKey) { mutableStateOf(false) }
+    val pullConnection = remember(state, refreshTriggerPx, refreshMaxPx, feedback, canPull, state.catalogKey) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && pullDistance > 0f && available.y < 0f) {
+                if (canPull && source == NestedScrollSource.UserInput && pullDistance > 0f && available.y < 0f) {
                     val consumed = maxOf(available.y, -pullDistance)
                     pullDistance = (pullDistance + consumed).coerceAtLeast(0f)
                     pullArmed = pullDistance >= refreshTriggerPx
@@ -100,7 +106,7 @@ internal fun HomeScreen(
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y > 0f && !state.loading &&
+                if (canPull && source == NestedScrollSource.UserInput && available.y > 0f && !state.loading &&
                     state.gridState.firstVisibleItemIndex == 0 && state.gridState.firstVisibleItemScrollOffset == 0
                 ) {
                     val next = (pullDistance + available.y * .45f).coerceAtMost(refreshMaxPx)
@@ -112,7 +118,7 @@ internal fun HomeScreen(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (pullDistance >= refreshTriggerPx && !state.loading) {
+                if (canPull && pullDistance >= refreshTriggerPx && !state.loading) {
                     feedback.confirm()
                     state.refresh()
                 }
@@ -147,7 +153,14 @@ internal fun HomeScreen(
     }
 
     CompositionLocalProvider(LocalViewConfiguration provides gridTouch) {
-    BoxWithConstraints(Modifier.fillMaxSize().nestedScroll(pullConnection)) {
+    BoxWithConstraints(Modifier.fillMaxSize().nestedScroll(pullConnection).pointerInput(pullConnection) {
+        // 取消手势时不保证收到 onPreFling。新触摸只清除遗留位移，不消费任何指针事件。
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            pullDistance = 0f
+            pullArmed = false
+        }
+    }) {
     val wideContent = maxWidth >= 680.dp
     val columnStep = if (wideContent) 168.dp else Theme.Layout.PosterColumnStep
     val columns = (maxWidth.value / columnStep.value).toInt()
@@ -651,7 +664,7 @@ private fun CinemaResumeHeroCard(
                 )
                 val heroSkin = Theme.effectiveSliderSkin
                 val heroAccent = Theme.Colors.Accent
-                val reduced = LocalReducedMotion.current
+                val reduced = LocalReducedMotion.current || !LocalPageActive.current || !LocalWindowInfo.current.isWindowFocused
                 var heroFlow by remember(heroSkin, reduced) { mutableFloatStateOf(0f) }
                 LaunchedEffect(heroSkin, reduced, progressFraction) {
                     if (reduced || progressFraction <= 0.01f) {

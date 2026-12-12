@@ -12,9 +12,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -58,7 +57,10 @@ internal fun HistoryScreen(
     repository: MovieRepository,
     onOpenMovie: (Movie, WatchHistory?) -> Unit,
     bottomPadding: Dp = Theme.Space.Page,
-    listState: LazyGridState = rememberLazyGridState(),
+    listState: LazyGridState,
+    sectionPager: PagerState,
+    favoritesGridState: LazyGridState,
+    offlineGridState: LazyGridState,
     returnOrder: List<String>? = null,
     offlineCache: OfflineCacheManager? = null,
     onOpenOfflineEpisode: ((movieId: String, routeId: String, episode: Int) -> Unit)? = null,
@@ -70,11 +72,8 @@ internal fun HistoryScreen(
 ) {
     val tvBox = repository as? TvBoxMovieRepository
     val scope = rememberCoroutineScope()
-    val sectionPager = rememberPagerState(initialPage = LibrarySection.HISTORY.ordinal) { LibrarySection.entries.size }
     val sectionNavigation = rememberScreenPagerState(sectionPager)
     val section = LibrarySection.entries[sectionPager.currentPage.coerceIn(LibrarySection.entries.indices)]
-    val favoritesGridState = rememberLazyGridState()
-    val offlineGridState = rememberLazyGridState()
     var editing by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     LaunchedEffect(section) {

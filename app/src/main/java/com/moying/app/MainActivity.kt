@@ -489,13 +489,21 @@ class MainActivity : ComponentActivity() {
         val windowColor = if (fullscreen || inPipMode) Theme.Colors.Black else Theme.Colors.Background
         val homeState = rememberHomeState(repository)
         val historyGridState = rememberLazyGridState()
+        val favoritesGridState = rememberLazyGridState()
+        val offlineGridState = rememberLazyGridState()
+        val libraryPager = rememberPagerState { LibrarySection.entries.size }
+        val libraryGrid = when (LibrarySection.entries[libraryPager.currentPage]) {
+            LibrarySection.HISTORY -> historyGridState
+            LibrarySection.FAVORITES -> favoritesGridState
+            LibrarySection.OFFLINE -> offlineGridState
+        }
         val scrollNavigation = rememberScrollNavigationState(!fullscreen && !inPipMode, screen)
         val glassLight = rememberGlassLight(
             followTilt = appearance.glassFollowsTilt && !fullscreen && !inPipMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
             fixedAngle = appearance.glassLightAngle,
         ) {
             scrollNavigation.isMoving || homeState.gridState.isScrollInProgress ||
-                historyGridState.isScrollInProgress || pageNavigation.isTransitioning
+                libraryGrid.isScrollInProgress || pageNavigation.isTransitioning
         }
         val navigationGlassEnabled = appearance.navigationGlassEnabled
         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -645,8 +653,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     Theme.PagerMotion.HistoryPage -> {
-                        if (historyGridState.firstVisibleItemIndex > 0 || historyGridState.firstVisibleItemScrollOffset > 0) {
-                            scope.launch { historyGridState.animateScrollToItem(0) }
+                        if (libraryGrid.firstVisibleItemIndex > 0 || libraryGrid.firstVisibleItemScrollOffset > 0) {
+                            scope.launch { libraryGrid.animateScrollToItem(0) }
                         }
                     }
                 }
@@ -767,7 +775,10 @@ class MainActivity : ComponentActivity() {
                 ) { index ->
                     when (index) {
                         Theme.PagerMotion.HomePage -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                            CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.CONTINUE)) {
+                            CompositionLocalProvider(
+                                LocalGlassTuning provides appearance.glassTuningState(GlassArea.CONTINUE),
+                                LocalPageActive provides (pageNavigation.activePage == index && panels.active == null && quickActionMovie == null),
+                            ) {
                                 HomeScreen(repository, homeState, ::openMovie, panels,
                                     posterGlass = appearance.glassTuningState(GlassArea.POSTER),
                                     panelGlass = appearance.glassTuningState(GlassArea.PANELS),
@@ -783,6 +794,9 @@ class MainActivity : ComponentActivity() {
                                     onOpenMovie = ::openMovie,
                                     bottomPadding = pageBottomPadding + Theme.Space.Page,
                                     listState = historyGridState,
+                                    sectionPager = libraryPager,
+                                    favoritesGridState = favoritesGridState,
+                                    offlineGridState = offlineGridState,
                                     returnOrder = historyReturnOrder,
                                     offlineCache = offlineCache,
                                     onOpenOfflineEpisode = ::openOfflineEpisode,
@@ -796,7 +810,10 @@ class MainActivity : ComponentActivity() {
                         }
                         Theme.PagerMotion.PlayerPage -> movie?.let { selected ->
                             key(selected.id, playbackRequestId) {
-                              CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PLAYER)) {
+                              CompositionLocalProvider(
+                                  LocalGlassTuning provides appearance.glassTuningState(GlassArea.PLAYER),
+                                  LocalPageActive provides (playerActive && !inPipMode),
+                              ) {
                                 PlayerScreen(
                                     movie = selected,
                                     initialHistory = WatchHistory(selected.id, initialEpisode, initialPosition, selected.durationMillis, System.currentTimeMillis(), routeId = initialRouteId),
@@ -888,7 +905,7 @@ class MainActivity : ComponentActivity() {
                         pageScrollState = if (panels.active == null) {
                             when (pageNavigation.committedPage) {
                                 Theme.PagerMotion.HomePage -> homeState.gridState
-                                Theme.PagerMotion.HistoryPage -> historyGridState
+                                Theme.PagerMotion.HistoryPage -> libraryGrid
                                 else -> null
                             }
                         } else {

@@ -63,6 +63,8 @@ import androidx.compose.ui.unit.dp
 
 /** 遵守系统“减弱动画”设置（Settings.Global.ANIMATOR_DURATION_SCALE == 0）。 */
 internal val LocalReducedMotion = staticCompositionLocalOf { false }
+// 相邻页驻留在组合树内。只让当前可见页面运行持续动画和下拉手势。
+internal val LocalPageActive = androidx.compose.runtime.compositionLocalOf { true }
 
 @Composable
 internal fun rememberReducedMotion(): Boolean {
