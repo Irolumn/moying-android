@@ -12,8 +12,13 @@ package com.moying.app
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.input.pointer.PointerEventPass
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -124,23 +129,59 @@ internal fun PlaygroundMovieCard(
                 onClick { latestOnClick(); true }
             }
             .pointerInput(movie.id) {
-                detectTapGestures(
-                    onPress = { offset ->
-                        interaction.contact(offset)
-                        val released = tryAwaitRelease()
-                        if (released) interaction.end(ripple = true) else interaction.reset()
-                    },
-                    onTap = {
-                        feedback.tap()
-                        latestOnClick()
-                    },
-                    onLongPress = {
-                        latestOnLongClick?.let { action ->
-                            feedback.hold()
-                            action()
+                coroutineScope {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        down.consume()
+                        interaction.contact(down.position)
+                        val slop = viewConfiguration.touchSlop
+                        val holdMillis = viewConfiguration.longPressTimeoutMillis.coerceAtLeast(500L)
+                        var held = false
+                        var tapped = false
+                        var moved = false
+                        val hold = if (latestOnLongClick == null) null else launch {
+                            delay(holdMillis)
+                            // 切页后首帧可能繁忙，先让本帧排队的移动事件有机会取消长按。
+                            withFrameNanos { }
+                            latestOnLongClick?.let { action ->
+                                held = true
+                                feedback.hold()
+                                action()
+                            }
                         }
-                    },
-                )
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                                if (change.id != down.id || change.isConsumed) break
+                                val travel = (change.position - down.position).getDistance()
+                                // 用相对按下位置的总位移判断慢拖。父列表尚未消费移动时也能取消菜单。
+                                if (!moved && travel > slop * .65f) {
+                                    moved = true
+                                    hold?.cancel()
+                                }
+                                if (travel > slop) break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    if (!held && latestOnLongClick != null && change.uptimeMillis - down.uptimeMillis >= holdMillis) {
+                                        if (!moved) {
+                                            feedback.hold()
+                                            latestOnLongClick?.invoke()
+                                        }
+                                    } else tapped = !held
+                                    break
+                                }
+                                if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) break
+                            }
+                        } finally {
+                            hold?.cancel()
+                            if (tapped) interaction.end(ripple = true) else interaction.reset()
+                        }
+                        if (tapped) {
+                            feedback.tap()
+                            latestOnClick()
+                        }
+                    }
+                }
             }
             .graphicsLayer {
                 val pressure = interaction.pressProgress.coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
