@@ -36,7 +36,8 @@ interface MovieRepository {
     /** 按需加载详情与播放线路（例如 XBPQ 网页规则站），调用方须在 IO 线程执行。 */
     fun ensureMovieDetailLoaded(id: String): List<PlaybackRoute> = getPlaybackRoutes(id)
     /** 输入影片 id；输出其他站点中确认同名且含直链的影片，调用方在 IO 线程执行。 */
-    fun findAlternatives(movieId: String): List<Movie> = emptyList()
+    /** 每个站点完成时在调用方协程上下文报告匹配项，取消协程即可停止查询。 */
+    suspend fun findAlternatives(movieId: String, onMatches: (List<Movie>) -> Unit) {}
     /** 输入：片名和 HTTP(S) 媒体地址；输出：新增影片，地址无效时返回 null。 */
     fun addSource(title: String, url: String): Movie? = null
 

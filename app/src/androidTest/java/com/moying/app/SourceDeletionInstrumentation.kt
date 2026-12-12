@@ -176,6 +176,40 @@ class SourceDeletionInstrumentation : Instrumentation() {
                 }
             }
 
+            testCase("fast alternatives are selectable before a slow source returns") { isolated ->
+                val releaseSlow = CountDownLatch(1)
+                CmsFixture().use { primary ->
+                    CmsFixture { _ ->
+                        if (releaseSlow.await(4, TimeUnit.SECONDS)) {
+                            """{"list":[{"vod_id":"slow","vod_name":"Source deletion fixture","vod_year":"2026","vod_play_url":"http://127.0.0.1/a.mp4"}]}"""
+                        } else """{"list":[]}"""
+                    }.use { slow ->
+                        CmsFixture { _ ->
+                            """{"list":[{"vod_id":"fast","vod_name":"Source deletion fixture","vod_year":"2026","vod_play_url":"http://127.0.0.1/b.mp4"},
+                                {"vod_id":"remake","vod_name":"Source deletion fixture","vod_year":"2024","vod_play_url":"http://127.0.0.1/c.mp4"}]}"""
+                        }.use { fast ->
+                            val repository = TvBoxMovieRepository(isolated)
+                            repository.clearNetworkSources()
+                            val source = importSite(repository, "Current", primary.api)
+                            importSite(repository, "Slow", slow.api)
+                            importSite(repository, "Fast", fast.api)
+                            repository.selectSource(source.id)
+                            val movie = repository.getMovies(0, repository.categories.first()).items.single()
+                            val order = mutableListOf<String>()
+                            runBlocking {
+                                repository.findAlternatives(movie.id) { matches ->
+                                    val match = matches.single()
+                                    assertThat(repository.getEpisodes(match.id).isNotEmpty(), "routes available on delivery")
+                                    order += match.id.substringAfterLast(':')
+                                    releaseSlow.countDown()
+                                }
+                            }
+                            assertThat(order == listOf("fast", "slow"), "fast match delivered first, remake excluded: $order")
+                        }
+                    }
+                }
+            }
+
             testCase("history and playback routes remain after deleting a fetched source") { isolated ->
                 CmsFixture().use { fixture ->
                     val repository = TvBoxMovieRepository(isolated)

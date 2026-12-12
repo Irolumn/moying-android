@@ -182,13 +182,32 @@ fun PlayerScreen(
     var autoNextDismissedKey by remember { mutableStateOf<String?>(null) }
     var handledCompletionForKey by remember { mutableStateOf<String?>(null) }
     val panelDismissInteractionSource = remember { MutableInteractionSource() }
-    var findingSources by remember { mutableStateOf(false) }
-    var searchedSources by remember { mutableStateOf(false) }
-    var sourceError by remember { mutableStateOf<String?>(null) }
+    var findingSources by remember(movie.id) { mutableStateOf(false) }
+    var searchedSources by remember(movie.id) { mutableStateOf(false) }
+    var sourceError by remember(movie.id) { mutableStateOf<String?>(null) }
     var switchNotice by remember { mutableStateOf<String?>(null) }
     var pendingSwitch by remember(movie.id) { mutableStateOf<PendingEpisodeSwitch?>(null) }
     var pendingSwitchInheritPos by remember(movie.id) { mutableStateOf(false) }
     var alternatives by remember(movie.id) { mutableStateOf(emptyList<Movie>()) }
+    LaunchedEffect(movie.id, active, panel, findingSources) {
+        if (!findingSources) return@LaunchedEffect
+        if (!active || panel != "换源") {
+            findingSources = false
+            return@LaunchedEffect
+        }
+        try {
+            repository.findAlternatives(movie.id) { batch ->
+                alternatives = (alternatives + batch).distinctBy { it.id }
+            }
+            searchedSources = true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            sourceError = "查找失败，请稍后重试"
+        } finally {
+            findingSources = false
+        }
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val offlineCache = remember(context) { OfflineCacheManager.get(context.applicationContext) }
@@ -1541,13 +1560,10 @@ fun PlayerScreen(
                         onSelectRoute = ::selectRoute,
                         onFindAlternatives = {
                             if (!findingSources) {
-                                findingSources = true; sourceError = null
-                                scope.launch {
-                                    try { alternatives = withContext(Dispatchers.IO) { repository.findAlternatives(movie.id) }; searchedSources = true }
-                                    catch (cancelled: CancellationException) { throw cancelled }
-                                    catch (_: Exception) { sourceError = "查找失败，请稍后重试" }
-                                    finally { findingSources = false }
-                                }
+                                alternatives = emptyList()
+                                sourceError = null
+                                searchedSources = false
+                                findingSources = true
                             }
                         },
                         onSelectSource = ::selectSource,

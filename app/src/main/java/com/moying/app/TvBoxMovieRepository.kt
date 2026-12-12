@@ -7,12 +7,15 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class TvBoxSource(
     val id: String,
@@ -626,39 +629,43 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     }
 
     /** 最多并发三个站点查询，同名且年份不冲突才视为候选，不更改当前片源。 */
-    override fun findAlternatives(movieId: String): List<Movie> {
-        val original = getMovie(movieId) ?: return emptyList()
+    override suspend fun findAlternatives(movieId: String, onMatches: (List<Movie>) -> Unit) {
+        val original = getMovie(movieId) ?: return
         val title = comparableTitle(original.title)
-        if (title.isBlank()) return emptyList()
-        val year = Regex("(?:19|20)\\d{2}").find(original.year)?.value.orEmpty()
+        if (title.isBlank()) return
+        val yearPattern = Regex("(?:19|20)\\d{2}")
+        val year = yearPattern.find(original.year)?.value.orEmpty()
         val targets = sources.filter { it.id != "local" && it.format == "cms" && !movieId.startsWith("tvbox:${it.id}:") }.take(8)
-        val executor = Executors.newFixedThreadPool(minOf(3, targets.size.coerceAtLeast(1)))
-        val futures = targets.map { source -> executor.submit(Callable {
-            source to runCatching { fetch(source, 0, categories.first(), original.title).items.filter { item ->
-                val otherYear = Regex("(?:19|20)\\d{2}").find(item.year)?.value.orEmpty()
-                comparableTitle(item.title) == title && (year.isBlank() || otherYear.isBlank() || year == otherYear) && getEpisodes(item.id).isNotEmpty()
-            } }.getOrDefault(emptyList())
-        }) }
-        val deadline = System.currentTimeMillis() + 22_000L
-        return try {
-            val found = mutableListOf<Pair<TvBoxSource, List<Movie>>>()
-            futures.forEach { future ->
-                val remaining = deadline - System.currentTimeMillis()
-                // 总超时以后仍收集已经完成的站点，不能让排在前面的慢站掩盖快站结果。
-                val waitMillis = if (future.isDone) 1L else remaining
-                if (waitMillis > 0 && !Thread.currentThread().isInterrupted) {
-                    try { found += future.get(waitMillis, TimeUnit.MILLISECONDS) }
-                    catch (interrupted: InterruptedException) { Thread.currentThread().interrupt(); throw interrupted }
-                    catch (_: Exception) { /* 某站超时或失败时保留其他站已经确认的结果。 */ }
+        if (targets.isEmpty()) return
+        val slots = Semaphore(3)
+        val responded = AtomicBoolean()
+        withTimeoutOrNull(22_000L) {
+            for (source in targets) launch {
+                slots.withPermit {
+                    if (sources.none { it === source }) return@withPermit
+                    val matches = try {
+                        SourceRequests.run(timeoutMillis = 7_000L) {
+                            fetch(source, 0, categories.first(), original.title).items.filter { item ->
+                                val otherYear = yearPattern.find(item.year)?.value.orEmpty()
+                                comparableTitle(item.title) == title &&
+                                    (year.isBlank() || otherYear.isBlank() || year == otherYear) &&
+                                    getEpisodes(item.id).any { it.url.isNotBlank() }
+                            }.distinctBy { it.id }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        return@withPermit
+                    }
+                    ensureActive()
+                    if (sources.any { it === source }) {
+                        responded.set(true)
+                        if (matches.isNotEmpty()) onMatches(matches)
+                    }
                 }
             }
-            synchronized(this) {
-                found.filter { (source, _) -> sources.any { it === source } }.flatMap { it.second }.distinctBy { it.id }
-            }
-        } finally {
-            futures.forEach { it.cancel(true) }
-            executor.shutdownNow()
         }
+        if (!responded.get()) throw java.io.IOException("其他片源均未响应")
     }
 
     private fun comparableTitle(value: String): String = SourceImport.clean(value).lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
