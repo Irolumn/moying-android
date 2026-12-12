@@ -518,7 +518,7 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(applicationContext) {
             withContext(Dispatchers.IO) { AppUpdateManager.cleanupStaleApks(applicationContext) }
             delay(3_500L)
-            updateController.checkIfAutoDue()
+            updateController.checkOnStartup()
         }
         PlaybackWindowBridge(
             controller = controller,

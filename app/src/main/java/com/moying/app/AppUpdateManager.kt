@@ -248,8 +248,6 @@ internal object AppUpdatePreferences {
     private const val KeyAutoCheck = "auto-check-enabled"
     private const val KeyCustomMirror = "custom-mirror-prefix"
     private const val KeyIgnoredVersion = "ignored-version"
-    private const val KeyLastCheckedAt = "last-checked-at"
-    const val AutoCheckIntervalMillis = 12L * 60L * 60L * 1000L
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PrefsFile, Context.MODE_PRIVATE)
@@ -271,16 +269,6 @@ internal object AppUpdatePreferences {
     }
     fun clearIgnoredVersion(context: Context) {
         prefs(context).edit().remove(KeyIgnoredVersion).apply()
-    }
-
-    fun shouldAutoCheckNow(context: Context, nowMillis: Long = System.currentTimeMillis()): Boolean {
-        if (!isAutoCheckEnabled(context)) return false
-        val last = prefs(context).getLong(KeyLastCheckedAt, 0L)
-        return nowMillis - last >= AutoCheckIntervalMillis
-    }
-
-    fun markCheckedNow(context: Context, nowMillis: Long = System.currentTimeMillis()) {
-        prefs(context).edit().putLong(KeyLastCheckedAt, nowMillis).apply()
     }
 }
 
@@ -354,7 +342,6 @@ internal object AppUpdateManager {
             return UpdateCheckOutcome.Failed("检查更新失败，请检查网络连接或在设置中更换国内加速前缀")
         }
 
-        AppUpdatePreferences.markCheckedNow(appContext)
         val (info, mirrorPrefix, routeLabel) = resolved
         if (!AppUpdateProtocol.isNewerRelease(info, localName, localCode)) {
             return UpdateCheckOutcome.UpToDate(localName, info.versionName)

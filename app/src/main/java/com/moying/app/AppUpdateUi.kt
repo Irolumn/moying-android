@@ -106,8 +106,8 @@ class AppUpdateController(
         statusText = if (customMirrorPrefix.isEmpty()) "已恢复使用内置国内加速节点" else "已保存自定义加速前缀"
     }
 
-    fun checkIfAutoDue() {
-        if (!AppUpdatePreferences.shouldAutoCheckNow(appContext)) return
+    fun checkOnStartup() {
+        if (!autoCheckEnabled) return
         checkNow(manual = false)
     }
 
@@ -249,7 +249,7 @@ internal fun AppUpdateSettingsSection(controller: AppUpdateController) {
         SettingsDivider()
         MoyingSwitch(
             label = "启动自动检查更新",
-            subtitle = "每 12 小时后台静默检查一次，支持忽略指定版本",
+            subtitle = "每次启动时静默检查，支持忽略指定版本",
             checked = controller.autoCheckEnabled,
             onCheckedChange = controller::setAutoCheck,
         )
