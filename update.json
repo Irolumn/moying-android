@@ -1,9 +1,9 @@
 {
-  "versionName": "2.2.20",
-  "versionCode": 145,
+  "versionName": "2.2.21",
+  "versionCode": 146,
   "apkSize": 5339145,
-  "apkSha256": "eabff2b73a50f1669d2acd32a39ab7a3a32eacd99193073f590ccef8f7364945",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.20/moying-2.2.20.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.20",
-  "notes": "## 墨映 2.2.20\n\n- 更新桌面图标。播放键嵌入「M」字形，搭配浅紫、冰蓝和薄荷青渐变，以及亮色小星。\n- 同步应用内品牌标识、Android 主题图标和 GitHub README 标志。\n\n版本编号：145\n源码提交：886845232c456581e18d4ab68cf3494d605915d2\nAPK 大小：5339145 字节\nAPK SHA-256：eabff2b73a50f1669d2acd32a39ab7a3a32eacd99193073f590ccef8f7364945"
+  "apkSha256": "2dd8dde52a95ef9461e2e7211e6240012b9dcd6976eb22b4b13e402b0fce1151",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.21/moying-2.2.21.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.21",
+  "notes": "## 墨映 2.2.21\n\n- 每次启动应用自动检查更新。\n- 离线下载索引改为校验式原子写入，空闲队列休眠降耗，补强断传续传回归测试。\n- 观看进度与已看影片、播放线路独立保存并纳入备份同步。\n- 首页下拉刷新从网络拉取当前分类片库，支持连续刷新轮换顶部推荐（含短列表）。\n- 换源面板随各片源响应逐条流式展示可用线路，并取消废弃探测。\n- 优化首页顶部下拉监听、海报长按拖动取消、片库手势路由与隐藏进度条动画暂停。\n\n版本编号：146\n源码提交：24fd492212f0db342fb3ccab099e6e13272d02b8\nAPK 大小：5339145 字节\nAPK SHA-256：2dd8dde52a95ef9461e2e7211e6240012b9dcd6976eb22b4b13e402b0fce1151"
 }
