@@ -42,31 +42,32 @@ internal object SourceRequests {
 
     private class Request(val deadline: Long) {
         private val cancelled = AtomicBoolean(false)
-        private val active = AtomicReference<HttpURLConnection?>(null)
+        private val active = AtomicReference<(() -> Unit)?>(null)
 
         fun check() {
             if (cancelled.get() || Thread.currentThread().isInterrupted) throw CancellationException("片单请求已取消")
             if (SystemClock.elapsedRealtime() >= deadline) throw SocketTimeoutException("片单请求超时")
         }
 
-        fun own(connection: HttpURLConnection) {
-            active.set(connection)
+        fun own(closeAction: () -> Unit): () -> Unit {
+            active.set(closeAction)
             // 取消与连接注册并发时，注册方负责立即关闭后来出现的连接。
             if (cancelled.get()) {
-                active.compareAndSet(connection, null)
-                connection.disconnect()
+                active.compareAndSet(closeAction, null)
+                runCatching { closeAction() }
                 throw CancellationException("片单请求已取消")
             }
             check()
+            return closeAction
         }
 
-        fun release(connection: HttpURLConnection) { active.compareAndSet(connection, null) }
+        fun release(closeAction: () -> Unit) { active.compareAndSet(closeAction, null) }
 
         fun cancel() {
             cancelled.set(true)
-            val connection = active.getAndSet(null) ?: return
+            val closeAction = active.getAndSet(null) ?: return
             // disconnect 可能等内部连接锁，取消回调不能在 UI 线程等待它。
-            try { closers.execute { runCatching { connection.disconnect() } } }
+            try { closers.execute { runCatching { closeAction() } } }
             catch (_: RejectedExecutionException) {
                 // 极端 DNS/驱动阻塞时保持线程数有界；worker 中的 finally 仍负责关闭。
             }
@@ -123,8 +124,21 @@ internal object SourceRequests {
         if (Thread.currentThread().isInterrupted) throw InterruptedException("片源请求已取消")
     }
 
-    fun own(connection: HttpURLConnection) { current.get()?.own(connection) }
-    fun release(connection: HttpURLConnection) { current.get()?.release(connection) }
+    private val ownedConnections = java.util.WeakHashMap<HttpURLConnection, () -> Unit>()
+
+    fun own(connection: HttpURLConnection) {
+        val closeAction: () -> Unit = { connection.disconnect() }
+        synchronized(ownedConnections) { ownedConnections[connection] = closeAction }
+        current.get()?.own(closeAction)
+    }
+
+    fun release(connection: HttpURLConnection) {
+        val closeAction = synchronized(ownedConnections) { ownedConnections.remove(connection) } ?: return
+        current.get()?.release(closeAction)
+    }
+
+    fun ownCancelable(closeAction: () -> Unit) { current.get()?.own(closeAction) }
+    fun releaseCancelable(closeAction: () -> Unit) { current.get()?.release(closeAction) }
 
     fun timeout(maxMillis: Int, downloadDeadline: Long): Int {
         checkActive()

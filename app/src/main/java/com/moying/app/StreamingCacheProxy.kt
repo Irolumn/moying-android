@@ -224,8 +224,9 @@ internal class StreamingCacheProxy(
     private val offlineRangePool = ThreadPoolExecutor(16, 16, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(), threads).apply {
         allowCoreThreadTimeOut(true)
     }
-    /** 持久连接 HTTP 客户端：48 条空闲连接池 + HTTP/2 多路复用 + 真正 Keep-Alive 复用，并受控于全局动态代理分流器。 */
+    /** 持久连接 HTTP 客户端：48 条空闲连接池 + HTTP/2 多路复用 + 真正 Keep-Alive 复用，并受控于全局 Hosts/DoH 与动态代理分流器。 */
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .dns(MoyingHostsDns)
         .proxySelector(MoyingProxySelector)
         .connectionPool(ConnectionPool(48, 5, TimeUnit.MINUTES))
         .dispatcher(Dispatcher().apply {
@@ -240,9 +241,9 @@ internal class StreamingCacheProxy(
         .writeTimeout(StreamCacheTuning.ReadMillis.toLong(), TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(true)
         .build().also { client ->
-            MoyingProxySelector.addRouteChangeListener {
-                runCatching { client.connectionPool.evictAll() }
-            }
+            val evict: () -> Unit = { runCatching { client.connectionPool.evictAll() } }
+            MoyingProxySelector.addRouteChangeListener(evict)
+            MoyingHostsDns.addChangeListener(evict)
         }
     private val offlineWakeSignal = Object()
     private val playbackWakeSignal = Object()

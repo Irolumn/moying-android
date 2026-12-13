@@ -39,7 +39,7 @@ internal fun previewTime(at: Long, duration: Long): Long =
 
 private val decoder = Mutex()
 private val previewHttp by lazy {
-    OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false)
+    OkHttpClient.Builder().dns(MoyingHostsDns).followRedirects(false).retryOnConnectionFailure(false)
         .callTimeout(1300, TimeUnit.MILLISECONDS).build()
 }
 

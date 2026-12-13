@@ -43,12 +43,13 @@ internal const val PROXY_PREFS_STORE = "moying-proxy"
 internal const val MIHOMO_BUNDLED_VERSION = "v1.19.35"
 
 internal enum class ProxyMode(val id: String, val label: String, val subtitle: String) {
+    HOSTS_DOH("hosts", "Hosts / DoH（首选）", "免代理零中转：自定义 Hosts 优选 IP + 加密 DoH 抗 DNS 污染，不消耗节点流量"),
     BUILTIN_CLASH("clash", "内置 Clash", "填入 Clash / V2Ray 订阅链接或节点链接，无需安装外部代理软件"),
     EXTERNAL_HTTP("http", "HTTP 代理", "连接本机或局域网已有 HTTP 代理（如 127.0.0.1:7890）"),
     EXTERNAL_SOCKS("socks5", "SOCKS5", "连接本机或局域网已有 SOCKS5 代理（如 127.0.0.1:10808）");
 
     companion object {
-        fun fromId(raw: String?): ProxyMode = entries.firstOrNull { it.id == raw } ?: BUILTIN_CLASH
+        fun fromId(raw: String?): ProxyMode = entries.firstOrNull { it.id == raw } ?: HOSTS_DOH
     }
 }
 
@@ -64,8 +65,12 @@ internal enum class ProxyScope(val id: String, val label: String, val subtitle: 
 @Immutable
 internal data class ProxyConfig(
     val enabled: Boolean = false,
-    val mode: ProxyMode = ProxyMode.BUILTIN_CLASH,
+    val mode: ProxyMode = ProxyMode.HOSTS_DOH,
     val scope: ProxyScope = ProxyScope.ALL_TRAFFIC,
+    val dohEnabled: Boolean = true,
+    val customHostsText: String = "",
+    val hostsSubscriptionUrl: String = "",
+    val hostsUpdatedAt: Long = 0L,
     val subscriptionUrl: String = "",
     val selectedNode: String = ClashConfigBuilder.AUTO_GROUP,
     val externalHost: String = "127.0.0.1",
@@ -92,6 +97,9 @@ internal data class ProxyRuntimeState(
     val activeNode: String = "",
     val resolvedAutoNode: String = "",
     val nodes: List<ProxyNodeInfo> = emptyList(),
+    val hostsRuleCount: Int = 0,
+    val probeResult: HostsProbeResult? = null,
+    val probingHost: Boolean = false,
     val statusText: String = "未开启",
     val errorText: String? = null,
     val testingLatency: Boolean = false,
@@ -101,6 +109,10 @@ internal object ProxyPreferences {
     private const val KeyEnabled = "enabled"
     private const val KeyMode = "mode"
     private const val KeyScope = "scope"
+    private const val KeyDohEnabled = "doh-enabled"
+    private const val KeyCustomHosts = "custom-hosts"
+    private const val KeyHostsSubUrl = "hosts-sub-url"
+    private const val KeyHostsUpdatedAt = "hosts-updated-at"
     private const val KeySubUrl = "subscription-url"
     private const val KeyNode = "selected-node"
     private const val KeyExtHost = "external-host"
@@ -114,6 +126,10 @@ internal object ProxyPreferences {
             enabled = prefs.getBoolean(KeyEnabled, false),
             mode = ProxyMode.fromId(prefs.getString(KeyMode, null)),
             scope = ProxyScope.fromId(prefs.getString(KeyScope, null)),
+            dohEnabled = prefs.getBoolean(KeyDohEnabled, true),
+            customHostsText = prefs.getString(KeyCustomHosts, "").orEmpty(),
+            hostsSubscriptionUrl = prefs.getString(KeyHostsSubUrl, "").orEmpty().trim(),
+            hostsUpdatedAt = prefs.getLong(KeyHostsUpdatedAt, 0L),
             subscriptionUrl = prefs.getString(KeySubUrl, "").orEmpty().trim(),
             selectedNode = prefs.getString(KeyNode, ClashConfigBuilder.AUTO_GROUP).orEmpty().ifBlank { ClashConfigBuilder.AUTO_GROUP },
             externalHost = prefs.getString(KeyExtHost, "127.0.0.1").orEmpty().trim().ifBlank { "127.0.0.1" },
@@ -128,6 +144,10 @@ internal object ProxyPreferences {
             .putBoolean(KeyEnabled, config.enabled)
             .putString(KeyMode, config.mode.id)
             .putString(KeyScope, config.scope.id)
+            .putBoolean(KeyDohEnabled, config.dohEnabled)
+            .putString(KeyCustomHosts, config.customHostsText)
+            .putString(KeyHostsSubUrl, config.hostsSubscriptionUrl.trim())
+            .putLong(KeyHostsUpdatedAt, config.hostsUpdatedAt)
             .putString(KeySubUrl, config.subscriptionUrl.trim())
             .putString(KeyNode, config.selectedNode.ifBlank { ClashConfigBuilder.AUTO_GROUP })
             .putString(KeyExtHost, config.externalHost.trim().ifBlank { "127.0.0.1" })
@@ -374,6 +394,8 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     private val workDir = File(appContext.filesDir, "mihomo-core")
     private val subFile = File(workDir, "sub.yaml")
     private val configFile = File(workDir, "config.yaml")
+    private val hostsDir = File(appContext.filesDir, "moying-hosts")
+    private val remoteHostsFile = File(hostsDir, "remote.hosts")
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val directHttp: OkHttpClient = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
@@ -442,6 +464,40 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
             scope.launch { startInternal(next, forceRefreshSub = false) }
         } else {
             scope.launch { stopInternal("已关闭代理加速") }
+        }
+    }
+
+    fun saveAndStartHosts(
+        dohEnabled: Boolean,
+        customHostsText: String,
+        hostsSubscriptionUrl: String,
+        forceRefreshRemote: Boolean = true,
+    ) {
+        val next = config.copy(
+            enabled = true,
+            mode = ProxyMode.HOSTS_DOH,
+            dohEnabled = dohEnabled,
+            customHostsText = customHostsText,
+            hostsSubscriptionUrl = hostsSubscriptionUrl.trim(),
+        )
+        persistConfig(next)
+        scope.launch { startInternal(next, forceRefreshSub = forceRefreshRemote) }
+    }
+
+    fun probeHostsDomain(rawHost: String) {
+        if (runtime.probingHost) return
+        scope.launch {
+            withContext(Dispatchers.Main) {
+                runtime = runtime.copy(probingHost = true, errorText = null)
+            }
+            val res = runCatching { MoyingHostsDns.probeDomain(rawHost) }
+            withContext(Dispatchers.Main) {
+                res.onSuccess { result ->
+                    runtime = runtime.copy(probingHost = false, probeResult = result, errorText = null)
+                }.onFailure { err ->
+                    runtime = runtime.copy(probingHost = false, errorText = err.message ?: "域名解析测试失败")
+                }
+            }
         }
     }
 
@@ -579,6 +635,69 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
             runtime = runtime.copy(starting = true, errorText = null, statusText = "正在启动加速内核…")
         }
         try {
+            if (targetConfig.mode == ProxyMode.HOSTS_DOH) {
+                stopCoreProcessOnly()
+                MoyingProxySelector.clearRoute()
+                var updatedHostsCfg = targetConfig
+                var remoteRaw = if (remoteHostsFile.isFile) runCatching { remoteHostsFile.readText(Charsets.UTF_8) }.getOrDefault("") else ""
+                val subUrl = targetConfig.hostsSubscriptionUrl.trim()
+                if (subUrl.isEmpty()) {
+                    remoteRaw = ""
+                    runCatching { if (remoteHostsFile.isFile) remoteHostsFile.delete() }
+                } else if (forceRefreshSub || remoteRaw.isBlank()) {
+                    withContext(Dispatchers.Main) {
+                        runtime = runtime.copy(statusText = "正在拉取远端 Hosts 规则…")
+                    }
+                    val req = Request.Builder()
+                        .url(subUrl)
+                        .header("User-Agent", "Moying-Android/2.2")
+                        .build()
+                    val downloaded = directHttp.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) throw IOException("下载 Hosts 订阅失败（HTTP ${resp.code}）")
+                        resp.body?.string().orEmpty()
+                    }
+                    val parsed = HostsRuleTable.parse(downloaded)
+                    if (parsed.isEmpty) throw IllegalArgumentException("远端地址未解析到有效 Hosts 规则（需 IP 域名 格式或 GitHub520 JSON）")
+                    hostsDir.mkdirs()
+                    remoteHostsFile.writeText(downloaded, Charsets.UTF_8)
+                    remoteRaw = downloaded
+                    updatedHostsCfg = targetConfig.copy(hostsUpdatedAt = System.currentTimeMillis())
+                    persistConfig(updatedHostsCfg)
+                }
+
+                MoyingHostsDns.configure(
+                    enabled = true,
+                    useDoh = updatedHostsCfg.dohEnabled,
+                    customHostsRaw = updatedHostsCfg.customHostsText,
+                    remoteHostsRaw = remoteRaw,
+                )
+                val count = MoyingHostsDns.totalRuleCount
+                if (count == 0 && !updatedHostsCfg.dohEnabled) {
+                    MoyingHostsDns.disable()
+                    throw IllegalArgumentException("请至少开启「内置加密 DoH」或填入自定义/远端 Hosts 规则")
+                }
+                val statusLabel = when {
+                    count > 0 && updatedHostsCfg.dohEnabled -> "Hosts / DoH 运行中 · 已生效 $count 条规则 + 加密 DoH（零中转）"
+                    count > 0 -> "自定义 Hosts 运行中 · 已生效 $count 条规则（零中转）"
+                    else -> "加密 DoH 运行中 · 抗 DNS 污染（AliDNS / DNSPod，零中转）"
+                }
+                withContext(Dispatchers.Main) {
+                    runtime = ProxyRuntimeState(
+                        coreAvailable = locateMihomoBinary() != null,
+                        running = true,
+                        starting = false,
+                        hostsRuleCount = count,
+                        activeNode = if (count > 0) "Hosts (${count}条)" else "加密 DoH",
+                        statusText = statusLabel,
+                        errorText = null,
+                    )
+                }
+                return
+            }
+
+            // 切换到代理模式时关闭本地 Hosts/DoH，交由代理节点远端解析避免双解析冲突。
+            MoyingHostsDns.disable()
+
             if (targetConfig.mode != ProxyMode.BUILTIN_CLASH) {
                 stopCoreProcessOnly()
                 applyActiveRoute(targetConfig, 0)
@@ -718,6 +837,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     }
 
     private suspend fun stopInternal(status: String) {
+        MoyingHostsDns.disable()
         MoyingProxySelector.clearRoute()
         stopCoreProcessOnly()
         withContext(Dispatchers.Main) {
@@ -897,6 +1017,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
 
     private fun applyActiveRoute(cfg: ProxyConfig, mixedPort: Int) {
         val proxy = when (cfg.mode) {
+            ProxyMode.HOSTS_DOH -> Proxy.NO_PROXY
             ProxyMode.BUILTIN_CLASH -> if (mixedPort > 0) Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", mixedPort)) else Proxy.NO_PROXY
             ProxyMode.EXTERNAL_HTTP -> Proxy(Proxy.Type.HTTP, InetSocketAddress(cfg.externalHost, cfg.externalPort))
             ProxyMode.EXTERNAL_SOCKS -> Proxy(Proxy.Type.SOCKS, InetSocketAddress(cfg.externalHost, cfg.externalPort))
@@ -929,6 +1050,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     fun badgeLabel(): String = when {
         runtime.starting -> "启动中…"
         runtime.running -> when (config.mode) {
+            ProxyMode.HOSTS_DOH -> if (runtime.hostsRuleCount > 0) "已开启 · Hosts (${runtime.hostsRuleCount}条)" else "已开启 · 加密 DoH"
             ProxyMode.BUILTIN_CLASH -> {
                 val show = if (runtime.activeNode == ClashConfigBuilder.AUTO_GROUP && runtime.resolvedAutoNode.isNotBlank()) {
                     runtime.resolvedAutoNode

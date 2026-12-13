@@ -52,7 +52,7 @@ private enum class SettingsSubpage(val title: String) {
     SKIN("滑块与图标"),
     GLASS("液态玻璃"),
     ENGINE("播放内核"),
-    PROXY("代理加速"),
+    PROXY("网络加速"),
 }
 
 /** 分栏式设置面板：顶部「外观｜播放｜网络与存储」固定胶囊导航 + 最多一层子页渐进披露，清晰易找。 */
@@ -502,8 +502,8 @@ private fun NetworkStorageTabBody(
     ) {
         AppearanceSection("网络加速") {
             SettingsNavigationRow(
-                title = "代理加速（内置 Clash）",
-                subtitle = "粘贴订阅链接即加速片源与视频播放，无需 VPN 权限",
+                title = "网络加速（Hosts / Clash）",
+                subtitle = "首选 Hosts/DoH 零中转提速，亦内置 Clash 订阅代理",
                 value = proxyBadge,
                 onClick = onOpenProxy,
             )

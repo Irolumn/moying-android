@@ -146,9 +146,10 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.3.1")
     // 窗口尺寸类：按窗口宽度/高度断点分支，不依赖设备型号。
     implementation("androidx.window:window-core:1.5.0")
-    // Media3 ExoPlayer 核心与 HLS 支持（不引入 media3-ui，严控包体增量）。
+    // Media3 ExoPlayer 核心、HLS 与 OkHttp 数据源（使直连视频流同样支持自定义 Hosts/DoH 与内置代理）。
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
     // OkHttp 4.12：提供真正的 HTTP/2 + Keep-Alive 持久连接池，彻底摆脱系统 HttpURLConnection 5 连接上限。
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     debugImplementation("androidx.compose.ui:ui-tooling")

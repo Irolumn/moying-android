@@ -65,7 +65,7 @@ internal object SourceAvailabilityProbe {
 
     private class Request(val deadline: Long) {
         private val cancelled = AtomicBoolean(false)
-        private val active = AtomicReference<HttpURLConnection?>(null)
+        private val active = AtomicReference<(() -> Unit)?>(null)
 
         fun check() {
             if (cancelled.get() || Thread.currentThread().isInterrupted) throw CancellationException("片源检测已取消")
@@ -77,19 +77,19 @@ internal object SourceAvailabilityProbe {
             return minOf(Limits.SEGMENT_MILLIS.toLong(), deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L).toInt()
         }
 
-        fun own(connection: HttpURLConnection) {
-            active.set(connection)
-            if (cancelled.get()) { connection.disconnect(); throw CancellationException("片源检测已取消") }
+        fun own(closeAction: () -> Unit) {
+            active.set(closeAction)
+            if (cancelled.get()) { runCatching { closeAction() }; throw CancellationException("片源检测已取消") }
         }
 
-        fun release(connection: HttpURLConnection) {
-            active.compareAndSet(connection, null)
-            connection.disconnect()
+        fun release(closeAction: () -> Unit) {
+            active.compareAndSet(closeAction, null)
+            runCatching { closeAction() }
         }
 
         fun cancel() {
             cancelled.set(true)
-            active.getAndSet(null)?.disconnect()
+            active.getAndSet(null)?.let { runCatching { it() } }
         }
     }
 
@@ -153,11 +153,15 @@ internal object SourceAvailabilityProbe {
         extraHeaders: Map<String, String> = emptyMap(),
     ): String {
         var current = address
+        if (MoyingHostsDns.isActive) {
+            return downloadViaOkHttp(request, address, userAgent, extraHeaders)
+        }
         for (redirect in 0..Limits.MAX_REDIRECTS) {
             request.check()
             if (!SourceImport.validUrl(current)) throw ProbeFailure(SourceAvailability.UNSUPPORTED, "片源地址或跳转协议不受支持")
             val connection = URL(current).openConnection() as HttpURLConnection
-            request.own(connection)
+            val closeAction: () -> Unit = { connection.disconnect() }
+            request.own(closeAction)
             try {
                 connection.connectTimeout = request.timeout()
                 connection.readTimeout = request.timeout()
@@ -199,7 +203,71 @@ internal object SourceAvailabilityProbe {
                 val charsetName = connection.contentType.orEmpty().substringAfter("charset=", "UTF-8").substringBefore(';').trim().trim('"')
                 return output.toByteArray().toString(runCatching { charset(charsetName) }.getOrDefault(Charsets.UTF_8))
             } finally {
-                request.release(connection)
+                request.release(closeAction)
+            }
+        }
+        throw ProbeFailure(SourceAvailability.FAILED, "片源跳转次数过多")
+    }
+
+    private fun downloadViaOkHttp(
+        request: Request,
+        address: String,
+        userAgent: String,
+        extraHeaders: Map<String, String>,
+    ): String {
+        var current = address
+        for (redirect in 0..Limits.MAX_REDIRECTS) {
+            request.check()
+            if (!SourceImport.validUrl(current)) throw ProbeFailure(SourceAvailability.UNSUPPORTED, "片源地址或跳转协议不受支持")
+            val segMs = request.timeout().toLong()
+            val client = MoyingNetwork.sharedClient.newBuilder()
+                .connectTimeout(segMs, TimeUnit.MILLISECONDS)
+                .readTimeout(segMs, TimeUnit.MILLISECONDS)
+                .build()
+            val reqBuilder = okhttp3.Request.Builder()
+                .url(current)
+                .header("User-Agent", userAgent)
+                .header("Accept", "application/json, application/xml, text/xml, application/x-mpegURL, text/plain, */*")
+                .header("Cache-Control", "no-cache, no-store")
+                .header("Pragma", "no-cache")
+            extraHeaders.forEach { (key, value) ->
+                if (!key.equals("User-Agent", ignoreCase = true) && !key.equals("Host", ignoreCase = true) && value.isNotBlank()) {
+                    reqBuilder.header(key, value)
+                }
+            }
+            val call = client.newCall(reqBuilder.build())
+            val closeAction: () -> Unit = { call.cancel() }
+            request.own(closeAction)
+            try {
+                call.execute().use { resp ->
+                    val code = resp.code
+                    request.check()
+                    if (code in Limits.REDIRECT_CODES) {
+                        if (redirect >= Limits.MAX_REDIRECTS) throw ProbeFailure(SourceAvailability.FAILED, "片源跳转次数过多")
+                        val location = resp.header("Location") ?: throw ProbeFailure(SourceAvailability.FAILED, "片源跳转缺少地址")
+                        current = URL(URL(current), location).toString()
+                        continue
+                    }
+                    if (code !in 200..299) throw ProbeFailure(SourceAvailability.FAILED, "接口请求失败（HTTP $code）")
+                    val body = resp.body ?: throw ProbeFailure(SourceAvailability.FAILED, "接口响应为空")
+                    if (body.contentLength() > Limits.BODY_BYTES) throw ProbeFailure(SourceAvailability.FAILED, "接口响应超过4MiB限制")
+                    val output = ByteArrayOutputStream()
+                    body.byteStream().use { input ->
+                        val buffer = ByteArray(Limits.BUFFER_BYTES)
+                        while (true) {
+                            request.check()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (output.size() + count > Limits.BODY_BYTES) throw ProbeFailure(SourceAvailability.FAILED, "接口响应超过4MiB限制")
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                    request.check()
+                    val charsetName = resp.header("Content-Type").orEmpty().substringAfter("charset=", "UTF-8").substringBefore(';').trim().trim('"')
+                    return output.toByteArray().toString(runCatching { charset(charsetName) }.getOrDefault(Charsets.UTF_8))
+                }
+            } finally {
+                request.release(closeAction)
             }
         }
         throw ProbeFailure(SourceAvailability.FAILED, "片源跳转次数过多")

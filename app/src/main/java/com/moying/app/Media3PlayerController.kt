@@ -29,7 +29,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
@@ -156,10 +156,7 @@ class Media3PlayerController(context: Context) : PlayerController {
     override val playbackRequested: Boolean get() = playRequested
 
     private val dataSourceFactory: DefaultDataSource.Factory by lazy {
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
+        val httpFactory = OkHttpDataSource.Factory(MoyingNetwork.mediaClient)
         DefaultDataSource.Factory(appContext, httpFactory)
     }
 

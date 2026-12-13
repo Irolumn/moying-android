@@ -34,6 +34,19 @@ object Net {
     private const val UA = "Mozilla/5.0 (Linux; Android 13)"
 
     fun get(url: String, connectMs: Int = 6000, readMs: Int = 12000): ByteArray {
+        if (MoyingHostsDns.isActive) {
+            val client = MoyingNetwork.sharedClient.newBuilder()
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .connectTimeout(connectMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
+                .readTimeout(readMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
+                .build()
+            val req = okhttp3.Request.Builder().url(url).header("User-Agent", UA).build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                return resp.body?.bytes() ?: ByteArray(0)
+            }
+        }
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = connectMs
         c.readTimeout = readMs
@@ -261,6 +274,9 @@ private object PosterDownload {
     }
 
     private fun direct(call: Call, initial: URL, byteLimit: Int, dnsQuery: Boolean = false): ByteArray {
+        if (!dnsQuery && MoyingHostsDns.isActive) {
+            return directViaOkHttp(call, initial, byteLimit)
+        }
         var url = initial
         repeat(3) { redirect ->
             call.check()
@@ -292,18 +308,58 @@ private object PosterDownload {
         throw Rejected("图片重定向失败")
     }
 
+    private fun directViaOkHttp(call: Call, initial: URL, byteLimit: Int): ByteArray {
+        var url = initial
+        repeat(3) { redirect ->
+            call.check()
+            if (url.protocol != "https" && url.protocol != "http") throw Rejected("图片协议不支持")
+            val tMs = call.timeout(2200).toLong()
+            val client = MoyingNetwork.sharedClient.newBuilder()
+                .connectTimeout(tMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .readTimeout(tMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .build()
+            val req = okhttp3.Request.Builder()
+                .url(url)
+                .header("User-Agent", UA)
+                .header("Accept", "image/*")
+                .build()
+            val okCall = client.newCall(req)
+            call.own { okCall.cancel() }
+            try {
+                okCall.execute().use { resp ->
+                    val status = resp.code
+                    if (status in 300..399) {
+                        if (redirect == 2) throw Rejected("图片重定向过多")
+                        val next = resp.header("Location") ?: throw Rejected("图片重定向无地址")
+                        url = URL(url, next)
+                    } else {
+                        if (status !in 200..299) throw Rejected("图片 HTTP $status")
+                        val body = resp.body ?: throw Rejected("图片响应为空")
+                        if (body.contentLength() > byteLimit) throw Rejected("图片超出下载上限")
+                        return body.byteStream().use { readBounded(it, byteLimit, call) }
+                    }
+                }
+            } finally {
+                call.release()
+            }
+        }
+        throw Rejected("图片重定向失败")
+    }
+
     private fun resolve(call: Call, host: String): String? {
         synchronized(dnsCache) {
             dnsCache[host]?.takeIf { it.expires > SystemClock.elapsedRealtime() }?.let { return it.ip }
         }
         val ip = try {
-            val query = URL("https://223.5.5.5/resolve?name=${java.net.URLEncoder.encode(host, "UTF-8")}&type=A")
-            val body = direct(call, query, 32 * 1024, dnsQuery = true)
-            val answers = JSONObject(String(body, Charsets.UTF_8)).optJSONArray("Answer")
-            (0 until (answers?.length() ?: 0)).firstNotNullOfOrNull { index ->
-                val answer = answers!!.getJSONObject(index)
-                val address = answer.optString("data")
-                address.takeIf { answer.optInt("type") == 1 && validIpv4(it) }
+            MoyingHostsDns.resolveFirstIpv4(host) ?: run {
+                val query = URL("https://doh.pub/resolve?name=${java.net.URLEncoder.encode(host, "UTF-8")}&type=A")
+                val body = direct(call, query, 32 * 1024, dnsQuery = true)
+                val answers = JSONObject(String(body, Charsets.UTF_8)).optJSONArray("Answer")
+                (0 until (answers?.length() ?: 0)).firstNotNullOfOrNull { index ->
+                    val answer = answers!!.getJSONObject(index)
+                    val address = answer.optString("data")
+                    address.takeIf { answer.optInt("type") == 1 && validIpv4(it) }
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

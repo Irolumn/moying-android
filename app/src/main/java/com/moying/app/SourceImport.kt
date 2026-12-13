@@ -285,6 +285,9 @@ internal object SourceImport {
         extraHeaders: Map<String, String> = emptyMap(),
     ): DownloadedText {
         require(validUrl(address)) { "只支持 HTTP(S) 订阅地址" }
+        if (MoyingHostsDns.isActive) {
+            return downloadTextViaOkHttp(address, userAgent, deadline, allowRedirects, extraHeaders)
+        }
         var current = address
         repeat(5) {
             SourceRequests.timeout(6000, deadline)
@@ -327,6 +330,69 @@ internal object SourceImport {
                     return DownloadedText(text, current)
                 }
             } finally { SourceRequests.release(connection); connection.disconnect() }
+        }
+        error("订阅重定向次数过多")
+    }
+
+    /** 启用 Hosts / DoH 加速时走 OkHttp，使片源采集站与订阅地址同样支持自定义 Hosts 优选 IP 与加密 DoH。 */
+    private fun downloadTextViaOkHttp(
+        address: String,
+        userAgent: String,
+        deadline: Long,
+        allowRedirects: Boolean,
+        extraHeaders: Map<String, String>,
+    ): DownloadedText {
+        var current = address
+        repeat(5) {
+            val connectMs = SourceRequests.timeout(6000, deadline).toLong()
+            val readMs = SourceRequests.timeout(8000, deadline).toLong()
+            val client = MoyingNetwork.sharedClient.newBuilder()
+                .connectTimeout(connectMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .readTimeout(readMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .build()
+            val reqBuilder = okhttp3.Request.Builder().url(current).header("User-Agent", userAgent)
+            extraHeaders.forEach { (key, value) ->
+                if (!key.equals("User-Agent", ignoreCase = true) && !key.equals("Host", ignoreCase = true) && value.isNotBlank()) {
+                    reqBuilder.header(key, value)
+                }
+            }
+            val call = client.newCall(reqBuilder.build())
+            val cancelHook: () -> Unit = { call.cancel() }
+            SourceRequests.ownCancelable(cancelHook)
+            try {
+                call.execute().use { resp ->
+                    val code = resp.code
+                    SourceRequests.timeout(8000, deadline)
+                    if (code in listOf(301, 302, 303, 307, 308)) {
+                        require(allowRedirects) { "直连订阅配置发生重定向" }
+                        val location = resp.header("Location") ?: error("订阅重定向缺少地址")
+                        current = URL(URL(current), location).toString()
+                        require(validUrl(current)) { "不支持此重定向协议" }
+                    } else {
+                        require(code in 200..299) { "订阅请求失败（HTTP $code）" }
+                        val body = resp.body ?: error("订阅响应为空")
+                        require(body.contentLength() <= MAX_BYTES) { "订阅文件超过 4 MiB" }
+                        val result = ByteArrayOutputStream()
+                        body.byteStream().use { input ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                SourceRequests.timeout(8000, deadline)
+                                val length = input.read(buffer)
+                                if (length < 0) break
+                                require(result.size() + length <= MAX_BYTES) { "订阅文件超过 4 MiB" }
+                                result.write(buffer, 0, length)
+                            }
+                        }
+                        SourceRequests.timeout(8000, deadline)
+                        val charsetName = resp.header("Content-Type").orEmpty()
+                            .substringAfter("charset=", "UTF-8").substringBefore(';').trim().trim('"')
+                        val text = result.toByteArray().toString(runCatching { charset(charsetName) }.getOrDefault(Charsets.UTF_8))
+                        return DownloadedText(text, current)
+                    }
+                }
+            } finally {
+                SourceRequests.releaseCancelable(cancelHook)
+            }
         }
         error("订阅重定向次数过多")
     }

@@ -186,6 +186,7 @@ internal object DlnaLocalMediaServer {
         Thread(runnable, "Moying-DlnaRelay").apply { isDaemon = true }
     }
     private val relayHttp = OkHttpClient.Builder()
+        .dns(MoyingHostsDns)
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)

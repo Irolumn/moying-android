@@ -125,6 +125,7 @@ private object EpisodePlaybackResolver {
     private fun httpUrl(value: String): URL? = value.takeIf(SourceImport::validUrl)?.let(::URL)
 
     private fun fetch(endpoint: URL, headers: Map<String, String>): String {
+        if (MoyingHostsDns.isActive) return fetchViaOkHttp(endpoint, headers)
         var target = endpoint
         val deadline = SystemClock.elapsedRealtime() + TimeoutMillis
         repeat(MaxRedirects + 1) { count ->
@@ -166,6 +167,58 @@ private object EpisodePlaybackResolver {
             } finally {
                 SourceRequests.release(connection)
                 connection.disconnect()
+            }
+        }
+        throw PlaybackResolutionException("解析接口重定向不可用，请换源")
+    }
+
+    private fun fetchViaOkHttp(endpoint: URL, headers: Map<String, String>): String {
+        var target = endpoint
+        val deadline = SystemClock.elapsedRealtime() + TimeoutMillis
+        repeat(MaxRedirects + 1) { count ->
+            SourceRequests.checkActive()
+            val segMs = SourceRequests.timeout(5_000, deadline).toLong()
+            val client = MoyingNetwork.sharedClient.newBuilder()
+                .connectTimeout(segMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .readTimeout(segMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .build()
+            val reqBuilder = okhttp3.Request.Builder().url(target).header("Accept", "application/json")
+            if (sameOrigin(endpoint, target)) headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+            val call = client.newCall(reqBuilder.build())
+            val cancelHook: () -> Unit = { call.cancel() }
+            SourceRequests.ownCancelable(cancelHook)
+            try {
+                call.execute().use { resp ->
+                    val status = resp.code
+                    if (status in redirectCodes) {
+                        val location = resp.header("Location")
+                            ?: throw PlaybackResolutionException("解析接口重定向缺少地址")
+                        val next = httpUrl(URL(target, location).toString())
+                            ?: throw PlaybackResolutionException("解析接口重定向地址无效")
+                        if (count == MaxRedirects || (target.protocol == "https" && next.protocol != "https")) {
+                            throw PlaybackResolutionException("解析接口重定向不可用，请换源")
+                        }
+                        target = next
+                    } else {
+                        if (status !in 200..299) throw PlaybackResolutionException("解析接口暂不可用（HTTP $status）")
+                        val body = resp.body ?: invalidJson()
+                        if (body.contentLength() > MaxResponseBytes) invalidJson()
+                        val bytes = ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        body.byteStream().use { input ->
+                            while (true) {
+                                SourceRequests.checkActive()
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                if (bytes.size() + read > MaxResponseBytes) invalidJson()
+                                bytes.write(buffer, 0, read)
+                            }
+                        }
+                        return bytes.toString(Charsets.UTF_8.name()).removePrefix("\uFEFF")
+                    }
+                }
+            } finally {
+                SourceRequests.releaseCancelable(cancelHook)
             }
         }
         throw PlaybackResolutionException("解析接口重定向不可用，请换源")

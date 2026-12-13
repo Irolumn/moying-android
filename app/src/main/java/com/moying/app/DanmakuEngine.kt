@@ -562,6 +562,7 @@ internal object DanmakuSourceClient {
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dns(MoyingHostsDns)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .callTimeout(15, TimeUnit.SECONDS)

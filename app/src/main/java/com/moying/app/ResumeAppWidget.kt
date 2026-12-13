@@ -117,6 +117,7 @@ internal object ResumeWidgetUpdater {
     }
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dns(MoyingHostsDns)
             .callTimeout(4, TimeUnit.SECONDS)
             .build()
     }

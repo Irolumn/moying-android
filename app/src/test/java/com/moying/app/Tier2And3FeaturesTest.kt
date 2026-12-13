@@ -439,4 +439,54 @@ class Tier2And3FeaturesTest {
         }
         assertEquals(Proxy.NO_PROXY, MoyingProxySelector.select(URI("https://bfzyapi.com/api.php/provide/vod")).first())
     }
+
+    // --- 13. 首选应用内 Hosts + DoH 解析与通配符/抗污染规则 ---
+    @Test
+    fun hostsDns_isPreferredDefaultAndResolvesExactWildcardAndRemoteRules() {
+        // 默认首选模式为 Hosts / DoH
+        assertEquals(ProxyMode.HOSTS_DOH, ProxyConfig().mode)
+        assertEquals(ProxyMode.HOSTS_DOH, ProxyMode.entries.first())
+
+        // 1. 解析标准 Hosts（含多域名、注释、通配符）并过滤污染假 IP（0.0.0.0 / 28.0.0.25）
+        val hostsRaw = """
+            # 片源优选 IP
+            104.18.1.1 bfzyapi.com api.bfzyapi.com
+            104.18.2.2 *.suoniapi.com
+            28.0.0.25 poisoned.example.com
+            0.0.0.0 blocked.example.com
+        """.trimIndent()
+        val table = HostsRuleTable.parse(hostsRaw)
+        assertEquals(3, table.ruleCount)
+        assertEquals(listOf("104.18.1.1"), table.lookupIps("BFZYAPI.COM"))
+        assertEquals(listOf("104.18.1.1"), table.lookupIps("api.bfzyapi.com"))
+        assertEquals(listOf("104.18.2.2"), table.lookupIps("cdn.suoniapi.com"))
+        assertTrue(table.lookupIps("suoniapi.com").isEmpty())
+        assertTrue(table.lookupIps("poisoned.example.com").isEmpty())
+        assertTrue(table.lookupIps("blocked.example.com").isEmpty())
+
+        // 2. 自定义 Hosts 优先级高于远端 Hosts（如 GitHub520）
+        val remoteRaw = """
+            140.82.113.26 github.com
+            104.18.9.9 bfzyapi.com
+        """.trimIndent()
+        try {
+            MoyingHostsDns.configure(
+                enabled = true,
+                useDoh = false,
+                customHostsRaw = hostsRaw,
+                remoteHostsRaw = remoteRaw,
+            )
+            val customHit = MoyingHostsDns.lookup("bfzyapi.com")
+            assertEquals("104.18.1.1", customHit.first().hostAddress)
+            assertEquals("bfzyapi.com", customHit.first().hostName)
+
+            val remoteHit = MoyingHostsDns.lookup("github.com")
+            assertEquals("140.82.113.26", remoteHit.first().hostAddress)
+
+            val wildcardHit = MoyingHostsDns.lookup("v2.suoniapi.com")
+            assertEquals("104.18.2.2", wildcardHit.first().hostAddress)
+        } finally {
+            MoyingHostsDns.disable()
+        }
+    }
 }

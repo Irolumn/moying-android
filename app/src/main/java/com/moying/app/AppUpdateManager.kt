@@ -467,12 +467,14 @@ internal object AppUpdateManager {
     private const val MaxApkBytes = 64L * 1024L * 1024L
 
     private val checkHttp = OkHttpClient.Builder()
+        .dns(MoyingHostsDns)
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(7, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
     private val probeHttp = OkHttpClient.Builder()
+        .dns(MoyingHostsDns)
         .connectTimeout(2, TimeUnit.SECONDS)
         .readTimeout(2, TimeUnit.SECONDS)
         .callTimeout(2_200, TimeUnit.MILLISECONDS)
@@ -480,6 +482,7 @@ internal object AppUpdateManager {
         .build()
 
     private val downloadHttp = OkHttpClient.Builder()
+        .dns(MoyingHostsDns)
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
