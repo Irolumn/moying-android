@@ -1,9 +1,9 @@
 {
-    "versionName": "2.2.32",
-    "versionCode": 157,
-    "apkSize": 27271757,
-    "apkSha256": "415992db403735485122b388dcf11cc4362559995d9faba5aa0d6f7f8fe172a3",
-    "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.32/moying-2.2.32.apk",
-    "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.32",
-    "notes": "## 墨映 2.2.32\n\n- **彻底修复 Android 内置 Clash（Mihomo）域名节点一键测速全部超时的问题**：\n  - **启用 Android 专用内置纯 IP + DoH DNS**：修复先前 `dns.enable: false` 导致 Android（无 `/etc/resolv.conf`）上 `libmihomo.so` 解析全部域名节点退化到 `[::1]:53` 超时的根因；不绑定 `listen` 端口（免 Root 零冲突），默认并发使用 `119.29.29.29`、`223.5.5.5`、`https://1.12.12.12/dns-query` 与 `https://223.6.6.6/dns-query` 零依赖解析节点域名。\n  - **适配 Android 14/15/16 系统根证书路径**：启动内核时自动检测并注入 `SSL_CERT_DIR`（包含 `/apex/com.android.conscrypt/cacerts` 与 `/system/etc/security/cacerts`），解决高版本 Android 上 Go TLS 校验失败问题。\n  - **测速失败详情回显与 VLESS 兼容清理**：所有节点测速失败时直接展示 Mihomo 返回的具体原因而非仅报超时；自动清理机场 `vless://` 链接中无效的 `flow=none` 参数（保留 `xtls-rprx-vision`）。\n  - **优化内置 DoH 抗污染优先级**：将 `doh.pub` / `1.12.12.12` 调至 `dns.alidns.com` 之前，并补充常见污染黑洞 IP 过滤。\n\n版本编号：157\n源码提交：76737d6cb012cc824c14f2c890ef88e5df86f0df\nAPK 大小：27271757 字节\nAPK SHA-256：415992db403735485122b388dcf11cc4362559995d9faba5aa0d6f7f8fe172a3"
+    "versionName": "2.2.33",
+    "versionCode": 158,
+    "apkSize": 27275093,
+    "apkSha256": "9ec9fc95ec79519d8ee6b1ae7a6209aff5bf0767e4835a5c6a3ddacf4981015f",
+    "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.33/moying-2.2.33.apk",
+    "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.33",
+    "notes": "## 墨映 2.2.33\n\n- **修复内置 Clash（Mihomo v1.19.35）一键测速返回 `resource not found` 的接口兼容问题**：\n  - **适配 Mihomo v1.19.29+ 新版 REST API**：新版 Mihomo 不再将 `proxy-providers` 节点合入顶层 `/proxies/{name}/delay`，导致老接口必报 `404 resource not found`。现已升级为优先调用官方策略组批量测速 `GET /group/自动测速/delay`（一次请求并发测完所有节点并同步选出最快节点），异常时自动回退至 `GET /providers/proxies/{provider}/{node}/healthcheck` 逐节点探活。\n  - **补全提供器节点元数据**：节点列表同步读取 `GET /providers/proxies`，完整展示每个节点的协议类型（VLESS / Hysteria2 等）、历史延迟与所属提供器。\n\n版本编号：158\n源码提交：6dc7492063967a2ef00fe25e3fdebb6d86b54489\nAPK 大小：27275093 字节\nAPK SHA-256：9ec9fc95ec79519d8ee6b1ae7a6209aff5bf0767e4835a5c6a3ddacf4981015f"
 }
