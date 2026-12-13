@@ -62,6 +62,16 @@ internal data class OfflineRecord(
     val throttled: Boolean = false,
 ) {
     val downloadPercent: Int? get() = progress?.let { (it * 100f).toInt().coerceIn(0, 99) }
+    val pending: Boolean get() = status == OfflineStatus.QUEUED || status == OfflineStatus.WAITING
+}
+
+/** 只在待下载项之间移动，下载中的任务、暂停项和已完成项的位置不变。 */
+internal fun prioritizePending(records: Collection<OfflineRecord>, key: String): List<OfflineRecord>? {
+    val target = records.firstOrNull { it.cacheKey == key && it.pending } ?: return null
+    val pending = records.filter { it.pending }
+    if (pending.first() === target) return null
+    val order = (listOf(target) + pending.filterNot { it === target }).iterator()
+    return records.map { if (it.pending) order.next() else it }
 }
 
 internal data class OfflineCacheState(
@@ -202,6 +212,16 @@ internal class OfflineCacheManager internal constructor(
 
     fun pause(cacheKey: String) = applyQueueAction(QueueAction.PAUSE, cacheKey)
     fun resume(cacheKey: String) = applyQueueAction(QueueAction.RESUME, cacheKey)
+
+    fun prioritize(cacheKey: String) {
+        synchronized(lock) {
+            val ordered = prioritizePending(records.values, cacheKey) ?: return
+            records.clear()
+            ordered.associateByTo(records) { it.cacheKey }
+            lock.notifyAll()
+        }
+        publish(true)
+    }
 
     /** 整批在同一把锁下改变状态，只中断正在执行的一集、持久化一次。 */
     fun applyQueueAction(action: QueueAction, cacheKey: String? = null) {
@@ -344,7 +364,7 @@ internal class OfflineCacheManager internal constructor(
         while (running) {
             val deletes = synchronized(lock) {
                 // 没有待处理任务时由入队、删除或网络变化唤醒，不轮询系统网络服务。
-                while (running && pendingDeletes.isEmpty() && records.values.none { it.needsWorker() }) {
+                while (running && pendingDeletes.isEmpty() && records.values.none { it.pending }) {
                     lock.wait()
                 }
                 if (!running) return
@@ -357,7 +377,7 @@ internal class OfflineCacheManager internal constructor(
             }
 
             val next = synchronized(lock) {
-                if (records.values.any { it.needsWorker() }) pickNextLocked() else null
+                if (records.values.any { it.pending }) pickNextLocked() else null
             }
             if (dirty) {
                 dirty = false
@@ -411,14 +431,11 @@ internal class OfflineCacheManager internal constructor(
         return null
     }
 
-    private fun OfflineRecord.needsWorker() = status == OfflineStatus.QUEUED || status == OfflineStatus.WAITING
-
     private fun runDownload(record: OfflineRecord) {
         val key = record.cacheKey
         synchronized(lock) {
             val current = records[key] ?: return
-            if (current !== record) return
-            if (current.status != OfflineStatus.QUEUED && current.status != OfflineStatus.WAITING) return
+            if (current !== record || records.values.firstOrNull { it.pending } !== current) return
             records[key] = current.copy(
                 status = OfflineStatus.DOWNLOADING,
                 progress = null,
@@ -581,12 +598,13 @@ internal class OfflineCacheManager internal constructor(
         return media
     }
 
-    private fun publish(persistNow: Boolean) {
-        val snapshot = synchronized(lock) { records.values.toList() }
+    private fun publish(persistNow: Boolean) = synchronized(lock) {
+        // 取快照与入主线程队列保持同序，避免旧下载进度覆盖刚执行的暂停或调序。
+        val snapshot = records.values.toList()
         main.post {
             state = OfflineCacheState(snapshot, cache.availableDiskBytes())
         }
-        if (persistNow) synchronized(lock) { persistLocked() }
+        if (persistNow) persistLocked()
     }
 
     fun refreshAvailableSpace() {

@@ -43,6 +43,7 @@ internal fun OfflineCacheContent(
     var confirmClear by remember { mutableStateOf(false) }
     var confirmMovie by remember { mutableStateOf<OfflineRecordGroup?>(null) }
     val groups = remember(state.records) { groupedRecords(state.records) }
+    val nextKey = state.records.firstOrNull { it.pending }?.cacheKey
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
         // 饱满的存储概览玻璃卡：汇总占用、可离线集数与可用空间，并将清空操作内聚为轻量胶囊。
@@ -216,6 +217,7 @@ internal fun OfflineCacheContent(
                             pair.forEach { group ->
                                 OfflineGroupCard(
                                     group = group,
+                                    nextKey = nextKey,
                                     cache = cache,
                                     motion = motion,
                                     onDeleteMovie = { confirmMovie = group },
@@ -232,6 +234,7 @@ internal fun OfflineCacheContent(
                     groups.forEach { group ->
                         OfflineGroupCard(
                             group = group,
+                            nextKey = nextKey,
                             cache = cache,
                             motion = motion,
                             onDeleteMovie = { confirmMovie = group },
@@ -273,6 +276,7 @@ internal fun OfflineCacheContent(
 @Composable
 private fun OfflineGroupCard(
     group: OfflineRecordGroup,
+    nextKey: String?,
     cache: OfflineCacheManager,
     motion: ScrollGlassMotion?,
     onDeleteMovie: () -> Unit,
@@ -324,7 +328,7 @@ private fun OfflineGroupCard(
             }
             Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                 group.records.forEach { record ->
-                    OfflineRecordRow(record, cache, onOpenEpisode)
+                    OfflineRecordRow(record, cache, record.cacheKey == nextKey, onOpenEpisode)
                 }
             }
         }
@@ -332,7 +336,12 @@ private fun OfflineGroupCard(
 }
 
 @Composable
-private fun OfflineRecordRow(record: OfflineRecord, cache: OfflineCacheManager, onOpenEpisode: (String, String, Int) -> Unit) {
+private fun OfflineRecordRow(
+    record: OfflineRecord,
+    cache: OfflineCacheManager,
+    next: Boolean,
+    onOpenEpisode: (String, String, Int) -> Unit,
+) {
     val playable = record.status == OfflineStatus.COMPLETED
     val rowShape = RoundedCornerShape(16.dp)
     val innerFill = Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .24f else .38f)
@@ -358,7 +367,9 @@ private fun OfflineRecordRow(record: OfflineRecord, cache: OfflineCacheManager, 
                 maxLines = Theme.Size.SingleLine,
             )
             WallpaperText(
-                offlineStatusLine(record),
+                if (next) {
+                    if (record.status == OfflineStatus.WAITING) "队首 · ${offlineStatusLine(record)}" else "下一个下载"
+                } else offlineStatusLine(record),
                 style = Theme.Type.NumericMicro,
                 color = when {
                     playable -> Theme.Colors.Accent
@@ -377,6 +388,15 @@ private fun OfflineRecordRow(record: OfflineRecord, cache: OfflineCacheManager, 
                             .background(Theme.Colors.Accent),
                     )
                 }
+            }
+        }
+        if (record.pending && !next) {
+            Box(
+                Modifier.sizeIn(minWidth = Theme.Size.Touch, minHeight = Theme.Size.Touch)
+                    .hapticClickable { cache.prioritize(record.cacheKey) },
+                contentAlignment = Alignment.Center,
+            ) {
+                AppText("优先", style = Theme.Type.Caption, color = Theme.Colors.Accent)
             }
         }
         val actionTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
