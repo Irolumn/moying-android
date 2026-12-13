@@ -23,6 +23,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
@@ -341,6 +345,9 @@ internal class WatchStatsStore private constructor(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(WATCH_STATS_STORE, Context.MODE_PRIVATE)
     private var buckets: Map<String, DailyWatchBucket> = emptyMap()
     private var titles: MutableMap<String, String> = LinkedHashMap()
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val writeLock = Any()
+    private var pendingSeconds = 0L
     var revision by mutableIntStateOf(0)
         private set
 
@@ -353,6 +360,7 @@ internal class WatchStatsStore private constructor(context: Context) {
         val (loadedBuckets, loadedTitles) = WatchStatsEngine.decode(prefs.getString(KeyPayload, null))
         buckets = loadedBuckets
         titles = LinkedHashMap(loadedTitles)
+        pendingSeconds = 0L
         revision++
     }
 
@@ -367,16 +375,41 @@ internal class WatchStatsStore private constructor(context: Context) {
                 titles.keys.retainAll(activeIds)
             }
         }
-        prefs.edit().putString(KeyPayload, WatchStatsEngine.encode(buckets, titles)).apply()
+        pendingSeconds += deltaSeconds
+        if (pendingSeconds >= 60L) flushAsync()
         revision++
     }
 
+    fun flushAsync() {
+        io.launch { flushForBackup() }
+    }
+
+    // 编码只读快照，播放计时不等待 JSON 序列化。导入、导出与后台写入按同一顺序执行。
+    fun flushForBackup() = synchronized(writeLock) {
+        val snapshot = synchronized(this) {
+            if (pendingSeconds == 0L) return
+            pendingSeconds = 0L
+            buckets to titles.toMap()
+        }
+        prefs.edit().putString(KeyPayload, WatchStatsEngine.encode(snapshot.first, snapshot.second)).apply()
+    }
+
+    fun restore(write: () -> Unit) = synchronized(writeLock) {
+        write()
+        reloadFromPreferences()
+    }
+
     @Synchronized
+    fun viewingDays(): List<DailyWatchBucket> = buckets.values.toList()
+
     fun buildReport(
         nowMillis: Long = System.currentTimeMillis(),
         repository: MovieRepository? = null,
-    ): WatchReport = WatchStatsEngine.buildReport(buckets, nowMillis) { id ->
-        repository?.getMovie(id)?.title ?: titles[id]
+    ): WatchReport {
+        val (days, labels) = synchronized(this) { buckets to titles.toMap() }
+        return WatchStatsEngine.buildReport(days, nowMillis) { id ->
+            repository?.getMovie(id)?.title ?: labels[id]
+        }
     }
 
     companion object {

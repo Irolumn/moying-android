@@ -390,6 +390,7 @@ internal object AppBackupManager {
 
     fun capture(context: Context, repository: TvBoxMovieRepository): AppBackupSnapshot {
         val app = context.applicationContext
+        WatchStatsStore.get(app).flushForBackup()
         val stores = LinkedHashMap<String, Map<String, BackupValue>>()
         var introRuleCount = 0
         for (storeName in AppBackupCodec.SUPPORTED_STORES) {
@@ -474,7 +475,9 @@ internal object AppBackupManager {
                     is BackupValue.TextSet -> editor.putStringSet(key, LinkedHashSet(value.values))
                 }
             }
-            editor.commit()
+            if (storeName == WATCH_STATS_STORE) {
+                WatchStatsStore.get(app).restore { editor.commit() }
+            } else editor.commit()
         }
     }
 }

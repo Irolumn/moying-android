@@ -23,9 +23,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal fun relatedFilms(film: Movie, candidates: List<Movie>): List<Movie> {
+internal fun relatedFilms(film: Movie, candidates: List<Movie>, feedback: RecommendationFeedbackSnapshot = RecommendationFeedbackSnapshot()): List<Movie> {
     val genres = metadataValues(film.genres).toSet()
     return candidates.asSequence()
+        .filterNot { feedback.isDismissed(it) }
         .filter { it.id != film.id && it.recommendationTitleKey() != film.recommendationTitleKey() }
         .distinctBy { it.recommendationTitleKey() }
         .map { other ->
@@ -41,6 +42,7 @@ internal fun FilmDetails(
     hero: HeroTransitionState, dismiss: () -> Unit, play: (Movie) -> Unit,
     onManageCollections: ((Movie) -> Unit)? = null,
     onNotInterested: ((Movie) -> Unit)? = null,
+    feedback: RecommendationFeedbackSnapshot = RecommendationFeedbackSnapshot(),
 ) {
     val stack = remember(first.id) { mutableStateListOf(first) }
     val current = stack.last()
@@ -62,8 +64,10 @@ internal fun FilmDetails(
                 catch (_: Exception) { failed = true }
             }
         }
-        val suggestions = remember(movie, state.movies.size) {
-            relatedFilms(movie, state.movies.take(100) + repository.favorites.take(32))
+        val candidates = state.movies.toList()
+        val favorites = repository.favorites
+        val suggestions = remember(movie, candidates, favorites, feedback) {
+            relatedFilms(movie, candidates.take(100) + favorites.take(32), feedback)
         }
         val record = repository.history.firstOrNull { it.movieId == movie.id }
         val reduced = LocalReducedMotion.current

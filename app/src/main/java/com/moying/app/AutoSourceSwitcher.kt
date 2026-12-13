@@ -13,6 +13,27 @@ internal class AutoSourceFailoverTracker(
     private val triedMovies = LinkedHashSet<String>()
     private var attempts = 0
     private var lastAttemptAt = 0L
+    private var current: Pair<String, Int>? = null
+    private var pendingSwitch: Pair<String, Int>? = null
+
+    // 跨源会重建 PlayerScreen，只有同一集的自动交接才沿用尝试记录。
+    fun expectSwitch(movieId: String, episode: Int) {
+        pendingSwitch = movieId to episode
+    }
+
+    fun attach(movieId: String, episode: Int, routeId: String) {
+        val next = movieId to episode
+        if (current != next) {
+            if (pendingSwitch != next) resetForNewEpisode(movieId, routeId)
+            else if (current?.first != movieId) triedRoutes.clear()
+            current = next
+        }
+        pendingSwitch = null
+        markCurrentTried(movieId, routeId)
+    }
+
+    fun remainingCooldown(now: Long): Long =
+        if (lastAttemptAt == 0L) 0L else (cooldownMillis - (now - lastAttemptAt)).coerceAtLeast(0L)
 
     val attemptCount: Int get() = attempts
 
@@ -32,17 +53,12 @@ internal class AutoSourceFailoverTracker(
 
     /** 稳定流畅播放一段时间后重置尝试次数，允许后续再次遇到故障时兜底切换。 */
     fun markPlaybackHealthy(movieId: String, routeId: String) {
-        attempts = 0
-        triedRoutes.clear()
-        triedMovies.clear()
-        if (movieId.isNotBlank()) triedMovies.add(movieId)
-        if (routeId.isNotBlank()) triedRoutes.add(routeId)
+        resetForNewEpisode(movieId, routeId)
     }
 
     fun canTrigger(nowElapsedMillis: Long): Boolean {
         if (attempts >= maxAttempts) return false
-        if (lastAttemptAt > 0L && nowElapsedMillis - lastAttemptAt < cooldownMillis) return false
-        return true
+        return remainingCooldown(nowElapsedMillis) == 0L
     }
 
     fun recordAttempt(nowElapsedMillis: Long) {

@@ -263,6 +263,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         hostStarted = false
+        WatchStatsStore.get(applicationContext).flushAsync()
         updateScreenAwake()
         playbackSession.saveProgress(repository)
         playbackSession.setForeground(playbackOwner, false)
@@ -369,9 +370,6 @@ class MainActivity : ComponentActivity() {
         var details by remember { mutableStateOf<Movie?>(null) }
         var collectionPickerMovie by remember { mutableStateOf<Movie?>(null) }
         var watchReportVisible by remember { mutableStateOf(false) }
-        val watchReport = remember(watchStatsStore.revision, repository.history.size) {
-            watchStatsStore.buildReport(repository = repository)
-        }
         var lastBackPressAt by remember { mutableLongStateOf(0L) }
         val sleepTimer = rememberSaveable(saver = SleepTimerState.Saver) { SleepTimerState() }
 
@@ -421,6 +419,12 @@ class MainActivity : ComponentActivity() {
         }
         val pager = rememberPagerState(pageCount = { Theme.PagerMotion.PageCount })
         val pageNavigation = rememberScreenPagerState(pager)
+        val needReport = watchReportVisible || pageNavigation.activePage == Theme.PagerMotion.HistoryPage
+        val watchReport by produceState<WatchReport?>(null, needReport, if (needReport) watchStatsStore.revision else -1) {
+            if (needReport) {
+                value = withContext(Dispatchers.Default) { watchStatsStore.buildReport(repository = repository) }
+            }
+        }
         var playerReturnPage by rememberSaveable { mutableIntStateOf(Theme.PagerMotion.HomePage) }
         var playerReturnPanel by rememberSaveable { mutableStateOf<HomePanel?>(null) }
         var historyReturnIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -544,6 +548,7 @@ class MainActivity : ComponentActivity() {
                 if (settled == null) return@collect
                 repository.compactCatalog(catalogTrimRequested) {
                     homeState.movies.mapTo(hashSetOf(movieId)) { it.id }.apply {
+                        homeState.feed.extras.orEmpty().mapTo(this) { it.id }
                         homeState.crossSourceGroups.forEach { group -> group.matches.mapTo(this) { it.movie.id } }
                         quickActionMovie?.let { add(it.id) }
                         details?.let { add(it.id) }
@@ -651,6 +656,15 @@ class MainActivity : ComponentActivity() {
                 if (historyReturnOrder == null) historyReturnOrder = repository.history.map { it.movieId }
                 historyReturnIndex = historyGridState.firstVisibleItemIndex
                 historyReturnOffset = historyGridState.firstVisibleItemScrollOffset
+            }
+        }
+        fun dismissRecommendation(movie: Movie) {
+            val before = homeState.feed.result
+            val undo = recommendationFeedback.markNotInterested(movie)
+            if (undo == null) toastHost.show("已设为不感兴趣")
+            else toastHost.showUndo("已减少此类推荐") {
+                undo()
+                homeState.feed.restoreOrder(before, recommendationFeedback.snapshot)
             }
         }
         fun openMovie(selected: Movie, history: WatchHistory?) {
@@ -1106,10 +1120,7 @@ class MainActivity : ComponentActivity() {
                 onDismiss = { quickActionMovie = null },
                 onPlay = { target -> openMovie(target, repository.history.find { it.movieId == target.id }) },
                 onManageCollections = { target -> collectionPickerMovie = target },
-                onNotInterested = { target ->
-                    recommendationFeedback.markNotInterested(target)
-                    toastHost.show("已减少推荐《${target.title}》及相似题材")
-                },
+                onNotInterested = ::dismissRecommendation,
                 modifier = Modifier.matchParentSize(),
             )
             details?.takeIf { !inPipMode && !fullscreen }?.let { selected ->
@@ -1124,10 +1135,8 @@ class MainActivity : ComponentActivity() {
                         openMovie(film, repository.history.find { it.movieId == film.id })
                     },
                     onManageCollections = { film -> collectionPickerMovie = film },
-                    onNotInterested = { film ->
-                        recommendationFeedback.markNotInterested(film)
-                        toastHost.show("已减少推荐《${film.title}》及相似题材")
-                    },
+                    onNotInterested = ::dismissRecommendation,
+                    feedback = recommendationFeedback.snapshot,
                 )
             }
             LibraryCollectionPickerOverlay(
@@ -1141,14 +1150,14 @@ class MainActivity : ComponentActivity() {
                 onNotice = toastHost::show,
                 modifier = Modifier.matchParentSize(),
             )
-            WatchReportOverlay(
+            watchReport?.let { report -> WatchReportOverlay(
                 visible = watchReportVisible && !fullscreen && !inPipMode,
-                report = watchReport,
+                report = report,
                 appearance = appearance,
                 reducedMotion = reducedMotion,
                 onDismiss = { watchReportVisible = false },
                 modifier = Modifier.matchParentSize(),
-            )
+            ) }
             LiquidConfirmDialogOverlay(
                 host = confirmDialogHost,
                 reducedMotion = reducedMotion,
@@ -1177,7 +1186,6 @@ class MainActivity : ComponentActivity() {
                                 repository.reloadFromPreferences()
                                 appearance.reloadFromPreferences()
                                 collectionsStore.reloadFromPreferences()
-                                watchStatsStore.reloadFromPreferences()
                                 recommendationFeedback.reloadFromPreferences()
                                 momentBookmarksStore.reloadFromPreferences()
                                 ProxyAcceleratorManager.get(applicationContext).reloadFromPreferences()

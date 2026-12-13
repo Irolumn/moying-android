@@ -263,15 +263,6 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
 
     fun isFavorite(movieId: String): Boolean = favoriteEntries.value.any { it.movie.id == movieId }
 
-    internal fun personalize(page: MoviePage): MoviePage {
-        val watched = records.toList().asSequence()
-            .filter { it.positionMillis >= 30_000L }
-            .take(24).mapNotNull { getMovie(it.movieId) }.toList()
-        val favorites = favoriteEntries.value.take(24).map { it.movie }
-        val feedback = RecommendationFeedbackStore.get(appContext).snapshot
-        return page.copy(items = rankHomePage(page.items, watched, favorites, feedback))
-    }
-
     /** Keeps a playable copy of a favorite independently of source and watch history. */
     @Synchronized
     fun setFavorite(movie: Movie, favorite: Boolean): Boolean {
@@ -876,6 +867,8 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             .put("region", movie.region)
             .put("genres", movie.genres)
             .put("score", movie.score)
+            .put("weeklyHits", movie.weeklyHits).put("dailyHits", movie.dailyHits)
+            .put("updatedAtMillis", movie.updatedAtMillis)
             .put("status", movie.status)
             .put("poster", movie.poster)
             .put("backdrop", movie.backdrop)
@@ -892,7 +885,8 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             row.optString("year"), row.optString("region"), row.optString("genres"), row.optString("score"),
             row.optString("status"), row.optString("poster"), row.optString("backdrop", row.optString("poster")),
             row.optString("synopsis"), routes.first().episodes.size, row.optLong("durationMillis", Playback.Start),
-            row.optString("credit"), row.optString("director"), row.optString("cast"))
+            row.optString("credit"), row.optString("director"), row.optString("cast"),
+            row.optLong("weeklyHits"), row.optLong("dailyHits"), row.optLong("updatedAtMillis"))
 
     private companion object {
         const val FAVORITE_MOVIES = "favoriteMovies"

@@ -47,6 +47,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -223,9 +224,9 @@ fun PlayerScreen(
     val watchStats = remember(context) { WatchStatsStore.get(context.applicationContext) }
     val bookmarkStore = remember(context) { MomentBookmarksStore.get(context.applicationContext) }
     val frameCapturer = remember { VideoFrameCapturer() }
-    val failoverTracker = remember(movie.id, episode) { AutoSourceFailoverTracker() }
+    val failoverTracker = playbackSession.failover
     LaunchedEffect(movie.id, routeId, episode) {
-        failoverTracker.markCurrentTried(movie.id, routeId)
+        failoverTracker.attach(movie.id, episode, routeId)
     }
     val offlineState = offlineCache.state
     var cacheNotice by remember { mutableStateOf<String?>(null) }
@@ -511,6 +512,10 @@ fun PlayerScreen(
         loadedPlaybackKey?.let { playbackSession.saveProgress(repository, it) }
     }
     fun playOrRetry() {
+        if (controller.errorMessage != null || effectiveResolutionError != null) {
+            autoSwitchCancelToken = 0
+            failoverTracker.resetForNewEpisode(movie.id, routeId)
+        }
         if (!activeNow.value || resolving) return
         autoNextCountdown = null
         handledCompletionForKey = null
@@ -1046,9 +1051,10 @@ fun PlayerScreen(
                 delay(Theme.Motion.PlayerPollMillis)
             }
         } finally {
-            if (statsAccumMillis >= 3_000L) {
+            if (statsAccumMillis >= 1_000L) {
                 watchStats.recordPlaybackSeconds(displayMovie, statsAccumMillis / 1_000L)
             }
+            watchStats.flushAsync()
         }
     }
     // 流畅播放满 18 秒后重置自动换源计数，避免偶发抖动消耗后续容错机会。
@@ -1057,6 +1063,7 @@ fun PlayerScreen(
             delay(AutoSourceFailoverTracker.HealthyResetMillis)
             if (activeNow.value && controller.isPlaying && !controller.isBuffering) {
                 failoverTracker.markPlaybackHealthy(movie.id, routeId)
+                autoSwitchCancelToken = 0
             }
         }
     }
@@ -1073,6 +1080,7 @@ fun PlayerScreen(
             loadedPlaybackKey = null
             resolutionError = null
             position = resumePos
+            failoverTracker.expectSwitch(movie.id, nextRouteMatch.episode.number)
             episode = nextRouteMatch.episode.number
             routeId = nextRouteMatch.route.id
             feedback = GestureFeedback("${reasonLabel}，已自动切至「${nextRouteMatch.route.name}」并恢复进度")
@@ -1104,6 +1112,7 @@ fun PlayerScreen(
                 searchJob.cancel()
                 if (pick != null && activeNow.value) {
                     val (altMovie, altRoute, altEpisode) = pick
+                    failoverTracker.expectSwitch(altMovie.id, altEpisode.number)
                     switched = true
                     saveProgress()
                     val sourceLabel = altMovie.sourceCredit.substringAfter("片源：").substringBefore('·').trim().ifBlank { altRoute.name }
@@ -1125,23 +1134,23 @@ fun PlayerScreen(
             throw c
         } finally {
             autoSwitchingSource = false
-            if (!switched && activeNow.value) {
+            if (!switched && activeNow.value && currentCoroutineContext().isActive) {
                 feedback = GestureFeedback("暂未找到更优可用线路，可手动换源")
             }
         }
     }
     // 故障触发 1：解析或播放报错时延迟 1.4 秒自动尝试换源并恢复进度。
-    LaunchedEffect(effectiveResolutionError, controller.errorMessage, playbackKey, active, appearance?.autoSwitchSource, autoSwitchCancelToken) {
+    LaunchedEffect(effectiveResolutionError, controller.errorMessage, playbackKey, active, appearance?.autoSwitchSource, autoSwitchCancelToken, resolving, pipMode) {
         val err = effectiveResolutionError ?: controller.errorMessage
-        if (!active || pipMode || resolving || err == null || appearance?.autoSwitchSource != true) return@LaunchedEffect
-        delay(AutoSourceFailoverTracker.ErrorTriggerDelayMillis)
+        if (!active || pipMode || resolving || err == null || appearance?.autoSwitchSource != true || autoSwitchCancelToken != 0) return@LaunchedEffect
+        delay(maxOf(AutoSourceFailoverTracker.ErrorTriggerDelayMillis, failoverTracker.remainingCooldown(SystemClock.elapsedRealtime())))
         if (activeNow.value && (effectiveResolutionError != null || controller.errorMessage != null)) {
             runAutoFailover("线路失效")
         }
     }
     // 故障触发 2：连续缓冲卡顿超过 12 秒且进度未推进时自动尝试换源。
-    LaunchedEffect(controller.isBuffering, controller.isPlaying, controller.playbackRequested, playbackKey, active, appearance?.autoSwitchSource, autoSwitchCancelToken) {
-        if (!active || pipMode || resolving || appearance?.autoSwitchSource != true) return@LaunchedEffect
+    LaunchedEffect(controller.isBuffering, controller.isPlaying, controller.playbackRequested, playbackKey, active, appearance?.autoSwitchSource, autoSwitchCancelToken, resolving, pipMode, effectiveResolutionError, controller.errorMessage) {
+        if (!active || pipMode || resolving || appearance?.autoSwitchSource != true || autoSwitchCancelToken != 0) return@LaunchedEffect
         if (!controller.playbackRequested || !controller.isBuffering || controller.isPlaying) return@LaunchedEffect
         if (effectiveResolutionError != null || controller.errorMessage != null) return@LaunchedEffect
         val startPos = controller.getPosition()

@@ -78,21 +78,21 @@ internal fun HomeScreen(
     var recommendationMode by rememberSaveable { mutableStateOf(RecommendationMode.FOR_YOU) }
     var similarAnchorIndex by rememberSaveable { mutableIntStateOf(0) }
     val feedbackSnapshot = recommendationFeedback?.snapshot ?: RecommendationFeedbackSnapshot()
-    val watchedMovies by remember(repository) {
-        derivedStateOf {
-            repository.history.asSequence().take(24).mapNotNull { repository.getMovie(it.movieId) }.toList()
-        }
+    val active = LocalPageActive.current && LocalWindowInfo.current.isWindowFocused
+    val feed = rememberHomeFeed(repository, state, recommendationMode, similarAnchorIndex, feedbackSnapshot, active)
+    val similarAnchor = feed?.anchor
+    val displayed = if (state.catalogKey.isRecommendation) feed?.items.orEmpty() else null
+    val displayedMovies = remember(displayed, state.movies.toList()) {
+        displayed?.map { it.movie } ?: state.movies.toList()
     }
-    val favoriteMovies = tvBox?.favorites.orEmpty()
-    val similarAnchorPool = remember(watchedMovies, favoriteMovies) {
-        (watchedMovies + favoriteMovies).distinctBy { it.id }.take(12)
-    }
-    val similarAnchor = similarAnchorPool.getOrNull(similarAnchorIndex % similarAnchorPool.size.coerceAtLeast(1))
+    val ranking = state.catalogKey.isRecommendation && state.movies.isNotEmpty() && feed?.count != state.movies.size
+    val sparse = (feed?.sparsePages ?: 0) >= 2
+    val mayPrefetch = active && !ranking && !sparse && (displayed == null || displayed.isNotEmpty() || state.movies.isEmpty())
     val deferNewPosters by remember(state.gridState) { derivedStateOf { state.gridState.isScrollInProgress } }
 
     // 切到「冷门佳片」或「同类推荐」时若当前仅有首屏 1 页（多为当日最新采集），自动静默多拉一页扩充候选池。
-    LaunchedEffect(recommendationMode, state.catalogKey, state.movies.size, state.hasMore, state.loading, state.loadError) {
-        if (state.catalogKey.isRecommendation &&
+    LaunchedEffect(active, recommendationMode, state.catalogKey, state.movies.size, state.hasMore, state.loading, state.loadError) {
+        if (active && state.catalogKey.isRecommendation && state.loadedPage == Catalog.FirstPage &&
             (recommendationMode == RecommendationMode.HIDDEN_GEMS || recommendationMode == RecommendationMode.SIMILAR) &&
             state.movies.size in 1..35 &&
             state.hasMore && !state.loading && state.loadError == null
@@ -102,8 +102,8 @@ internal fun HomeScreen(
     }
 
     // 静默预加载下一页：滑到距离底部约 6 张海报（约 2 行）时即提前发起请求，逛片库几乎无等待感。
-    LaunchedEffect(state.gridState, state.catalogKey, state.loadedPage, state.hasMore, state.loading, state.loadError) {
-        if (!state.hasMore || state.loading || state.loadError != null) return@LaunchedEffect
+    LaunchedEffect(mayPrefetch, state.gridState, state.catalogKey, state.loadedPage, state.hasMore, state.loading, state.loadError) {
+        if (!mayPrefetch || !state.hasMore || state.loading || state.loadError != null) return@LaunchedEffect
         snapshotFlow {
             val info = state.gridState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -248,7 +248,7 @@ internal fun HomeScreen(
                 }
                 val showRecommendations = state.catalogKey.isRecommendation
                 val spotlight = if (cinemaHome && showRecommendations)
-                    state.movies.asSequence()
+                    displayedMovies.asSequence()
                         .filter { !feedbackSnapshot.isDismissed(it) && (it.poster.isNotBlank() || it.backdrop.isNotBlank()) }
                         .distinctBy { it.id }.take(5).toList() else emptyList()
                 if (spotlight.isNotEmpty()) {
@@ -443,8 +443,6 @@ internal fun HomeScreen(
                             }
                         }
                     }
-                    val fallbackAnchor = similarAnchor
-                        ?: state.movies.asSequence().filterNot { feedbackSnapshot.isDismissed(it) }.maxByOrNull { parseMovieScore(it.score) }
                     Row(
                         Modifier.fillMaxWidth().padding(top = Theme.Space.XSmall),
                         verticalAlignment = Alignment.CenterVertically,
@@ -452,9 +450,10 @@ internal fun HomeScreen(
                     ) {
                         val modeHint = when (recommendationMode) {
                             RecommendationMode.SIMILAR -> when {
-                                similarAnchor != null -> "因为看过《${similarAnchor.title}》"
-                                fallbackAnchor != null -> "与《${fallbackAnchor.title}》风格相近"
-                                else -> recommendationMode.subtitle
+                                similarAnchor == null -> recommendationMode.subtitle
+                                feed.anchors.isEmpty() -> "与《${similarAnchor.title}》风格相近"
+                                feed.favoriteAnchor -> "因为收藏了《${similarAnchor.title}》"
+                                else -> "因为看过《${similarAnchor.title}》"
                             }
                             else -> recommendationMode.subtitle
                         }
@@ -465,7 +464,7 @@ internal fun HomeScreen(
                             maxLines = 1,
                             modifier = Modifier.weight(1f),
                         )
-                        if (recommendationMode == RecommendationMode.SIMILAR && similarAnchorPool.size > 1) {
+                        if (recommendationMode == RecommendationMode.SIMILAR && (feed?.anchors?.size ?: 0) > 1) {
                             AppText(
                                 "换一部",
                                 style = Theme.Type.Caption,
@@ -477,21 +476,10 @@ internal fun HomeScreen(
                 }
             }
         }
-        val showPaginationSkeletons = state.movies.isNotEmpty() &&
+        val showPaginationSkeletons = displayedMovies.isNotEmpty() &&
             state.loadError == null &&
             state.crossSourceTotal == 0 &&
-            (state.loading || state.hasMore)
-        val rawMoviesSnapshot = state.movies.toList()
-        val displayedMovies = if (state.catalogKey.isRecommendation) {
-            curateRecommendations(
-                movies = rawMoviesSnapshot,
-                mode = recommendationMode,
-                watched = watchedMovies,
-                favorites = favoriteMovies,
-                feedback = feedbackSnapshot,
-                similarAnchor = similarAnchor,
-            )
-        } else rawMoviesSnapshot
+            (state.loading || (state.hasMore && !sparse))
         if (tvBox != null && state.crossSourceTotal > 0) {
             item(key = "cross-source-status", span = { GridItemSpan(maxLineSpan) }) {
                 CrossSourceSearchStatus(state) { state.searchOtherSources(tvBox) }
@@ -506,7 +494,7 @@ internal fun HomeScreen(
                     CrossSourceResult(group) { movie -> inspect(movie, historyByMovieId[movie.id]) }
                 }
             }
-        } else if (state.loading && state.movies.isEmpty()) {
+        } else if ((state.loading || ranking) && displayedMovies.isEmpty()) {
             items(columns * 2, key = { "skeleton-$it" }, contentType = { "skeleton" }) {
                 PosterSkeletonCard()
             }
@@ -523,6 +511,9 @@ internal fun HomeScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                                 if (recommendationMode != RecommendationMode.FOR_YOU) {
                                     ActionButton("回到猜你喜欢", { recommendationMode = RecommendationMode.FOR_YOU }, primary = false)
+                                }
+                                if (state.hasMore && state.loadError == null) {
+                                    ActionButton("再找一页", state::nextPage, primary = false)
                                 }
                                 if (recommendationFeedback != null && feedbackSnapshot.dismissedCount > 0) {
                                     ActionButton("清空不感兴趣", { recommendationFeedback.clearAll() }, primary = false)
@@ -542,6 +533,7 @@ internal fun HomeScreen(
                         staggerIndex = index,
                         heroState = heroState,
                         isFavorite = tvBox?.isFavorite(movie.id) == true,
+                        recommendationReason = displayed?.getOrNull(index)?.reason,
                         onLongClick = onQuickActionMovie?.let { action -> { action(movie) } },
                     ) {
                         inspect(movie, historyByMovieId[movie.id])
@@ -563,6 +555,8 @@ internal fun HomeScreen(
                 if (state.loadError != null) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
                     WallpaperText(state.loadError.orEmpty(), style = Theme.Type.Caption, color = Theme.Colors.Muted)
                     ActionButton("点击重试", state::retryLoad, primary = false)
+                } else if (sparse && state.hasMore && !state.loading && displayedMovies.isNotEmpty()) {
+                    ActionButton("再找一页", state::nextPage, primary = false)
                 } else if (!showPaginationSkeletons && (state.loading || (state.movies.isEmpty() && state.hasMore))) {
                     WallpaperText("加载中…", style = Theme.Type.Caption, color = Theme.Colors.Muted)
                 } else if (state.movies.isEmpty() && state.crossSourceTotal == 0) {
@@ -574,7 +568,7 @@ internal fun HomeScreen(
                     CatalogEmptyState(state, searchOtherSources)
                 }
             }
-            if (state.hasMore && !state.loading && state.loadError == null) {
+            if (mayPrefetch && state.hasMore && !state.loading && state.loadError == null) {
                 LaunchedEffect(state.catalogKey, state.loadedPage) {
                     delay(Theme.Motion.FadeMillis.toLong())
                     state.nextPage()

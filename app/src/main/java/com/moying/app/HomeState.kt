@@ -55,6 +55,7 @@ class HomeState internal constructor(
     internal var catalogRetry by mutableIntStateOf(0)
         private set
     val movies = mutableStateListOf<Movie>()
+    internal val feed = HomeFeed()
     private val searchHistoryStore = mutableStateListOf<String>().apply {
         val raw = appContext?.getSharedPreferences(SEARCH_HISTORY_PREFS, Context.MODE_PRIVATE)
             ?.getString(SEARCH_HISTORY_KEY, null).orEmpty()
@@ -252,6 +253,7 @@ class HomeState internal constructor(
     }
 
     private fun clearMovies() {
+        feed.newBatch()
         consecutiveEmptyPages = 0
         movies.clear()
         seenMovieIds.clear()
@@ -260,9 +262,6 @@ class HomeState internal constructor(
     }
 
     internal fun accept(chunk: MoviePage, requestedPage: Int) {
-        val previousTop = if (refreshRequested && catalogKey.isRecommendation) {
-            movies.take(6).map { it.id }
-        } else emptyList()
         refreshRequested = false
         // An empty page from a remote source still advances pagination, but keeps the current batch visible.
         val replace = replacingRecommendations && chunk.items.isNotEmpty()
@@ -272,7 +271,7 @@ class HomeState internal constructor(
             seenMovieIds.add(movie.id) &&
                 (!isRecommendation || seenRecommendationTitles.add(movie.recommendationTitleKey()))
         }
-        movies.addAll(if (isRecommendation) mixHomeRecommendations(unique, previousTop) else unique)
+        movies.addAll(unique)
         searchOrigin?.let { appendMatches(it, unique) }
         loadedPage = requestedPage
         // 部分 CMS 忽略页码且没有 pagecount，列表不增长时避免在页尾持续发请求。
@@ -534,10 +533,7 @@ fun rememberHomeState(repository: MovieRepository): HomeState {
             if (key.query.isNotEmpty()) delay(Theme.Motion.SearchDebounceMillis)
             val chunk = SourceRequests.run {
                 if (tvBox == null) repository.getMovies(requestedPage, key.category, key.query)
-                else {
-                    val page = tvBox.getCatalogMovies(key.sourceId, requestedPage, key.category, key.query, key.filters, refresh)
-                    if (key.isRecommendation) tvBox.personalize(page) else page
-                }
+                else tvBox.getCatalogMovies(key.sourceId, requestedPage, key.category, key.query, key.filters, refresh)
             }
             if (state.catalogKey == key) state.accept(chunk, requestedPage)
         } catch (cancelled: CancellationException) {

@@ -13,10 +13,10 @@ import java.util.Calendar
 
 internal const val RECOMMENDATION_FEEDBACK_STORE = "moying-recommend-feedback"
 
-/** 智能推荐 2.0 分栏模式：猜你喜欢、近期热门、冷门佳片、同类推荐。 */
+/** 本地推荐分栏。 */
 internal enum class RecommendationMode(val label: String, val subtitle: String) {
     FOR_YOU("猜你喜欢", "结合观影偏好与多题材混排推荐"),
-    TRENDING("近期热门", "优先展示近期新片与热播连载"),
+    TRENDING("近期热门", "结合片源热度、更新与口碑排序"),
     HIDDEN_GEMS("冷门佳片", "挖掘高口碑、经典年份与小众题材佳作"),
     SIMILAR("同类推荐", "按题材、地区与主创寻找风格相近影片"),
 }
@@ -26,11 +26,21 @@ internal data class RecommendationFeedbackSnapshot(
     val dismissedMovieIds: Set<String> = emptySet(),
     val dismissedTitleKeys: Set<String> = emptySet(),
     val dislikedGenres: Map<String, Int> = emptyMap(),
+    val genreUpdatedAt: Map<String, Long> = emptyMap(),
 ) {
     val dismissedCount: Int get() = dismissedMovieIds.size
 
     fun isDismissed(movie: Movie): Boolean =
         movie.id in dismissedMovieIds || movie.recommendationTitleKey().encodeKey() in dismissedTitleKeys
+
+    // 单片屏蔽保留到撤销或清空，题材影响每两周衰减一级。旧版数据从升级时起算。
+    fun aged(now: Long): RecommendationFeedbackSnapshot {
+        val remaining = dislikedGenres.mapValues { (genre, count) ->
+            val elapsed = (now - (genreUpdatedAt[genre] ?: now)).coerceAtLeast(0L)
+            count - (elapsed / (14L * 86_400_000L)).toInt()
+        }.filterValues { it > 0 }
+        return copy(dislikedGenres = remaining)
+    }
 }
 
 private fun Pair<String, String>.encodeKey(): String = "$first|$second"
@@ -41,6 +51,7 @@ internal object RecommendationFeedbackCodec {
         root.put("ids", JSONArray().apply { snapshot.dismissedMovieIds.forEach(::put) })
         root.put("titles", JSONArray().apply { snapshot.dismissedTitleKeys.forEach(::put) })
         root.put("genres", JSONObject().apply { snapshot.dislikedGenres.forEach { (k, v) -> put(k, v) } })
+        root.put("at", JSONObject().apply { snapshot.genreUpdatedAt.forEach { (k, v) -> put(k, v) } })
         return root.toString()
     }
 
@@ -65,7 +76,9 @@ internal object RecommendationFeedbackCodec {
                     if (v > 0) genres[k] = v
                 }
             }
-            RecommendationFeedbackSnapshot(ids, titles, genres)
+            val times = root.optJSONObject("at")
+            val now = System.currentTimeMillis()
+            RecommendationFeedbackSnapshot(ids, titles, genres, genres.keys.associateWith { times?.optLong(it, now) ?: now })
         }.getOrDefault(RecommendationFeedbackSnapshot())
     }
 }
@@ -73,12 +86,21 @@ internal object RecommendationFeedbackCodec {
 @Stable
 internal class RecommendationFeedbackStore private constructor(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(RECOMMENDATION_FEEDBACK_STORE, Context.MODE_PRIVATE)
-    var snapshot by mutableStateOf(RecommendationFeedbackCodec.decode(prefs.getString(KeyPayload, null)))
+    var snapshot by mutableStateOf(readSnapshot())
         private set
+
+    private fun readSnapshot(): RecommendationFeedbackSnapshot {
+        val raw = prefs.getString(KeyPayload, null)
+        val value = RecommendationFeedbackCodec.decode(raw)
+        if (value.dislikedGenres.isNotEmpty() && raw != null && !raw.contains("\"at\":")) {
+            prefs.edit().putString(KeyPayload, RecommendationFeedbackCodec.encode(value)).apply()
+        }
+        return value
+    }
 
     @Synchronized
     fun reloadFromPreferences() {
-        snapshot = RecommendationFeedbackCodec.decode(prefs.getString(KeyPayload, null))
+        snapshot = readSnapshot()
     }
 
     private fun commit(next: RecommendationFeedbackSnapshot) {
@@ -87,33 +109,33 @@ internal class RecommendationFeedbackStore private constructor(context: Context)
     }
 
     @Synchronized
-    fun markNotInterested(movie: Movie) {
+    fun markNotInterested(movie: Movie): (() -> Unit)? {
+        if (snapshot.isDismissed(movie)) return null
+        val previous = snapshot
+        val now = System.currentTimeMillis()
         val nextIds = LinkedHashSet(snapshot.dismissedMovieIds).apply { add(movie.id) }
         val nextTitles = LinkedHashSet(snapshot.dismissedTitleKeys).apply {
             add(movie.recommendationTitleKey().encodeKey())
         }
         val nextGenres = LinkedHashMap(snapshot.dislikedGenres)
+        val times = LinkedHashMap(snapshot.genreUpdatedAt)
+        val active = snapshot.aged(now).dislikedGenres
+        nextGenres.keys.retainAll(active.keys)
+        times.keys.retainAll(active.keys)
         metadataValues(movie.genres).distinct().take(3).forEach { g ->
-            nextGenres[g] = ((nextGenres[g] ?: 0) + 1).coerceAtMost(8)
+            nextGenres[g] = ((active[g] ?: 0) + 1).coerceAtMost(8)
+            times[g] = now
         }
         // 控制上限，防止长期使用后存储膨胀。
         while (nextIds.size > 300) nextIds.remove(nextIds.first())
         while (nextTitles.size > 300) nextTitles.remove(nextTitles.first())
-        commit(RecommendationFeedbackSnapshot(nextIds, nextTitles, nextGenres))
-    }
-
-    @Synchronized
-    fun undoNotInterested(movie: Movie) {
-        val nextIds = LinkedHashSet(snapshot.dismissedMovieIds).apply { remove(movie.id) }
-        val nextTitles = LinkedHashSet(snapshot.dismissedTitleKeys).apply {
-            remove(movie.recommendationTitleKey().encodeKey())
+        val next = RecommendationFeedbackSnapshot(nextIds, nextTitles, nextGenres, times)
+        commit(next)
+        return {
+            synchronized(this) {
+                if (snapshot === next) commit(previous)
+            }
         }
-        val nextGenres = LinkedHashMap(snapshot.dislikedGenres)
-        metadataValues(movie.genres).distinct().take(3).forEach { g ->
-            val left = (nextGenres[g] ?: 0) - 1
-            if (left <= 0) nextGenres.remove(g) else nextGenres[g] = left
-        }
-        commit(RecommendationFeedbackSnapshot(nextIds, nextTitles, nextGenres))
     }
 
     @Synchronized
@@ -146,6 +168,7 @@ internal fun rankHomePage(
     watched: List<Movie>,
     favorites: List<Movie>,
     feedback: RecommendationFeedbackSnapshot = RecommendationFeedbackSnapshot(),
+    weights: Map<String, Int> = emptyMap(),
 ): List<Movie> {
     val filtered = if (feedback.dismissedMovieIds.isEmpty() && feedback.dismissedTitleKeys.isEmpty()) {
         movies
@@ -166,8 +189,8 @@ internal fun rankHomePage(
             genres[genre] = (genres[genre] ?: 0) + weight
         }
     }
-    watched.forEachIndexed { index, movie -> learn(movie, if (index < 6) 2 else 1) }
-    favorites.forEach { learn(it, 3) }
+    watched.forEachIndexed { index, movie -> learn(movie, weights[movie.id] ?: if (index < 6) 2 else 1) }
+    favorites.forEach { learn(it, 5) }
     // 只取最匹配的题材，避免堆砌标签的片名占优；并施加轻度「不感兴趣」题材降权。
     return filtered.map { movie ->
         val movieGenres = metadataValues(movie.genres)
@@ -185,8 +208,8 @@ private val nicheAcclaimedGenres = setOf(
     "奇幻", "惊悚", "音乐", "剧情", "剧情片", "动画", "动画电影", "武侠", "灾难", "冒险",
 )
 
-private fun isOngoingStatus(status: String): Boolean =
-    status.contains("更新") || status.contains("连载") || status.contains("期") || status.contains("热播")
+internal fun isOngoingStatus(status: String): Boolean =
+    !status.contains("完结") && (status.contains("更新") || status.contains("连载") || status.contains("热播"))
 
 private fun isCompletedStatus(movie: Movie): Boolean {
     if (isOngoingStatus(movie.status)) return false
@@ -204,30 +227,30 @@ private fun trendingScore(
     categoryCounts: Map<String, Int>,
     genreCounts: Map<String, Int>,
     currentYear: Int,
+    now: Long,
 ): Float {
     val year = parseMovieYear(movie.year)
     val score = parseMovieScore(movie.score)
     val recencyBonus = when {
-        year >= currentYear -> 44f
-        year == currentYear - 1 -> 28f
-        year == currentYear - 2 -> 10f
+        year == currentYear -> 15f
+        year == currentYear - 1 -> 10f
+        year == currentYear - 2 -> 5f
         else -> 0f
     }
     val hotStatusBonus = when {
-        isOngoingStatus(movie.status) -> 18f
-        movie.status.contains("HD", ignoreCase = true) || movie.status.contains("4K", ignoreCase = true) -> 6f
+        isOngoingStatus(movie.status) -> 9f
         else -> 0f
     }
     val episodeBuzz = if (movie.episodeCount >= 6) 5f else 0f
     val catFreq = (categoryCounts[movie.category.trim()] ?: 1).toFloat() / total.coerceAtLeast(1)
     val genreFreq = metadataValues(movie.genres).maxOfOrNull { (genreCounts[it] ?: 1).toFloat() / total.coerceAtLeast(1) } ?: catFreq
     val mainstreamBonus = (catFreq * 0.5f + genreFreq * 0.5f) * 6f
-    val freshnessBonus = ((total - index).toFloat() / total.coerceAtLeast(1)) * 14f
-    return recencyBonus + hotStatusBonus + episodeBuzz + mainstreamBonus + freshnessBonus + score * 1.5f
+    val freshnessBonus = ((total - index).toFloat() / total.coerceAtLeast(1)) * 4f
+    return movie.heatBonus(now) + recencyBonus + hotStatusBonus + episodeBuzz + mainstreamBonus + freshnessBonus + score * 2f
 }
 
 /**
- * 智能推荐 2.0 本地实时分栏排位器：
+ * 在本次新增的候选中排序，已有的展示顺序由首页保留。
  * - FOR_YOU（猜你喜欢）：保留个性化偏好排序并过滤「不感兴趣」；冷启动时多分类混排；
  * - TRENDING（近期热门）：近两年新片 + 热播连载状态 + 片单前排时效优先；
  * - HIDDEN_GEMS（冷门佳片）：反热榜策略——挖掘高口碑、经典老片、完结电影、小众低频题材与深页遗珠，
@@ -242,9 +265,10 @@ internal fun curateRecommendations(
     feedback: RecommendationFeedbackSnapshot,
     similarAnchor: Movie? = null,
     currentYear: Int = Calendar.getInstance().get(Calendar.YEAR),
+    now: Long = System.currentTimeMillis(),
 ): List<Movie> {
     val visible = movies.filterNot { feedback.isDismissed(it) }
-    if (visible.size < 2) return visible
+    if (visible.isEmpty()) return emptyList()
     val categoryCounts = HashMap<String, Int>()
     val genreCounts = HashMap<String, Int>()
     for (movie in visible) {
@@ -255,17 +279,12 @@ internal fun curateRecommendations(
         }
     }
     return when (mode) {
-        RecommendationMode.FOR_YOU -> {
-            if (watched.isEmpty() && favorites.isEmpty() && feedback.dislikedGenres.isEmpty()) {
-                mixHomeRecommendations(visible)
-            } else {
-                rankHomePage(visible, watched, favorites, feedback)
-            }
-        }
+        RecommendationMode.FOR_YOU -> personalPicks(visible, ViewingProfile(watched, favorites, emptyMap()),
+            feedback, now, currentYear, seed = 0, start = 0).map { it.movie }
         RecommendationMode.TRENDING -> {
             val total = visible.size
             visible.mapIndexed { index, movie ->
-                movie to trendingScore(movie, index, total, categoryCounts, genreCounts, currentYear)
+                movie to trendingScore(movie, index, total, categoryCounts, genreCounts, currentYear, now)
             }.sortedByDescending { it.second }.map { it.first }
         }
         RecommendationMode.HIDDEN_GEMS -> {
@@ -275,7 +294,7 @@ internal fun curateRecommendations(
             val trendingTopIds = if (total >= 6) {
                 val cutoff = minOf(8, (total * 2) / 5).coerceAtLeast(3)
                 visible.mapIndexed { idx, m ->
-                    m.id to trendingScore(m, idx, total, categoryCounts, genreCounts, currentYear)
+                    m.id to trendingScore(m, idx, total, categoryCounts, genreCounts, currentYear, now)
                 }.sortedByDescending { it.second }.take(cutoff).mapTo(hashSetOf()) { it.first }
             } else emptySet()
 
@@ -333,11 +352,15 @@ internal fun curateRecommendations(
             val anchorCredits = (metadataValues(anchor.director) + metadataValues(anchor.cast)).toSet()
             visible
                 .filter { it.id != anchor.id && it.recommendationTitleKey() != anchorKey }
-                .map { other ->
-                    val commonGenres = metadataValues(other.genres).count { it in anchorGenres }
+                .mapNotNull { other ->
+                    val commonGenres = metadataValues(other.genres).distinct().count {
+                        it in anchorGenres && it !in setOf("电影", "剧集", "电视剧", "未分类")
+                    }
                     val sameCategory = if (anchor.category.isNotBlank() && other.category == anchor.category) 3 else 0
                     val commonRegion = metadataValues(other.region).count { it in anchorRegions }
-                    val commonCredits = (metadataValues(other.director) + metadataValues(other.cast)).count { it in anchorCredits }
+                    val commonCredits = (metadataValues(other.director) + metadataValues(other.cast)).distinct().count { it in anchorCredits }
+                    val specificCategory = sameCategory > 0 && standardChannel(other.category) == null && other.category != "未分类"
+                    if (commonGenres == 0 && commonCredits == 0 && !specificCategory) return@mapNotNull null
                     val qualityBoost = if (parseMovieScore(other.score) >= 7.5f) 1 else 0
                     val penalty = metadataValues(other.genres).maxOfOrNull { feedback.dislikedGenres[it] ?: 0 } ?: 0
                     other to (commonGenres * 5 + commonCredits * 6 + sameCategory + commonRegion * 2 + qualityBoost - penalty * 2)

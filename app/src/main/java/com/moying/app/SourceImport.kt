@@ -730,6 +730,9 @@ internal object SourceImport {
             .put("region", clean(row.optString(if (cms) "vod_area" else "region")))
             .put("genres", clean(if (cms) row.optString("vod_class").ifBlank { row.optString("type_name") } else row.optString("genres")))
             .put("score", rawScore)
+            .put("weeklyHits", row.optLong(if (cms) "vod_hits_week" else "weeklyHits").coerceAtLeast(0L))
+            .put("dailyHits", row.optLong(if (cms) "vod_hits_day" else "dailyHits").coerceAtLeast(0L))
+            .put("updatedAtMillis", if (cms) parseUpdateTime(row.optString("vod_time")) else row.optLong("updatedAtMillis"))
             .put("status", clean(row.optString(if (cms) "vod_remarks" else "status")).ifBlank { "共 ${default.size} 集" })
             .put("poster", poster).put("backdrop", row.optString("backdrop", row.optString("vod_pic_slide")).ifBlank { poster })
             .put("director", clean(row.optString(if (cms) "vod_director" else "director")))
@@ -784,6 +787,7 @@ internal object SourceImport {
         val names = mapOf("id" to "vod_id", "tid" to "type_id", "type_id" to "type_id", "type_pid" to "type_pid",
             "director" to "vod_director", "actor" to "vod_actor",
             "name" to "vod_name", "type" to "type_name", "pic" to "vod_pic", "year" to "vod_year", "area" to "vod_area",
+            "last" to "vod_time", "hits_week" to "vod_hits_week", "hits_day" to "vod_hits_day",
             "note" to "vod_remarks", "des" to "vod_content", "state" to "vod_remarks", "class" to "vod_class", "score" to "vod_score")
         var row: JSONObject? = null
         var currentTypeId = ""

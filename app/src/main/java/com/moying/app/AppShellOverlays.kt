@@ -32,13 +32,22 @@ internal class ToastHostState {
         private set
     var lastText by mutableStateOf("")
         private set
+    var undo by mutableStateOf<(() -> Unit)?>(null)
+        private set
 
     fun show(text: String) {
+        undo = null
         lastText = text
         message = text
     }
 
+    fun showUndo(text: String, action: () -> Unit) {
+        show(text)
+        undo = action
+    }
+
     fun dismiss() {
+        undo = null
         message = null
     }
 }
@@ -52,9 +61,10 @@ internal fun AppToastOverlay(
     modifier: Modifier = Modifier,
 ) {
     val current = toastHost.message
-    LaunchedEffect(current) {
+    val undo = toastHost.undo
+    LaunchedEffect(current, undo) {
         if (current != null) {
-            delay(2_200L)
+            delay(if (undo != null) 5_000L else 2_200L)
             if (toastHost.message == current) toastHost.dismiss()
         }
     }
@@ -74,12 +84,19 @@ internal fun AppToastOverlay(
             lightResponse = false,
             style = CatalogGlassStyle.SCROLL,
         ) {
-            AppText(
-                toastHost.lastText,
-                style = Theme.Type.Caption,
-                color = Theme.Colors.Text,
-                modifier = Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AppText(
+                    toastHost.lastText,
+                    style = Theme.Type.Caption,
+                    color = Theme.Colors.Text,
+                    modifier = Modifier.weight(1f, fill = false).padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
+                )
+                if (undo != null) {
+                    AppText("撤销", style = Theme.Type.Label, color = Theme.Colors.Accent,
+                        modifier = Modifier.hapticClickable { undo(); toastHost.dismiss() }
+                            .padding(horizontal = 16.dp, vertical = 12.dp))
+                }
+            }
         }
     }
 }

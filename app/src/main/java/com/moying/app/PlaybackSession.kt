@@ -59,6 +59,7 @@ data class RetainedPlayback(
 
 /** 输入：应用上下文；输出：跨页面与 Activity 重建复用的单一播放会话。 */
 class PlaybackSession private constructor(context: Context) {
+    internal val failover = AutoSourceFailoverTracker()
     private val appContext = context.applicationContext
     val controller: PlayerController = SwitchablePlayerController(context.applicationContext)
     var selection by mutableStateOf<RetainedPlayback?>(null)

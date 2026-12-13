@@ -82,6 +82,7 @@ internal fun PlaygroundMovieCard(
     staggerIndex: Int = 0,
     heroState: HeroTransitionState? = null,
     isFavorite: Boolean = false,
+    recommendationReason: String? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
@@ -348,7 +349,7 @@ internal fun PlaygroundMovieCard(
             maxLines = 2,
             minLines = 2,
         )
-        val subtitle = listOf(movie.year, movie.genres).filter { it.isNotBlank() }.joinToString(" · ")
+        val subtitle = listOf(movie.year, recommendationReason ?: movie.genres).filter { it.isNotBlank() }.joinToString(" · ")
         if (subtitle.isNotBlank()) {
             WallpaperText(subtitle, style = Theme.Type.Micro, color = Theme.Colors.Muted, maxLines = Theme.Size.SingleLine)
         }

@@ -17,6 +17,9 @@ data class Movie(
     val sourceCredit: String = "",
     val director: String = "",
     val cast: String = "",
+    val weeklyHits: Long = 0,
+    val dailyHits: Long = 0,
+    val updatedAtMillis: Long = 0,
 )
 
 data class WatchHistory(
