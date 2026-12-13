@@ -801,6 +801,7 @@ class MainActivity : ComponentActivity() {
                                 LocalPageActive provides (pageNavigation.activePage == index && panels.active == null && quickActionMovie == null),
                             ) {
                                 HomeScreen(repository, homeState, ::openMovie, panels,
+                                    cinemaHome = appearance.cinemaHome,
                                     posterGlass = appearance.glassTuningState(GlassArea.POSTER),
                                     panelGlass = appearance.glassTuningState(GlassArea.PANELS),
                                     bottomPadding = pageBottomPadding + Theme.Space.Section,
@@ -978,6 +979,7 @@ class MainActivity : ComponentActivity() {
                             backupStatus = backupStatus,
                             updateController = updateController,
                             onReset = {
+                                appearance.chooseCinemaHome(true)
                                 appearance.setThemeMode(AppThemeMode.DARK)
                                 appearance.setStylePack(AppStylePack.ORIGINAL)
                                 appearance.setSliderSkin(SliderSkin.FOLLOW_THEME)

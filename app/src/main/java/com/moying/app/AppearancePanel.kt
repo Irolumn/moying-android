@@ -338,6 +338,13 @@ private fun AppearanceTabBody(
             }
         }
         AppearanceSection("个性化定制") {
+            MoyingSwitch(
+                label = "影院首页",
+                subtitle = "推荐页展示轮播大图，关闭后恢复经典首页",
+                checked = appearance.cinemaHome,
+                onCheckedChange = appearance::chooseCinemaHome,
+            )
+            SettingsDivider()
             SettingsNavigationRow(
                 title = "背景与壁纸",
                 subtitle = "样式、内置壁纸与柔化暗角",

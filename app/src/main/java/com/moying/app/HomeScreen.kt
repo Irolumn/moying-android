@@ -53,6 +53,7 @@ internal fun HomeScreen(
     bottomPadding: Dp = Theme.Space.Section,
     heroState: HeroTransitionState? = null,
     onQuickActionMovie: ((Movie) -> Unit)? = null,
+    cinemaHome: Boolean = false,
 ) {
     val tvBox = repository as? TvBoxMovieRepository
     val feedback = LocalInteractionHaptics.current
@@ -215,10 +216,24 @@ internal fun HomeScreen(
                     CatalogBrowseHeader(state, Modifier.padding(top = Theme.Space.Large))
                 }
                 val showRecommendations = state.catalogKey.isRecommendation
+                val spotlight = if (cinemaHome && showRecommendations)
+                    state.movies.asSequence().filter { it.poster.isNotBlank() || it.backdrop.isNotBlank() }
+                        .distinctBy { it.id }.take(5).toList() else emptyList()
+                if (spotlight.isNotEmpty()) {
+                    Spacer(Modifier.height(Theme.Space.Page))
+                    val atTop by remember(state.gridState) {
+                        derivedStateOf { state.gridState.firstVisibleItemIndex == 0 && state.gridState.firstVisibleItemScrollOffset < 250 }
+                    }
+                    CinemaSpotlight(spotlight, atTop && !deferNewPosters, wideContent) { film ->
+                        onOpenMovie(film, historyByMovieId[film.id])
+                    }
+                }
                 if (recent.isNotEmpty() && showRecommendations && panels.active != HomePanel.SEARCH) {
                     val (resumeMovie, resume) = recent.first()
                     Spacer(Modifier.height(Theme.Space.Page))
-                    if (wideContent) {
+                    if (spotlight.isNotEmpty() && !wideContent) {
+                        CompactResume(resumeMovie, resume) { onOpenMovie(resumeMovie, resume) }
+                    } else if (wideContent) {
                         // 平板宽屏双栏影院续播区：固定 236dp 电影横幅高度，不再按 2.1:1 拉伸吞掉整屏，右侧常驻最近观看。
                         val heroHeight = 236.dp
                         if (recent.size > 1) {
