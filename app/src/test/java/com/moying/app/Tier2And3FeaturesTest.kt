@@ -606,4 +606,38 @@ class Tier2And3FeaturesTest {
         assertTrue(ClashConfigBuilder.isSubscriptionHeaderExpired("upload=10; download=90; total=100; expire=1900000000", nowMillis = 1_700_000_000_000L))
         assertTrue(ClashConfigBuilder.isSubscriptionHeaderExpired("upload=1; download=1; total=100; expire=1600000000", nowMillis = 1_700_000_000_000L))
     }
+
+    @Test
+    fun clashRuntimeConfig_enablesAndroidSafeDnsAndSanitizesVlessFlowNone() {
+        val cfg = ClashConfigBuilder.buildRuntimeConfigYaml(17890, 19090, "sec123")
+        // 必须启用内置纯 IP + DoH DNS（Android 无 /etc/resolv.conf，关闭 DNS 会导致全部域名节点回退 [::1]:53 超时）
+        assertTrue(cfg.contains("dns:\n  enable: true") || cfg.contains("dns:\r\n  enable: true"))
+        assertTrue(cfg.contains("default-nameserver:"))
+        assertTrue(cfg.contains("proxy-server-nameserver:"))
+        assertTrue(cfg.contains("119.29.29.29"))
+        assertTrue(cfg.contains("223.5.5.5"))
+        assertTrue(cfg.contains("https://1.12.12.12/dns-query"))
+        // 不绑定 listen 端口，避免无 Root 占用 53 端口冲突
+        assertFalse(cfg.contains("listen:"))
+        assertFalse(cfg.contains("GEOIP"))
+
+        // 清理 VLESS 链接中的无效 flow=none，保留合法的 xtls-rprx-vision
+        val wsUri = "vless://uuid@example.com:443?security=tls&type=ws&flow=none&sni=a.example.com#HK"
+        assertEquals(
+            "vless://uuid@example.com:443?security=tls&type=ws&sni=a.example.com#HK",
+            ClashConfigBuilder.sanitizeNodeUri(wsUri),
+        )
+        val firstParamUri = "vless://uuid@example.com:443?flow=none&type=ws#TW"
+        assertEquals(
+            "vless://uuid@example.com:443?type=ws#TW",
+            ClashConfigBuilder.sanitizeNodeUri(firstParamUri),
+        )
+        val lastParamUri = "vless://uuid@example.com:443?type=ws&flow=none#SG"
+        assertEquals(
+            "vless://uuid@example.com:443?type=ws#SG",
+            ClashConfigBuilder.sanitizeNodeUri(lastParamUri),
+        )
+        val visionUri = "vless://uuid@example.com:443?security=reality&flow=xtls-rprx-vision&sni=d1.awsstatic.com#JP"
+        assertEquals(visionUri, ClashConfigBuilder.sanitizeNodeUri(visionUri))
+    }
 }

@@ -222,6 +222,7 @@ internal object ClashConfigBuilder {
     private val BareProxyItemRegex = Regex("""(?m)^-\s*(?:\{[^}]*(?:server|type)\s*:|(?:name|type|server)\s*:)""")
     private val ProviderUrlRegex = Regex("""(?:^|[\s,{])["']?url["']?\s*:\s*["']?(https?://[^"'\s,}]+)["']?""", RegexOption.IGNORE_CASE)
     private val Base64CharsRegex = Regex("""^[A-Za-z0-9+/=_\-\s]+$""")
+    private val VlessFlowNoneRegex = Regex("""([?&])flow=none(&|$)""", RegexOption.IGNORE_CASE)
     private val ExpiredHintKeywords = listOf(
         "过期", "到期", "续费", "流量已用完", "流量耗尽", "流量不足", "已禁用", "无效订阅", "订阅无效",
         "套餐已", "账号异常", "已失效", "expired", "renew", "invalid token", "token invalid",
@@ -260,6 +261,24 @@ internal object ClashConfigBuilder {
         return t.isEmpty() || t.startsWith("#") || t.startsWith("//") || t.startsWith(";")
     }
 
+    /** 清理部分机场在 VLESS WS/TLS 链接里附带的无效 `flow=none` 参数，避免 Mihomo 校验报错。 */
+    internal fun sanitizeNodeUri(uri: String): String {
+        if (!uri.startsWith("vless://", ignoreCase = true)) return uri
+        val hashIdx = uri.indexOf('#')
+        val base = if (hashIdx >= 0) uri.substring(0, hashIdx) else uri
+        val frag = if (hashIdx >= 0) uri.substring(hashIdx) else ""
+        val cleanedBase = VlessFlowNoneRegex.replace(base) { match ->
+            val prefix = match.groupValues[1]
+            val suffix = match.groupValues[2]
+            when {
+                prefix == "?" && suffix == "&" -> "?"
+                prefix == "&" && suffix == "&" -> "&"
+                else -> ""
+            }
+        }
+        return cleanedBase + frag
+    }
+
     fun extractValidNodeUris(raw: String): List<String> =
         raw.replace("\r\n", "\n").lineSequence()
             .map { it.trim() }
@@ -268,6 +287,7 @@ internal object ClashConfigBuilder {
                 val scheme = NodeSchemePrefixes.firstOrNull { line.startsWith(it, ignoreCase = true) }
                 scheme != null && line.length > scheme.length + 3
             }
+            .map(::sanitizeNodeUri)
             .toList()
 
     /** 检测文本中是否存在顶层且非空的内联 `proxies:` 节点定义（忽略缩进在 proxy-groups 里的 proxies:）。 */
@@ -508,8 +528,25 @@ internal object ClashConfigBuilder {
             appendLine("ipv6: false")
             appendLine("external-controller: 127.0.0.1:$controllerPort")
             appendLine("secret: \"$secret\"")
+            // Android 上不存在 /etc/resolv.conf，若关闭内置 DNS，Go 编译的 libmihomo.so 会回退到 [::1]:53 导致全部域名节点超时。
+            // 开启内置 DNS（不配置 listen，避免无 Root 占用 53 端口），使用纯 IP 与 IP-DoH 直接解析节点域名。
             appendLine("dns:")
-            appendLine("  enable: false")
+            appendLine("  enable: true")
+            appendLine("  ipv6: false")
+            appendLine("  enhanced-mode: redir-host")
+            appendLine("  default-nameserver:")
+            appendLine("    - 119.29.29.29")
+            appendLine("    - 223.5.5.5")
+            appendLine("  proxy-server-nameserver:")
+            appendLine("    - 119.29.29.29")
+            appendLine("    - 223.5.5.5")
+            appendLine("    - https://1.12.12.12/dns-query")
+            appendLine("    - https://223.6.6.6/dns-query")
+            appendLine("  nameserver:")
+            appendLine("    - 119.29.29.29")
+            appendLine("    - 223.5.5.5")
+            appendLine("    - https://1.12.12.12/dns-query")
+            appendLine("    - https://223.6.6.6/dns-query")
             appendLine("proxy-providers:")
             safeFiles.forEachIndexed { idx, fileName ->
                 appendLine("  ${providerIds[idx]}:")
@@ -721,8 +758,8 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     private val controllerHttp: OkHttpClient = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
         .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .build()
 
     private val subscriptionDirectHttp: OkHttpClient = OkHttpClient.Builder()
@@ -927,7 +964,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                 runtime = runtime.copy(testingLatency = true, errorText = null, failureKind = null)
             }
             val gate = Semaphore(6)
-            val delays = coroutineScope {
+            val results = coroutineScope {
                 targets.map { node ->
                     async {
                         gate.withPermit {
@@ -937,9 +974,13 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                 }.awaitAll().toMap()
             }
             val autoNow = fetchGroupNow(ctrl, ClashConfigBuilder.AUTO_GROUP)
+            val allTimedOut = results.values.none { it.delayMs > 0 }
+            val sampleError = if (allTimedOut) {
+                results.values.firstNotNullOfOrNull { it.errorDetail?.takeIf(String::isNotBlank) }
+            } else null
             withContext(Dispatchers.Main) {
                 val updatedNodes = runtime.nodes.map { n ->
-                    if (n.isGroup) n else n.copy(delayMs = delays[n.name] ?: -1)
+                    if (n.isGroup) n else n.copy(delayMs = results[n.name]?.delayMs ?: -1)
                 }.sortedWith(
                     compareBy<ProxyNodeInfo> { !it.isGroup }
                         .thenBy { if (it.isGroup) 0 else if ((it.delayMs ?: -1) > 0) 1 else 2 }
@@ -949,6 +990,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                     testingLatency = false,
                     nodes = updatedNodes,
                     resolvedAutoNode = autoNow ?: runtime.resolvedAutoNode,
+                    errorText = sampleError?.let { "全部节点测速超时：$it" },
                 )
             }
         }
@@ -1187,10 +1229,14 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
 
                     // 2. 启动全新候选进程并捕获其独立日志（旧进程此刻仍保持正常服务！）
                     val candidateLogs = ArrayDeque<String>()
-                    val proc = ProcessBuilder(binary.absolutePath, "-d", stage.absolutePath, "-f", stageConfigFile.absolutePath)
+                    val procBuilder = ProcessBuilder(binary.absolutePath, "-d", stage.absolutePath, "-f", stageConfigFile.absolutePath)
                         .directory(stage)
                         .redirectErrorStream(true)
-                        .start()
+                    resolveAndroidCaCertDir().takeIf { it.isNotEmpty() }?.let { certDir ->
+                        // Android 14+ 将系统根证书迁移到 APEX Conscrypt，显式注入 SSL_CERT_DIR 避免 Go TLS 校验报错。
+                        procBuilder.environment()["SSL_CERT_DIR"] = certDir
+                    }
+                    val proc = procBuilder.start()
                     candidateProc = proc
                     spawnLogDrainer(proc, candidateLogs)
 
@@ -1727,18 +1773,37 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         }
     }.getOrNull()
 
-    private fun probeMihomoNodeDelay(controllerPort: Int, nodeName: String): Int = runCatching {
+    private data class NodeDelayResult(val delayMs: Int, val errorDetail: String? = null)
+
+    private fun resolveAndroidCaCertDir(): String = listOf(
+        "/apex/com.android.conscrypt/cacerts",
+        "/system/etc/security/cacerts",
+    ).filter { path ->
+        val dir = File(path)
+        dir.isDirectory && (dir.list()?.isNotEmpty() == true)
+    }.joinToString(File.pathSeparator)
+
+    private fun probeMihomoNodeDelay(controllerPort: Int, nodeName: String): NodeDelayResult = runCatching {
         val encoded = encodePathSegment(nodeName)
-        val url = "http://127.0.0.1:$controllerPort/proxies/$encoded/delay?timeout=5000&url=http%3A%2F%2Fwww.gstatic.com%2Fgenerate_204"
+        val url = "http://127.0.0.1:$controllerPort/proxies/$encoded/delay?timeout=6000&url=http%3A%2F%2Fwww.gstatic.com%2Fgenerate_204"
         val req = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $sessionSecret")
             .build()
         controllerHttp.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@runCatching -1
-            JSONObject(resp.body?.string().orEmpty()).optInt("delay", -1)
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val detail = runCatching { JSONObject(body).optString("message").trim() }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: "HTTP ${resp.code}"
+                return@runCatching NodeDelayResult(-1, detail.take(120))
+            }
+            val ms = JSONObject(body).optInt("delay", -1)
+            NodeDelayResult(ms, if (ms > 0) null else "测速无响应")
         }
-    }.getOrDefault(-1)
+    }.getOrElse { err ->
+        NodeDelayResult(-1, (err.message ?: "测速请求异常").take(120))
+    }
 
     private suspend fun refreshNodesFromController(controllerPort: Int) {
         val nodes = runCatching { readNodesFromController(controllerPort, sessionSecret) }.getOrNull() ?: return

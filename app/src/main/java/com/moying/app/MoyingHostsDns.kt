@@ -129,9 +129,9 @@ internal object MoyingHostsDns : Dns {
     private data class CachedDoH(val ips: List<String>, val expiresAtMs: Long)
 
     private val DohEndpoints = listOf(
-        "https://dns.alidns.com/resolve",
         "https://doh.pub/resolve",
         "https://1.12.12.12/resolve",
+        "https://dns.alidns.com/resolve",
     )
     private val BootstrapBypassHosts = setOf(
         "dns.alidns.com",
@@ -141,7 +141,20 @@ internal object MoyingHostsDns : Dns {
         "1.1.1.1",
         "dns.google",
     )
-    private val PoisonedIps = setOf("0.0.0.0", "127.0.0.1", "28.0.0.25", "198.18.0.1")
+    private val PoisonedIps = setOf(
+        "0.0.0.0",
+        "127.0.0.1",
+        "28.0.0.25",
+        "198.18.0.1",
+        "8.7.198.46",
+        "46.82.174.68",
+        "59.24.3.173",
+        "203.98.7.65",
+        "159.106.121.75",
+        "37.61.54.158",
+        "243.185.187.39",
+        "93.46.8.89",
+    )
 
     @Volatile private var active: Boolean = false
     @Volatile private var dohEnabled: Boolean = true
