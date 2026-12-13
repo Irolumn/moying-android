@@ -1,9 +1,9 @@
 {
-  "versionName": "2.2.30",
-  "versionCode": 155,
-  "apkSize": 27256533,
-  "apkSha256": "6c069c40d66959bc96bd48c67f5efda3e4adada79ba1597c4a7b29682c4f0494",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.30/moying-2.2.30.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.30",
-  "notes": "## 墨映 2.2.30 · 智能推荐 3.0\n\n- **猜你喜欢** 结合观看时长、完播、追剧和收藏，混排近期热播、高分经典和新题材。兴趣随时间衰减，推荐在手机上完成。\n- **刷新与换一批** 优先展示本次使用中还没见过的影片。向下翻页保留已有顺序，非计费网络下每批最多从当前 CMS 片源补充两个分类。\n- **近期热门与同类推荐** 优先使用片源提供的日、周点击量和更新时间，缺少数据时参考年份、连载状态和评分。同类推荐过滤缺少关联的影片。\n- **不感兴趣** 长按海报即可减少此类推荐，5 秒内可撤销，详情页的相关推荐也会过滤被隐藏的影片。\n- **自动换源** 同一集跨片源继续累计重试次数，冷却期结束后可继续尝试，取消后停止当前自动切换。\n- **观影统计** 在后台批量保存，打开片库时再生成统计报告。\n\n### 构建信息\n- versionCode  155\n- 源码提交  66c9a3b6a205bae6a58cd914ea6b92d0e1a6812b\n- moying-2.2.30.apk  27256533 字节\n- APK SHA-256  6c069c40d66959bc96bd48c67f5efda3e4adada79ba1597c4a7b29682c4f0494"
+    "versionName":  "2.2.31",
+    "versionCode":  156,
+    "apkSize":  27271381,
+    "apkSha256":  "4f06d74b04109f3e63a184e2dda0e70230dd269e85711854694b00474c2ec02f",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.2.31/moying-2.2.31.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.2.31",
+    "notes":  "## 墨映 2.2.31\n\n- **重构 Clash 代理订阅导入与启动全流程（解决偶发导入异常、超时与缓存串味）**：\n  - **独立订阅缓存隔离**：按订阅内容 SHA-256 隔离目录（`mihomo-core/subs/\u003chash\u003e/` 与 `moying-hosts/remote-\u003chash\u003e.hosts`），自动清理旧版共享的 `sub.yaml`，彻底解决切换订阅后通过顶部开关启用仍读到旧订阅缓存的问题。\n  - **完整 Clash 配置与全格式解析**：严格按顶层缩进识别 `proxies:` 与 `proxy-providers:`（避免 `proxy-groups` 内的缩进 `proxies:` 误判漏掉远程节点）；支持**多个远程 `proxy-providers`** 并发拉取并全部挂入内核；新增支持**行内流式 YAML**（`proxies: [{...}]` / `{proxies: [...]}` / 无头节点列表）、**带 `#` / `//` / `;` 注释的节点列表**以及 **Base64 编码的完整 YAML**；对 Base64 订阅强制解码实检，精准拦截过期提示与错误网页。\n  - **多级容错下载**：订阅拉取升级为 **DoH 抗污染（IPv4 优先）→ 多客户端 UA（`clash-verge` / `ClashMeta` / `v2rayN`）回退 → 复用运行中内置 Clash / 系统代理兜底**，有效修复部分设备直连 `timeout` 或被 DNS 污染报 `Failed to connect to` 的问题。\n  - **任务串行化 + 原子切换回退 + 精准错误分类**：所有启停、切模式与更新订阅任务经单写互斥锁与代次取消串行执行，杜绝并发覆盖配置；新订阅在独立临时目录与全新端口启动并验证出真实可用节点后才原子切换路由，失败自动保留原加速连接不中断观影；清晰区分 `【网络超时】`、`【连接失败】`、`【订阅失效】`、`【格式错误】` 与 `【内核启动失败】`。\n\n版本编号：156\n源码提交：bf7c95953890ffb9965ff86b91f5d47b97d10890\nAPK 大小：27271381 字节\nAPK SHA-256：4f06d74b04109f3e63a184e2dda0e70230dd269e85711854694b00474c2ec02f"
 }
