@@ -1,9 +1,9 @@
 {
-  "versionName": "2.2.23",
-  "versionCode": 148,
-  "apkSize": 5355529,
-  "apkSha256": "baa288d4e8fbc742603c8d13c5df409b268f641dc1f1fb32e4a59ad68aa389b9",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.23/moying-2.2.23.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.23",
-  "notes": "## 墨映 2.2.23\n\n- 点「搜其他源」后，同名同年的影片合并显示，展开就能选择片源。不同年份的翻拍单独列出，点「仅当前源」可切回原片单。\n- 换源和跨源搜索优先查询近期看过、响应较快的站点，近期请求失败的站点后移。\n- 按影片记住手动选择的倍速和全屏画面比例，切集或重启后恢复。长按临时加速不会改变偏好。\n- 离线缓存新增「全部暂停」「全部继续」和「重试失败」，可以批量管理下载。\n- 在排队的剧集旁点「优先」，就能让它排到下一位。正在下载的剧集不受影响，重启后保留队列顺序。\n\n### 构建信息\n- versionCode  148\n- 源码提交  221d7cac5577d3e25850013bde2f67fdd370bde9\n- moying-2.2.23.apk  5355529 字节\n- APK SHA-256  baa288d4e8fbc742603c8d13c5df409b268f641dc1f1fb32e4a59ad68aa389b9"
+  "versionName": "2.2.24",
+  "versionCode": 149,
+  "apkSize": 5371913,
+  "apkSha256": "5955fa8138a8b307958c77b6f91a821648a25de5522099e25fbbadd18d9c145d",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.24/moying-2.2.24.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.24",
+  "notes": "## 墨映 2.2.24 · 影院首页与追剧\n\n- 新增影院首页，最多轮播五部推荐影片，卡片随封面取色。外观设置中可关闭「影院首页」，恢复经典布局与点海报直接播放。\n- 影院模式点海报进入影片详情，查看片源提供的导演、主演和简介，以及本地匹配的相关推荐。点「继续观看」仍然直接续播。\n- 横竖屏拖动进度条后稍作停留，可预览附近关键帧。优先使用缓存，仅在非计费网络按需读取小段视频。直播、加密或无法单独解码的分片等会显示时间。\n- 片库收藏新增「检查新集」。非计费网络下回到前台自动检查支持按 ID 查询的 CMS 收藏，发现更新时在应用内提醒。可在播放设置中关闭。\n- 横竖屏选集显示每一集的进度和已看完标记。同一影片同一线路切回未看完的剧集可续播，删除观看历史同步清除分集记录。\n\n### 构建信息\n- versionCode  149\n- 源码提交  0726adc977f2fa67bfe5d8767dd61962b5acbd0e\n- moying-2.2.24.apk  5371913 字节\n- APK SHA-256  5955fa8138a8b307958c77b6f91a821648a25de5522099e25fbbadd18d9c145d"
 }
