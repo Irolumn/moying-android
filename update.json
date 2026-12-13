@@ -1,9 +1,9 @@
 {
-  "versionName": "2.2.22",
-  "versionCode": 147,
+  "versionName": "2.2.23",
+  "versionCode": 148,
   "apkSize": 5355529,
-  "apkSha256": "de03f5e7e8abad6a038ed1878fe58ee9ab05a03d53f3aa5c6de3eaf0247cc9a0",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.22/moying-2.2.22.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.22",
-  "notes": "## 墨映 2.2.22\n\n- 首页推荐会参考本机最近观看和收藏的题材，优先展示同类新片。仍穿插不同分类，翻页不重排前面的海报。分类与搜索顺序保持不变。\n- 片库优先回收很久未访问的分页和闲置播放线路，保留当前列表、历史、收藏和换源候选。此项只影响内存，不清理离线文件。\n- 开启自动检查后仍在每次启动时检查更新。GitHub 正式发布和首选镜像并行查询，镜像失败时自动切换，所有节点共用 6 秒等待时间。\n- 在内存预算内复用内置壁纸及其明暗采样，切换主题减少重复解码，系统要求回收时释放缓存。\n- 玻璃高光跟随手机倾斜时减少重复滤镜计算，滑动期间暂停无效的光向刷新，保留整页取样和折射。\n\n### 构建信息\n- versionCode: 147\n- 源码提交：8f3a824dc1e2879c9261e07a111f99865d3c4d3f\n- moying-2.2.22.apk：5355529 字节\n- APK SHA-256：de03f5e7e8abad6a038ed1878fe58ee9ab05a03d53f3aa5c6de3eaf0247cc9a0"
+  "apkSha256": "baa288d4e8fbc742603c8d13c5df409b268f641dc1f1fb32e4a59ad68aa389b9",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.23/moying-2.2.23.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.23",
+  "notes": "## 墨映 2.2.23\n\n- 点「搜其他源」后，同名同年的影片合并显示，展开就能选择片源。不同年份的翻拍单独列出，点「仅当前源」可切回原片单。\n- 换源和跨源搜索优先查询近期看过、响应较快的站点，近期请求失败的站点后移。\n- 按影片记住手动选择的倍速和全屏画面比例，切集或重启后恢复。长按临时加速不会改变偏好。\n- 离线缓存新增「全部暂停」「全部继续」和「重试失败」，可以批量管理下载。\n- 在排队的剧集旁点「优先」，就能让它排到下一位。正在下载的剧集不受影响，重启后保留队列顺序。\n\n### 构建信息\n- versionCode  148\n- 源码提交  221d7cac5577d3e25850013bde2f67fdd370bde9\n- moying-2.2.23.apk  5355529 字节\n- APK SHA-256  baa288d4e8fbc742603c8d13c5df409b268f641dc1f1fb32e4a59ad68aa389b9"
 }
