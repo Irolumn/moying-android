@@ -1,9 +1,9 @@
 {
-    "versionName":  "2.2.27",
-    "versionCode":  152,
-    "apkSize":  27227073,
-    "apkSha256":  "f028f7cff4639cf661bdda086f92239802c5b1e4b03e2a373cc4bd0e834ba83b",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.2.27/moying-2.2.27.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.2.27",
-    "notes":  "## 墨映 2.2.27\n\n- **内置 Clash 代理加速（免装外部软件、无需 VPN 权限）**：\n  - 集成官方 `MetaCubeX/mihomo v1.19.35`（`arm64-v8a`）内核，以本地闭环回环端口运行，仅加速墨映自身网络流量，不干扰手机其他应用与局域网 DLNA 投屏。\n  - 在 **设置 → 网络与存储 → 代理加速（内置 Clash）** 中粘贴 Clash YAML 订阅链接、Base64 机场订阅链接，或直接粘贴 `vmess://` / `vless://` / `ss://` / `trojan://` / `hysteria2://` 节点链接，点击「保存并启动加速」即可为片源检索、视频播放流、海报、弹幕与更新加速。\n  - 内置「自动测速（url-test）」「故障转移（fallback）」策略组及所有节点一键并发测速、单点秒级热切换，并自动解析显示机场剩余流量信息。\n  - 支持「全局加速」与「仅片源与播放」两种分流范围；同时保留「外部 HTTP 代理」与「SOCKS5 代理」模式（兼容非 arm64 设备或已安装 Clash / FlClash / v2rayNG 的场景）。\n  - 代理配置自动纳入 JSON 完整备份与恢复；内核异常退出时自动清空路由回退直连，杜绝断网黑洞。\n\n版本编号：152\n源码提交：c0368d4fabc531f57ac730120474cec64d2ef99e\nAPK 大小：27227073 字节\nAPK SHA-256：f028f7cff4639cf661bdda086f92239802c5b1e4b03e2a373cc4bd0e834ba83b"
+    "versionName":  "2.2.28",
+    "versionCode":  153,
+    "apkSize":  27243149,
+    "apkSha256":  "b9cefbe1ffd81f56963f8cfb0a257fbded88c299630da34e5fda8fdb9026b3af",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.2.28/moying-2.2.28.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.2.28",
+    "notes":  "## 墨映 2.2.28\n\n- **应用内 Hosts + 加密 DoH 加速（默认首选，免 Root、免代理零中转）**：\n  - 在 **设置 → 网络与存储 → 网络加速（Hosts / Clash）** 中默认首选 **「Hosts / DoH（首选）」**，免节点订阅即可抗运营商 DNS 污染、过滤图床/片源假 IP（如 `28.0.0.25`）并支持 Cloudflare / CDN 优选 IP 直连加速。\n  - 支持标准 `IP 域名` Hosts 语法、通配符 `*.example.com`、远端 Hosts 订阅链接与 **一键填入 GitHub520**（`https://raw.hellogithub.com/hosts`），并保留原始 TLS SNI 与 HTTP `Host` 请求头。\n  - 集成国内直连实测可用的加密 DoH（`dns.alidns.com` / `doh.pub` / `1.12.12.12`），同步修复海报兜底 DoH 超时问题；内置「解析与连通性诊断」一键查看命中来源、解析 IP 与 TCP 握手延迟。\n  - 接入 `media3-datasource-okhttp`，使 Media3 播放流、流媒体缓存代理、片源导入与检测、海报、弹幕及应用内更新全链路统一生效；遇到 SNI 阻断站点时可一键切换到同页「内置 Clash」。\n\n版本编号：153\n源码提交：0c4ae3a827c04a60127d73e07d67dedd42fb80e0\nAPK 大小：27243149 字节\nAPK SHA-256：b9cefbe1ffd81f56963f8cfb0a257fbded88c299630da34e5fda8fdb9026b3af"
 }
