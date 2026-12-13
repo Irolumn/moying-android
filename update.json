@@ -1,9 +1,9 @@
 {
-    "versionName":  "2.2.28",
-    "versionCode":  153,
-    "apkSize":  27243149,
-    "apkSha256":  "b9cefbe1ffd81f56963f8cfb0a257fbded88c299630da34e5fda8fdb9026b3af",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.2.28/moying-2.2.28.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.2.28",
-    "notes":  "## 墨映 2.2.28\n\n- **应用内 Hosts + 加密 DoH 加速（默认首选，免 Root、免代理零中转）**：\n  - 在 **设置 → 网络与存储 → 网络加速（Hosts / Clash）** 中默认首选 **「Hosts / DoH（首选）」**，免节点订阅即可抗运营商 DNS 污染、过滤图床/片源假 IP（如 `28.0.0.25`）并支持 Cloudflare / CDN 优选 IP 直连加速。\n  - 支持标准 `IP 域名` Hosts 语法、通配符 `*.example.com`、远端 Hosts 订阅链接与 **一键填入 GitHub520**（`https://raw.hellogithub.com/hosts`），并保留原始 TLS SNI 与 HTTP `Host` 请求头。\n  - 集成国内直连实测可用的加密 DoH（`dns.alidns.com` / `doh.pub` / `1.12.12.12`），同步修复海报兜底 DoH 超时问题；内置「解析与连通性诊断」一键查看命中来源、解析 IP 与 TCP 握手延迟。\n  - 接入 `media3-datasource-okhttp`，使 Media3 播放流、流媒体缓存代理、片源导入与检测、海报、弹幕及应用内更新全链路统一生效；遇到 SNI 阻断站点时可一键切换到同页「内置 Clash」。\n\n版本编号：153\n源码提交：0c4ae3a827c04a60127d73e07d67dedd42fb80e0\nAPK 大小：27243149 字节\nAPK SHA-256：b9cefbe1ffd81f56963f8cfb0a257fbded88c299630da34e5fda8fdb9026b3af"
+  "versionName": "2.2.29",
+  "versionCode": 154,
+  "apkSize": 27244569,
+  "apkSha256": "2e7cefae3eeac70e22fdbfd90823e5074009bad4d197a48388f21af7975ae79c",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.29/moying-2.2.29.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.29",
+  "notes": "## 墨映 2.2.29 · 列表慢滑修复\n\n- 首页和片库上下慢拖时，外层分页不再拦截列表的滑动距离。\n- 历史、收藏和缓存之间仍可左右滑动。斜向滑动时，横向分页只处理横向距离。\n- 导航动画结束或页面重建时，清除可能残留的细小横向偏移。保留原有玻璃效果和导航动效。\n\n### 构建信息\n- versionCode  154\n- 源码提交  3cb128de47ba3018575bb939a22b16ba50d058b4\n- moying-2.2.29.apk  27244569 字节\n- APK SHA-256  2e7cefae3eeac70e22fdbfd90823e5074009bad4d197a48388f21af7975ae79c"
 }
