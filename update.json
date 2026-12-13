@@ -1,9 +1,9 @@
 {
-    "versionName": "2.2.33",
-    "versionCode": 158,
-    "apkSize": 27275093,
-    "apkSha256": "9ec9fc95ec79519d8ee6b1ae7a6209aff5bf0767e4835a5c6a3ddacf4981015f",
-    "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.33/moying-2.2.33.apk",
-    "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.33",
-    "notes": "## 墨映 2.2.33\n\n- **修复内置 Clash（Mihomo v1.19.35）一键测速返回 `resource not found` 的接口兼容问题**：\n  - **适配 Mihomo v1.19.29+ 新版 REST API**：新版 Mihomo 不再将 `proxy-providers` 节点合入顶层 `/proxies/{name}/delay`，导致老接口必报 `404 resource not found`。现已升级为优先调用官方策略组批量测速 `GET /group/自动测速/delay`（一次请求并发测完所有节点并同步选出最快节点），异常时自动回退至 `GET /providers/proxies/{provider}/{node}/healthcheck` 逐节点探活。\n  - **补全提供器节点元数据**：节点列表同步读取 `GET /providers/proxies`，完整展示每个节点的协议类型（VLESS / Hysteria2 等）、历史延迟与所属提供器。\n\n版本编号：158\n源码提交：6dc7492063967a2ef00fe25e3fdebb6d86b54489\nAPK 大小：27275093 字节\nAPK SHA-256：9ec9fc95ec79519d8ee6b1ae7a6209aff5bf0767e4835a5c6a3ddacf4981015f"
+    "versionName": "2.2.34",
+    "versionCode": 159,
+    "apkSize": 27275209,
+    "apkSha256": "433e22b9223cab152dd85c9eab907fdd6064a360016269def0b81f33a21a9622",
+    "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.34/moying-2.2.34.apk",
+    "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.34",
+    "notes": "## 墨映 2.2.34\n\n- **内置 Clash（Mihomo）核心性能与测速口径全面对齐 FlClash**：\n  - **启用 `unified-delay: true` + `https://www.gstatic.com/generate_204`**：对齐 FlClash 与 Mihomo 官方建议，消除首次 TCP/QUIC/TLS 冷握手带来的 2～3 倍测速虚高，真实反映隧道内单次 RTT。\n  - **启用 `tcp-concurrent: true` + Keep-Alive（15s / 30s）**：对多 IP 域名节点并发竞速建连，自动选用当前运营商最快入口 IP，显著提升 5G 晚高峰连入速度与播放稳定性。\n  - **对齐测速超时与色阶阈值**：单次测速超时提升至 8000 ms（避免美区节点冷握手误判超时），延迟色阶优化为 `<300ms` 绿 / `<700ms` 黄。\n\n版本编号：159\n源码提交：9973eeb386e62ccaf016db3e24b4cdf8728448f9\nAPK 大小：27275209 字节\nAPK SHA-256：433e22b9223cab152dd85c9eab907fdd6064a360016269def0b81f33a21a9622"
 }
