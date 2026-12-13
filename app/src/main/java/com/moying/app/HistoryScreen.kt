@@ -311,6 +311,7 @@ internal fun HistoryScreen(
             modifier = Modifier.fillMaxWidth().weight(Theme.Size.Weight),
             beyondViewportPageCount = 1,
             userScrollEnabled = true,
+            pageNestedScrollConnection = rememberHorizontalPageConnection(sectionPager),
             key = { LibrarySection.entries[it].name },
         ) { pageIndex ->
             when (LibrarySection.entries[pageIndex]) {

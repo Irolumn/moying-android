@@ -2,14 +2,38 @@ package com.moying.app
 
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.stopScroll
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+
+internal object NavigationOnlyPageConnection : NestedScrollConnection
+
+/** Foundation 1.7.6 的横向 Pager 偏离整页时，默认预滚动会连同子列表的 Y 位移一起消费。 */
+internal class HorizontalPageConnection(
+    private val delegate: NestedScrollConnection,
+) : NestedScrollConnection by delegate {
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (available.x == 0f) return Offset.Zero
+        val consumed = delegate.onPreScroll(Offset(available.x, 0f), source)
+        return Offset(consumed.x, 0f)
+    }
+}
+
+@Composable
+internal fun rememberHorizontalPageConnection(pager: PagerState): NestedScrollConnection {
+    val connection = PagerDefaults.pageNestedScrollConnection(pager, Orientation.Horizontal)
+    return remember(connection) { HorizontalPageConnection(connection) }
+}
 
 /** 底栏与三页只共用这一份连续位置；不把离屏预览当成正在播放的页面。 */
 @Stable
@@ -31,9 +55,7 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
 
     val isTransitioning: Boolean get() = navDragging || settling || pager.isScrollInProgress
     // 滑页动画期间（约 220ms）保持非活跃，避免首帧在主线程同步创建 ExoPlayer/SurfaceView 卡住滑页；落地即刻激活播放。
-    val activePage: Int? get() = if (!navDragging && !settling) committedPage else pager.currentPage.takeIf {
-        !isTransitioning && abs(pager.currentPageOffsetFraction) < Theme.PagerMotion.SettledEpsilon
-    }
+    val activePage: Int? get() = if (navDragging || settling) null else committedPage
 
     /** 输入：开始拖动；输出：取消旧吸附，停止自动滚动后接管实际分页位置。 */
     fun beginDrag() {
@@ -85,12 +107,17 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
             try {
                 if (animate) {
                     val speed = abs(velocity).takeIf { it.isFinite() }?.coerceAtMost(Theme.NavGlass.MaxSwipeVelocity) ?: 0f
-                    // 显式指定 4px 收敛阈值，裁掉 2560px 宽屏平板上肉眼不可见但耗时的亚像素长尾，同时保持 Q 弹手感。
+                    // 弹簧控制动效，落位时再消除舍入偏差，避免留下不足一页千分之一的偏移。
                     pager.animateScrollToPage(target, animationSpec = spring(
                         dampingRatio = Theme.PagerMotion.SettleDamping,
                         stiffness = Theme.PagerMotion.SettleStiffness + speed * Theme.PagerMotion.VelocityStiffness,
                         visibilityThreshold = Theme.PagerMotion.SettleVisibilityThresholdPx,
                     ))
+                    if (token == generation && !pager.isScrollInProgress &&
+                        pager.currentPage == target && pager.currentPageOffsetFraction != 0f
+                    ) {
+                        pager.scrollToPage(target)
+                    }
                 } else {
                     pager.scrollToPage(target)
                 }
@@ -103,7 +130,9 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
 
     /** 输入：恢复后的分页状态；输出：消除旋转/重建中保存的半页，避免停在中缝。 */
     fun restorePosition() {
-        if (!isTransitioning && abs(pager.currentPageOffsetFraction) >= Theme.PagerMotion.SettledEpsilon) navigateTo(pager.currentPage)
+        if (!isTransitioning && pager.currentPageOffsetFraction != 0f) {
+            settleTo(pager.currentPage, Theme.Size.EmptyFraction, animate = false)
+        }
     }
 
     fun dispose() {

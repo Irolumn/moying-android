@@ -847,6 +847,8 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize().then(railContentInset),
                     beyondViewportPageCount = Theme.PagerMotion.AdjacentPages,
                     userScrollEnabled = false,
+                    // 主页切换由导航栏控制。禁用手滑本身并不会关闭 Pager 的嵌套预滚动。
+                    pageNestedScrollConnection = NavigationOnlyPageConnection,
                     key = { Theme.PagerMotion.PageNames[it] },
                 ) { index ->
                     when (index) {

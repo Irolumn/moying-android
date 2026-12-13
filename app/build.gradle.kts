@@ -97,8 +97,8 @@ android {
         applicationId = "com.moying.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 153
-        versionName = "2.2.28"
+        versionCode = 154
+        versionName = "2.2.29"
         testInstrumentationRunner = "com.moying.app.SourceDeletionInstrumentation"
     }
     buildFeatures { compose = true }

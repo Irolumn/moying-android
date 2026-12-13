@@ -495,7 +495,6 @@ object Theme {
         const val PlayerPage = 1
         const val HistoryPage = 2
         const val AdjacentPages = 1
-        const val SettledEpsilon = .001f
         const val VisibleEpsilon = .001f
         const val SettleDamping = .78f
         const val SettleStiffness = 620f
