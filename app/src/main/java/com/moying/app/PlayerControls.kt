@@ -697,6 +697,7 @@ internal fun EpisodeCacheTile(
     onPlay: () -> Unit,
     onDownloadAction: () -> Unit,
     modifier: Modifier = Modifier,
+    progress: EpisodeProgress? = null,
 ) {
     val statusText = when (record?.status) {
         null -> if (available) (if (downloadMode) "点此缓存" else null) else "无地址"
@@ -767,7 +768,16 @@ internal fun EpisodeCacheTile(
                 )
             }
         }
-        statusText?.let {
+        if (!downloadMode && available && progress != null && progress.fraction > 0f) {
+            AppText(if (progress.watched) "已看完" else formatTime(progress.position),
+                style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1,
+                modifier = Modifier.fillMaxWidth())
+            Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))
+                .background(Theme.Colors.Accent.copy(alpha = .16f))) {
+                Box(Modifier.fillMaxWidth(if (progress.watched) 1f else progress.fraction)
+                    .fillMaxHeight().background(Theme.Colors.Accent))
+            }
+        } else statusText?.let {
             AppText(it, style = Theme.Type.Micro, color = statusColor, maxLines = Playback.FirstEpisode, modifier = Modifier.fillMaxWidth())
         }
     }

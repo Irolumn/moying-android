@@ -510,6 +510,11 @@ fun PlayerScreen(
             seekTo(it.endMillis)
         }
     }
+    val journal = (repository as? TvBoxMovieRepository)?.journal
+    fun progressFor(track: Episode): EpisodeProgress? =
+        if (track.number == episode && position > 0L && knownDuration > 0L) EpisodeProgress(position, knownDuration)
+        else journal?.read(movie.id, routeId, track.number)
+
     fun selectEpisode(number: Int) {
         if (!activeNow.value) return
         autoNextCountdown = null
@@ -518,7 +523,7 @@ fun PlayerScreen(
         if (number != episode && episodes.any { it.number == number && it.url.isNotBlank() }) {
             saveProgress()
             loadedPlaybackKey = null
-            position = Playback.Start
+            position = journal?.read(movie.id, routeId, number)?.resumeAt ?: Playback.Start
             knownDuration = movie.durationMillis.coerceAtLeast(Playback.Start)
             episode = number
         }
@@ -1541,6 +1546,7 @@ fun PlayerScreen(
                         panelColumns = panelColumns,
                         compactPanel = compactPanel,
                         recordFor = ::recordFor,
+                        progressFor = ::progressFor,
                         onSelectRange = { selectedRangeIndex = it },
                         onSelectEpisode = ::selectEpisode,
                         onToggleEpisodeDownload = ::toggleEpisodeDownload,
@@ -1627,6 +1633,7 @@ fun PlayerScreen(
                 splitLayout = splitLayout,
                 bottomPadding = bottomPadding,
                 recordFor = ::recordFor,
+                progressFor = ::progressFor,
                 onToggleFavorite = onToggleFavorite,
                 onOpenRoutes = { togglePanel("换源") },
                 onToggleReverseEpisodes = { reverseEpisodes = !reverseEpisodes },

@@ -126,10 +126,7 @@ internal fun ScrollGlassContainer(
 }
 
 internal fun isHistoryWatched(record: WatchHistory): Boolean =
-    record.durationMillis > 0L && (
-        record.durationMillis - record.positionMillis <= 30_000L ||
-            record.positionMillis.toFloat() / record.durationMillis.toFloat() >= 0.96f
-        )
+    EpisodeProgress(record.positionMillis, record.durationMillis).watched
 
 /** 共享播放进度卡片：首页续播使用舒适高度，历史列表使用紧凑高度并支持左滑快速删除与已看完/剩余时长提示。 */
 @Composable

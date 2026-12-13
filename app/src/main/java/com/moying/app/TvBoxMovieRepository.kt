@@ -62,6 +62,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     private val preferences = appContext.getSharedPreferences("moying_tvbox_v1", Context.MODE_PRIVATE)
     // 单独一份小文件，避免 SharedPreferences 每次推进几秒就重写所有剧集 URL。
     private val progress = appContext.getSharedPreferences(PROGRESS_STORE, Context.MODE_PRIVATE)
+    internal val journal = EpisodeJournal(appContext.getSharedPreferences(EPISODE_STORE, Context.MODE_PRIVATE))
     private var persistedHead: WatchHistory? = null
     private var persistedEntry: Entry? = null
     private val deletedSourceKeys = mutableSetOf<String>()
@@ -766,6 +767,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
 
     @Synchronized
     override fun saveHistory(record: WatchHistory) {
+        journal.save(record)
         val head = persistedHead
         if (head != null && head.movieId == record.movieId && persistedEntry === library[record.movieId]) {
             val previous = records.firstOrNull()
@@ -783,8 +785,18 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         }
         persist()
     }
-    @Synchronized override fun deleteHistory(movieId: String) { Snapshot.withMutableSnapshot { records.removeAll { it.movieId == movieId } }; local.deleteHistory(movieId); persist() }
-    @Synchronized override fun clearHistory() { Snapshot.withMutableSnapshot { records.clear() }; local.clearHistory(); persist() }
+    @Synchronized override fun deleteHistory(movieId: String) {
+        journal.remove(movieId)
+        Snapshot.withMutableSnapshot { records.removeAll { it.movieId == movieId } }
+        local.deleteHistory(movieId)
+        persist()
+    }
+    @Synchronized override fun clearHistory() {
+        journal.remove(null)
+        Snapshot.withMutableSnapshot { records.clear() }
+        local.clearHistory()
+        persist()
+    }
 
     private fun persist() {
         val history = JSONArray()

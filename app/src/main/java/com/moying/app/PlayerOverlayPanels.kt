@@ -157,6 +157,7 @@ internal fun ColumnScope.EpisodeDrawerPanelContent(
     panelColumns: Int,
     compactPanel: Boolean,
     recordFor: (Episode) -> OfflineRecord?,
+    progressFor: (Episode) -> EpisodeProgress?,
     onSelectRange: (Int) -> Unit,
     onSelectEpisode: (Int) -> Unit,
     onToggleEpisodeDownload: (Episode) -> Unit,
@@ -187,10 +188,11 @@ internal fun ColumnScope.EpisodeDrawerPanelContent(
                 selected = track.number == currentEpisodeNumber,
                 available = track.url.isNotBlank(),
                 record = recordFor(track),
+                progress = progressFor(track),
                 downloadMode = false,
                 onPlay = { onSelectEpisode(track.number) },
                 onDownloadAction = { onToggleEpisodeDownload(track) },
-                modifier = if (compactPanel) Modifier.height(Theme.Size.PlayerPanelHeaderHeight)
+                modifier = if (compactPanel) Modifier.heightIn(min = Theme.Size.PlayerPanelHeaderHeight)
                 else Modifier.heightIn(min = Theme.Size.Touch),
             )
         }

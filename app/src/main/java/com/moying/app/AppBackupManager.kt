@@ -57,6 +57,7 @@ internal object AppBackupCodec {
     val SUPPORTED_STORES = listOf(
         "moying_tvbox_v1",
         PROGRESS_STORE,
+        EPISODE_STORE,
         "moying-appearance",
         "moying-playback",
         "moying-intro-skip",
