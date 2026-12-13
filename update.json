@@ -1,9 +1,9 @@
 {
-  "versionName": "2.2.29",
-  "versionCode": 154,
-  "apkSize": 27244569,
-  "apkSha256": "2e7cefae3eeac70e22fdbfd90823e5074009bad4d197a48388f21af7975ae79c",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.29/moying-2.2.29.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.29",
-  "notes": "## 墨映 2.2.29 · 列表慢滑修复\n\n- 首页和片库上下慢拖时，外层分页不再拦截列表的滑动距离。\n- 历史、收藏和缓存之间仍可左右滑动。斜向滑动时，横向分页只处理横向距离。\n- 导航动画结束或页面重建时，清除可能残留的细小横向偏移。保留原有玻璃效果和导航动效。\n\n### 构建信息\n- versionCode  154\n- 源码提交  3cb128de47ba3018575bb939a22b16ba50d058b4\n- moying-2.2.29.apk  27244569 字节\n- APK SHA-256  2e7cefae3eeac70e22fdbfd90823e5074009bad4d197a48388f21af7975ae79c"
+  "versionName": "2.2.30",
+  "versionCode": 155,
+  "apkSize": 27256533,
+  "apkSha256": "6c069c40d66959bc96bd48c67f5efda3e4adada79ba1597c4a7b29682c4f0494",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.30/moying-2.2.30.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.30",
+  "notes": "## 墨映 2.2.30 · 智能推荐 3.0\n\n- **猜你喜欢** 结合观看时长、完播、追剧和收藏，混排近期热播、高分经典和新题材。兴趣随时间衰减，推荐在手机上完成。\n- **刷新与换一批** 优先展示本次使用中还没见过的影片。向下翻页保留已有顺序，非计费网络下每批最多从当前 CMS 片源补充两个分类。\n- **近期热门与同类推荐** 优先使用片源提供的日、周点击量和更新时间，缺少数据时参考年份、连载状态和评分。同类推荐过滤缺少关联的影片。\n- **不感兴趣** 长按海报即可减少此类推荐，5 秒内可撤销，详情页的相关推荐也会过滤被隐藏的影片。\n- **自动换源** 同一集跨片源继续累计重试次数，冷却期结束后可继续尝试，取消后停止当前自动切换。\n- **观影统计** 在后台批量保存，打开片库时再生成统计报告。\n\n### 构建信息\n- versionCode  155\n- 源码提交  66c9a3b6a205bae6a58cd914ea6b92d0e1a6812b\n- moying-2.2.30.apk  27256533 字节\n- APK SHA-256  6c069c40d66959bc96bd48c67f5efda3e4adada79ba1597c4a7b29682c4f0494"
 }
