@@ -1,9 +1,9 @@
 {
-  "versionName": "2.2.25",
-  "versionCode": 150,
-  "apkSize": 5489649,
-  "apkSha256": "1f6d72e6f9b60a8e8436ca3d19d659c202502a5005a3cf213bdfb0e598e7787f",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.25/moying-2.2.25.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.25",
-  "notes": "## 墨映 2.2.25\n\n- 自动追剧升级：显示「更新至第 N 集 · 还有 M 集未看」并支持系统更新通知提醒。\n- 智能推荐 2.0：新增猜你喜欢、近期热门、冷门佳片、同类推荐与「不感兴趣」负反馈。\n- 自动换源：播放报错或持续卡顿超 12 秒时自动切换可用线路并恢复进度。\n- 观看统计与个人观影报告：统计本周观看时长、天数、连续打卡与偏爱题材。\n- 桌面续播小组件：桌面展示最近观看与进度条，点击一键续播。\n- 片库分组：新增想看、在看、已看完与自定义收藏夹。\n- 特色影音：新增双语字幕、台词搜索定位、精彩片段画面书签及纯 Compose 弹幕系统（兼容第三方弹弹play/danmu_api源与本地 XML/JSON 弹幕）。\n\n版本编号：150\n源码提交：e938077bc5581a906fb73d3f0fc33bb60dda5c6f\nAPK 大小：5489649 字节\nAPK SHA-256：1f6d72e6f9b60a8e8436ca3d19d659c202502a5005a3cf213bdfb0e598e7787f"
+    "versionName":  "2.2.26",
+    "versionCode":  151,
+    "apkSize":  5506489,
+    "apkSha256":  "e1df2cbf11b43cb5e22a4147373ea9aa3401271215fd94ed960b4d7d88acc31b",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.2.26/moying-2.2.26.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.2.26",
+    "notes":  "## 墨映 2.2.26\n\n- 内置默认公开弹幕源（开箱即用）：默认「全网公开源」并发聚合哔哩哔哩、爱奇艺与腾讯视频官方公开弹幕接口，打开播放器「弹幕」面板即可「一键匹配本集」或「手动选集」切换来源；新增 Raw DEFLATE / Zlib 弹幕自动解压，并保留弹弹play v2 / 自建 `danmu_api` / B站链接与本地 XML·JSON·ASS 导入。\n- 智能推荐 2.0 排位修复：采集站 `vod_score` 为 `0.0` 时自动兜底解析 `vod_douban_score`；重构「冷门佳片」反热榜算法，按高口碑、经典年份、片单内小众低频题材、完结佳作与深页位置挖掘差异化影片，并在切入分栏时自动扩充候选池，彻底解决「近期热门」与「冷门佳片」重复问题；冷启动「猜你喜欢」启用多题材混排。\n- 应用内更新下载提速：新增多镜像 64 KB 并发测速选优、低速看门狗（5 秒均值低于 120 KB/s 自动切最快备用线路）、跨镜像 HTTP Range 断点续传与下载镜像预设选择（智能竞速 / 香港高速 / 国内加速 / 直连优先）。\n\n版本编号：151\n源码提交：ca4e6c5dc0d47100d6d1c0d0eaf69aa11230b501\nAPK 大小：5506489 字节\nAPK SHA-256：e1df2cbf11b43cb5e22a4147373ea9aa3401271215fd94ed960b4d7d88acc31b"
 }
