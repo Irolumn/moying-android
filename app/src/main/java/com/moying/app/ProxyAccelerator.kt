@@ -122,6 +122,7 @@ internal data class ProxyNodeInfo(
     val type: String,
     val delayMs: Int? = null,
     val isGroup: Boolean = false,
+    val providerName: String = "",
 )
 
 @Immutable
@@ -208,7 +209,40 @@ internal object ClashConfigBuilder {
     const val MAIN_GROUP = "墨映加速"
     const val AUTO_GROUP = "自动测速"
     const val FALLBACK_GROUP = "故障转移"
+    const val DEFAULT_DELAY_TEST_URL = "http://www.gstatic.com/generate_204"
     private const val MAX_REMOTE_PROVIDERS = 12
+
+    fun encodePathSegment(raw: String): String =
+        URLEncoder.encode(raw, "UTF-8").replace("+", "%20")
+
+    /** Mihomo v1.19.29+ 策略组批量测速接口（支持 proxy-providers 节点且单次并发完成全组测速）。 */
+    fun buildGroupDelayUrl(
+        controllerPort: Int,
+        groupName: String,
+        timeoutMs: Int = 6000,
+        testUrl: String = DEFAULT_DELAY_TEST_URL,
+    ): String {
+        val encodedGroup = encodePathSegment(groupName)
+        val encodedTarget = URLEncoder.encode(testUrl, "UTF-8")
+        return "http://127.0.0.1:$controllerPort/group/$encodedGroup/delay?timeout=$timeoutMs&url=$encodedTarget"
+    }
+
+    /** Mihomo v1.19.29+ 单节点测速接口：provider 节点必须走 `/providers/proxies/{provider}/{node}/healthcheck`，避免 `/proxies/{node}/delay` 返回 404 resource not found。 */
+    fun buildNodeDelayProbeUrl(
+        controllerPort: Int,
+        node: ProxyNodeInfo,
+        timeoutMs: Int = 6000,
+        testUrl: String = DEFAULT_DELAY_TEST_URL,
+    ): String {
+        val encodedTarget = URLEncoder.encode(testUrl, "UTF-8")
+        val encodedNode = encodePathSegment(node.name)
+        return if (node.providerName.isNotBlank()) {
+            val encodedProvider = encodePathSegment(node.providerName)
+            "http://127.0.0.1:$controllerPort/providers/proxies/$encodedProvider/$encodedNode/healthcheck?timeout=$timeoutMs&url=$encodedTarget"
+        } else {
+            "http://127.0.0.1:$controllerPort/proxies/$encodedNode/delay?timeout=$timeoutMs&url=$encodedTarget"
+        }
+    }
 
     private val NodeSchemePrefixes = listOf(
         "vmess://", "vless://", "trojan://", "ss://", "ssr://",
@@ -923,8 +957,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
 
     private fun isStale(gen: Long): Boolean = operationGeneration.get() != gen
 
-    private fun encodePathSegment(raw: String): String =
-        URLEncoder.encode(raw, "UTF-8").replace("+", "%20")
+    private fun encodePathSegment(raw: String): String = ClashConfigBuilder.encodePathSegment(raw)
 
     fun selectNode(nodeName: String) {
         val currentCtrl = runtime.controllerPort
@@ -963,33 +996,50 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
             withContext(Dispatchers.Main) {
                 runtime = runtime.copy(testingLatency = true, errorText = null, failureKind = null)
             }
-            val gate = Semaphore(6)
-            val results = coroutineScope {
-                targets.map { node ->
-                    async {
-                        gate.withPermit {
-                            node.name to probeMihomoNodeDelay(ctrl, node.name)
+            // 1. 优先调用 Mihomo v1.19+ 原生策略组批量测速（GET /group/自动测速/delay），
+            //    完美支持 proxy-providers 节点、零路径转义风险，并同步刷新自动测速最快节点。
+            val groupProbe = probeMihomoGroupDelay(ctrl, ClashConfigBuilder.AUTO_GROUP)
+            val delayByName = LinkedHashMap<String, Int>()
+            var sampleError: String? = null
+
+            if (groupProbe.delays.isNotEmpty()) {
+                delayByName.putAll(groupProbe.delays)
+            } else {
+                // 2. 组测速全超时或报错时，回退至单节点 provider healthcheck（/providers/proxies/{provider}/{node}/healthcheck）获取逐节点延迟与真实报错详情
+                val gate = Semaphore(6)
+                val probeTargets = if (targets.size <= 16) targets else targets.take(16)
+                val results = coroutineScope {
+                    probeTargets.map { node ->
+                        async {
+                            gate.withPermit {
+                                node.name to probeMihomoNodeDelay(ctrl, node)
+                            }
                         }
-                    }
-                }.awaitAll().toMap()
+                    }.awaitAll().toMap()
+                }
+                results.forEach { (name, res) -> delayByName[name] = res.delayMs }
+                if (results.values.none { it.delayMs > 0 }) {
+                    sampleError = results.values.firstNotNullOfOrNull { it.errorDetail?.takeIf(String::isNotBlank) }
+                        ?: groupProbe.errorDetail
+                }
             }
+
             val autoNow = fetchGroupNow(ctrl, ClashConfigBuilder.AUTO_GROUP)
-            val allTimedOut = results.values.none { it.delayMs > 0 }
-            val sampleError = if (allTimedOut) {
-                results.values.firstNotNullOfOrNull { it.errorDetail?.takeIf(String::isNotBlank) }
-            } else null
             withContext(Dispatchers.Main) {
                 val updatedNodes = runtime.nodes.map { n ->
-                    if (n.isGroup) n else n.copy(delayMs = results[n.name]?.delayMs ?: -1)
+                    if (n.isGroup) n else n.copy(delayMs = delayByName[n.name]?.takeIf { it > 0 } ?: -1)
                 }.sortedWith(
                     compareBy<ProxyNodeInfo> { !it.isGroup }
                         .thenBy { if (it.isGroup) 0 else if ((it.delayMs ?: -1) > 0) 1 else 2 }
                         .thenBy { if (it.isGroup) 0 else (it.delayMs ?: Int.MAX_VALUE) },
                 )
+                val resolvedAuto = autoNow ?: runtime.resolvedAutoNode
+                val realCount = updatedNodes.count { !it.isGroup }
                 runtime = runtime.copy(
                     testingLatency = false,
                     nodes = updatedNodes,
-                    resolvedAutoNode = autoNow ?: runtime.resolvedAutoNode,
+                    resolvedAutoNode = resolvedAuto,
+                    statusText = buildRunningStatus(runtime.activeNode, resolvedAuto, realCount, runtime.mixedPort),
                     errorText = sampleError?.let { "全部节点测速超时：$it" },
                 )
             }
@@ -1728,6 +1778,43 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         controllerHttp.newCall(req).execute().use { it.isSuccessful }
     }.getOrDefault(false)
 
+    private data class ProviderNodeMeta(
+        val providerName: String,
+        val type: String,
+        val delayMs: Int?,
+    )
+
+    private fun readProviderNodesMeta(controllerPort: Int, secret: String): Map<String, ProviderNodeMeta> = runCatching {
+        val req = Request.Builder()
+            .url("http://127.0.0.1:$controllerPort/providers/proxies")
+            .header("Authorization", "Bearer $secret")
+            .build()
+        val body = controllerHttp.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching emptyMap()
+            resp.body?.string().orEmpty()
+        }
+        val providersObj = JSONObject(body).optJSONObject("providers") ?: return@runCatching emptyMap()
+        val result = LinkedHashMap<String, ProviderNodeMeta>()
+        val providerNames = providersObj.keys()
+        while (providerNames.hasNext()) {
+            val providerName = providerNames.next()
+            val providerObj = providersObj.optJSONObject(providerName) ?: continue
+            val proxiesArr = providerObj.optJSONArray("proxies") ?: continue
+            for (i in 0 until proxiesArr.length()) {
+                val item = proxiesArr.optJSONObject(i) ?: continue
+                val nodeName = item.optString("name").trim()
+                if (nodeName.isEmpty()) continue
+                val type = item.optString("type").trim()
+                val history = item.optJSONArray("history")
+                val lastDelay = if (history != null && history.length() > 0) {
+                    history.optJSONObject(history.length() - 1)?.optInt("delay", 0)?.takeIf { it > 0 }
+                } else null
+                result.putIfAbsent(nodeName, ProviderNodeMeta(providerName = providerName, type = type, delayMs = lastDelay))
+            }
+        }
+        result
+    }.getOrDefault(emptyMap())
+
     private fun readNodesFromController(controllerPort: Int, secret: String): List<ProxyNodeInfo> {
         val req = Request.Builder()
             .url("http://127.0.0.1:$controllerPort/proxies")
@@ -1740,19 +1827,28 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         val proxiesObj = JSONObject(body).optJSONObject("proxies") ?: return emptyList()
         val mainGroup = proxiesObj.optJSONObject(ClashConfigBuilder.MAIN_GROUP) ?: return emptyList()
         val all = mainGroup.optJSONArray("all") ?: return emptyList()
+        // Mihomo v1.19.29+ 不再把 proxy-providers 节点合入顶层 /proxies，需补充读取 /providers/proxies 获取协议类型与归属提供器
+        val providerMeta = readProviderNodesMeta(controllerPort, secret)
         val out = ArrayList<ProxyNodeInfo>(all.length())
         for (i in 0 until all.length()) {
             val name = all.optString(i).trim()
             if (name.isEmpty()) continue
             val detail = proxiesObj.optJSONObject(name)
-            val type = detail?.optString("type").orEmpty()
+            val meta = providerMeta[name]
+            val type = detail?.optString("type").orEmpty().ifBlank { meta?.type.orEmpty() }
             val isGroup = name == ClashConfigBuilder.AUTO_GROUP || name == ClashConfigBuilder.FALLBACK_GROUP ||
                 type.equals("URLTest", true) || type.equals("Fallback", true) || type.equals("Selector", true)
             val history = detail?.optJSONArray("history")
             val lastDelay = if (history != null && history.length() > 0) {
                 history.optJSONObject(history.length() - 1)?.optInt("delay", 0)?.takeIf { it > 0 }
-            } else null
-            out += ProxyNodeInfo(name = name, type = type, delayMs = lastDelay, isGroup = isGroup)
+            } else meta?.delayMs
+            out += ProxyNodeInfo(
+                name = name,
+                type = type,
+                delayMs = lastDelay,
+                isGroup = isGroup,
+                providerName = if (isGroup) "" else meta?.providerName.orEmpty(),
+            )
         }
         return out
     }
@@ -1774,6 +1870,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     }.getOrNull()
 
     private data class NodeDelayResult(val delayMs: Int, val errorDetail: String? = null)
+    private data class GroupDelayResult(val delays: Map<String, Int>, val errorDetail: String? = null)
 
     private fun resolveAndroidCaCertDir(): String = listOf(
         "/apex/com.android.conscrypt/cacerts",
@@ -1783,9 +1880,8 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         dir.isDirectory && (dir.list()?.isNotEmpty() == true)
     }.joinToString(File.pathSeparator)
 
-    private fun probeMihomoNodeDelay(controllerPort: Int, nodeName: String): NodeDelayResult = runCatching {
-        val encoded = encodePathSegment(nodeName)
-        val url = "http://127.0.0.1:$controllerPort/proxies/$encoded/delay?timeout=6000&url=http%3A%2F%2Fwww.gstatic.com%2Fgenerate_204"
+    private fun probeMihomoGroupDelay(controllerPort: Int, groupName: String): GroupDelayResult = runCatching {
+        val url = ClashConfigBuilder.buildGroupDelayUrl(controllerPort, groupName, timeoutMs = 6000)
         val req = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $sessionSecret")
@@ -1796,11 +1892,49 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                 val detail = runCatching { JSONObject(body).optString("message").trim() }.getOrNull()
                     ?.takeIf { it.isNotEmpty() }
                     ?: "HTTP ${resp.code}"
-                return@runCatching NodeDelayResult(-1, detail.take(120))
+                return@runCatching GroupDelayResult(emptyMap(), detail.take(120))
             }
-            val ms = JSONObject(body).optInt("delay", -1)
-            NodeDelayResult(ms, if (ms > 0) null else "测速无响应")
+            val obj = JSONObject(body)
+            val delays = LinkedHashMap<String, Int>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val ms = obj.optInt(k, -1)
+                if (ms > 0) delays[k] = ms
+            }
+            GroupDelayResult(delays, if (delays.isEmpty()) "测速无可用节点" else null)
         }
+    }.getOrElse { err ->
+        GroupDelayResult(emptyMap(), (err.message ?: "组测速请求异常").take(120))
+    }
+
+    private fun executeSingleDelayRequest(url: String): Pair<Int, NodeDelayResult> {
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $sessionSecret")
+            .build()
+        return controllerHttp.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val detail = runCatching { JSONObject(body).optString("message").trim() }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: "HTTP ${resp.code}"
+                resp.code to NodeDelayResult(-1, detail.take(120))
+            } else {
+                val ms = JSONObject(body).optInt("delay", -1)
+                resp.code to NodeDelayResult(ms, if (ms > 0) null else "测速无响应")
+            }
+        }
+    }
+
+    private fun probeMihomoNodeDelay(controllerPort: Int, node: ProxyNodeInfo): NodeDelayResult = runCatching {
+        val primaryUrl = ClashConfigBuilder.buildNodeDelayProbeUrl(controllerPort, node, timeoutMs = 6000)
+        val (code, res) = executeSingleDelayRequest(primaryUrl)
+        if (code != 404) return@runCatching res
+        // 兼容回退：若主接口返回 404，按归属情况切换到另一路由再试一次
+        val fallbackNode = if (node.providerName.isNotBlank()) node.copy(providerName = "") else node.copy(providerName = "sub_0")
+        val fallbackUrl = ClashConfigBuilder.buildNodeDelayProbeUrl(controllerPort, fallbackNode, timeoutMs = 6000)
+        executeSingleDelayRequest(fallbackUrl).second
     }.getOrElse { err ->
         NodeDelayResult(-1, (err.message ?: "测速请求异常").take(120))
     }

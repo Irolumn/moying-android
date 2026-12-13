@@ -640,4 +640,22 @@ class Tier2And3FeaturesTest {
         val visionUri = "vless://uuid@example.com:443?security=reality&flow=xtls-rprx-vision&sni=d1.awsstatic.com#JP"
         assertEquals(visionUri, ClashConfigBuilder.sanitizeNodeUri(visionUri))
     }
+
+    @Test
+    fun clashDelayUrls_useMihomoProviderAndGroupRoutesCorrectly() {
+        val groupUrl = ClashConfigBuilder.buildGroupDelayUrl(19090, ClashConfigBuilder.AUTO_GROUP, timeoutMs = 6000)
+        assertTrue(groupUrl.startsWith("http://127.0.0.1:19090/group/"))
+        assertTrue(groupUrl.contains("/delay?timeout=6000&url="))
+        assertFalse(groupUrl.contains("+"))
+
+        val providerNode = ProxyNodeInfo(name = "香港 CF", type = "Vless", providerName = "sub_0")
+        val providerUrl = ClashConfigBuilder.buildNodeDelayProbeUrl(19090, providerNode, timeoutMs = 6000)
+        assertTrue(providerUrl.startsWith("http://127.0.0.1:19090/providers/proxies/sub_0/"))
+        assertTrue(providerUrl.contains("%20CF/healthcheck?timeout=6000&url="))
+        assertFalse(providerUrl.contains("/proxies/%E9%A6%99"))
+
+        val directNode = ProxyNodeInfo(name = "HK-Direct", type = "Vless", providerName = "")
+        val directUrl = ClashConfigBuilder.buildNodeDelayProbeUrl(19090, directNode, timeoutMs = 5000)
+        assertTrue(directUrl.startsWith("http://127.0.0.1:19090/proxies/HK-Direct/delay?timeout=5000&url="))
+    }
 }
