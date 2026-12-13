@@ -206,6 +206,8 @@ internal fun MovieQuickActionOverlay(
     homeState: HomeState,
     onDismiss: () -> Unit,
     onPlay: (Movie) -> Unit,
+    onManageCollections: ((Movie) -> Unit)? = null,
+    onNotInterested: ((Movie) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var displayedQuickMovie by remember { mutableStateOf<Movie?>(null) }
@@ -259,12 +261,24 @@ internal fun MovieQuickActionOverlay(
                                 repository.setFavorite(target, !fav)
                                 onDismiss()
                             }, Modifier.fillMaxWidth(), primary = false)
+                            if (onManageCollections != null) {
+                                ActionButton("片库分组 / 收藏夹", {
+                                    onDismiss()
+                                    onManageCollections(target)
+                                }, Modifier.fillMaxWidth(), primary = false)
+                            }
                             if (repository.sources.any { it.id != homeState.sourceId }) {
                                 ActionButton("在其他片源搜索《${target.title}》", {
                                     onDismiss()
                                     homeState.recordSearchHistory(target.title)
                                     homeState.setQuery(target.title)
                                     homeState.searchOtherSources(repository)
+                                }, Modifier.fillMaxWidth(), primary = false)
+                            }
+                            if (onNotInterested != null) {
+                                ActionButton("不感兴趣（减少此类推荐）", {
+                                    onDismiss()
+                                    onNotInterested(target)
                                 }, Modifier.fillMaxWidth(), primary = false)
                             }
                         }

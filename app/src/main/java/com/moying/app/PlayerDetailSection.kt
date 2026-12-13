@@ -31,6 +31,7 @@ internal fun PlayerDetailSection(
     recordFor: (Episode) -> OfflineRecord?,
     progressFor: (Episode) -> EpisodeProgress?,
     onToggleFavorite: (() -> Unit)?,
+    onManageCollections: (() -> Unit)? = null,
     onOpenRoutes: () -> Unit,
     onToggleReverseEpisodes: () -> Unit,
     onToggleDownloadMode: () -> Unit,
@@ -61,9 +62,10 @@ internal fun PlayerDetailSection(
                         Modifier.fillMaxWidth().padding(Theme.Space.Large),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                     ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
                             WallpaperText(movie.title, style = Theme.Type.PageTitle, modifier = Modifier.weight(Theme.Size.Weight))
                             if (onToggleFavorite != null) FavoriteButton(isFavorite, onToggleFavorite)
+                            if (onManageCollections != null) PlayerChip("分组", onManageCollections, glass = true)
                             PlayerChip("换源", onOpenRoutes, glass = true)
                         }
                         val metaLine = listOf(movie.year, movie.region, movie.genres).filter { it.isNotBlank() }.joinToString(" / ")

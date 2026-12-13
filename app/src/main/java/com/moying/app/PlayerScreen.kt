@@ -5,6 +5,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -110,6 +111,7 @@ fun PlayerScreen(
     routesOverride: List<PlaybackRoute>? = null,
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
+    onManageCollections: (() -> Unit)? = null,
     appearance: AppAppearanceState? = null,
     pipMode: Boolean = false,
     onEnterPip: (() -> Unit)? = null,
@@ -218,6 +220,13 @@ fun PlayerScreen(
     }
     val scope = rememberCoroutineScope()
     val offlineCache = remember(context) { OfflineCacheManager.get(context.applicationContext) }
+    val watchStats = remember(context) { WatchStatsStore.get(context.applicationContext) }
+    val bookmarkStore = remember(context) { MomentBookmarksStore.get(context.applicationContext) }
+    val frameCapturer = remember { VideoFrameCapturer() }
+    val failoverTracker = remember(movie.id, episode) { AutoSourceFailoverTracker() }
+    LaunchedEffect(movie.id, routeId, episode) {
+        failoverTracker.markCurrentTried(movie.id, routeId)
+    }
     val offlineState = offlineCache.state
     var cacheNotice by remember { mutableStateOf<String?>(null) }
     val currentIndex = episodes.indexOfFirst { it.number == episode }
@@ -228,8 +237,12 @@ fun PlayerScreen(
     val introReference = nextIntroReference
         ?: episodes.getOrNull(currentIndex - 1)?.takeIf { it.url.isNotBlank() && it.url != currentUrl }
     val playbackKey = ContentCacheKey.root(movie.id, routeId, episode)
+    var autoSwitchingSource by remember(playbackKey) { mutableStateOf(false) }
+    var autoSwitchCancelToken by remember(playbackKey) { mutableIntStateOf(0) }
+    var capturingMoment by remember(playbackKey) { mutableStateOf(false) }
     val previewTime = remember(playbackKey, active, fullscreen) { mutableStateOf<Long?>(null) }
     var externalSubtitle by remember(playbackKey) { mutableStateOf<SubtitleTrack?>(null) }
+    var secondarySubtitle by remember(playbackKey) { mutableStateOf<SubtitleTrack?>(null) }
     var subtitleNotice by remember(playbackKey) { mutableStateOf<String?>(null) }
     var subtitleStyle by remember(context) { mutableStateOf(SubtitleStylePreferences.read(context)) }
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -241,14 +254,57 @@ fun PlayerScreen(
                 loaded.onSuccess { track ->
                     externalSubtitle = track
                     subtitleNotice = null
-                    feedback = GestureFeedback("已加载字幕：${track.name}")
+                    feedback = GestureFeedback("已加载主字幕：${track.name}")
                 }.onFailure { err ->
                     subtitleNotice = err.message ?: "无法解析字幕文件"
                 }
             }
         }
     }
-    val hasActiveSubtitle = externalSubtitle != null || controller.embeddedSubtitleTracks.any { it.selected }
+    val secondarySubtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val loaded = runCatching {
+                    withContext(Dispatchers.IO) { SubtitleParser.loadFromUri(context, uri) }
+                }
+                loaded.onSuccess { track ->
+                    secondarySubtitle = track
+                    subtitleNotice = null
+                    feedback = GestureFeedback("已加载副字幕：${track.name}")
+                }.onFailure { err ->
+                    subtitleNotice = err.message ?: "无法解析副字幕文件"
+                }
+            }
+        }
+    }
+    var danmakuConfig by remember(context) { mutableStateOf(DanmakuPreferences.read(context)) }
+    var danmakuTrack by remember(playbackKey) { mutableStateOf<DanmakuTrack?>(null) }
+    var danmakuNotice by remember(playbackKey) { mutableStateOf<String?>(null) }
+    var danmakuSearching by remember(playbackKey) { mutableStateOf(false) }
+    var danmakuCandidates by remember(movie.id) { mutableStateOf<List<DanmakuEpisodeCandidate>>(emptyList()) }
+    val danmakuPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val loaded = runCatching {
+                    withContext(Dispatchers.IO) { DanmakuParser.loadFromUri(context, uri) }
+                }
+                loaded.onSuccess { track ->
+                    danmakuTrack = track
+                    danmakuNotice = "已加载本地弹幕：${track.items.size} 条"
+                    if (!danmakuConfig.enabled) {
+                        danmakuConfig = danmakuConfig.copy(enabled = true)
+                        DanmakuPreferences.write(context, danmakuConfig)
+                    }
+                    feedback = GestureFeedback("已加载 ${track.items.size} 条弹幕")
+                }.onFailure { err ->
+                    danmakuNotice = err.message ?: "无法解析弹幕文件"
+                }
+            }
+        }
+    }
+    val hasActiveSubtitle = externalSubtitle != null || secondarySubtitle != null || controller.embeddedSubtitleTracks.any { it.selected }
+    val danmakuActive = danmakuTrack != null && danmakuConfig.enabled
+    val movieBookmarks = bookmarkStore.forMovie(movie.id)
     val needsResolution = currentEpisode?.resolver != null
     val canResolve = !needsResolution || playbackSession.isForeground(playbackOwner)
     var dlnaDevices by remember { mutableStateOf<List<DlnaDevice>>(emptyList()) }
@@ -393,15 +449,19 @@ fun PlayerScreen(
     val animatedTopGlow by animateColorAsState(rawTopGlow, ambientSpec, label = "ambient-top-glow")
     val animatedBottomGlow by animateColorAsState(rawBottomGlow, ambientSpec, label = "ambient-bottom-glow")
 
-    // 进度条 10% 刻度与片头结束/片尾跳过触感点及视觉标记。
+    // 进度条 10% 刻度、片头/片尾标记与精彩片段书签视觉标记。
     val introEndMillis = if (introRule.endMillis > 0L) introRule.endMillis else (detectedIntro?.endMillis ?: 0L)
-    val seekMarkers = remember(knownDuration, introEndMillis, introRule.outroSkipMillis) {
+    val episodeBookmarkFractions = remember(bookmarkStore.bookmarks, movie.id, episode, knownDuration) {
+        MomentBookmarksLogic.markerFractionsFor(bookmarkStore.bookmarks, movie.id, episode, knownDuration)
+    }
+    val seekMarkers = remember(knownDuration, introEndMillis, introRule.outroSkipMillis, episodeBookmarkFractions) {
         if (knownDuration <= Playback.Start) emptyList() else buildList {
             if (introEndMillis in 1L until knownDuration) add((introEndMillis.toFloat() / knownDuration).coerceIn(0.01f, 0.99f))
             if (introRule.outroSkipMillis in 1L until knownDuration) {
                 add(((knownDuration - introRule.outroSkipMillis).toFloat() / knownDuration).coerceIn(0.01f, 0.99f))
             }
-        }
+            addAll(episodeBookmarkFractions)
+        }.distinct().sorted()
     }
     val seekDetents = remember(seekMarkers) {
         (1..9).map { it / 10f } + seekMarkers
@@ -949,27 +1009,147 @@ fun PlayerScreen(
         loadedPlaybackKey = playbackKey
         val next = nextEpisode?.takeIf { it.resolver == null }
         var lastSave = Playback.Start
-        while (true) {
-            refreshProgress()
-            if (controller.isPlaying && !controller.isBuffering &&
-                loadedPlaybackKey == latestPlaybackKey && loadedPlaybackKey == playbackSession.selection?.key) {
-                if (!introChecked) {
-                    introChecked = true
-                    if (introRule.endMillis > 0L && introRule.automatic) skipIntro()
+        var lastStatsUptime = SystemClock.uptimeMillis()
+        var statsAccumMillis = 0L
+        try {
+            while (true) {
+                refreshProgress()
+                val nowUptime = SystemClock.uptimeMillis()
+                val stepMs = (nowUptime - lastStatsUptime).coerceIn(0L, 2_000L)
+                lastStatsUptime = nowUptime
+                if (controller.isPlaying && !controller.isBuffering && activeNow.value) {
+                    statsAccumMillis += stepMs
+                    if (statsAccumMillis >= 10_000L) {
+                        val flushSec = statsAccumMillis / 1_000L
+                        statsAccumMillis %= 1_000L
+                        watchStats.recordPlaybackSeconds(displayMovie, flushSec)
+                    }
                 }
-                if (introRule.endMillis == 0L && introRule.automatic && !detectedIntroSkipped &&
-                    detectedIntro?.canSkip(position, knownDuration) == true) {
-                    skipIntro()
+                if (controller.isPlaying && !controller.isBuffering &&
+                    loadedPlaybackKey == latestPlaybackKey && loadedPlaybackKey == playbackSession.selection?.key) {
+                    if (!introChecked) {
+                        introChecked = true
+                        if (introRule.endMillis > 0L && introRule.automatic) skipIntro()
+                    }
+                    if (introRule.endMillis == 0L && introRule.automatic && !detectedIntroSkipped &&
+                        detectedIntro?.canSkip(position, knownDuration) == true) {
+                        skipIntro()
+                    }
+                }
+                if (!nextIntroRunning) {
+                    playbackSession.preload(RetainedPlayback(movie.id, routeId, nextEpisode?.number ?: episode,
+                        next?.url.orEmpty(), next?.headers.orEmpty()))
+                }
+                if (controller.isPlaying && System.currentTimeMillis() - lastSave >= Theme.Motion.HistorySaveMillis) {
+                    saveProgress(); lastSave = System.currentTimeMillis()
+                }
+                delay(Theme.Motion.PlayerPollMillis)
+            }
+        } finally {
+            if (statsAccumMillis >= 3_000L) {
+                watchStats.recordPlaybackSeconds(displayMovie, statsAccumMillis / 1_000L)
+            }
+        }
+    }
+    // 流畅播放满 18 秒后重置自动换源计数，避免偶发抖动消耗后续容错机会。
+    LaunchedEffect(playbackKey, controller.isPlaying, controller.isBuffering, active, effectiveResolutionError, controller.errorMessage) {
+        if (active && controller.isPlaying && !controller.isBuffering && effectiveResolutionError == null && controller.errorMessage == null) {
+            delay(AutoSourceFailoverTracker.HealthyResetMillis)
+            if (activeNow.value && controller.isPlaying && !controller.isBuffering) {
+                failoverTracker.markPlaybackHealthy(movie.id, routeId)
+            }
+        }
+    }
+    suspend fun runAutoFailover(reasonLabel: String) {
+        if (appearance?.autoSwitchSource != true || !activeNow.value || pipMode || routesOverride != null || autoSwitchingSource) return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (!failoverTracker.canTrigger(nowElapsed)) return
+        failoverTracker.markCurrentTried(movie.id, routeId)
+        val resumePos = maxOf(position, controller.getPosition()).coerceAtLeast(Playback.Start)
+        val nextRouteMatch = failoverTracker.selectFallbackRoute(currentEpisode, routes)
+        if (nextRouteMatch != null) {
+            failoverTracker.recordAttempt(nowElapsed)
+            saveProgress()
+            loadedPlaybackKey = null
+            resolutionError = null
+            position = resumePos
+            episode = nextRouteMatch.episode.number
+            routeId = nextRouteMatch.route.id
+            feedback = GestureFeedback("${reasonLabel}，已自动切至「${nextRouteMatch.route.name}」并恢复进度")
+            return
+        }
+        if (onSwitchMovie == null) return
+        failoverTracker.recordAttempt(nowElapsed)
+        autoSwitchingSource = true
+        var switched = false
+        try {
+            val found = kotlinx.coroutines.CompletableDeferred<Triple<Movie, PlaybackRoute, Episode>?>()
+            kotlinx.coroutines.coroutineScope {
+                val searchJob = launch {
+                    try {
+                        repository.findAlternatives(movie.id) { batch ->
+                            if (!found.isCompleted) {
+                                val pick = failoverTracker.selectFallbackMovie(currentEpisode, batch, repository::getPlaybackRoutes)
+                                if (pick != null) found.complete(pick)
+                            }
+                        }
+                        if (!found.isCompleted) found.complete(null)
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: Exception) {
+                        if (!found.isCompleted) found.complete(null)
+                    }
+                }
+                val pick = found.await()
+                searchJob.cancel()
+                if (pick != null && activeNow.value) {
+                    val (altMovie, altRoute, altEpisode) = pick
+                    switched = true
+                    saveProgress()
+                    val sourceLabel = altMovie.sourceCredit.substringAfter("片源：").substringBefore('·').trim().ifBlank { altRoute.name }
+                    feedback = GestureFeedback("${reasonLabel}，已自动切换至「$sourceLabel」并恢复进度")
+                    onSwitchMovie(
+                        altMovie,
+                        WatchHistory(
+                            altMovie.id,
+                            altEpisode.number,
+                            resumePos,
+                            knownDuration.takeIf { it > Playback.Start } ?: altMovie.durationMillis,
+                            System.currentTimeMillis(),
+                            routeId = altRoute.id,
+                        ),
+                    )
                 }
             }
-            if (!nextIntroRunning) {
-                playbackSession.preload(RetainedPlayback(movie.id, routeId, nextEpisode?.number ?: episode,
-                    next?.url.orEmpty(), next?.headers.orEmpty()))
+        } catch (c: CancellationException) {
+            throw c
+        } finally {
+            autoSwitchingSource = false
+            if (!switched && activeNow.value) {
+                feedback = GestureFeedback("暂未找到更优可用线路，可手动换源")
             }
-            if (controller.isPlaying && System.currentTimeMillis() - lastSave >= Theme.Motion.HistorySaveMillis) {
-                saveProgress(); lastSave = System.currentTimeMillis()
-            }
-            delay(Theme.Motion.PlayerPollMillis)
+        }
+    }
+    // 故障触发 1：解析或播放报错时延迟 1.4 秒自动尝试换源并恢复进度。
+    LaunchedEffect(effectiveResolutionError, controller.errorMessage, playbackKey, active, appearance?.autoSwitchSource, autoSwitchCancelToken) {
+        val err = effectiveResolutionError ?: controller.errorMessage
+        if (!active || pipMode || resolving || err == null || appearance?.autoSwitchSource != true) return@LaunchedEffect
+        delay(AutoSourceFailoverTracker.ErrorTriggerDelayMillis)
+        if (activeNow.value && (effectiveResolutionError != null || controller.errorMessage != null)) {
+            runAutoFailover("线路失效")
+        }
+    }
+    // 故障触发 2：连续缓冲卡顿超过 12 秒且进度未推进时自动尝试换源。
+    LaunchedEffect(controller.isBuffering, controller.isPlaying, controller.playbackRequested, playbackKey, active, appearance?.autoSwitchSource, autoSwitchCancelToken) {
+        if (!active || pipMode || resolving || appearance?.autoSwitchSource != true) return@LaunchedEffect
+        if (!controller.playbackRequested || !controller.isBuffering || controller.isPlaying) return@LaunchedEffect
+        if (effectiveResolutionError != null || controller.errorMessage != null) return@LaunchedEffect
+        val startPos = controller.getPosition()
+        delay(AutoSourceFailoverTracker.StallThresholdMillis)
+        if (activeNow.value && controller.playbackRequested && controller.isBuffering && !controller.isPlaying &&
+            controller.getPosition() <= startPos + 500L
+        ) {
+            runAutoFailover("持续卡顿")
         }
     }
     DisposableEffect(movie.id, playbackOwner, active) {
@@ -985,7 +1165,7 @@ fun PlayerScreen(
     // 跨竖屏、全屏、平板分栏与系统画中画共享同一份 VideoSurface 组合身份，旋转/切布局绝不销毁重建 SurfaceView。
     val movableVideoSurface = remember(controller) {
         movableContentOf<Modifier, VideoBackdrop?> { surfaceModifier, surfaceBackdrop ->
-            VideoSurface(controller, surfaceModifier, surfaceBackdrop)
+            VideoSurface(controller, surfaceModifier, surfaceBackdrop, frameCapturer)
         }
     }
     val engineStatusLabel = if (controller.multiStreamBuffering) {
@@ -1154,11 +1334,27 @@ fun PlayerScreen(
                     }
                 } else null,
             )
-            val activeSubtitleText = externalSubtitle?.activeTextAt(position, subtitleStyle.offsetMillis)
-                ?: controller.activeEmbeddedCueText
+            if (!heroOpeningActive && !pipMode) {
+                DanmakuOverlay(
+                    track = danmakuTrack,
+                    config = danmakuConfig,
+                    positionMillis = position,
+                    isPlaying = controller.isPlaying && !controller.isBuffering,
+                    active = active,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+            val (activePrimarySubtitle, activeSecondarySubtitle) = resolveDualSubtitleTexts(
+                primaryExternal = externalSubtitle,
+                secondaryExternal = secondarySubtitle,
+                embeddedCueText = controller.activeEmbeddedCueText,
+                positionMillis = position,
+                style = subtitleStyle,
+            )
             if (!heroOpeningActive && !pipMode) {
                 SubtitleOverlay(
-                    text = activeSubtitleText,
+                    text = activePrimarySubtitle,
+                    secondaryText = activeSecondarySubtitle,
                     style = subtitleStyle,
                     controlsVisible = playbackControlsVisible,
                     fullscreen = fullscreen,
@@ -1177,6 +1373,12 @@ fun PlayerScreen(
                 bufferingBytesPerSecond = controller.bufferingBytesPerSecond,
                 currentEngine = controller.engine,
                 reducedMotion = reducedMotion,
+                autoSwitching = autoSwitchingSource,
+                onCancelAutoSwitch = {
+                    autoSwitchingSource = false
+                    autoSwitchCancelToken++
+                    feedback = GestureFeedback("已取消自动换源")
+                },
                 onRetry = ::playOrRetry,
                 onSwitchSource = { togglePanel("换源") },
                 onSwitchFallbackEngine = { fallbackEngine ->
@@ -1233,6 +1435,8 @@ fun PlayerScreen(
                 onToggleFavorite = onToggleFavorite,
                 castActive = castDevice != null,
                 onOpenCast = { togglePanel(CastPanel) },
+                bookmarkCount = movieBookmarks.size,
+                onOpenBookmarks = { togglePanel(MomentBookmarkPanel) },
                 scaleModeLabel = scaleMode.label,
                 onCycleScale = { selectScale(scaleMode.next()) },
                 sleepTimerLabel = sleepTimerLabel,
@@ -1256,6 +1460,8 @@ fun PlayerScreen(
                 seekMarkers = seekMarkers,
                 onSeekPreview = { previewTime.value = it },
                 hasActiveSubtitle = hasActiveSubtitle,
+                danmakuActive = danmakuActive,
+                bookmarkCount = movieBookmarks.size,
                 castActive = castDevice != null,
                 reducedMotion = reducedMotion,
                 onSeek = ::seekTo,
@@ -1268,6 +1474,8 @@ fun PlayerScreen(
                 onOpenPanel = { togglePanel(it) },
                 onToggleFullscreen = onFullscreen,
                 onOpenSubtitle = { togglePanel(SubtitlePanel) },
+                onOpenDanmaku = { togglePanel(DanmakuPanel) },
+                onOpenBookmarks = { togglePanel(MomentBookmarkPanel) },
                 onOpenCast = { togglePanel(CastPanel) },
             )
             val showAutoNext = active && !locked && autoNextCountdown != null && nextEpisode != null && panel == null
@@ -1361,6 +1569,7 @@ fun PlayerScreen(
                     )
                     SubtitlePanel -> SubtitleAndTracksPanelContent(
                         externalTrack = externalSubtitle,
+                        secondaryTrack = secondarySubtitle,
                         externalNotice = subtitleNotice,
                         audioTracks = controller.audioTracks,
                         embeddedSubtitles = controller.embeddedSubtitleTracks,
@@ -1369,6 +1578,16 @@ fun PlayerScreen(
                         onClearExternal = {
                             externalSubtitle = null
                             subtitleNotice = null
+                        },
+                        onImportSecondary = { secondarySubtitlePicker.launch(arrayOf("*/*")) },
+                        onClearSecondary = {
+                            secondarySubtitle = null
+                            subtitleNotice = null
+                        },
+                        onSeekToCue = { targetMs ->
+                            seekTo(targetMs)
+                            panel = null
+                            feedback = GestureFeedback("台词定位 · ${formatTime(targetMs)}")
                         },
                         onSelectAudio = { option ->
                             controller.selectAudioTrack(option)
@@ -1381,6 +1600,169 @@ fun PlayerScreen(
                         onStyleChange = { updated ->
                             subtitleStyle = updated
                             SubtitleStylePreferences.write(context, updated)
+                        },
+                    )
+                    DanmakuPanel -> DanmakuPanelContent(
+                        movieTitle = displayMovie.title,
+                        track = danmakuTrack,
+                        notice = danmakuNotice,
+                        config = danmakuConfig,
+                        searching = danmakuSearching,
+                        candidates = danmakuCandidates,
+                        onConfigChange = { updated ->
+                            danmakuConfig = updated
+                            DanmakuPreferences.write(context, updated)
+                        },
+                        onImportLocal = { danmakuPicker.launch(arrayOf("*/*")) },
+                        onClearTrack = {
+                            danmakuTrack = null
+                            danmakuNotice = "已清除当前弹幕"
+                        },
+                        onSearchOnline = { serverUrl, keyword ->
+                            if (!danmakuSearching) {
+                                danmakuSearching = true
+                                danmakuNotice = "正在搜索兼容弹幕源…"
+                                scope.launch {
+                                    val res = runCatching {
+                                        withContext(Dispatchers.IO) { DanmakuSourceClient.searchEpisodes(serverUrl, keyword) }
+                                    }
+                                    res.onSuccess { list ->
+                                        danmakuCandidates = list
+                                        danmakuNotice = if (list.isEmpty()) "未搜到匹配剧集，可换关键词或粘贴直链" else "找到 ${list.size} 个匹配剧集"
+                                    }.onFailure { err ->
+                                        danmakuNotice = err.message ?: "连接第三方弹幕源失败"
+                                    }
+                                    danmakuSearching = false
+                                }
+                            }
+                        },
+                        onLoadDirectUrl = { url ->
+                            if (!danmakuSearching) {
+                                danmakuSearching = true
+                                danmakuNotice = "正在拉取弹幕文件…"
+                                scope.launch {
+                                    val res = runCatching {
+                                        withContext(Dispatchers.IO) { DanmakuSourceClient.fetchDirectUrl(url) }
+                                    }
+                                    res.onSuccess { track ->
+                                        danmakuTrack = track
+                                        danmakuNotice = "已加载 ${track.items.size} 条弹幕"
+                                        if (!danmakuConfig.enabled) {
+                                            danmakuConfig = danmakuConfig.copy(enabled = true)
+                                            DanmakuPreferences.write(context, danmakuConfig)
+                                        }
+                                        feedback = GestureFeedback("已加载 ${track.items.size} 条弹幕")
+                                    }.onFailure { err ->
+                                        danmakuNotice = err.message ?: "拉取弹幕失败"
+                                    }
+                                    danmakuSearching = false
+                                }
+                            }
+                        },
+                        onSelectCandidate = { serverUrl, candidate ->
+                            if (!danmakuSearching) {
+                                danmakuSearching = true
+                                danmakuNotice = "正在加载「${candidate.episodeTitle}」弹幕…"
+                                scope.launch {
+                                    val res = runCatching {
+                                        withContext(Dispatchers.IO) { DanmakuSourceClient.fetchEpisodeComments(serverUrl, candidate) }
+                                    }
+                                    res.onSuccess { track ->
+                                        danmakuTrack = track
+                                        danmakuNotice = "已加载 ${track.items.size} 条弹幕"
+                                        if (!danmakuConfig.enabled) {
+                                            danmakuConfig = danmakuConfig.copy(enabled = true)
+                                            DanmakuPreferences.write(context, danmakuConfig)
+                                        }
+                                        feedback = GestureFeedback("已加载 ${track.items.size} 条弹幕")
+                                    }.onFailure { err ->
+                                        danmakuNotice = err.message ?: "获取剧集弹幕失败"
+                                    }
+                                    danmakuSearching = false
+                                }
+                            }
+                        },
+                    )
+                    MomentBookmarkPanel -> MomentBookmarksPanelContent(
+                        movieId = movie.id,
+                        currentEpisode = episode,
+                        currentPositionMillis = position,
+                        allBookmarks = bookmarkStore.bookmarks,
+                        capturing = capturingMoment,
+                        onCaptureMoment = { note ->
+                            if (!capturingMoment) {
+                                capturingMoment = true
+                                refreshProgress()
+                                val snapPos = position.coerceAtLeast(Playback.Start)
+                                val snapDur = knownDuration
+                                val snapEp = episode
+                                val snapEpName = currentEpisode?.name.orEmpty()
+                                val snapRouteId = routeId
+                                val snapKey = playbackKey
+                                val snapUrl = castMediaUrl
+                                val snapHeaders = castMediaHeaders
+                                scope.launch {
+                                    try {
+                                        val frame = frameCapturer.captureFrame()
+                                            ?: snapUrl?.let { extractPreview(context.applicationContext, snapKey, it, snapHeaders, snapPos) }
+                                        val saved = withContext(Dispatchers.IO) {
+                                            bookmarkStore.saveMoment(
+                                                movie = displayMovie,
+                                                routeId = snapRouteId,
+                                                episode = snapEp,
+                                                episodeName = snapEpName,
+                                                positionMillis = snapPos,
+                                                durationMillis = snapDur,
+                                                note = note,
+                                                frameBitmap = frame,
+                                            )
+                                        }
+                                        frame?.recycle()
+                                        feedback = GestureFeedback("已收藏瞬间 · ${formatTime(saved.positionMillis)}")
+                                    } finally {
+                                        capturingMoment = false
+                                    }
+                                }
+                            }
+                        },
+                        onJumpToMoment = { item ->
+                            panel = null
+                            if (item.movieId == movie.id) {
+                                if (item.episode == episode && (item.routeId == null || item.routeId == routeId)) {
+                                    seekTo(item.positionMillis)
+                                } else {
+                                    saveProgress()
+                                    loadedPlaybackKey = null
+                                    if (item.routeId != null && routes.any { it.id == item.routeId }) {
+                                        routeId = item.routeId
+                                    }
+                                    episode = item.episode
+                                    position = item.positionMillis
+                                }
+                                feedback = GestureFeedback("已跳转 · ${formatTime(item.positionMillis)}")
+                            } else if (onSwitchMovie != null) {
+                                val targetMovie = repository.getMovie(item.movieId)
+                                if (targetMovie != null) {
+                                    saveProgress()
+                                    onSwitchMovie(
+                                        targetMovie,
+                                        WatchHistory(
+                                            targetMovie.id,
+                                            item.episode,
+                                            item.positionMillis,
+                                            item.durationMillis,
+                                            System.currentTimeMillis(),
+                                            routeId = item.routeId,
+                                        ),
+                                    )
+                                } else {
+                                    feedback = GestureFeedback("该影片已不在本地记录中")
+                                }
+                            }
+                        },
+                        onDeleteMoment = { item ->
+                            bookmarkStore.deleteBookmark(item.id)
+                            feedback = GestureFeedback("已删除精彩书签")
                         },
                     )
                     CastPanel -> DlnaCastPanelContent(
@@ -1618,6 +2000,10 @@ fun PlayerScreen(
                     onIntroSettings = { togglePanel(IntroSettingsPanel) },
                     onSubtitle = { togglePanel(SubtitlePanel) },
                     subtitleActive = hasActiveSubtitle,
+                    onDanmaku = { togglePanel(DanmakuPanel) },
+                    danmakuActive = danmakuActive,
+                    onBookmarks = { togglePanel(MomentBookmarkPanel) },
+                    bookmarkCount = movieBookmarks.size,
                     onCast = { togglePanel(CastPanel) },
                     castActive = castDevice != null,
                 )
@@ -1642,6 +2028,7 @@ fun PlayerScreen(
                 recordFor = ::recordFor,
                 progressFor = ::progressFor,
                 onToggleFavorite = onToggleFavorite,
+                onManageCollections = onManageCollections,
                 onOpenRoutes = { togglePanel("换源") },
                 onToggleReverseEpisodes = { reverseEpisodes = !reverseEpisodes },
                 onToggleDownloadMode = { downloadMode = !downloadMode },

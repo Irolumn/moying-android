@@ -181,6 +181,10 @@ internal fun PlaybackControls(
     onIntroSettings: (() -> Unit)? = null,
     onSubtitle: (() -> Unit)? = null,
     subtitleActive: Boolean = false,
+    onDanmaku: (() -> Unit)? = null,
+    danmakuActive: Boolean = false,
+    onBookmarks: (() -> Unit)? = null,
+    bookmarkCount: Int = 0,
     onCast: (() -> Unit)? = null,
     castActive: Boolean = false,
 ) {
@@ -265,6 +269,10 @@ internal fun PlaybackControls(
                     val useGlassPills = !fullscreen && wideSingleRow
                     PlayerChip("${speed}×", onSpeed, selected = abs(speed - 1f) > 0.01f, glass = useGlassPills)
                     onSubtitle?.let { PlayerChip("字幕", it, selected = subtitleActive, glass = useGlassPills) }
+                    onDanmaku?.let { PlayerChip("弹幕", it, selected = danmakuActive, glass = useGlassPills) }
+                    onBookmarks?.let {
+                        PlayerChip(if (bookmarkCount > 0) "书签 $bookmarkCount" else "书签", it, selected = bookmarkCount > 0, glass = useGlassPills)
+                    }
                     onCast?.let { PlayerChip("投屏", it, selected = castActive, glass = useGlassPills) }
                     onIntroSettings?.let { PlayerChip("片头", it, glass = useGlassPills) }
                     if (fullscreen) {
@@ -366,28 +374,40 @@ internal fun PlaybackControls(
                 )
                 val portraitPillGap = if (controlsWidth >= 380.dp) Theme.Space.Small else 6.dp
                 Row(
-                    Modifier.fillMaxWidth().height(36.dp),
+                    Modifier.fillMaxWidth().height(36.dp).horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(portraitPillGap),
                 ) {
                     val speedSelected = abs(speed - 1f) > 0.01f
-                    val speedLabel = when {
-                        onCast == null || controlsWidth >= 420.dp -> "倍速 ${speed}×"
-                        speedSelected -> "${speed}×"
-                        else -> "倍速"
-                    }
+                    val speedLabel = if (speedSelected) "${speed}×" else "倍速"
                     PortraitControlPill(
                         text = speedLabel,
                         selected = speedSelected,
                         onClick = onSpeed,
-                        modifier = Modifier.weight(Theme.Size.Weight),
+                        modifier = Modifier.widthIn(min = 58.dp),
                     )
                     onSubtitle?.let { openSubtitle ->
                         PortraitControlPill(
                             text = "字幕",
                             selected = subtitleActive,
                             onClick = openSubtitle,
-                            modifier = Modifier.weight(Theme.Size.Weight),
+                            modifier = Modifier.widthIn(min = 56.dp),
+                        )
+                    }
+                    onDanmaku?.let { openDanmaku ->
+                        PortraitControlPill(
+                            text = "弹幕",
+                            selected = danmakuActive,
+                            onClick = openDanmaku,
+                            modifier = Modifier.widthIn(min = 56.dp),
+                        )
+                    }
+                    onBookmarks?.let { openBookmarks ->
+                        PortraitControlPill(
+                            text = if (bookmarkCount > 0) "书签 $bookmarkCount" else "书签",
+                            selected = bookmarkCount > 0,
+                            onClick = openBookmarks,
+                            modifier = Modifier.widthIn(min = 58.dp),
                         )
                     }
                     onCast?.let { openCast ->
@@ -395,7 +415,7 @@ internal fun PlaybackControls(
                             text = "投屏",
                             selected = castActive,
                             onClick = openCast,
-                            modifier = Modifier.weight(Theme.Size.Weight),
+                            modifier = Modifier.widthIn(min = 56.dp),
                         )
                     }
                     onIntroSettings?.let { introSettings ->
@@ -403,7 +423,7 @@ internal fun PlaybackControls(
                             text = "片头",
                             selected = false,
                             onClick = introSettings,
-                            modifier = Modifier.weight(Theme.Size.Weight),
+                            modifier = Modifier.widthIn(min = 56.dp),
                         )
                     }
                     onSleepTimer?.let { sleepTimer ->
@@ -411,7 +431,7 @@ internal fun PlaybackControls(
                             text = sleepTimerLabel ?: "定时",
                             selected = sleepTimerLabel != null,
                             onClick = sleepTimer,
-                            modifier = Modifier.weight(Theme.Size.Weight),
+                            modifier = Modifier.widthIn(min = 56.dp),
                         )
                     }
                 }
@@ -470,9 +490,9 @@ private fun PortraitControlPill(
         },
     ) {
         Box(
-            Modifier.fillMaxSize()
+            Modifier.fillMaxHeight()
                 .hapticClickable(pressScale = false, onClick = onClick)
-                .padding(horizontal = 6.dp),
+                .padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             AppText(

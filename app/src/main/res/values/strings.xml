@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_resume_label">墨映 · 最近观看</string>
+    <string name="widget_resume_description">在桌面直接显示最近观看的影片与续播进度，点击一键继续播放</string>
+</resources>

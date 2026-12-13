@@ -1,5 +1,6 @@
 package com.moying.app
 
+import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.ComponentCallbacks2
 import android.content.Intent
@@ -89,6 +90,7 @@ class MainActivity : ComponentActivity() {
     private var floatingTitle = ""
     private var floatingAccentColor = 0xFF7EAEFF.toInt()
     private var openPlayerOnResume by mutableStateOf(false)
+    private var pendingOpenMovieId by mutableStateOf<String?>(null)
     private var returningFromFloating by mutableStateOf(false)
     private var hardwareKeyPlaybackActive = false
 
@@ -162,6 +164,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleExternalOpenIntent(intent)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.Transparent.toArgb()), navigationBarStyle = SystemBarStyle.dark(Theme.Colors.Surface.toArgb()))
         setContent { MoyingApp() }
     }
@@ -172,6 +175,12 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(ExtraReturnFromFloating, false)) {
             openPlayerOnResume = true
         }
+        handleExternalOpenIntent(intent)
+    }
+
+    private fun handleExternalOpenIntent(intent: Intent?) {
+        val targetId = intent?.getStringExtra(ExtraOpenMovieId)?.takeIf { it.isNotBlank() } ?: return
+        pendingOpenMovieId = targetId
     }
 
     override fun onUserLeaveHint() {
@@ -296,6 +305,10 @@ class MainActivity : ComponentActivity() {
         }
         val appearance = rememberAppAppearance(applicationContext)
         val offlineCache = remember { OfflineCacheManager.get(applicationContext) }
+        val collectionsStore = remember { LibraryCollectionsStore.get(applicationContext) }
+        val watchStatsStore = remember { WatchStatsStore.get(applicationContext) }
+        val recommendationFeedback = remember { RecommendationFeedbackStore.get(applicationContext) }
+        val momentBookmarksStore = remember { MomentBookmarksStore.get(applicationContext) }
         val reducedMotion = rememberReducedMotion()
         val heroTransition = rememberHeroTransitionState()
         val density = LocalDensity.current
@@ -327,17 +340,38 @@ class MainActivity : ComponentActivity() {
         var backupStatus by remember { mutableStateOf<String?>(null) }
         var pendingRestoreBackup by remember { mutableStateOf<AppBackupSnapshot?>(null) }
         val toastHost = remember { ToastHostState() }
-        LaunchedEffect(hostStarted, appearance.checkFavorites) {
+        val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) toastHost.show("未授予通知权限，追剧更新将仅在应用内提醒")
+        }
+        LaunchedEffect(hostStarted, appearance.checkFavorites, appearance.seriesNotify) {
             if (hostStarted && appearance.checkFavorites && hasUnmeteredConnection()) {
                 delay(2500L)
-                repository.refreshFavorites(automatic = true)?.let {
-                    if (it.updated.isNotEmpty()) toastHost.show(it.message)
+                repository.refreshFavorites(automatic = true)?.let { check ->
+                    if (check.updated.isNotEmpty()) {
+                        toastHost.show(check.message)
+                        if (appearance.seriesNotify) {
+                            val updatedMovies = check.updatedIds.mapNotNull { id ->
+                                repository.favorites.firstOrNull { it.id == id } ?: repository.getMovie(id)
+                            }
+                            SeriesUpdateNotifier.notifyUpdates(
+                                context = applicationContext,
+                                updatedMovies = updatedMovies,
+                                historyByMovieId = repository.history.associateBy { it.movieId },
+                                highestEpisodeFor = repository.journal::highestEpisode,
+                            )
+                        }
+                    }
                 }
             }
         }
         val confirmDialogHost = remember { ConfirmDialogHostState() }
         var quickActionMovie by remember { mutableStateOf<Movie?>(null) }
         var details by remember { mutableStateOf<Movie?>(null) }
+        var collectionPickerMovie by remember { mutableStateOf<Movie?>(null) }
+        var watchReportVisible by remember { mutableStateOf(false) }
+        val watchReport = remember(watchStatsStore.revision, repository.history.size) {
+            watchStatsStore.buildReport(repository = repository)
+        }
         var lastBackPressAt by remember { mutableLongStateOf(0L) }
         val sleepTimer = rememberSaveable(saver = SleepTimerState.Saver) { SleepTimerState() }
 
@@ -715,6 +749,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        LaunchedEffect(pendingOpenMovieId) {
+            val targetId = pendingOpenMovieId ?: return@LaunchedEffect
+            pendingOpenMovieId = null
+            val targetMovie = repository.getMovie(targetId)
+                ?: repository.favorites.firstOrNull { it.id == targetId }
+                ?: offlineCache.movieFor(targetId)
+            if (targetMovie != null) {
+                val rec = repository.history.firstOrNull { it.movieId == targetMovie.id }
+                openMovie(targetMovie, rec)
+            }
+        }
         LaunchedEffect(returningFromFloating, controller.mainSurfaceAttached, controller.hasRenderedVideoFrame, controller.errorMessage) {
             if (!returningFromFloating) return@LaunchedEffect
             if (controller.mainSurfaceAttached && (controller.hasRenderedVideoFrame || controller.errorMessage != null)) {
@@ -808,11 +853,12 @@ class MainActivity : ComponentActivity() {
                         Theme.PagerMotion.HomePage -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
                             CompositionLocalProvider(
                                 LocalGlassTuning provides appearance.glassTuningState(GlassArea.CONTINUE),
-                                LocalPageActive provides (pageNavigation.activePage == index && panels.active == null && quickActionMovie == null && details == null),
+                                LocalPageActive provides (pageNavigation.activePage == index && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && !watchReportVisible),
                             ) {
                                 HomeScreen(repository, homeState, ::openMovie, panels,
                                     cinemaHome = appearance.cinemaHome,
                                     onDetails = { details = it },
+                                    recommendationFeedback = recommendationFeedback,
                                     posterGlass = appearance.glassTuningState(GlassArea.POSTER),
                                     panelGlass = appearance.glassTuningState(GlassArea.PANELS),
                                     bottomPadding = pageBottomPadding + Theme.Space.Section,
@@ -838,6 +884,11 @@ class MainActivity : ComponentActivity() {
                                     switcherGlassTuning = appearance.glassTuningState(GlassArea.NAVIGATION),
                                     cacheGlassTuning = appearance.glassTuningState(GlassArea.CACHE),
                                     onHistoryDeleted = playbackSession::suppressHistoryForDeleted,
+                                    collectionsStore = collectionsStore,
+                                    watchReport = watchReport,
+                                    onOpenWatchReport = { watchReportVisible = true },
+                                    onManageMovieCollections = { collectionPickerMovie = it },
+                                    onNotice = toastHost::show,
                                 )
                             }
                         }
@@ -868,6 +919,9 @@ class MainActivity : ComponentActivity() {
                                     isFavorite = repository.isFavorite(selected.id),
                                     onToggleFavorite = if (repository.getPlaybackRoutes(selected.id).isNotEmpty() || selected.id.startsWith("xbpq:")) {
                                         { repository.setFavorite(repository.getMovie(selected.id) ?: selected, !repository.isFavorite(selected.id)) }
+                                    } else null,
+                                    onManageCollections = if (repository.getPlaybackRoutes(selected.id).isNotEmpty() || selected.id.startsWith("xbpq:")) {
+                                        { collectionPickerMovie = repository.getMovie(selected.id) ?: selected }
                                     } else null,
                                     appearance = appearance,
                                     pipMode = inPipMode,
@@ -989,6 +1043,18 @@ class MainActivity : ComponentActivity() {
                             },
                             backupStatus = backupStatus,
                             updateController = updateController,
+                            onRequestNotificationPermission = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !SeriesUpdateNotifier.hasPermission(applicationContext)
+                                ) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
+                            onClearNotInterested = {
+                                recommendationFeedback.clearAll()
+                                toastHost.show("已清空「不感兴趣」列表")
+                            },
+                            notInterestedCount = recommendationFeedback.snapshot.dismissedCount,
                             onReset = {
                                 appearance.chooseCinemaHome(true)
                                 appearance.setThemeMode(AppThemeMode.DARK)
@@ -1037,16 +1103,50 @@ class MainActivity : ComponentActivity() {
                 homeState = homeState,
                 onDismiss = { quickActionMovie = null },
                 onPlay = { target -> openMovie(target, repository.history.find { it.movieId == target.id }) },
+                onManageCollections = { target -> collectionPickerMovie = target },
+                onNotInterested = { target ->
+                    recommendationFeedback.markNotInterested(target)
+                    toastHost.show("已减少推荐《${target.title}》及相似题材")
+                },
                 modifier = Modifier.matchParentSize(),
             )
             details?.takeIf { !inPipMode && !fullscreen }?.let { selected ->
-                FilmDetails(selected, repository, homeState, heroTransition,
+                FilmDetails(
+                    first = selected,
+                    repository = repository,
+                    state = homeState,
+                    hero = heroTransition,
                     dismiss = { details = null },
                     play = { film ->
                         details = null
                         openMovie(film, repository.history.find { it.movieId == film.id })
-                    })
+                    },
+                    onManageCollections = { film -> collectionPickerMovie = film },
+                    onNotInterested = { film ->
+                        recommendationFeedback.markNotInterested(film)
+                        toastHost.show("已减少推荐《${film.title}》及相似题材")
+                    },
+                )
             }
+            LibraryCollectionPickerOverlay(
+                movie = collectionPickerMovie,
+                history = collectionPickerMovie?.let { target -> repository.history.firstOrNull { it.movieId == target.id } },
+                store = collectionsStore,
+                repository = repository,
+                appearance = appearance,
+                reducedMotion = reducedMotion,
+                onDismiss = { collectionPickerMovie = null },
+                onNotice = toastHost::show,
+                modifier = Modifier.matchParentSize(),
+            )
+            WatchReportOverlay(
+                visible = watchReportVisible && !fullscreen && !inPipMode,
+                report = watchReport,
+                appearance = appearance,
+                reducedMotion = reducedMotion,
+                onDismiss = { watchReportVisible = false },
+                modifier = Modifier.matchParentSize(),
+            )
             LiquidConfirmDialogOverlay(
                 host = confirmDialogHost,
                 reducedMotion = reducedMotion,
@@ -1074,6 +1174,11 @@ class MainActivity : ComponentActivity() {
                                 }
                                 repository.reloadFromPreferences()
                                 appearance.reloadFromPreferences()
+                                collectionsStore.reloadFromPreferences()
+                                watchStatsStore.reloadFromPreferences()
+                                recommendationFeedback.reloadFromPreferences()
+                                momentBookmarksStore.reloadFromPreferences()
+                                ResumeWidgetUpdater.refreshIfActive(applicationContext, force = true)
                                 homeState.reloadSearchHistory()
                                 homeState.selectSource(repository.selectedSourceId)
                                 controller.switchEngine(appearance.playbackEngine, persist = false)

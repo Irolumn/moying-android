@@ -27,6 +27,18 @@ internal class EpisodeJournal(private val prefs: SharedPreferences) {
     fun read(id: String, route: String, number: Int) =
         EpisodeProgress.parse(prefs.getString(key(id, route, number), null))
 
+    /** 统计同一影片在任意线路下已触达的最高集号（用于自动追剧计算未看集数）。 */
+    fun highestEpisode(id: String): Int {
+        val head = prefix(id)
+        var maxEp = 0
+        for ((k, raw) in prefs.all) {
+            if (!k.startsWith(head)) continue
+            val ep = k.substringAfterLast(':').toIntOrNull() ?: continue
+            if (EpisodeProgress.parse(raw as? String) != null && ep > maxEp) maxEp = ep
+        }
+        return maxEp
+    }
+
     fun save(record: WatchHistory) {
         val route = record.routeId ?: return
         if (record.positionMillis <= 0 || record.durationMillis <= 0) return

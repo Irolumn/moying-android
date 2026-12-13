@@ -39,6 +39,8 @@ internal fun relatedFilms(film: Movie, candidates: List<Movie>): List<Movie> {
 internal fun FilmDetails(
     first: Movie, repository: TvBoxMovieRepository, state: HomeState,
     hero: HeroTransitionState, dismiss: () -> Unit, play: (Movie) -> Unit,
+    onManageCollections: ((Movie) -> Unit)? = null,
+    onNotInterested: ((Movie) -> Unit)? = null,
 ) {
     val stack = remember(first.id) { mutableStateListOf(first) }
     val current = stack.last()
@@ -111,6 +113,19 @@ internal fun FilmDetails(
                         ActionButton(label, { if (failed) retry++ else play(movie) }, Modifier.weight(1f), enabled = ready || failed)
                         if (ready) FavoriteButton(repository.isFavorite(movie.id),
                             { repository.setFavorite(movie, !repository.isFavorite(movie.id)) }, title = movie.title)
+                    }
+                    if (ready && (onManageCollections != null || onNotInterested != null)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                            onManageCollections?.let { manage ->
+                                PlayerChip("片库分组", { manage(movie) }, glass = true)
+                            }
+                            onNotInterested?.let { dislike ->
+                                PlayerChip("不感兴趣", {
+                                    dislike(movie)
+                                    dismiss()
+                                }, glass = true)
+                            }
+                        }
                     }
                     if (movie.director.isNotBlank()) AppText("导演  ${movie.director}", style = Theme.Type.Label, maxLines = 2)
                     if (movie.cast.isNotBlank()) AppText("主演  ${movie.cast}", style = Theme.Type.Label, maxLines = 4)

@@ -1,0 +1,272 @@
+package com.moying.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+
+class Tier2And3FeaturesTest {
+
+    private fun sampleMovie(
+        id: String,
+        title: String = "影片 $id",
+        category: String = "电视剧",
+        year: String = "2026",
+        genres: String = "科幻、悬疑",
+        score: String = "8.4",
+        status: String = "更新至18集",
+        episodeCount: Int = 18,
+    ) = Movie(
+        id = id,
+        title = title,
+        category = category,
+        year = year,
+        region = "中国大陆",
+        genres = genres,
+        score = score,
+        status = status,
+        poster = "",
+        backdrop = "",
+        synopsis = "",
+        episodeCount = episodeCount,
+        durationMillis = 2_700_000L,
+    )
+
+    // --- 1. 自动追剧未看集数计算 ---
+    @Test
+    fun seriesTrackingBadge_displaysExactUpdatedAndUnwatchedCount() {
+        val series = sampleMovie("tv:1", episodeCount = 18)
+        val history = WatchHistory("tv:1", episode = 15, positionMillis = 1_200_000L, durationMillis = 2_700_000L, watchedAt = 1000L)
+        val badge = computeSeriesTrackingBadge(series, history, highestJournalEpisode = 15, hasNewUpdate = true)
+        assertNotNull(badge)
+        assertEquals(3, badge!!.unwatchedCount)
+        assertEquals("更新至第 18 集 · 还有 3 集未看", badge.label)
+
+        val singleFilm = sampleMovie("film:1", category = "电影", episodeCount = 1)
+        assertNull(computeSeriesTrackingBadge(singleFilm, null, hasNewUpdate = true))
+
+        val untouchedUpdate = computeSeriesTrackingBadge(series, null, highestJournalEpisode = 0, hasNewUpdate = true)
+        assertEquals("更新至第 18 集 · 有新集待看", untouchedUpdate?.label)
+    }
+
+    // --- 2. 智能推荐 2.0（四维分栏 + 不感兴趣负反馈）---
+    @Test
+    fun smartRecommendations2_supportsModesAndNotInterestedFeedback() {
+        val anchor = sampleMovie("anchor", "星际穿越", "电影", "2014", "科幻、冒险", "9.4", "HD", 1)
+        val scifiNew = sampleMovie("m1", "新科幻热播", "电视剧", "2026", "科幻、悬疑", "8.1", "更新至12集", 12)
+        val hiddenClassic = sampleMovie("m2", "冷门神作", "电影", "2011", "剧情、悬疑", "9.1", "HD", 1)
+        val romance = sampleMovie("m3", "都市爱情", "电视剧", "2025", "爱情", "6.2", "全24集", 24)
+        val horrorDismissed = sampleMovie("m4", "恐怖片", "电影", "2026", "恐怖", "5.5", "HD", 1)
+        val pool = listOf(romance, horrorDismissed, scifiNew, hiddenClassic)
+
+        val feedback = RecommendationFeedbackSnapshot(
+            dismissedMovieIds = setOf("m4"),
+            dislikedGenres = mapOf("爱情" to 3),
+        )
+
+        val forYou = curateRecommendations(pool, RecommendationMode.FOR_YOU, listOf(anchor), emptyList(), feedback, currentYear = 2026)
+        assertFalse(forYou.any { it.id == "m4" })
+        assertEquals("m1", forYou.first().id)
+
+        val trending = curateRecommendations(pool, RecommendationMode.TRENDING, emptyList(), emptyList(), feedback, currentYear = 2026)
+        assertEquals("m1", trending.first().id)
+
+        val gems = curateRecommendations(pool, RecommendationMode.HIDDEN_GEMS, emptyList(), emptyList(), feedback, currentYear = 2026)
+        assertEquals("m2", gems.first().id)
+
+        val similar = curateRecommendations(pool + anchor, RecommendationMode.SIMILAR, listOf(anchor), emptyList(), feedback, similarAnchor = anchor, currentYear = 2026)
+        assertFalse(similar.any { it.id == anchor.id })
+        assertEquals("m1", similar.first().id)
+    }
+
+    // --- 3. 自动换源状态机 ---
+    @Test
+    fun autoSourceFailover_switchesRouteThenMovieWithCooldownAndReset() {
+        val ep1RouteA = Episode(1, "第1集", "https://a.example/1.m3u8")
+        val ep1RouteB = Episode(1, "第1集", "https://b.example/1.m3u8")
+        val routeA = PlaybackRoute("rA", "线路A", listOf(ep1RouteA))
+        val routeB = PlaybackRoute("rB", "线路B", listOf(ep1RouteB))
+        val altMovie = sampleMovie("alt:1", "同片源B")
+        val altRoute = PlaybackRoute("altR", "备用源", listOf(Episode(1, "第1集", "https://c.example/1.m3u8")))
+
+        val tracker = AutoSourceFailoverTracker(cooldownMillis = 10_000L, maxAttempts = 2)
+        tracker.resetForNewEpisode("m:1", "rA")
+        assertTrue(tracker.canTrigger(1_000L))
+
+        val routeMatch = tracker.selectFallbackRoute(ep1RouteA, listOf(routeA, routeB))
+        assertNotNull(routeMatch)
+        assertEquals("rB", routeMatch!!.route.id)
+        tracker.recordAttempt(1_000L)
+
+        // 冷却期内拒绝抖动切换
+        assertFalse(tracker.canTrigger(5_000L))
+        assertTrue(tracker.canTrigger(12_000L))
+
+        // 同片无更多未试线路，进入跨源自动匹配
+        assertNull(tracker.selectFallbackRoute(ep1RouteA, listOf(routeA, routeB)))
+        val moviePick = tracker.selectFallbackMovie(ep1RouteA, listOf(altMovie)) { listOf(altRoute) }
+        assertNotNull(moviePick)
+        assertEquals("alt:1", moviePick!!.first.id)
+        tracker.recordAttempt(12_000L)
+
+        // 达到上限后停止自动换源
+        assertFalse(tracker.canTrigger(30_000L))
+
+        // 稳定播放后重置状态允许后续再次兜底
+        tracker.markPlaybackHealthy("alt:1", "altR")
+        assertTrue(tracker.canTrigger(35_000L))
+    }
+
+    // --- 4. 观看统计与个人观影报告 ---
+    @Test
+    fun watchStatsEngine_tracksWeeklyTimeStreakAndFavoriteGenres() {
+        val cal = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 13, 20, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val day0 = cal.timeInMillis
+        val dayMinus1 = day0 - 86_400_000L
+        val dayMinus2 = day0 - 2 * 86_400_000L
+
+        val scifi = sampleMovie("m1", "三体", genres = "科幻、悬疑")
+        val comedy = sampleMovie("m2", "喜剧之王", genres = "喜剧")
+
+        var buckets = emptyMap<String, DailyWatchBucket>()
+        buckets = WatchStatsEngine.recordDelta(buckets, scifi, 180L, dayMinus2)
+        buckets = WatchStatsEngine.recordDelta(buckets, scifi, 240L, dayMinus1)
+        buckets = WatchStatsEngine.recordDelta(buckets, comedy, 120L, day0)
+        buckets = WatchStatsEngine.recordDelta(buckets, scifi, 300L, day0)
+
+        val report = WatchStatsEngine.buildReport(buckets, day0) { id ->
+            if (id == "m1") "三体" else "喜剧之王"
+        }
+        assertEquals(840L, report.weeklySeconds)
+        assertEquals(3, report.weeklyActiveDays)
+        assertEquals(3, report.currentStreakDays)
+        assertEquals("科幻", report.favoriteGenres.first().genre)
+        assertEquals("三体", report.topMovies.first().title)
+        assertEquals("14 分钟", WatchStatsEngine.formatDurationZh(report.weeklySeconds))
+        assertEquals("1 小时 5 分钟", WatchStatsEngine.formatDurationZh(3900L))
+    }
+
+    // --- 5. 片库分组自动归类与手动覆盖 ---
+    @Test
+    fun libraryCollections_autoClassifiesAndRespectsManualOverride() {
+        val movie = sampleMovie("m:1", episodeCount = 10)
+        assertEquals(WatchStatusGroup.WANT, LibraryCollectionsLogic.effectiveStatus(movie, null, null))
+
+        val midHistory = WatchHistory("m:1", episode = 4, positionMillis = 500_000L, durationMillis = 2_000_000L, watchedAt = 1L)
+        assertEquals(WatchStatusGroup.WATCHING, LibraryCollectionsLogic.effectiveStatus(movie, midHistory, null))
+
+        val finishedHistory = WatchHistory("m:1", episode = 10, positionMillis = 1_990_000L, durationMillis = 2_000_000L, watchedAt = 2L)
+        assertEquals(WatchStatusGroup.COMPLETED, LibraryCollectionsLogic.effectiveStatus(movie, finishedHistory, null))
+
+        // 手动分组优先于自动判断
+        assertEquals(WatchStatusGroup.WANT, LibraryCollectionsLogic.effectiveStatus(movie, finishedHistory, WatchStatusGroup.WANT))
+        assertEquals("周末 补番", LibraryCollectionsLogic.normalizeName("  周末   补番  "))
+    }
+
+    // --- 6. 精彩片段书签时间轴标记 ---
+    @Test
+    fun momentBookmarks_computesTimelineMarkersForMatchingEpisode() {
+        val items = listOf(
+            MomentBookmark("1", "m1", "片A", "r1", 2, "第2集", 30_000L, 100_000L, "名场面", "", 20L),
+            MomentBookmark("2", "m1", "片A", "r1", 2, "第2集", 75_000L, 100_000L, "结局反转", "", 30L),
+            MomentBookmark("3", "m1", "片A", "r1", 1, "第1集", 50_000L, 100_000L, "其他集", "", 10L),
+        )
+        val markers = MomentBookmarksLogic.markerFractionsFor(items, "m1", episode = 2, durationMillis = 100_000L)
+        assertEquals(listOf(0.30f, 0.75f), markers)
+    }
+
+    // --- 7. 双语字幕 + 台词搜索 ---
+    @Test
+    fun dualSubtitlesAndDialogueSearch_resolveBothTracksAndLocateCues() {
+        val zhSrt = """
+            1
+            00:00:10,000 --> 00:00:14,000
+            不要温和地走进那个良夜
+
+            2
+            00:01:02,500 --> 00:01:06,000
+            墨菲定律并不意味着坏事一定会发生
+        """.trimIndent()
+        val enSrt = """
+            1
+            00:00:10,000 --> 00:00:14,000
+            Do not go gentle into that good night
+
+            2
+            00:01:02,500 --> 00:01:06,000
+            Murphy's law doesn't mean something bad will happen
+        """.trimIndent()
+        val primary = SubtitleParser.parseText(zhSrt, "zh.srt")
+        val secondary = SubtitleParser.parseText(enSrt, "en.srt")
+        val style = SubtitleStyleConfig(offsetMillis = 0L, secondaryOffsetMillis = 0L)
+
+        val (top, bottom) = resolveDualSubtitleTexts(primary, secondary, embeddedCueText = null, positionMillis = 12_000L, style = style)
+        assertEquals("不要温和地走进那个良夜", top)
+        assertEquals("Do not go gentle into that good night", bottom)
+
+        // 外挂 + 内嵌自动双语模式
+        val (extTop, embBottom) = resolveDualSubtitleTexts(primary, null, embeddedCueText = "Embedded English", positionMillis = 12_000L, style = style)
+        assertEquals("不要温和地走进那个良夜", extTop)
+        assertEquals("Embedded English", embBottom)
+
+        // 台词搜索支持中英文与多词匹配并精准返回时间码
+        val zhHits = SubtitleSearchEngine.search(primary, secondary, "墨菲 定律")
+        assertEquals(1, zhHits.size)
+        assertEquals(62_500L, zhHits.first().startMillis)
+
+        val enHits = SubtitleSearchEngine.search(primary, secondary, "gentle night")
+        assertEquals(1, enHits.size)
+        assertEquals(10_000L, enHits.first().startMillis)
+        assertEquals("副字幕", enHits.first().trackLabel)
+    }
+
+    // --- 8. 弹幕系统（B站 XML 解析 + 实体还原 + 屏蔽词 + 二分滑窗）---
+    @Test
+    fun danmakuParser_parsesBiliXmlFiltersKeywordsAndWindowsAccurately() {
+        val xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <i>
+              <d p="12.500,1,25,16777215,1700000000,0,abc,1">高能预警 &amp; 前方核能</d>
+              <d p="15.000,5,25,16711680,1700000001,0,def,2">剧透警告</d>
+              <d p="16.200,4,25,65535,1700000002,0,ghi,3">底部字幕致敬</d>
+            </i>
+        """.trimIndent()
+        val track = DanmakuParser.parseText(xml, "ep1.xml", "本地文件")
+        assertEquals(3, track.items.size)
+        assertEquals("高能预警 & 前方核能", track.items[0].text)
+        assertEquals(DanmakuMode.SCROLL, track.items[0].mode)
+        assertEquals(DanmakuMode.TOP, track.items[1].mode)
+        assertEquals(DanmakuMode.BOTTOM, track.items[2].mode)
+
+        val visible = DanmakuParser.activeWindow(
+            items = track.items,
+            positionMillis = 17_000L,
+            scrollDurationMillis = 8_000L,
+            staticDurationMillis = 4_000L,
+            showTopBottom = true,
+            blockWords = listOf("剧透"),
+            maxVisible = 20,
+        )
+        assertEquals(2, visible.size)
+        assertFalse(visible.any { it.text.contains("剧透") })
+        assertTrue(DanmakuSourceClient.isDirectDanmakuUrl("https://cdn.example/ep1.xml"))
+        assertFalse(DanmakuSourceClient.isDirectDanmakuUrl("https://danmu.example.com"))
+    }
+
+    // --- 9. 新数据存储全部纳入备份恢复 ---
+    @Test
+    fun backupCodec_includesAllNewTier2And3Stores() {
+        val stores = AppBackupCodec.SUPPORTED_STORES
+        assertTrue(LIBRARY_COLLECTIONS_STORE in stores)
+        assertTrue(WATCH_STATS_STORE in stores)
+        assertTrue(RECOMMENDATION_FEEDBACK_STORE in stores)
+        assertTrue(MOMENT_BOOKMARKS_STORE in stores)
+        assertTrue(DANMAKU_PREFS_STORE in stores)
+    }
+}

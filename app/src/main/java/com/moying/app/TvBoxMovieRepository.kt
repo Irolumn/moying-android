@@ -268,7 +268,8 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             .filter { it.positionMillis >= 30_000L }
             .take(24).mapNotNull { getMovie(it.movieId) }.toList()
         val favorites = favoriteEntries.value.take(24).map { it.movie }
-        return page.copy(items = rankHomePage(page.items, watched, favorites))
+        val feedback = RecommendationFeedbackStore.get(appContext).snapshot
+        return page.copy(items = rankHomePage(page.items, watched, favorites, feedback))
     }
 
     /** Keeps a playable copy of a favorite independently of source and watch history. */
@@ -826,6 +827,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
                 .putInt("episode", record.episode).putString("route", record.routeId)
                 .putLong("position", record.positionMillis).putLong("duration", record.durationMillis)
                 .putLong("at", record.watchedAt).apply()
+            ResumeWidgetUpdater.refreshIfActive(appContext, force = false, movieKey = "${record.movieId}:${record.episode}")
             return
         }
         Snapshot.withMutableSnapshot {
@@ -833,18 +835,21 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             records.add(0, record)
         }
         persist()
+        ResumeWidgetUpdater.refreshIfActive(appContext, force = true, movieKey = "${record.movieId}:${record.episode}")
     }
     @Synchronized override fun deleteHistory(movieId: String) {
         journal.remove(movieId)
         Snapshot.withMutableSnapshot { records.removeAll { it.movieId == movieId } }
         local.deleteHistory(movieId)
         persist()
+        ResumeWidgetUpdater.refreshIfActive(appContext, force = true)
     }
     @Synchronized override fun clearHistory() {
         journal.remove(null)
         Snapshot.withMutableSnapshot { records.clear() }
         local.clearHistory()
         persist()
+        ResumeWidgetUpdater.refreshIfActive(appContext, force = true)
     }
 
     private fun persist() {

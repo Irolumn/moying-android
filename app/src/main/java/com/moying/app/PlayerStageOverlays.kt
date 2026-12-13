@@ -60,6 +60,8 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
     bufferingBytesPerSecond: Long,
     currentEngine: PlaybackEngine,
     reducedMotion: Boolean,
+    autoSwitching: Boolean = false,
+    onCancelAutoSwitch: (() -> Unit)? = null,
     onRetry: () -> Unit,
     onSwitchSource: () -> Unit,
     onSwitchFallbackEngine: (PlaybackEngine) -> Unit,
@@ -71,6 +73,7 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
     ) {
         val message = when {
+            autoSwitching -> "线路异常，正在自动切换可用片源…"
             resolving -> "正在解析播放地址…"
             error != null -> error
             currentUrl.isBlank() -> "暂无可播放地址"
@@ -80,7 +83,7 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
             else -> null
         }
         if (message != null) {
-            val isLoadingMessage = resolving || (error == null && currentUrl.isNotBlank() && isBuffering)
+            val isLoadingMessage = autoSwitching || resolving || (error == null && currentUrl.isNotBlank() && isBuffering)
             val pillShape = RoundedCornerShape(Theme.Radius.Pill)
             GlassSurface(
                 shape = pillShape,
@@ -104,7 +107,10 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
                 }
             }
         }
-        if (active && error != null) {
+        if (active && autoSwitching && onCancelAutoSwitch != null) {
+            ActionButton("取消自动换源", onCancelAutoSwitch, primary = false)
+        }
+        if (active && error != null && !autoSwitching) {
             Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                 ActionButton("重试", onRetry)
                 ActionButton("换源", onSwitchSource, primary = false)
@@ -269,6 +275,8 @@ internal fun BoxScope.PlayerFullscreenTopBar(
     onToggleFavorite: (() -> Unit)?,
     castActive: Boolean,
     onOpenCast: () -> Unit,
+    bookmarkCount: Int = 0,
+    onOpenBookmarks: (() -> Unit)? = null,
     scaleModeLabel: String,
     onCycleScale: () -> Unit,
     sleepTimerLabel: String?,
@@ -304,6 +312,9 @@ internal fun BoxScope.PlayerFullscreenTopBar(
                     {
                         if (onToggleFavorite != null) {
                             FavoriteButton(isFavorite, onToggleFavorite, title = movieTitle)
+                        }
+                        if (onOpenBookmarks != null) {
+                            PlayerChip(if (bookmarkCount > 0) "书签 $bookmarkCount" else "书签", onOpenBookmarks, selected = bookmarkCount > 0)
                         }
                         PlayerChip("投屏", onOpenCast, selected = castActive)
                         PlayerChip(scaleModeLabel, onCycleScale)
@@ -363,6 +374,8 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
     seekMarkers: List<Float>,
     onSeekPreview: (Long?) -> Unit,
     hasActiveSubtitle: Boolean,
+    danmakuActive: Boolean = false,
+    bookmarkCount: Int = 0,
     castActive: Boolean,
     reducedMotion: Boolean,
     onSeek: (Long) -> Unit,
@@ -375,6 +388,8 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
     onOpenPanel: (String) -> Unit,
     onToggleFullscreen: () -> Unit,
     onOpenSubtitle: () -> Unit,
+    onOpenDanmaku: (() -> Unit)? = null,
+    onOpenBookmarks: (() -> Unit)? = null,
     onOpenCast: () -> Unit,
 ) {
     AnimatedVisibility(
@@ -419,6 +434,10 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
                 onToggleFullscreen = onToggleFullscreen,
                 onSubtitle = onOpenSubtitle,
                 subtitleActive = hasActiveSubtitle,
+                onDanmaku = onOpenDanmaku,
+                danmakuActive = danmakuActive,
+                onBookmarks = if (moveExtrasToTop) null else onOpenBookmarks,
+                bookmarkCount = bookmarkCount,
                 onCast = if (moveExtrasToTop) null else onOpenCast,
                 castActive = castActive,
             )

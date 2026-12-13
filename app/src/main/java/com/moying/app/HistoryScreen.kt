@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -14,11 +16,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -69,6 +74,11 @@ internal fun HistoryScreen(
     switcherGlassTuning: State<GlassTuning>? = null,
     cacheGlassTuning: State<GlassTuning>? = null,
     onHistoryDeleted: ((movieId: String?) -> Unit)? = null,
+    collectionsStore: LibraryCollectionsStore? = null,
+    watchReport: WatchReport? = null,
+    onOpenWatchReport: (() -> Unit)? = null,
+    onManageMovieCollections: ((Movie) -> Unit)? = null,
+    onNotice: ((String) -> Unit)? = null,
 ) {
     val tvBox = repository as? TvBoxMovieRepository
     val scope = rememberCoroutineScope()
@@ -102,6 +112,17 @@ internal fun HistoryScreen(
         }
     }
     val favorites = tvBox?.favorites.orEmpty()
+    val collectionSnapshot = collectionsStore?.snapshot
+    var selectedFavFilter by remember { mutableStateOf("ALL") }
+    var creatingCollection by remember { mutableStateOf(false) }
+    var renamingCollection by remember { mutableStateOf<CustomCollection?>(null) }
+    var collectionDraftName by remember { mutableStateOf("") }
+    val customCollections = collectionSnapshot?.collections.orEmpty()
+    LaunchedEffect(selectedFavFilter, customCollections) {
+        if (selectedFavFilter.startsWith("COL:") && customCollections.none { it.id == selectedFavFilter.removePrefix("COL:") }) {
+            selectedFavFilter = "ALL"
+        }
+    }
     val offlineCount = offlineCache?.state?.completedCount ?: 0
     val scrollMotion = rememberScrollGlassMotion()
     val deferHistoryPosters by remember(listState) { derivedStateOf { listState.isScrollInProgress } }
@@ -307,6 +328,11 @@ internal fun HistoryScreen(
                         horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                     ) {
+                        if (watchReport != null && onOpenWatchReport != null) {
+                            item(key = "history-watch-stats", contentType = "watch-stats", span = { GridItemSpan(maxLineSpan) }) {
+                                WatchStatsSummaryCard(watchReport, scrollMotion, onOpenWatchReport)
+                            }
+                        }
                         if (editing && history.isNotEmpty()) {
                             item(key = "history-management", contentType = "management", span = { GridItemSpan(maxLineSpan) }) {
                                 ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
@@ -419,8 +445,99 @@ internal fun HistoryScreen(
                                         }.padding(12.dp))
                                 }
                             }
-                            items(favorites.sortedByDescending { tvBox?.newEpisodes?.contains(it.id) == true },
+                            if (collectionsStore != null) {
+                                item(key = "favorites-filter-bar", contentType = "filter-bar", span = { GridItemSpan(maxLineSpan) }) {
+                                    val updatedCount = favorites.count { tvBox?.newEpisodes?.contains(it.id) == true }
+                                    Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                                        Row(
+                                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            PlayerChip("全部 ${favorites.size}", { selectedFavFilter = "ALL" }, selected = selectedFavFilter == "ALL", glass = true)
+                                            if (updatedCount > 0) {
+                                                PlayerChip("有更新 $updatedCount", { selectedFavFilter = "UPDATED" }, selected = selectedFavFilter == "UPDATED", glass = true)
+                                            }
+                                            WatchStatusGroup.entries.forEach { group ->
+                                                val key = "STATUS:${group.key}"
+                                                val cnt = favorites.count { m ->
+                                                    collectionsStore.effectiveStatus(m, historyByMovieId[m.id], tvBox?.journal?.highestEpisode(m.id) ?: 0) == group
+                                                }
+                                                PlayerChip("${group.label} $cnt", { selectedFavFilter = key }, selected = selectedFavFilter == key, glass = true)
+                                            }
+                                            customCollections.forEach { col ->
+                                                val key = "COL:${col.id}"
+                                                val cnt = favorites.count { it.id in col.movieIds }
+                                                PlayerChip("${col.name} $cnt", { selectedFavFilter = key }, selected = selectedFavFilter == key, glass = true)
+                                            }
+                                            PlayerChip("+ 新建夹", {
+                                                collectionDraftName = ""
+                                                creatingCollection = true
+                                            }, glass = true)
+                                        }
+                                        val activeCol = if (selectedFavFilter.startsWith("COL:")) {
+                                            customCollections.firstOrNull { it.id == selectedFavFilter.removePrefix("COL:") }
+                                        } else null
+                                        if (activeCol != null) {
+                                            Row(
+                                                Modifier.fillMaxWidth().padding(horizontal = Theme.Space.XSmall),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                                            ) {
+                                                WallpaperText("收藏夹「${activeCol.name}」", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f), maxLines = 1)
+                                                AppText("重命名", style = Theme.Type.Caption, color = Theme.Colors.Accent, modifier = Modifier.hapticClickable {
+                                                    collectionDraftName = activeCol.name
+                                                    renamingCollection = activeCol
+                                                }.padding(horizontal = 8.dp, vertical = 6.dp))
+                                                AppText("删除", style = Theme.Type.Caption, color = Theme.Colors.BatteryLow, modifier = Modifier.hapticClickable {
+                                                    collectionsStore.deleteCollection(activeCol.id)
+                                                    selectedFavFilter = "ALL"
+                                                    onNotice?.invoke("已删除收藏夹「${activeCol.name}」")
+                                                }.padding(horizontal = 8.dp, vertical = 6.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            val displayedFavorites = favorites.filter { movie ->
+                                when {
+                                    selectedFavFilter == "ALL" -> true
+                                    selectedFavFilter == "UPDATED" -> tvBox?.newEpisodes?.contains(movie.id) == true
+                                    selectedFavFilter.startsWith("STATUS:") && collectionsStore != null -> {
+                                        val targetStatus = WatchStatusGroup.fromKey(selectedFavFilter.removePrefix("STATUS:"))
+                                        targetStatus == null || collectionsStore.effectiveStatus(
+                                            movie, historyByMovieId[movie.id], tvBox?.journal?.highestEpisode(movie.id) ?: 0,
+                                        ) == targetStatus
+                                    }
+                                    selectedFavFilter.startsWith("COL:") -> {
+                                        val colId = selectedFavFilter.removePrefix("COL:")
+                                        customCollections.firstOrNull { it.id == colId }?.movieIds?.contains(movie.id) == true
+                                    }
+                                    else -> true
+                                }
+                            }.sortedByDescending { tvBox?.newEpisodes?.contains(it.id) == true }
+                            if (displayedFavorites.isEmpty()) {
+                                item(key = "favorites-filter-empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                                    ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
+                                        Column(
+                                            Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(Theme.Space.Large),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(Theme.Space.Small, Alignment.CenterVertically),
+                                        ) {
+                                            WallpaperText("该分组下暂无影片", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                                            WallpaperText("可在影片卡片点「分组」将其加入此分组或收藏夹。", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                                        }
+                                    }
+                                }
+                            }
+                            items(displayedFavorites,
                                 key = { "fav-${it.id}" }, contentType = { "favorite-card" }) { movie ->
+                                val rec = historyByMovieId[movie.id]
+                                val highestEp = tvBox?.journal?.highestEpisode(movie.id) ?: 0
+                                val hasNew = tvBox?.newEpisodes?.contains(movie.id) == true
+                                val trackingBadge = computeSeriesTrackingBadge(movie, rec, highestEp, hasNew)
+                                val statusGroup = collectionsStore?.effectiveStatus(movie, rec, highestEp)
+                                val movieFolders = collectionsStore?.collectionsContaining(movie.id).orEmpty()
                                 ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
                                     Row(
                                         Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.CompactHistoryHeight).padding(Theme.Space.Medium),
@@ -430,7 +547,7 @@ internal fun HistoryScreen(
                                         Row(
                                             Modifier.weight(Theme.Size.Weight)
                                                 .clip(RoundedCornerShape(Theme.Radius.Control))
-                                                .hapticClickable { onOpenMovie(movie, historyByMovieId[movie.id]) },
+                                                .hapticClickable { onOpenMovie(movie, rec) },
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                                         ) {
@@ -449,21 +566,46 @@ internal fun HistoryScreen(
                                                 if (details.isNotBlank()) {
                                                     WallpaperText(details, style = Theme.Type.Micro, color = Theme.Colors.Muted, maxLines = 1)
                                                 }
-                                                if (tvBox?.newEpisodes?.contains(movie.id) == true) {
-                                                    val last = historyByMovieId[movie.id]?.episode
-                                                    val suffix = if (last == null) "" else " · 看到第 ${last} 集"
-                                                    WallpaperText("有新集 · 更新至 ${movie.episodeCount} 集$suffix",
-                                                        style = Theme.Type.Caption, color = Theme.Colors.Accent, maxLines = 2)
+                                                if (trackingBadge != null) {
+                                                    WallpaperText(
+                                                        trackingBadge.label,
+                                                        style = Theme.Type.Caption,
+                                                        color = if (trackingBadge.hasNewUpdate || trackingBadge.unwatchedCount > 0) Theme.Colors.Accent else Theme.Colors.Secondary,
+                                                        maxLines = 2,
+                                                    )
                                                 } else if (movie.status.isNotBlank()) {
                                                     WallpaperText(movie.status, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1)
                                                 }
+                                                if (statusGroup != null || movieFolders.isNotEmpty()) {
+                                                    val tagText = buildList {
+                                                        statusGroup?.let { add(it.label) }
+                                                        movieFolders.take(2).forEach { add(it.name) }
+                                                    }.joinToString(" · ")
+                                                    WallpaperText(tagText, style = Theme.Type.Micro, color = Theme.Colors.Muted, maxLines = 1)
+                                                }
                                             }
                                         }
-                                        FavoriteButton(
-                                            isFavorite = true,
-                                            onClick = { tvBox?.setFavorite(movie, false) },
-                                            title = movie.title,
-                                        )
+                                        Column(
+                                            horizontalAlignment = Alignment.End,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            FavoriteButton(
+                                                isFavorite = true,
+                                                onClick = { tvBox?.setFavorite(movie, false) },
+                                                title = movie.title,
+                                            )
+                                            if (onManageMovieCollections != null) {
+                                                AppText(
+                                                    "分组",
+                                                    style = Theme.Type.Micro,
+                                                    color = Theme.Colors.Accent,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                                        .hapticClickable { onManageMovieCollections(movie) }
+                                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -521,6 +663,79 @@ internal fun HistoryScreen(
                 editing = false
             },
         )
+    }
+
+    if ((creatingCollection || renamingCollection != null) && collectionsStore != null) {
+        val editingCol = renamingCollection
+        val title = if (editingCol != null) "重命名收藏夹" else "新建收藏夹"
+        val dialogShape = RoundedCornerShape(28.dp)
+        Box(
+            Modifier.fillMaxSize()
+                .background(Theme.Appearance.PanelScrim)
+                .hapticClickable(pressScale = false) {
+                    creatingCollection = false
+                    renamingCollection = null
+                }
+                .padding(horizontal = Theme.Space.XXLarge),
+            contentAlignment = Alignment.Center,
+        ) {
+            AmbientGlassSurface(
+                Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+                shape = dialogShape,
+                lightResponse = false,
+                style = CatalogGlassStyle.OSHIN_PANEL,
+            ) {
+                Column(Modifier.padding(Theme.Space.XLarge), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
+                    AppText(title, style = Theme.Type.Section)
+                    val inputShape = RoundedCornerShape(Theme.Radius.Control)
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                            .clip(inputShape)
+                            .background(Theme.Glass.FieldFill)
+                            .border(Theme.Space.Hairline, Theme.Colors.Border, inputShape)
+                            .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (collectionDraftName.isEmpty()) {
+                            AppText("输入收藏夹名称（如：经典必看）", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                        }
+                        BasicTextField(
+                            value = collectionDraftName,
+                            onValueChange = { collectionDraftName = it.take(LibraryCollectionsLogic.MaxCollectionNameLength) },
+                            singleLine = true,
+                            textStyle = Theme.Type.Body.copy(color = Theme.Colors.Text),
+                            cursorBrush = SolidColor(Theme.Colors.Accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                        ActionButton("取消", {
+                            creatingCollection = false
+                            renamingCollection = null
+                        }, Modifier.weight(1f), primary = false)
+                        ActionButton(if (editingCol != null) "保存" else "创建", {
+                            if (editingCol != null) {
+                                if (collectionsStore.renameCollection(editingCol.id, collectionDraftName)) {
+                                    onNotice?.invoke("已重命名为「${collectionDraftName.trim()}」")
+                                    renamingCollection = null
+                                } else {
+                                    onNotice?.invoke("名称无效或已存在")
+                                }
+                            } else {
+                                val created = collectionsStore.createCollection(collectionDraftName)
+                                if (created != null) {
+                                    selectedFavFilter = "COL:${created.id}"
+                                    onNotice?.invoke("已创建收藏夹「${created.name}」")
+                                    creatingCollection = false
+                                } else {
+                                    onNotice?.invoke("名称无效或已存在")
+                                }
+                            }
+                        }, Modifier.weight(1f), enabled = collectionDraftName.isNotBlank())
+                    }
+                }
+            }
+        }
     }
 }
 

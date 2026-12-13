@@ -199,6 +199,8 @@ internal object PlaybackNetworkPreferences {
     private const val DownloadConcurrencyKey = "download-concurrency"
     private const val MultiStreamBufferKey = "multi-stream-buffer"
     private const val CacheLimitMbKey = "temp-cache-limit-mb"
+    private const val AutoSwitchSourceKey = "auto-switch-source"
+    private const val SeriesNotifyKey = "series-system-notify"
 
     /** 默认仅 Wi-Fi 预缓存，移动数据下只按播放进度缓存当前集。 */
     fun read(context: Context): Boolean =
@@ -284,6 +286,22 @@ internal object PlaybackNetworkPreferences {
     fun writeCacheLimitMb(context: Context, limitMb: Int) {
         val safe = CacheLimitTuning.normalizeLimitMb(limitMb)
         context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putInt(CacheLimitMbKey, safe).apply()
+    }
+
+    /** 播放持续卡顿或线路失效时自动切换可用源并恢复进度（默认开启）。 */
+    fun readAutoSwitchSource(context: Context): Boolean =
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).getBoolean(AutoSwitchSourceKey, true)
+
+    fun writeAutoSwitchSource(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putBoolean(AutoSwitchSourceKey, enabled).apply()
+    }
+
+    /** 收藏追剧更新时推送系统本地通知（默认开启，Android 13+ 需授权通知权限）。 */
+    fun readSeriesNotify(context: Context): Boolean =
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).getBoolean(SeriesNotifyKey, true)
+
+    fun writeSeriesNotify(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putBoolean(SeriesNotifyKey, enabled).apply()
     }
 }
 
@@ -461,6 +479,10 @@ class AppAppearanceState internal constructor(private val context: Context) {
     val multiStreamBuffer: Boolean get() = selectedMultiStreamBuffer
     private var selectedCacheLimitMb by mutableIntStateOf(PlaybackNetworkPreferences.readCacheLimitMb(context))
     val cacheLimitMb: Int get() = selectedCacheLimitMb
+    private var selectedAutoSwitchSource by mutableStateOf(PlaybackNetworkPreferences.readAutoSwitchSource(context))
+    val autoSwitchSource: Boolean get() = selectedAutoSwitchSource
+    private var selectedSeriesNotify by mutableStateOf(PlaybackNetworkPreferences.readSeriesNotify(context))
+    val seriesNotify: Boolean get() = selectedSeriesNotify
     private var selectedWallpaperSoftness by mutableFloatStateOf(
         preferences.getFloat("wallpaper-softness", 0f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f,
     )
@@ -530,6 +552,16 @@ class AppAppearanceState internal constructor(private val context: Context) {
         if (selectedCacheLimitMb == safe) return
         selectedCacheLimitMb = safe
         PlaybackNetworkPreferences.writeCacheLimitMb(context, safe)
+    }
+
+    fun setAutoSwitchSource(enabled: Boolean) {
+        selectedAutoSwitchSource = enabled
+        PlaybackNetworkPreferences.writeAutoSwitchSource(context, enabled)
+    }
+
+    fun setSeriesNotify(enabled: Boolean) {
+        selectedSeriesNotify = enabled
+        PlaybackNetworkPreferences.writeSeriesNotify(context, enabled)
     }
 
     fun setGlassPerformanceMode(enabled: Boolean) {
@@ -670,5 +702,7 @@ class AppAppearanceState internal constructor(private val context: Context) {
         selectedDownloadConcurrency = PlaybackNetworkPreferences.readDownloadConcurrency(context)
         selectedMultiStreamBuffer = PlaybackNetworkPreferences.readMultiStreamBuffer(context)
         selectedCacheLimitMb = PlaybackNetworkPreferences.readCacheLimitMb(context)
+        selectedAutoSwitchSource = PlaybackNetworkPreferences.readAutoSwitchSource(context)
+        selectedSeriesNotify = PlaybackNetworkPreferences.readSeriesNotify(context)
     }
 }

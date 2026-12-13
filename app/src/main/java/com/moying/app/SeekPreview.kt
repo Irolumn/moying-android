@@ -93,7 +93,7 @@ private class PreviewReader(
     }
 }
 
-private suspend fun extractPreview(
+internal suspend fun extractPreview(
     context: Context, key: String, url: String, headers: Map<String, String>, at: Long,
 ): Bitmap? = withContext(Dispatchers.IO) {
     decoder.withLock {

@@ -12,12 +12,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,6 +57,7 @@ internal fun HomeScreen(
     onQuickActionMovie: ((Movie) -> Unit)? = null,
     cinemaHome: Boolean = false,
     onDetails: ((Movie) -> Unit)? = null,
+    recommendationFeedback: RecommendationFeedbackStore? = null,
 ) {
     fun inspect(film: Movie, history: WatchHistory?) {
         if (cinemaHome && onDetails != null) onDetails(film) else onOpenMovie(film, history)
@@ -72,6 +75,19 @@ internal fun HomeScreen(
         }
     }
     var showRecent by rememberSaveable { mutableStateOf(false) }
+    var recommendationMode by rememberSaveable { mutableStateOf(RecommendationMode.FOR_YOU) }
+    var similarAnchorIndex by rememberSaveable { mutableIntStateOf(0) }
+    val feedbackSnapshot = recommendationFeedback?.snapshot ?: RecommendationFeedbackSnapshot()
+    val watchedMovies by remember(repository) {
+        derivedStateOf {
+            repository.history.asSequence().take(24).mapNotNull { repository.getMovie(it.movieId) }.toList()
+        }
+    }
+    val favoriteMovies = tvBox?.favorites.orEmpty()
+    val similarAnchorPool = remember(watchedMovies, favoriteMovies) {
+        (watchedMovies + favoriteMovies).distinctBy { it.id }.take(12)
+    }
+    val similarAnchor = similarAnchorPool.getOrNull(similarAnchorIndex % similarAnchorPool.size.coerceAtLeast(1))
     val deferNewPosters by remember(state.gridState) { derivedStateOf { state.gridState.isScrollInProgress } }
 
     // 静默预加载下一页：滑到距离底部约 6 张海报（约 2 行）时即提前发起请求，逛片库几乎无等待感。
@@ -221,7 +237,8 @@ internal fun HomeScreen(
                 }
                 val showRecommendations = state.catalogKey.isRecommendation
                 val spotlight = if (cinemaHome && showRecommendations)
-                    state.movies.asSequence().filter { it.poster.isNotBlank() || it.backdrop.isNotBlank() }
+                    state.movies.asSequence()
+                        .filter { !feedbackSnapshot.isDismissed(it) && (it.poster.isNotBlank() || it.backdrop.isNotBlank()) }
                         .distinctBy { it.id }.take(5).toList() else emptyList()
                 if (spotlight.isNotEmpty()) {
                     Spacer(Modifier.height(Theme.Space.Page))
@@ -347,16 +364,16 @@ internal fun HomeScreen(
                 }
                 Spacer(Modifier.height(Theme.Space.Section))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                    SectionTitle(
-                        when {
-                            state.query.isNotBlank() -> "搜索结果"
-                            showRecommendations -> "为你推荐"
-                            state.category == CatalogRecommend -> "筛选结果"
-                            else -> state.catalog.channels.firstOrNull { it.id == state.category }?.label ?: "片库"
-                        },
-                        if (state.query.isNotBlank() && state.crossSourceTotal == 0) "${state.movies.size} 部" else null,
-                        Modifier.weight(Theme.Size.Weight),
-                    )
+                        SectionTitle(
+                            when {
+                                state.query.isNotBlank() -> "搜索结果"
+                                showRecommendations -> recommendationMode.label
+                                state.category == CatalogRecommend -> "筛选结果"
+                                else -> state.catalog.channels.firstOrNull { it.id == state.category }?.label ?: "片库"
+                            },
+                            if (state.query.isNotBlank() && state.crossSourceTotal == 0) "${state.movies.size} 部" else null,
+                            Modifier.weight(Theme.Size.Weight),
+                        )
                     if (canSearchOtherSources) {
                         CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                             AmbientGlassSurface(
@@ -396,12 +413,66 @@ internal fun HomeScreen(
                         }
                     }
                 }
+                if (showRecommendations && state.movies.isNotEmpty()) {
+                    CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .padding(top = Theme.Space.Small)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RecommendationMode.entries.forEach { mode ->
+                                PlayerChip(
+                                    text = mode.label,
+                                    selected = recommendationMode == mode,
+                                    onClick = { recommendationMode = mode },
+                                    glass = true,
+                                )
+                            }
+                        }
+                    }
+                    if (recommendationMode == RecommendationMode.SIMILAR && similarAnchor != null) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = Theme.Space.XSmall),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                        ) {
+                            WallpaperText(
+                                "因为看过《${similarAnchor.title}》",
+                                style = Theme.Type.Caption,
+                                color = Theme.Colors.Secondary,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (similarAnchorPool.size > 1) {
+                                AppText(
+                                    "换一部",
+                                    style = Theme.Type.Caption,
+                                    color = Theme.Colors.Accent,
+                                    modifier = Modifier.hapticClickable { similarAnchorIndex++ }.padding(horizontal = 6.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
         val showPaginationSkeletons = state.movies.isNotEmpty() &&
             state.loadError == null &&
             state.crossSourceTotal == 0 &&
             (state.loading || state.hasMore)
+        val rawMoviesSnapshot = state.movies.toList()
+        val displayedMovies = if (state.catalogKey.isRecommendation) {
+            curateRecommendations(
+                movies = rawMoviesSnapshot,
+                mode = recommendationMode,
+                watched = watchedMovies,
+                favorites = favoriteMovies,
+                feedback = feedbackSnapshot,
+                similarAnchor = similarAnchor,
+            )
+        } else rawMoviesSnapshot
         if (tvBox != null && state.crossSourceTotal > 0) {
             item(key = "cross-source-status", span = { GridItemSpan(maxLineSpan) }) {
                 CrossSourceSearchStatus(state) { state.searchOtherSources(tvBox) }
@@ -421,7 +492,28 @@ internal fun HomeScreen(
                 PosterSkeletonCard()
             }
         } else {
-            itemsIndexed(state.movies, key = { _, movie -> movie.id }, contentType = { _, _ -> "movie" }) { index, movie ->
+            if (displayedMovies.isEmpty() && state.movies.isNotEmpty()) {
+                item(key = "recommendation-filtered-empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                    ScrollGlassContainer(Modifier.fillMaxWidth()) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(Theme.Space.XLarge),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                        ) {
+                            WallpaperText("当前分栏暂无可展示的推荐影片", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                                if (recommendationMode != RecommendationMode.FOR_YOU) {
+                                    ActionButton("回到猜你喜欢", { recommendationMode = RecommendationMode.FOR_YOU }, primary = false)
+                                }
+                                if (recommendationFeedback != null && feedbackSnapshot.dismissedCount > 0) {
+                                    ActionButton("清空不感兴趣", { recommendationFeedback.clearAll() }, primary = false)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            itemsIndexed(displayedMovies, key = { _, movie -> movie.id }, contentType = { _, _ -> "movie" }) { index, movie ->
                 val enterOnce = remember(state.catalogKey, movie.id) { state.markRecommendationShown(movie.id) && !deferNewPosters }
                 CompositionLocalProvider(LocalGlassTuning provides posterGlass) {
                     PlaygroundMovieCard(

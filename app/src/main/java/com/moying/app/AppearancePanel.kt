@@ -66,6 +66,9 @@ fun AppearancePanelContent(
     onImportBackup: (() -> Unit)? = null,
     backupStatus: String? = null,
     updateController: AppUpdateController? = null,
+    onRequestNotificationPermission: (() -> Unit)? = null,
+    onClearNotInterested: (() -> Unit)? = null,
+    notInterestedCount: Int = 0,
     ready: Boolean = true,
 ) {
     var activeTab by rememberSaveable { mutableStateOf(SettingsTab.APPEARANCE) }
@@ -180,6 +183,9 @@ fun AppearancePanelContent(
                     appearance = appearance,
                     scrollState = playbackScroll,
                     onOpenEngine = { subpage = SettingsSubpage.ENGINE },
+                    onRequestNotificationPermission = onRequestNotificationPermission,
+                    onClearNotInterested = onClearNotInterested,
+                    notInterestedCount = notInterestedCount,
                 )
                 SettingsTab.NETWORK_STORAGE -> NetworkStorageTabBody(
                     appearance = appearance,
@@ -391,6 +397,9 @@ private fun PlaybackTabBody(
     appearance: AppAppearanceState,
     scrollState: androidx.compose.foundation.ScrollState,
     onOpenEngine: () -> Unit,
+    onRequestNotificationPermission: (() -> Unit)? = null,
+    onClearNotInterested: (() -> Unit)? = null,
+    notInterestedCount: Int = 0,
 ) {
     Column(
         Modifier.fillMaxWidth().verticalScroll(scrollState).padding(Theme.Space.Large),
@@ -399,9 +408,26 @@ private fun PlaybackTabBody(
         AppearanceSection("播放行为") {
             MoyingSwitch(
                 label = "收藏追剧提醒",
-                subtitle = "回到前台时在非计费网络检查 CMS 收藏，有新集时在应用内提醒",
+                subtitle = "回到前台时在非计费网络检查 CMS 收藏，有新集时提醒未看集数",
                 checked = appearance.checkFavorites,
                 onCheckedChange = appearance::chooseFavoriteChecks,
+            )
+            SettingsDivider()
+            MoyingSwitch(
+                label = "追剧系统通知提醒",
+                subtitle = "检测到收藏剧集更新新集时发送系统通知，点击直达续播",
+                checked = appearance.seriesNotify,
+                onCheckedChange = { enabled ->
+                    appearance.setSeriesNotify(enabled)
+                    if (enabled) onRequestNotificationPermission?.invoke()
+                },
+            )
+            SettingsDivider()
+            MoyingSwitch(
+                label = "卡顿 / 失效自动换源",
+                subtitle = "持续缓冲超时或线路报错时自动切换到可用线路并恢复进度",
+                checked = appearance.autoSwitchSource,
+                onCheckedChange = appearance::setAutoSwitchSource,
             )
             SettingsDivider()
             MoyingSwitch(
@@ -417,6 +443,16 @@ private fun PlaybackTabBody(
                 checked = appearance.autoPipOnLeave,
                 onCheckedChange = appearance::setAutoPipOnLeave,
             )
+        }
+        if (onClearNotInterested != null && notInterestedCount > 0) {
+            AppearanceSection("智能推荐偏好") {
+                SettingsNavigationRow(
+                    title = "清空「不感兴趣」列表",
+                    subtitle = "已隐藏 $notInterestedCount 部影片，清空后恢复正常推荐",
+                    value = "重置",
+                    onClick = onClearNotInterested,
+                )
+            }
         }
         AppearanceSection("手势操控") {
             HoldSpeedSelector(appearance.holdSpeed, appearance::setHoldSpeed)
