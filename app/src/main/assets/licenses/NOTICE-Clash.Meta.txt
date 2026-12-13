@@ -1,0 +1,15 @@
+Clash.Meta / Mihomo, FlClash branch · GPL v3
+Copyright belongs to the upstream Clash, Mihomo and FlClash contributors.
+License included in Clash.Meta-GPL-3.0.txt.
+
+Upstream source, including go.mod and go.sum
+https://github.com/chen08209/Clash.Meta/tree/fea29264f541cba170bb8b7dda84697aa1dbcc3b
+
+Modified by Moying on 2026-12-13. The build restores the commented
+updateListeners(cfg.General, cfg.Listeners, force) call in
+hub/executor/executor.go for the standalone CLI. TUN remains disabled.
+
+Build instructions and exact source change
+https://github.com/Irolumn/moying-android/blob/v2.2.35/app/build.gradle.kts
+Run ./gradlew :app:prepareMihomoCore with Go 1.21+ available.
+The executable is distributed without warranty under the included license.

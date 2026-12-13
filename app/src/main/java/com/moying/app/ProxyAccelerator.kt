@@ -42,6 +42,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.SocketAddress
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -57,7 +58,7 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLException
 
 internal const val PROXY_PREFS_STORE = "moying-proxy"
-internal const val MIHOMO_BUNDLED_VERSION = "v1.19.35"
+internal const val MIHOMO_BUNDLED_VERSION = BuildConfig.CLASH_CORE_VERSION
 
 internal enum class ProxyMode(val id: String, val label: String, val subtitle: String) {
     HOSTS_DOH("hosts", "Hosts / DoH（首选）", "免代理零中转：自定义 Hosts 优选 IP + 加密 DoH 抗 DNS 污染，不消耗节点流量"),
@@ -570,7 +571,6 @@ internal object ClashConfigBuilder {
             appendLine("tcp-concurrent: true")
             appendLine("keep-alive-idle: 15")
             appendLine("keep-alive-interval: 30")
-            appendLine("global-client-fingerprint: chrome")
             appendLine("external-controller: 127.0.0.1:$controllerPort")
             appendLine("secret: \"$secret\"")
             // Android 上不存在 /etc/resolv.conf，若关闭内置 DNS，Go 编译的 libmihomo.so 会回退到 [::1]:53 导致全部域名节点超时。
@@ -1285,7 +1285,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                     )
 
                     withContext(Dispatchers.Main) {
-                        runtime = runtime.copy(statusText = "正在启动并校验 Mihomo $MIHOMO_BUNDLED_VERSION 节点…")
+                        runtime = runtime.copy(statusText = "正在启动 $MIHOMO_BUNDLED_VERSION 并校验节点…")
                     }
 
                     // 2. 启动全新候选进程并捕获其独立日志（旧进程此刻仍保持正常服务！）
@@ -1301,17 +1301,35 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                     candidateProc = proc
                     spawnLogDrainer(proc, candidateLogs)
 
-                    var ready = false
+                    // 控制接口先于混合端口和节点列表就绪，三者都可用后再交接路由。
+                    var versionVerified = false
+                    var listenerReady = false
+                    var nodes = emptyList<ProxyNodeInfo>()
                     for (attempt in 0 until 55) {
                         currentCoroutineContext().ensureActive()
                         if (!proc.isAlive) break
-                        if (isControllerAlive(newControllerPort, newSecret)) {
-                            ready = true
-                            break
+                        if (!versionVerified) {
+                            val version = readControllerInfo(newControllerPort, newSecret, "version")?.optString("version")
+                            if (version != null && version != MIHOMO_BUNDLED_VERSION) {
+                                throw ProxyOperationException(
+                                    ProxyFailureKind.CORE_START_FAILED,
+                                    "内核版本与安装包不符，请重新安装墨映",
+                                )
+                            }
+                            versionVerified = version != null
+                        }
+                        if (versionVerified && !listenerReady) {
+                            val info = readControllerInfo(newControllerPort, newSecret, "configs")
+                            listenerReady = info != null && info.optInt("mixed-port") == newMixedPort &&
+                                info.optString("bind-address") == "127.0.0.1" && !info.optBoolean("allow-lan", true)
+                        }
+                        if (listenerReady) {
+                            nodes = readNodesFromController(newControllerPort, newSecret)
+                            if (nodes.any { !it.isGroup }) break
                         }
                         delay(120L)
                     }
-                    if (!ready) {
+                    if (!versionVerified || !proc.isAlive) {
                         val tail = synchronized(candidateLogs) { candidateLogs.takeLast(3).joinToString(" | ") }
                         throw ProxyOperationException(
                             ProxyFailureKind.CORE_START_FAILED,
@@ -1319,7 +1337,12 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                         )
                     }
 
-                    val nodes = readNodesFromController(newControllerPort, newSecret)
+                    if (!listenerReady || !canConnectToLocalPort(newMixedPort)) {
+                        throw ProxyOperationException(
+                            ProxyFailureKind.CORE_START_FAILED,
+                            "FlClash 未能开启本机代理端口，请重试",
+                        )
+                    }
                     val realNodes = nodes.filter { !it.isGroup }
                     if (realNodes.isEmpty()) {
                         throw ProxyOperationException(
@@ -1781,13 +1804,24 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
             ?: ProxyOperationException(ProxyFailureKind.NETWORK_CONNECT, "无法下载订阅链接")
     }
 
-    private fun isControllerAlive(controllerPort: Int, secret: String): Boolean = runCatching {
+    // UDP 端口绑定失败时，内核可能仍在 /configs 中报告已关闭的 TCP 监听器。
+    private fun canConnectToLocalPort(port: Int): Boolean = try {
+        Socket(Proxy.NO_PROXY).use { it.connect(InetSocketAddress("127.0.0.1", port), 500) }
+        true
+    } catch (_: IOException) {
+        false
+    }
+
+    private fun readControllerInfo(controllerPort: Int, secret: String, endpoint: String): JSONObject? = runCatching {
         val req = Request.Builder()
-            .url("http://127.0.0.1:$controllerPort/version")
+            .url("http://127.0.0.1:$controllerPort/$endpoint")
             .header("Authorization", "Bearer $secret")
             .build()
-        controllerHttp.newCall(req).execute().use { it.isSuccessful }
-    }.getOrDefault(false)
+        controllerHttp.newCall(req).execute().use { response ->
+            if (!response.isSuccessful) return@use null
+            JSONObject(response.body?.string().orEmpty())
+        }
+    }.getOrNull()
 
     private data class ProviderNodeMeta(
         val providerName: String,

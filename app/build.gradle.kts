@@ -1,9 +1,6 @@
-import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import java.util.zip.GZIPInputStream
+import javax.inject.Inject
 
 plugins {
     id("com.android.application")
@@ -11,15 +8,19 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val mihomoVersion = "v1.19.35"
-val mihomoGzSha256 = "e4392f29e9f9858772570c5bac5e5e21d64e8cd7794759c2fdffad17a3201824"
-val mihomoElfSha256 = "e46bfa99847ccfd88e68cd5b3afc522d90b132fd7b699ea92f4527ef13f86a79"
+// Build the standalone CLI from the requested FlClash fork, never a moving branch or a Flutter JNI library.
+val flClashCommit = "fea29264f541cba170bb8b7dda84697aa1dbcc3b"
+val flClashVersion = "FlClash-" + flClashCommit.take(8)
+val flClashSourceSha256 = "98e20912b1fa36193a81a46a9c9fce06d40c9661f23f0b1a5e201d848e9d4812"
+val flClashElfSha256 = "b8bbbb41d1159da5a9153ce3849cd82f5a056fa749e2839b8b0b48f3ff97ad05"
+val flClashGo = "go1.27.5"
+val flClashBuildTime = "2026-11-21T05:28:09Z" // UTC timestamp of the pinned commit
 val generatedMihomoJniDir = layout.buildDirectory.dir("generated/mihomoJniLibs")
 
 fun sha256Of(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    FileInputStream(file).use { input ->
-        val buf = ByteArray(16384)
+    file.inputStream().use { input ->
+        val buf = ByteArray(65536)
         while (true) {
             val n = input.read(buf)
             if (n <= 0) break
@@ -29,64 +30,77 @@ fun sha256Of(file: File): String {
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
+interface CoreBuildOps {
+    @get:Inject val archives: ArchiveOperations
+    @get:Inject val files: FileSystemOperations
+    @get:Inject val processes: ExecOperations
+}
+
 val prepareMihomoCore by tasks.registering {
     val outFile = generatedMihomoJniDir.map { it.file("arm64-v8a/libmihomo.so") }
+    val cache = gradle.gradleUserHomeDir.resolve("moying-flclash")
+    val goCommand = providers.environmentVariable("MOYING_GO").orElse("go")
+    val offline = gradle.startParameter.isOffline
+    val ops = objects.newInstance<CoreBuildOps>()
+    inputs.property("revision", flClashCommit)
+    inputs.property("sourceSha256", flClashSourceSha256)
+    inputs.property("elfSha256", flClashElfSha256)
+    inputs.property("toolchain", flClashGo)
+    inputs.property("buildTime", flClashBuildTime)
     outputs.file(outFile)
     doLast {
         val target = outFile.get().asFile
-        if (target.isFile && sha256Of(target) == mihomoElfSha256) return@doLast
-
-        val cacheDir = gradle.gradleUserHomeDir.resolve("moying-mihomo-cache").apply { mkdirs() }
-        val cachedSo = cacheDir.resolve("libmihomo-arm64-v8a-$mihomoVersion.so")
-        val cachedGz = cacheDir.resolve("mihomo-android-arm64-v8-$mihomoVersion.gz")
-
-        if (!cachedSo.isFile || sha256Of(cachedSo) != mihomoElfSha256) {
-            if (!cachedGz.isFile || sha256Of(cachedGz) != mihomoGzSha256) {
-                val urls = listOf(
-                    "https://github.com/MetaCubeX/mihomo/releases/download/$mihomoVersion/mihomo-android-arm64-v8-$mihomoVersion.gz",
-                    "https://gh-proxy.org/https://github.com/MetaCubeX/mihomo/releases/download/$mihomoVersion/mihomo-android-arm64-v8-$mihomoVersion.gz",
-                    "https://hk.gh-proxy.org/https://github.com/MetaCubeX/mihomo/releases/download/$mihomoVersion/mihomo-android-arm64-v8-$mihomoVersion.gz",
-                )
-                var downloaded = false
-                var lastErr: Throwable? = null
-                for (u in urls) {
-                    try {
-                        val tmp = cacheDir.resolve("mihomo.tmp.gz")
-                        val conn = (URL(u).openConnection() as HttpURLConnection).apply {
-                            instanceFollowRedirects = true
-                            connectTimeout = 15_000
-                            readTimeout = 60_000
-                            setRequestProperty("User-Agent", "Moying-Gradle-Build")
-                        }
-                        conn.inputStream.use { inp -> FileOutputStream(tmp).use { out -> inp.copyTo(out) } }
-                        if (sha256Of(tmp) == mihomoGzSha256) {
-                            tmp.copyTo(cachedGz, overwrite = true)
-                            tmp.delete()
-                            downloaded = true
-                            break
-                        }
-                        tmp.delete()
-                    } catch (err: Throwable) {
-                        lastErr = err
-                    }
+        val cached = cache.resolve("arm64-v8a-$flClashElfSha256.so")
+        if (!cached.isFile || sha256Of(cached) != flClashElfSha256) {
+            val archive = cache.resolve("$flClashCommit.zip")
+            if (!archive.isFile || sha256Of(archive) != flClashSourceSha256) {
+                if (offline) throw GradleException("离线缓存中缺少 $flClashVersion 源码，请先联网构建一次")
+                val download = temporaryDir.resolve("source.zip")
+                val url = URL("https://codeload.github.com/chen08209/Clash.Meta/zip/$flClashCommit")
+                url.openConnection().apply {
+                    connectTimeout = 15_000
+                    readTimeout = 60_000
+                }.getInputStream().use { input ->
+                    download.outputStream().use { input.copyTo(it) }
                 }
-                if (!downloaded) throw GradleException("无法下载或校验 MetaCubeX/mihomo $mihomoVersion 内核", lastErr)
+                if (sha256Of(download) != flClashSourceSha256) throw GradleException("FlClash 源码校验失败")
+                download.copyTo(archive, overwrite = true)
             }
-            val tmpSo = cacheDir.resolve("libmihomo.tmp.so")
-            GZIPInputStream(FileInputStream(cachedGz)).use { gz ->
-                FileOutputStream(tmpSo).use { out -> gz.copyTo(out) }
+            val sources = temporaryDir.resolve("src")
+            ops.files.sync {
+                from(ops.archives.zipTree(archive))
+                into(sources)
             }
-            val actualSha = sha256Of(tmpSo)
-            if (actualSha != mihomoElfSha256) {
-                tmpSo.delete()
-                throw GradleException("Mihomo ELF 校验失败: $actualSha")
+            // FlClash delegates listener startup to its Flutter host. Restore the CLI listener
+            // in the extracted build copy only. Leave updateTun disabled.
+            val core = sources.resolve("Clash.Meta-$flClashCommit")
+            val executor = core.resolve("hub/executor/executor.go")
+            val original = executor.readText()
+            val call = "updateListeners(cfg.General, cfg.Listeners, force)"
+            check("//$call" in original) { "FlClash 启动代码已变更，请重新核对本地监听逻辑" }
+            executor.writeText(original.replaceFirst("//$call", call))
+            val binary = temporaryDir.resolve("libmihomo.so")
+            val constants = "github.com/metacubex/mihomo/constant"
+            val flags = "-s -w -buildid= -X $constants.Version=$flClashVersion -X $constants.BuildTime=$flClashBuildTime"
+            logger.lifecycle("Building $flClashVersion for Android arm64 with $flClashGo (Go 1.21+ on PATH or MOYING_GO)")
+            ops.processes.exec {
+                workingDir(core)
+                environment("GOTOOLCHAIN", flClashGo)
+                environment("GOWORK", "off")
+                environment("GOOS", "android")
+                environment("GOARCH", "arm64")
+                environment("GOARM64", "v8.0")
+                environment("CGO_ENABLED", "0")
+                environment("GOFLAGS", "")
+                if (offline) environment("GOPROXY", "off")
+                commandLine(goCommand.get(), "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
+                    "-tags", "with_gvisor", "-ldflags", flags, "-o", binary.absolutePath, ".")
             }
-            tmpSo.copyTo(cachedSo, overwrite = true)
-            tmpSo.delete()
+            if (sha256Of(binary) != flClashElfSha256) throw GradleException("FlClash ARM64 内核校验失败")
+            binary.copyTo(cached, overwrite = true)
         }
-
-        target.parentFile.mkdirs()
-        cachedSo.copyTo(target, overwrite = true)
+        cached.copyTo(target, overwrite = true)
+        if (sha256Of(target) != flClashElfSha256) throw GradleException("内置 FlClash 内核与锁定版本不符")
     }
 }
 
@@ -97,11 +111,15 @@ android {
         applicationId = "com.moying.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 159
-        versionName = "2.2.34"
+        versionCode = 160
+        versionName = "2.2.35"
+        buildConfigField("String", "CLASH_CORE_VERSION", "\"$flClashVersion\"")
         testInstrumentationRunner = "com.moying.app.SourceDeletionInstrumentation"
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     sourceSets["main"].jniLibs.srcDir(generatedMihomoJniDir)
     packaging {
         jniLibs {

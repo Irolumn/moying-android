@@ -311,7 +311,7 @@ internal fun ProxySettingsSubpage(manager: ProxyAcceleratorManager) {
                             AppText(runtime.errorText, style = Theme.Type.Caption, color = Color(0xFFFF8A80))
                         }
                         AppText(
-                            "内置 MetaCubeX/mihomo $MIHOMO_BUNDLED_VERSION · 仅代理墨映自身流量，无需 VPN 权限，不影响本机其他应用与局域网投屏",
+                            "内置 Clash.Meta · $MIHOMO_BUNDLED_VERSION · 仅代理墨映自身流量，无需 VPN 权限，不影响本机其他应用与局域网投屏",
                             style = Theme.Type.Micro,
                             color = Theme.Colors.Muted,
                         )

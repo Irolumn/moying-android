@@ -622,6 +622,9 @@ class Tier2And3FeaturesTest {
         assertTrue(cfg.contains("tcp-concurrent: true"))
         assertTrue(cfg.contains("keep-alive-idle: 15"))
         assertTrue(cfg.contains("https://www.gstatic.com/generate_204"))
+        assertFalse(cfg.contains("global-client-fingerprint:"))
+        assertTrue(cfg.contains("allow-lan: false"))
+        assertTrue(cfg.contains("bind-address: 127.0.0.1"))
         // 不绑定 listen 端口，避免无 Root 占用 53 端口冲突
         assertFalse(cfg.contains("listen:"))
         assertFalse(cfg.contains("GEOIP"))

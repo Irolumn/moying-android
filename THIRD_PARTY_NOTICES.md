@@ -1,5 +1,14 @@
 # 第三方研究与许可说明
 
+## 内置代理进程 · Clash.Meta
+
+墨映 2.2.35 随包提供 [chen08209/Clash.Meta 的 FlClash 分支源码](https://github.com/chen08209/Clash.Meta/tree/fea29264f541cba170bb8b7dda84697aa1dbcc3b) 编译的独立 Android arm64 可执行程序。该进程使用 [GNU GPL v3](app/src/main/assets/licenses/Clash.Meta-GPL-3.0.txt)，保留 Clash、Mihomo 和 FlClash 各贡献者的权利。墨映通过回环 HTTP 控制器与进程通信，未引入 Flutter UI。
+
+- [上游源码 ZIP](https://codeload.github.com/chen08209/Clash.Meta/zip/fea29264f541cba170bb8b7dda84697aa1dbcc3b) · 提交 `fea29264f541cba170bb8b7dda84697aa1dbcc3b`。依赖版本和校验值见该提交的 `go.mod` 和 `go.sum`。
+- 墨映于 2026-12-13 在构建副本的 `hub/executor/executor.go` 中恢复了 `updateListeners(cfg.General, cfg.Listeners, force)` 调用。此分支原先由宿主启动监听，独立进程需自行开启仅限本机的混合代理端口。保留上游禁用 TUN 的设置。
+- [构建脚本](app/build.gradle.kts) 中的 `prepareMihomoCore` 固定源码和成品摘要。运行 `./gradlew :app:prepareMihomoCore` 即可生成 `app/build/generated/mihomoJniLibs/arm64-v8a/libmihomo.so`。采用上游 Makefile 的独立 Android 模式，Go 1.27.5、`GOOS=android GOARCH=arm64 CGO_ENABLED=0`、`with_gvisor`，构建时间固定为提交时间。
+- 内核仅用于「内置 Clash」模式。墨映的订阅下载、节点选择、DNS 配置和播放器保持独立，未增加系统 VPN 权限。
+
 ## 1.4.0 当前复用代码与分发声明
 
 本版本选择基于 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) 二次开发，固定提交 `65ab177e90e5c1d8c62e70cf7755841982da65f6`，Copyright 2025 Kyant，Apache License 2.0。
