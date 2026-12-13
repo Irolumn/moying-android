@@ -90,6 +90,17 @@ internal fun HomeScreen(
     val similarAnchor = similarAnchorPool.getOrNull(similarAnchorIndex % similarAnchorPool.size.coerceAtLeast(1))
     val deferNewPosters by remember(state.gridState) { derivedStateOf { state.gridState.isScrollInProgress } }
 
+    // 切到「冷门佳片」或「同类推荐」时若当前仅有首屏 1 页（多为当日最新采集），自动静默多拉一页扩充候选池。
+    LaunchedEffect(recommendationMode, state.catalogKey, state.movies.size, state.hasMore, state.loading, state.loadError) {
+        if (state.catalogKey.isRecommendation &&
+            (recommendationMode == RecommendationMode.HIDDEN_GEMS || recommendationMode == RecommendationMode.SIMILAR) &&
+            state.movies.size in 1..35 &&
+            state.hasMore && !state.loading && state.loadError == null
+        ) {
+            state.nextPage()
+        }
+    }
+
     // 静默预加载下一页：滑到距离底部约 6 张海报（约 2 行）时即提前发起请求，逛片库几乎无等待感。
     LaunchedEffect(state.gridState, state.catalogKey, state.loadedPage, state.hasMore, state.loading, state.loadError) {
         if (!state.hasMore || state.loading || state.loadError != null) return@LaunchedEffect
@@ -432,27 +443,35 @@ internal fun HomeScreen(
                             }
                         }
                     }
-                    if (recommendationMode == RecommendationMode.SIMILAR && similarAnchor != null) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = Theme.Space.XSmall),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                        ) {
-                            WallpaperText(
-                                "因为看过《${similarAnchor.title}》",
-                                style = Theme.Type.Caption,
-                                color = Theme.Colors.Secondary,
-                                maxLines = 1,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (similarAnchorPool.size > 1) {
-                                AppText(
-                                    "换一部",
-                                    style = Theme.Type.Caption,
-                                    color = Theme.Colors.Accent,
-                                    modifier = Modifier.hapticClickable { similarAnchorIndex++ }.padding(horizontal = 6.dp, vertical = 4.dp),
-                                )
+                    val fallbackAnchor = similarAnchor
+                        ?: state.movies.asSequence().filterNot { feedbackSnapshot.isDismissed(it) }.maxByOrNull { parseMovieScore(it.score) }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = Theme.Space.XSmall),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                    ) {
+                        val modeHint = when (recommendationMode) {
+                            RecommendationMode.SIMILAR -> when {
+                                similarAnchor != null -> "因为看过《${similarAnchor.title}》"
+                                fallbackAnchor != null -> "与《${fallbackAnchor.title}》风格相近"
+                                else -> recommendationMode.subtitle
                             }
+                            else -> recommendationMode.subtitle
+                        }
+                        WallpaperText(
+                            modeHint,
+                            style = Theme.Type.Caption,
+                            color = Theme.Colors.Secondary,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (recommendationMode == RecommendationMode.SIMILAR && similarAnchorPool.size > 1) {
+                            AppText(
+                                "换一部",
+                                style = Theme.Type.Caption,
+                                color = Theme.Colors.Accent,
+                                modifier = Modifier.hapticClickable { similarAnchorIndex++ }.padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
                         }
                     }
                 }

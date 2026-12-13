@@ -653,11 +653,17 @@ internal object SourceImport {
         val default = routes.first().episodes
         val movieId = id.ifBlank { "user:" + hash(routes.flatMap { it.episodes }.map { it.url }.sorted().joinToString("\n")) }
         val poster = if (cms) row.optString("vod_pic") else row.optString("poster", row.optString("pic"))
+        val rawScore = if (cms) {
+            listOf(row.optString("vod_score"), row.optString("vod_douban_score"))
+                .firstOrNull { isMeaningfulScore(it) }.orEmpty()
+        } else {
+            row.optString("score").takeIf { isMeaningfulScore(it) }.orEmpty()
+        }
         return JSONObject().put("id", movieId).put("title", title).put("category", row.optString("category", category))
             .put("year", row.optString(if (cms) "vod_year" else "year"))
             .put("region", clean(row.optString(if (cms) "vod_area" else "region")))
             .put("genres", clean(if (cms) row.optString("vod_class").ifBlank { row.optString("type_name") } else row.optString("genres")))
-            .put("score", row.optString(if (cms) "vod_score" else "score").takeUnless { it == "0" || it == "0.0" }.orEmpty())
+            .put("score", rawScore)
             .put("status", clean(row.optString(if (cms) "vod_remarks" else "status")).ifBlank { "共 ${default.size} 集" })
             .put("poster", poster).put("backdrop", row.optString("backdrop", row.optString("vod_pic_slide")).ifBlank { poster })
             .put("director", clean(row.optString(if (cms) "vod_director" else "director")))
@@ -665,6 +671,11 @@ internal object SourceImport {
             .put("synopsis", clean(if (cms) row.optString("vod_content").ifBlank { row.optString("vod_blurb") } else row.optString("synopsis")))
             .put("credit", row.optString("credit", origin)).put("license", row.optString("license"))
             .put("episodes", episodesJson(default)).put("routes", routesJson(routes))
+    }
+
+    private fun isMeaningfulScore(raw: String): Boolean {
+        val value = raw.trim().toFloatOrNull() ?: return false
+        return value in 0.1f..10f
     }
 
     /** 根据 CMS 字段识别 API，普通 {list:[{title,url}]} 不能误注册为采集站。 */

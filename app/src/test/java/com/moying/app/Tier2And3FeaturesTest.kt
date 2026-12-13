@@ -6,7 +6,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 import java.util.Calendar
+import java.util.zip.Deflater
 
 class Tier2And3FeaturesTest {
 
@@ -268,5 +270,112 @@ class Tier2And3FeaturesTest {
         assertTrue(RECOMMENDATION_FEEDBACK_STORE in stores)
         assertTrue(MOMENT_BOOKMARKS_STORE in stores)
         assertTrue(DANMAKU_PREFS_STORE in stores)
+    }
+
+    // --- 10. 推荐算法回归：真实采集站缺评分/同年份片单下「近期热门」与「冷门佳片」必须显著区分 ---
+    @Test
+    fun curateRecommendations_trendingAndHiddenGemsDivergeOnSparseCmsCatalog() {
+        // 模拟真实 AppleCMS 首屏：90% 影片 vod_score 为空且年份集中在当年（2026）
+        val sparsePool = listOf(
+            sampleMovie("s01", "热播都市1", "国产剧", "2026", "国产剧", "", "更新至12集", 12),
+            sampleMovie("s02", "热播都市2", "国产剧", "2026", "国产剧", "", "更新至08集", 8),
+            sampleMovie("s03", "热播都市3", "国产剧", "2026", "国产剧", "", "更新至23集", 23),
+            sampleMovie("s04", "热播番剧1", "日韩动漫", "2026", "日韩动漫", "", "更新至10集", 10),
+            sampleMovie("s05", "热播都市4", "国产剧", "2026", "国产剧", "", "更新至16集", 16),
+            sampleMovie("s06", "热播都市5", "国产剧", "2026", "国产剧", "", "更新至29集", 29),
+            sampleMovie("s07", "热播都市6", "国产剧", "2026", "国产剧", "", "更新至14集", 14),
+            sampleMovie("s08", "热播都市7", "国产剧", "2026", "国产剧", "", "更新至18集", 18),
+            sampleMovie("s09", "经典口碑片", "电影", "2015", "剧情、悬疑", "8.8", "HD", 1),
+            sampleMovie("s10", "高分冷门剧", "欧美剧", "2018", "犯罪、悬疑", "7.8", "全10集", 10),
+            sampleMovie("s11", "法外狂徒", "剧情片", "2026", "剧情片", "", "正片", 1),
+            sampleMovie("s12", "小众纪录片", "纪录片", "2026", "纪录片", "", "HD", 1),
+            sampleMovie("s13", "热播都市8", "国产剧", "2026", "国产剧", "", "更新至06集", 6),
+            sampleMovie("s14", "独立科幻片", "电影", "2026", "科幻、文艺", "", "BD正片", 1),
+            sampleMovie("s15", "战争纪实", "电影", "2026", "战争、历史", "", "正片", 1),
+            sampleMovie("s16", "悬疑短剧", "台湾剧", "2026", "悬疑", "", "全8集", 8),
+        )
+        val trendingTop6 = curateRecommendations(
+            sparsePool, RecommendationMode.TRENDING, emptyList(), emptyList(), RecommendationFeedbackSnapshot(), currentYear = 2026
+        ).take(6).map { it.id }
+        val gemsTop6 = curateRecommendations(
+            sparsePool, RecommendationMode.HIDDEN_GEMS, emptyList(), emptyList(), RecommendationFeedbackSnapshot(), currentYear = 2026
+        ).take(6).map { it.id }
+
+        assertEquals("s09", gemsTop6.first())
+        assertTrue("s10" in gemsTop6)
+        assertTrue("s01" in trendingTop6)
+        val overlap = trendingTop6.intersect(gemsTop6.toSet())
+        assertTrue("近期热门与冷门佳片前6重叠过多: $overlap", overlap.isEmpty())
+
+        // 极端退化场景：全部 16 部影片均无评分且全部为 2026 年，依然不能出现相同排位
+        val allZeroScoreSameYear = sparsePool.map { it.copy(score = "", year = "2026") }
+        val t2 = curateRecommendations(
+            allZeroScoreSameYear, RecommendationMode.TRENDING, emptyList(), emptyList(), RecommendationFeedbackSnapshot(), currentYear = 2026
+        ).take(6).map { it.id }
+        val g2 = curateRecommendations(
+            allZeroScoreSameYear, RecommendationMode.HIDDEN_GEMS, emptyList(), emptyList(), RecommendationFeedbackSnapshot(), currentYear = 2026
+        ).take(6).map { it.id }
+        assertTrue("无评分同年份片单下近期热门与冷门佳片仍高度重合: ${t2.intersect(g2.toSet())}", t2.intersect(g2.toSet()).size <= 1)
+    }
+
+    // --- 11. 内置公开弹幕源解析与解压（Raw DEFLATE B站 XML + Zlib 爱奇艺 XML + 剧集智能排序）---
+    @Test
+    fun danmakuPublicSources_decompressAndParseBiliIqiyiAndRankCandidates() {
+        fun deflate(raw: ByteArray, nowrap: Boolean): ByteArray {
+            val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, nowrap)
+            deflater.setInput(raw)
+            deflater.finish()
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(1024)
+            while (!deflater.finished()) {
+                val n = deflater.deflate(buf)
+                if (n > 0) out.write(buf, 0, n)
+            }
+            deflater.end()
+            return out.toByteArray()
+        }
+
+        // 默认配置启用内置全网公开弹幕源
+        assertEquals(DanmakuSourcePreset.AUTO, DanmakuConfig().sourcePreset)
+
+        // 1. Raw RFC-1951 DEFLATE (comment.bilibili.com/{cid}.xml)
+        val biliXml = """<?xml version="1.0" encoding="UTF-8"?><i><d p="10.2,1,25,16777215,1,0,u,1">凡人修仙传封神</d></i>"""
+        val rawDeflated = deflate(biliXml.toByteArray(Charsets.UTF_8), nowrap = true)
+        val biliTrack = DanmakuParser.parse(rawDeflated, "凡人修仙传", "哔哩哔哩")
+        assertEquals(1, biliTrack.items.size)
+        assertEquals("凡人修仙传封神", biliTrack.items[0].text)
+
+        // 2. Zlib DEFLATE (cmts.iqiyi.com/bullet/..._300_1.z)
+        val iqiyiXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <danmu><data><entry><list>
+              <bulletInfo><content>京海不大，创造神话</content><showTime>12</showTime><color>ff0000</color><position>1</position></bulletInfo>
+              <bulletInfo><content>安欣太不容易了</content><showTime>25</showTime><color>ffffff</color><position>0</position></bulletInfo>
+            </list></entry></data></danmu>
+        """.trimIndent()
+        val zlibCompressed = deflate(iqiyiXml.toByteArray(Charsets.UTF_8), nowrap = false)
+        val iqiyiTrack = DanmakuParser.parse(zlibCompressed, "狂飙 · 第 1 集", "爱奇艺")
+        assertEquals(2, iqiyiTrack.items.size)
+        assertEquals("京海不大，创造神话", iqiyiTrack.items[0].text)
+        assertEquals(DanmakuMode.TOP, iqiyiTrack.items[0].mode)
+        assertEquals(0xFFFF0000.toInt(), iqiyiTrack.items[0].colorArgb)
+        assertEquals(25_000L, iqiyiTrack.items[1].timeMillis)
+
+        // 3. 多平台候选按片名匹配 + 当前集数置顶
+        val candidates = listOf(
+            DanmakuEpisodeCandidate("v1", "狂飙花絮", "第 1 集", DanmakuProviderKind.TENCENT_VID, "腾讯", 1),
+            DanmakuEpisodeCandidate("v2", "狂飙", "第 1 集", DanmakuProviderKind.IQIYI_TVID, "爱奇艺", 1),
+            DanmakuEpisodeCandidate("v3", "狂飙", "第 5 集", DanmakuProviderKind.IQIYI_TVID, "爱奇艺", 5),
+            DanmakuEpisodeCandidate("v4", "狂飙", "第 5 集", DanmakuProviderKind.BILIBILI_CID, "B站", 5),
+        )
+        val ranked = DanmakuSourceClient.rankCandidates(candidates, "狂飙", preferredEpisode = 5)
+        assertEquals("v4", ranked[0].episodeId)
+        assertEquals("v3", ranked[1].episodeId)
+
+        // 4. B站链接识别与 HTML 高亮清洗
+        assertEquals("凡人修仙传", DanmakuSourceClient.cleanHtmlTags("""<em class="keyword">凡人修仙传</em>"""))
+        assertEquals(12, DanmakuSourceClient.extractEpisodeNumber("第12集"))
+        assertTrue(DanmakuSourceClient.isDirectDanmakuUrl("https://www.bilibili.com/video/BV1xx411c7mD"))
+        assertTrue(DanmakuSourceClient.extractBilibiliDirectTarget("https://www.bilibili.com/bangumi/play/ep733316") is DanmakuSourceClient.BiliDirectTarget.EpId)
     }
 }

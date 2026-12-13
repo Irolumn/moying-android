@@ -14,11 +14,11 @@ import java.util.Calendar
 internal const val RECOMMENDATION_FEEDBACK_STORE = "moying-recommend-feedback"
 
 /** 智能推荐 2.0 分栏模式：猜你喜欢、近期热门、冷门佳片、同类推荐。 */
-internal enum class RecommendationMode(val label: String) {
-    FOR_YOU("猜你喜欢"),
-    TRENDING("近期热门"),
-    HIDDEN_GEMS("冷门佳片"),
-    SIMILAR("同类推荐"),
+internal enum class RecommendationMode(val label: String, val subtitle: String) {
+    FOR_YOU("猜你喜欢", "结合观影偏好与多题材混排推荐"),
+    TRENDING("近期热门", "优先展示近期新片与热播连载"),
+    HIDDEN_GEMS("冷门佳片", "挖掘高口碑、经典年份与小众题材佳作"),
+    SIMILAR("同类推荐", "按题材、地区与主创寻找风格相近影片"),
 }
 
 @Immutable
@@ -180,12 +180,59 @@ internal fun rankHomePage(
     }.sortedByDescending { it.second }.map { it.first }
 }
 
+private val nicheAcclaimedGenres = setOf(
+    "纪录片", "纪录", "悬疑", "科幻", "文艺", "传记", "历史", "战争", "犯罪",
+    "奇幻", "惊悚", "音乐", "剧情", "剧情片", "动画", "动画电影", "武侠", "灾难", "冒险",
+)
+
+private fun isOngoingStatus(status: String): Boolean =
+    status.contains("更新") || status.contains("连载") || status.contains("期") || status.contains("热播")
+
+private fun isCompletedStatus(movie: Movie): Boolean {
+    if (isOngoingStatus(movie.status)) return false
+    val s = movie.status
+    return movie.episodeCount <= 1 ||
+        s.contains("完结") || s.contains("全") || s.contains("正片") ||
+        s.contains("HD", ignoreCase = true) || s.contains("BD", ignoreCase = true) ||
+        s.contains("TC", ignoreCase = true)
+}
+
+private fun trendingScore(
+    movie: Movie,
+    index: Int,
+    total: Int,
+    categoryCounts: Map<String, Int>,
+    genreCounts: Map<String, Int>,
+    currentYear: Int,
+): Float {
+    val year = parseMovieYear(movie.year)
+    val score = parseMovieScore(movie.score)
+    val recencyBonus = when {
+        year >= currentYear -> 44f
+        year == currentYear - 1 -> 28f
+        year == currentYear - 2 -> 10f
+        else -> 0f
+    }
+    val hotStatusBonus = when {
+        isOngoingStatus(movie.status) -> 18f
+        movie.status.contains("HD", ignoreCase = true) || movie.status.contains("4K", ignoreCase = true) -> 6f
+        else -> 0f
+    }
+    val episodeBuzz = if (movie.episodeCount >= 6) 5f else 0f
+    val catFreq = (categoryCounts[movie.category.trim()] ?: 1).toFloat() / total.coerceAtLeast(1)
+    val genreFreq = metadataValues(movie.genres).maxOfOrNull { (genreCounts[it] ?: 1).toFloat() / total.coerceAtLeast(1) } ?: catFreq
+    val mainstreamBonus = (catFreq * 0.5f + genreFreq * 0.5f) * 6f
+    val freshnessBonus = ((total - index).toFloat() / total.coerceAtLeast(1)) * 14f
+    return recencyBonus + hotStatusBonus + episodeBuzz + mainstreamBonus + freshnessBonus + score * 1.5f
+}
+
 /**
  * 智能推荐 2.0 本地实时分栏排位器：
- * - FOR_YOU（猜你喜欢）：保留个性化偏好排序并过滤「不感兴趣」；
- * - TRENDING（近期热门）：近两年新片 + 热门连载状态 + 高关注度优先；
- * - HIDDEN_GEMS（冷门佳片）：挖掘高分佳作（>= 7.5 或高口碑非最新热榜经典）；
- * - SIMILAR（同类推荐）：围绕锚点影片（最近观看或收藏）做题材/分类/地区/主创匹配。
+ * - FOR_YOU（猜你喜欢）：保留个性化偏好排序并过滤「不感兴趣」；冷启动时多分类混排；
+ * - TRENDING（近期热门）：近两年新片 + 热播连载状态 + 片单前排时效优先；
+ * - HIDDEN_GEMS（冷门佳片）：反热榜策略——挖掘高口碑、经典老片、完结电影、小众低频题材与深页遗珠，
+ *   避免在采集站 vod_score 普遍为 0.0 / 年份集中于当年时退化为与「近期热门」完全相同的排序；
+ * - SIMILAR（同类推荐）：围绕锚点影片（最近观看、收藏或当前代表影片）做题材/分类/地区/主创匹配。
  */
 internal fun curateRecommendations(
     movies: List<Movie>,
@@ -198,50 +245,88 @@ internal fun curateRecommendations(
 ): List<Movie> {
     val visible = movies.filterNot { feedback.isDismissed(it) }
     if (visible.size < 2) return visible
+    val categoryCounts = HashMap<String, Int>()
+    val genreCounts = HashMap<String, Int>()
+    for (movie in visible) {
+        val cat = movie.category.trim()
+        if (cat.isNotEmpty()) categoryCounts[cat] = (categoryCounts[cat] ?: 0) + 1
+        for (g in metadataValues(movie.genres).distinct()) {
+            genreCounts[g] = (genreCounts[g] ?: 0) + 1
+        }
+    }
     return when (mode) {
-        RecommendationMode.FOR_YOU -> rankHomePage(visible, watched, favorites, feedback)
+        RecommendationMode.FOR_YOU -> {
+            if (watched.isEmpty() && favorites.isEmpty() && feedback.dislikedGenres.isEmpty()) {
+                mixHomeRecommendations(visible)
+            } else {
+                rankHomePage(visible, watched, favorites, feedback)
+            }
+        }
         RecommendationMode.TRENDING -> {
+            val total = visible.size
             visible.mapIndexed { index, movie ->
-                val year = parseMovieYear(movie.year)
-                val score = parseMovieScore(movie.score)
-                val recencyBonus = when {
-                    year >= currentYear -> 40f
-                    year == currentYear - 1 -> 28f
-                    year == currentYear - 2 -> 14f
-                    else -> 0f
-                }
-                val hotStatusBonus = when {
-                    movie.status.contains("更新") || movie.status.contains("连载") -> 14f
-                    movie.status.contains("HD", ignoreCase = true) || movie.status.contains("4K", ignoreCase = true) -> 8f
-                    else -> 0f
-                }
-                val positionTie = (visible.size - index).toFloat() * 0.05f
-                movie to (recencyBonus + hotStatusBonus + score * 2.5f + positionTie)
+                movie to trendingScore(movie, index, total, categoryCounts, genreCounts, currentYear)
             }.sortedByDescending { it.second }.map { it.first }
         }
         RecommendationMode.HIDDEN_GEMS -> {
+            val total = visible.size
             val knownKeys = (watched + favorites).mapTo(hashSetOf()) { it.recommendationTitleKey() }
+            // 先定位「近期热门」前列，在片单充足时对热榜头部施加反热榜降权，保证冷门佳片真正发掘差异片单。
+            val trendingTopIds = if (total >= 6) {
+                val cutoff = minOf(8, (total * 2) / 5).coerceAtLeast(3)
+                visible.mapIndexed { idx, m ->
+                    m.id to trendingScore(m, idx, total, categoryCounts, genreCounts, currentYear)
+                }.sortedByDescending { it.second }.take(cutoff).mapTo(hashSetOf()) { it.first }
+            } else emptySet()
+
             visible.mapIndexed { index, movie ->
                 val score = parseMovieScore(movie.score)
                 val year = parseMovieYear(movie.year)
-                val classicBonus = when {
-                    year in 1980..(currentYear - 2) -> 22f
-                    year == currentYear - 1 -> 8f
-                    else -> 0f
-                }
+                val ongoing = isOngoingStatus(movie.status)
+                val cat = movie.category.trim()
+                val movieGenres = metadataValues(movie.genres)
+
                 val highScoreBonus = when {
-                    score >= 8.2f -> 55f + (score - 8f) * 10f
-                    score >= 7.5f -> 36f + (score - 7.5f) * 15f
-                    score >= 6.8f -> 14f
+                    score >= 8.5f -> 64f + (score - 8.5f) * 12f
+                    score >= 7.8f -> 48f + (score - 7.8f) * 18f
+                    score >= 7.0f -> 28f + (score - 7.0f) * 18f
+                    score >= 6.5f -> 12f
                     else -> 0f
                 }
-                val nonTopBonus = if (index >= 4) 10f else 0f
-                val unseenBonus = if (movie.recommendationTitleKey() !in knownKeys) 12f else -20f
-                movie to (highScoreBonus + classicBonus + nonTopBonus + unseenBonus)
+                val classicBonus = when {
+                    year in 1950..(currentYear - 4) -> 34f
+                    year in (currentYear - 3)..(currentYear - 2) -> 24f
+                    year == currentYear - 1 -> 8f
+                    year >= currentYear && ongoing -> -18f
+                    else -> 0f
+                }
+                val catFreq = (categoryCounts[cat] ?: 1).toFloat() / total.coerceAtLeast(1)
+                val rarestGenreFreq = movieGenres.minOfOrNull { (genreCounts[it] ?: 1).toFloat() / total.coerceAtLeast(1) } ?: catFreq
+                val scarcity = (1f - (catFreq * 0.5f + rarestGenreFreq * 0.5f)).coerceIn(0f, 1f)
+                val acclaimedNiche = if (movieGenres.any { it in nicheAcclaimedGenres } || cat in nicheAcclaimedGenres) 10f else 0f
+                val nicheBonus = scarcity * 24f + acclaimedNiche
+
+                val completedBonus = if (isCompletedStatus(movie)) 14f else 0f
+                val metadataRichness = (if (movie.director.isNotBlank()) 3f else 0f) +
+                    (if (movie.cast.isNotBlank()) 2f else 0f) +
+                    (if (movie.synopsis.length >= 24) 3f else 0f)
+                val deepCatalogBonus = (index.toFloat() / total.coerceAtLeast(1)) * 16f
+                val isTrueClassicMasterpiece = score >= 8.2f && year in 1950..(currentYear - 2)
+                val antiTrendingPenalty = if (movie.id in trendingTopIds && !isTrueClassicMasterpiece) -38f else 0f
+                val unseenBonus = if (movie.recommendationTitleKey() !in knownKeys) 10f else -22f
+                val dislikePenalty = -(movieGenres.maxOfOrNull { feedback.dislikedGenres[it] ?: 0 } ?: 0) * 6f
+                val deterministicTie = ((movie.id.hashCode() and 0xFF) / 255f) * 1.5f
+
+                movie to (
+                    highScoreBonus + classicBonus + nicheBonus + completedBonus +
+                        metadataRichness + deepCatalogBonus + antiTrendingPenalty +
+                        unseenBonus + dislikePenalty + deterministicTie
+                    )
             }.sortedByDescending { it.second }.map { it.first }
         }
         RecommendationMode.SIMILAR -> {
-            val anchor = similarAnchor ?: watched.firstOrNull() ?: favorites.firstOrNull() ?: visible.first()
+            val anchor = similarAnchor ?: watched.firstOrNull() ?: favorites.firstOrNull()
+                ?: visible.maxByOrNull { parseMovieScore(it.score) } ?: visible.first()
             val anchorKey = anchor.recommendationTitleKey()
             val anchorGenres = metadataValues(anchor.genres).toSet()
             val anchorRegions = metadataValues(anchor.region).toSet()

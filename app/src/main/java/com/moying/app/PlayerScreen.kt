@@ -1618,19 +1618,70 @@ fun PlayerScreen(
                             danmakuTrack = null
                             danmakuNotice = "已清除当前弹幕"
                         },
-                        onSearchOnline = { serverUrl, keyword ->
+                        onAutoMatch = { preset, serverUrl, keyword ->
                             if (!danmakuSearching) {
                                 danmakuSearching = true
-                                danmakuNotice = "正在搜索兼容弹幕源…"
+                                danmakuNotice = "正在从${preset.label}匹配第 $episode 集弹幕…"
+                                scope.launch {
+                                    val searchRes = runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            DanmakuSourceClient.searchEpisodes(preset, serverUrl, keyword, preferredEpisode = episode)
+                                        }
+                                    }
+                                    searchRes.onSuccess { list ->
+                                        danmakuCandidates = list
+                                        if (list.isEmpty()) {
+                                            danmakuNotice = "未搜到公开弹幕，可精简片名或切换弹幕源重试"
+                                        } else {
+                                            var loaded: DanmakuTrack? = null
+                                            var lastErr: Throwable? = null
+                                            for (candidate in list.take(3)) {
+                                                val fetchRes = runCatching {
+                                                    withContext(Dispatchers.IO) {
+                                                        DanmakuSourceClient.fetchEpisodeComments(serverUrl, candidate)
+                                                    }
+                                                }
+                                                if (fetchRes.isSuccess) {
+                                                    loaded = fetchRes.getOrNull()
+                                                    break
+                                                } else {
+                                                    lastErr = fetchRes.exceptionOrNull()
+                                                }
+                                            }
+                                            if (loaded != null) {
+                                                danmakuTrack = loaded
+                                                danmakuNotice = "已匹配「${loaded.title}」· ${loaded.items.size} 条弹幕"
+                                                if (!danmakuConfig.enabled) {
+                                                    danmakuConfig = danmakuConfig.copy(enabled = true)
+                                                    DanmakuPreferences.write(context, danmakuConfig)
+                                                }
+                                                feedback = GestureFeedback("已加载 ${loaded.items.size} 条弹幕（${loaded.sourceLabel}）")
+                                            } else {
+                                                danmakuNotice = lastErr?.message ?: "匹配到 ${list.size} 个剧集，但加载弹幕失败，请手动切换其他源"
+                                            }
+                                        }
+                                    }.onFailure { err ->
+                                        danmakuNotice = err.message ?: "连接公开弹幕源失败"
+                                    }
+                                    danmakuSearching = false
+                                }
+                            }
+                        },
+                        onSearchOnline = { preset, serverUrl, keyword ->
+                            if (!danmakuSearching) {
+                                danmakuSearching = true
+                                danmakuNotice = "正在搜索${preset.label}…"
                                 scope.launch {
                                     val res = runCatching {
-                                        withContext(Dispatchers.IO) { DanmakuSourceClient.searchEpisodes(serverUrl, keyword) }
+                                        withContext(Dispatchers.IO) {
+                                            DanmakuSourceClient.searchEpisodes(preset, serverUrl, keyword, preferredEpisode = episode)
+                                        }
                                     }
                                     res.onSuccess { list ->
                                         danmakuCandidates = list
-                                        danmakuNotice = if (list.isEmpty()) "未搜到匹配剧集，可换关键词或粘贴直链" else "找到 ${list.size} 个匹配剧集"
+                                        danmakuNotice = if (list.isEmpty()) "未搜到匹配剧集，可换关键词或切换弹幕源" else "找到 ${list.size} 个公开弹幕剧集"
                                     }.onFailure { err ->
-                                        danmakuNotice = err.message ?: "连接第三方弹幕源失败"
+                                        danmakuNotice = err.message ?: "连接弹幕源失败"
                                     }
                                     danmakuSearching = false
                                 }
@@ -1646,7 +1697,7 @@ fun PlayerScreen(
                                     }
                                     res.onSuccess { track ->
                                         danmakuTrack = track
-                                        danmakuNotice = "已加载 ${track.items.size} 条弹幕"
+                                        danmakuNotice = "已加载 ${track.items.size} 条弹幕（${track.sourceLabel}）"
                                         if (!danmakuConfig.enabled) {
                                             danmakuConfig = danmakuConfig.copy(enabled = true)
                                             DanmakuPreferences.write(context, danmakuConfig)
@@ -1662,14 +1713,14 @@ fun PlayerScreen(
                         onSelectCandidate = { serverUrl, candidate ->
                             if (!danmakuSearching) {
                                 danmakuSearching = true
-                                danmakuNotice = "正在加载「${candidate.episodeTitle}」弹幕…"
+                                danmakuNotice = "正在加载「${candidate.displayLabel}」弹幕…"
                                 scope.launch {
                                     val res = runCatching {
                                         withContext(Dispatchers.IO) { DanmakuSourceClient.fetchEpisodeComments(serverUrl, candidate) }
                                     }
                                     res.onSuccess { track ->
                                         danmakuTrack = track
-                                        danmakuNotice = "已加载 ${track.items.size} 条弹幕"
+                                        danmakuNotice = "已加载 ${track.items.size} 条弹幕（${track.sourceLabel}）"
                                         if (!danmakuConfig.enabled) {
                                             danmakuConfig = danmakuConfig.copy(enabled = true)
                                             DanmakuPreferences.write(context, danmakuConfig)

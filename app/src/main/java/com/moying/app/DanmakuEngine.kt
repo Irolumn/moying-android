@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,22 +22,58 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
+import java.util.zip.Inflater
 import kotlin.math.abs
 
 internal const val DANMAKU_PREFS_STORE = "moying-danmaku"
 internal const val DanmakuPanel = "弹幕"
 
 internal enum class DanmakuMode { SCROLL, TOP, BOTTOM }
+
+/** 内置公开弹幕源预设（零配置开箱即用，借鉴 huangxd-/danmu_api 与 jellyfin-plugin-danmu 直连官方公开接口）。 */
+internal enum class DanmakuSourcePreset(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+) {
+    AUTO("auto", "全网公开源", "默认聚合哔哩哔哩 · 腾讯视频 · 爱奇艺官方公开弹幕"),
+    BILIBILI("bilibili", "哔哩哔哩", "番剧、国创、电影与纪录片（单次拉取全集 XML）"),
+    TENCENT("tencent", "腾讯视频", "热播国产剧、电影与国漫官方弹幕"),
+    IQIYI("iqiyi", "爱奇艺", "热播剧集、电影与综艺官方弹幕"),
+    CUSTOM("custom", "自定义源", "弹弹play v2 / 自建 danmu_api / 直链 XML·JSON / B站链接");
+
+    companion object {
+        fun fromId(raw: String?): DanmakuSourcePreset =
+            entries.firstOrNull { it.id == raw } ?: AUTO
+    }
+}
+
+internal enum class DanmakuProviderKind {
+    BILIBILI_CID,
+    BILIBILI_BVID,
+    TENCENT_VID,
+    IQIYI_TVID,
+    DANDANPLAY,
+}
 
 @Immutable
 internal data class DanmakuItem(
@@ -59,7 +96,17 @@ internal data class DanmakuEpisodeCandidate(
     val episodeId: String,
     val animeTitle: String,
     val episodeTitle: String,
-)
+    val provider: DanmakuProviderKind = DanmakuProviderKind.DANDANPLAY,
+    val sourceBadge: String = "",
+    val episodeNumber: Int? = null,
+) {
+    val displayLabel: String
+        get() {
+            val prefix = if (sourceBadge.isNotBlank()) "[$sourceBadge] " else ""
+            val body = listOf(animeTitle, episodeTitle).filter { it.isNotBlank() }.joinToString(" · ")
+            return "$prefix$body"
+        }
+}
 
 @Immutable
 internal data class DanmakuConfig(
@@ -70,6 +117,7 @@ internal data class DanmakuConfig(
     val displayAreaFraction: Float = 0.50f,
     val showTopBottom: Boolean = true,
     val maxVisible: Int = 36,
+    val sourcePreset: DanmakuSourcePreset = DanmakuSourcePreset.AUTO,
     val serverUrl: String = "",
     val blockKeywords: String = "",
 ) {
@@ -93,11 +141,19 @@ internal object DanmakuPreferences {
     private const val KeySpeed = "speed"
     private const val KeyArea = "area"
     private const val KeyTopBottom = "top-bottom"
+    private const val KeyPreset = "source-preset"
     private const val KeyServer = "server-url"
     private const val KeyBlockWords = "block-words"
 
     fun read(context: Context): DanmakuConfig {
         val prefs = context.applicationContext.getSharedPreferences(DANMAKU_PREFS_STORE, Context.MODE_PRIVATE)
+        val serverUrl = prefs.getString(KeyServer, "").orEmpty().trim()
+        val storedPreset = prefs.getString(KeyPreset, null)
+        val preset = when {
+            storedPreset != null -> DanmakuSourcePreset.fromId(storedPreset)
+            serverUrl.isNotEmpty() -> DanmakuSourcePreset.CUSTOM
+            else -> DanmakuSourcePreset.AUTO
+        }
         return DanmakuConfig(
             enabled = prefs.getBoolean(KeyEnabled, true),
             opacity = prefs.getFloat(KeyOpacity, 0.85f).coerceIn(0.2f, 1f),
@@ -105,7 +161,8 @@ internal object DanmakuPreferences {
             speedMultiplier = prefs.getFloat(KeySpeed, 1f).coerceIn(0.5f, 2f),
             displayAreaFraction = prefs.getFloat(KeyArea, 0.50f).coerceIn(0.2f, 1f),
             showTopBottom = prefs.getBoolean(KeyTopBottom, true),
-            serverUrl = prefs.getString(KeyServer, "").orEmpty().trim(),
+            sourcePreset = preset,
+            serverUrl = serverUrl,
             blockKeywords = prefs.getString(KeyBlockWords, "").orEmpty(),
         )
     }
@@ -118,6 +175,7 @@ internal object DanmakuPreferences {
             .putFloat(KeySpeed, config.speedMultiplier.coerceIn(0.5f, 2f))
             .putFloat(KeyArea, config.displayAreaFraction.coerceIn(0.2f, 1f))
             .putBoolean(KeyTopBottom, config.showTopBottom)
+            .putString(KeyPreset, config.sourcePreset.id)
             .putString(KeyServer, config.serverUrl.trim())
             .putString(KeyBlockWords, config.blockKeywords)
             .apply()
@@ -126,23 +184,108 @@ internal object DanmakuPreferences {
 
 /**
  * 纯 Kotlin 弹幕多格式解析器（借鉴 open-ani/animeko 与 huangxd-/danmu_api 规范）：
- * 支持 Bilibili XML (`<d p="...">`)、弹弹play v2 JSON (`comments: [{p, m}]`)、
- * 通用 DPlayer/ArtPlayer JSON (`danmuku`/`data`) 以及 ASS 弹幕文件。
+ * 支持 Bilibili XML (`<d p="...">`)、爱奇艺 XML (`<bulletInfo>`)、
+ * 弹弹play v2 JSON (`comments: [{p, m}]`)、通用 DPlayer/ArtPlayer JSON 以及 ASS 弹幕文件，
+ * 并内置 GZIP / Zlib / Raw-DEFLATE (RFC 1951) 通用解压。
  */
 internal object DanmakuParser {
     private const val MaxDanmakuBytes = 12 * 1024 * 1024
     private val BiliTagRegex = Regex("""<d\s+[^>]*p="([^"]+)"[^>]*>(.*?)</d>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val IqiyiBulletRegex = Regex("""<bulletInfo>(.*?)</bulletInfo>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val IqiyiContentRegex = Regex("""<content>(.*?)</content>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val IqiyiShowTimeRegex = Regex("""<showTime>([^<]+)</showTime>""", RegexOption.IGNORE_CASE)
+    private val IqiyiColorRegex = Regex("""<color>([^<]+)</color>""", RegexOption.IGNORE_CASE)
+    private val IqiyiPosRegex = Regex("""<position>([^<]+)</position>""", RegexOption.IGNORE_CASE)
     private val NumericEntityRegex = Regex("""&#(x?[0-9a-fA-F]+);""")
 
+    fun decompressBytes(bytes: ByteArray, contentEncoding: String? = null): ByteArray {
+        if (bytes.size < 2) return bytes
+        val encoding = contentEncoding.orEmpty().lowercase(Locale.ROOT)
+        // 1. GZIP magic 0x1F 0x8B
+        if ((bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()) || "gzip" in encoding) {
+            runCatching {
+                return readBounded(GZIPInputStream(ByteArrayInputStream(bytes)))
+            }
+        }
+        // 2. If already plain XML/JSON text, skip decompression
+        if ("deflate" !in encoding && looksLikePlainText(bytes)) return bytes
+        // 3. Zlib header (0x78 ...) -> standard deflate first, then raw deflate
+        if (bytes[0] == 0x78.toByte()) {
+            inflateWithCap(bytes, nowrap = false)?.let { return it }
+        }
+        // 4. Raw DEFLATE (RFC 1951, used by comment.bilibili.com / list.so)
+        inflateWithCap(bytes, nowrap = true)?.let { return it }
+        inflateWithCap(bytes, nowrap = false)?.let { return it }
+        return bytes
+    }
+
+    private fun looksLikePlainText(bytes: ByteArray): Boolean {
+        var idx = 0
+        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            idx = 3
+        }
+        while (idx < bytes.size && idx < 64) {
+            val c = bytes[idx].toInt() and 0xFF
+            if (c == ' '.code || c == '\t'.code || c == '\r'.code || c == '\n'.code) {
+                idx++
+            } else {
+                return c == '<'.code || c == '{'.code || c == '['.code
+            }
+        }
+        return false
+    }
+
+    private fun readBounded(stream: java.io.InputStream): ByteArray = stream.use { input ->
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (true) {
+            val read = input.read(buf)
+            if (read < 0) break
+            if (out.size() + read > MaxDanmakuBytes) break
+            out.write(buf, 0, read)
+        }
+        out.toByteArray()
+    }
+
+    private fun inflateWithCap(bytes: ByteArray, nowrap: Boolean): ByteArray? {
+        val inflater = Inflater(nowrap)
+        return try {
+            inflater.setInput(bytes)
+            val out = ByteArrayOutputStream(minOf(bytes.size * 4, 256 * 1024))
+            val buf = ByteArray(8192)
+            while (!inflater.finished()) {
+                val count = inflater.inflate(buf)
+                if (count == 0) {
+                    if (inflater.needsInput() || inflater.needsDictionary()) break
+                } else {
+                    if (out.size() + count > MaxDanmakuBytes) break
+                    out.write(buf, 0, count)
+                }
+            }
+            out.toByteArray().takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        } finally {
+            inflater.end()
+        }
+    }
+
     fun parse(bytes: ByteArray, title: String, sourceLabel: String = "本地弹幕"): DanmakuTrack {
-        val text = SubtitleParser.decodeBytes(bytes)
+        val plain = decompressBytes(bytes)
+        val text = SubtitleParser.decodeBytes(plain)
         return parseText(text, title, sourceLabel)
     }
 
     fun parseText(raw: String, title: String, sourceLabel: String = "弹幕"): DanmakuTrack {
         val trimmed = raw.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
         val items = when {
-            trimmed.startsWith("<") -> parseBiliXml(trimmed)
+            trimmed.startsWith("<") -> {
+                if (trimmed.contains("<bulletInfo>", ignoreCase = true)) {
+                    parseIqiyiBulletXml(trimmed, maxItems = 6000)
+                } else {
+                    parseBiliXml(trimmed)
+                }
+            }
             trimmed.startsWith("{") || trimmed.startsWith("[") -> parseJson(trimmed)
             trimmed.contains("[Events]") -> parseAssFallback(trimmed)
             else -> emptyList()
@@ -159,7 +302,7 @@ internal object DanmakuParser {
         val name = SubtitleParser.queryDisplayName(app, uri) ?: uri.lastPathSegment?.substringAfterLast('/') ?: "本地弹幕"
         val stream = app.contentResolver.openInputStream(uri) ?: throw IOException("无法打开弹幕文件")
         val bytes = stream.use { input ->
-            val out = java.io.ByteArrayOutputStream()
+            val out = ByteArrayOutputStream()
             val buf = ByteArray(8192)
             while (true) {
                 val read = input.read(buf)
@@ -172,6 +315,41 @@ internal object DanmakuParser {
         val track = parse(bytes, name, "本地文件")
         if (track.items.isEmpty()) throw IllegalArgumentException("未在文件中识别到有效弹幕（支持 B站 XML / 弹弹play JSON / ASS）")
         return track
+    }
+
+    internal fun parseIqiyiBulletXml(xml: String, maxItems: Int = 260): List<DanmakuItem> {
+        val raw = ArrayList<DanmakuItem>(512)
+        for (match in IqiyiBulletRegex.findAll(xml)) {
+            val block = match.groupValues[1]
+            val contentRaw = IqiyiContentRegex.find(block)?.groupValues?.get(1) ?: continue
+            val content = unescapeXml(contentRaw).replace('\n', ' ').trim()
+            if (content.isEmpty()) continue
+            val sec = IqiyiShowTimeRegex.find(block)?.groupValues?.get(1)?.trim()?.toDoubleOrNull() ?: continue
+            if (sec < 0.0) continue
+            val colorRaw = IqiyiColorRegex.find(block)?.groupValues?.get(1).orEmpty().trim()
+            val colorHex = if (colorRaw.startsWith("#")) colorRaw else "#$colorRaw"
+            val pos = IqiyiPosRegex.find(block)?.groupValues?.get(1)?.trim()?.toIntOrNull() ?: 0
+            val mode = when (pos) {
+                1 -> DanmakuMode.TOP
+                2 -> DanmakuMode.BOTTOM
+                else -> DanmakuMode.SCROLL
+            }
+            raw += DanmakuItem(
+                timeMillis = (sec * 1000.0).toLong(),
+                mode = mode,
+                colorArgb = parseColorFlexible(colorHex),
+                text = content.take(120),
+            )
+        }
+        if (raw.size <= maxItems) return raw
+        val sorted = raw.sortedBy { it.timeMillis }
+        val step = sorted.size.toDouble() / maxItems.toDouble()
+        val sampled = ArrayList<DanmakuItem>(maxItems)
+        for (i in 0 until maxItems) {
+            val idx = (i * step).toInt().coerceIn(0, sorted.lastIndex)
+            sampled += sorted[idx]
+        }
+        return sampled
     }
 
     private fun parseBiliXml(xml: String): List<DanmakuItem> {
@@ -294,7 +472,7 @@ internal object DanmakuParser {
             )
         }
 
-    private fun parseColorFlexible(raw: String): Int {
+    internal fun parseColorFlexible(raw: String): Int {
         val cleaned = raw.trim()
         if (cleaned.isEmpty()) return 0xFFFFFFFF.toInt()
         if (cleaned.startsWith("#")) {
@@ -306,7 +484,7 @@ internal object DanmakuParser {
         return (0xFF000000L or (dec and 0xFFFFFFL)).toInt()
     }
 
-    private fun unescapeXml(value: String): String {
+    internal fun unescapeXml(value: String): String {
         val basic = value
             .replace("&lt;", "<")
             .replace("&gt;", ">")
@@ -362,25 +540,612 @@ internal object DanmakuParser {
 }
 
 /**
- * 第三方弹幕源客户端：兼容弹弹play Open API v2 及自建 danmu_api 代理，
- * 同时支持直链 `.xml` / `.json` 弹幕地址拉取。
+ * 公开弹幕源聚合客户端：
+ * - 内置三大免认证官方公开接口：哔哩哔哩（PGC/番剧/电影/UGC）、腾讯视频（MbSearch + dm.video.qq.com）、爱奇艺（homePageV3 + cmts.iqiyi.com）；
+ * - 同时保留兼容弹弹play Open API v2 / 自建 danmu_api 代理、B站直链与 `.xml`/`.json` 直链拉取。
  */
 internal object DanmakuSourceClient {
+    private const val BrowserUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    private val JsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val HtmlTagRegex = Regex("""<[^>]+>""")
+    private val EpisodeNumRegex = Regex("""(?:第\s*)?(\d{1,4})(?:\s*[集话期])?""")
+    private val BiliBvRegex = Regex("""(BV[0-9A-Za-z]{10})""")
+    private val BiliEpRegex = Regex("""(?:bilibili\.com/bangumi/play/|^)ep(\d+)""", RegexOption.IGNORE_CASE)
+    private val BiliSsRegex = Regex("""(?:bilibili\.com/bangumi/play/|^)ss(\d+)""", RegexOption.IGNORE_CASE)
+    private val IqiyiTvIdRegex = Regex("""tvid=(\d+)""", RegexOption.IGNORE_CASE)
+    private val TencentStyleColorRegex = Regex(""""color"\s*:\s*"#?([0-9a-fA-F]{6})"""")
+    private val TencentStylePosRegex = Regex(""""position"\s*:\s*(\d+)""")
+    private val TitleNoiseRegex = Regex("""[\s·•:：\-—_()（）\[\]【】《》,.，。!！?？]+""")
+
+    @Volatile private var cachedBiliCookie: String = ""
+    @Volatile private var cachedBiliCookieAt: Long = 0L
+
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .callTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
             .build()
+    }
+
+    internal sealed class BiliDirectTarget {
+        data class Bvid(val bvid: String) : BiliDirectTarget()
+        data class EpId(val epId: String) : BiliDirectTarget()
+        data class SeasonId(val seasonId: String) : BiliDirectTarget()
     }
 
     fun normalizeBaseUrl(raw: String): String =
         raw.trim().trimEnd('/')
 
-    fun isDirectDanmakuUrl(raw: String): Boolean {
-        val lower = raw.trim().lowercase(Locale.ROOT)
-        return lower.endsWith(".xml") || lower.endsWith(".json") || lower.contains("/api/v2/comment/") || lower.contains("format=xml") || lower.contains("format=json")
+    fun cleanHtmlTags(raw: String): String =
+        DanmakuParser.unescapeXml(HtmlTagRegex.replace(raw, "")).trim()
+
+    fun extractEpisodeNumber(raw: String): Int? {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty()) return null
+        cleaned.toIntOrNull()?.let { if (it in 1..2000) return it }
+        val match = EpisodeNumRegex.find(cleaned) ?: return null
+        return match.groupValues[1].toIntOrNull()?.takeIf { it in 1..2000 }
     }
 
-    fun searchEpisodes(rawServerUrl: String, keyword: String): List<DanmakuEpisodeCandidate> {
+    fun extractBilibiliDirectTarget(raw: String): BiliDirectTarget? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        BiliBvRegex.find(trimmed)?.let { return BiliDirectTarget.Bvid(it.groupValues[1]) }
+        BiliEpRegex.find(trimmed)?.let { return BiliDirectTarget.EpId(it.groupValues[1]) }
+        BiliSsRegex.find(trimmed)?.let { return BiliDirectTarget.SeasonId(it.groupValues[1]) }
+        return null
+    }
+
+    fun isDirectDanmakuUrl(raw: String): Boolean {
+        val trimmed = raw.trim()
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (extractBilibiliDirectTarget(trimmed) != null) return true
+        return lower.endsWith(".xml") ||
+            lower.endsWith(".json") ||
+            lower.contains("/api/v2/comment/") ||
+            lower.contains("comment.bilibili.com/") ||
+            lower.contains("dm/list.so") ||
+            lower.contains("format=xml") ||
+            lower.contains("format=json")
+    }
+
+    /** 根据搜索关键词与当前集数对多平台候选进行排序，把最匹配本集的排在最前面。 */
+    internal fun rankCandidates(
+        candidates: List<DanmakuEpisodeCandidate>,
+        keyword: String,
+        preferredEpisode: Int? = null,
+    ): List<DanmakuEpisodeCandidate> {
+        if (candidates.size < 2) return candidates
+        val normKey = TitleNoiseRegex.replace(keyword.trim().lowercase(Locale.ROOT), "")
+        return candidates
+            .distinctBy { "${it.provider.name}:${it.episodeId}" }
+            .sortedByDescending { cand ->
+                val normTitle = TitleNoiseRegex.replace(cand.animeTitle.lowercase(Locale.ROOT), "")
+                var score = 0
+                if (normKey.isNotEmpty() && normTitle == normKey) score += 60
+                else if (normKey.isNotEmpty() && (normTitle.startsWith(normKey) || normKey.startsWith(normTitle))) score += 36
+                else if (normKey.isNotEmpty() && normTitle.contains(normKey)) score += 20
+
+                if (preferredEpisode != null) {
+                    when {
+                        cand.episodeNumber == preferredEpisode -> score += 50
+                        preferredEpisode == 1 && (cand.episodeTitle.contains("正片") || cand.episodeNumber == null) -> score += 28
+                        cand.episodeNumber != null -> {
+                            val diff = abs(cand.episodeNumber - preferredEpisode)
+                            if (diff <= 3) score += (10 - diff * 2)
+                        }
+                    }
+                }
+                // 优先单次直取全集的 B 站与 5 分钟整段爱奇艺，其次腾讯分段接口。
+                score += when (cand.provider) {
+                    DanmakuProviderKind.BILIBILI_CID -> 6
+                    DanmakuProviderKind.IQIYI_TVID -> 5
+                    DanmakuProviderKind.TENCENT_VID -> 4
+                    DanmakuProviderKind.DANDANPLAY -> 5
+                    DanmakuProviderKind.BILIBILI_BVID -> 1
+                }
+                score
+            }
+    }
+
+    suspend fun searchEpisodes(
+        preset: DanmakuSourcePreset,
+        rawServerUrl: String,
+        keyword: String,
+        preferredEpisode: Int? = null,
+    ): List<DanmakuEpisodeCandidate> {
+        val cleanKeyword = keyword.trim()
+        if (cleanKeyword.isEmpty()) return emptyList()
+        return when (preset) {
+            DanmakuSourcePreset.AUTO -> coroutineScope {
+                val bili = async { runCatching { searchBilibili(cleanKeyword) }.getOrDefault(emptyList()) }
+                val iqiyi = async { runCatching { searchIqiyi(cleanKeyword) }.getOrDefault(emptyList()) }
+                val tencent = async { runCatching { searchTencent(cleanKeyword) }.getOrDefault(emptyList()) }
+                val merged = bili.await() + iqiyi.await() + tencent.await()
+                rankCandidates(merged, cleanKeyword, preferredEpisode).take(60)
+            }
+            DanmakuSourcePreset.BILIBILI -> rankCandidates(searchBilibili(cleanKeyword), cleanKeyword, preferredEpisode).take(60)
+            DanmakuSourcePreset.TENCENT -> rankCandidates(searchTencent(cleanKeyword), cleanKeyword, preferredEpisode).take(60)
+            DanmakuSourcePreset.IQIYI -> rankCandidates(searchIqiyi(cleanKeyword), cleanKeyword, preferredEpisode).take(60)
+            DanmakuSourcePreset.CUSTOM -> rankCandidates(searchDanDanPlay(rawServerUrl, cleanKeyword), cleanKeyword, preferredEpisode).take(60)
+        }
+    }
+
+    suspend fun fetchEpisodeComments(
+        rawServerUrl: String,
+        candidate: DanmakuEpisodeCandidate,
+    ): DanmakuTrack = when (candidate.provider) {
+        DanmakuProviderKind.BILIBILI_CID -> fetchBilibiliCid(candidate.episodeId, candidate.displayLabel)
+        DanmakuProviderKind.BILIBILI_BVID -> fetchBilibiliBvid(candidate.episodeId, candidate.displayLabel)
+        DanmakuProviderKind.TENCENT_VID -> fetchTencentVid(candidate.episodeId, candidate.displayLabel)
+        DanmakuProviderKind.IQIYI_TVID -> fetchIqiyiTvId(candidate.episodeId, candidate.displayLabel)
+        DanmakuProviderKind.DANDANPLAY -> fetchDanDanPlayComments(rawServerUrl, candidate)
+    }
+
+    suspend fun fetchDirectUrl(rawUrl: String): DanmakuTrack {
+        val trimmed = rawUrl.trim()
+        extractBilibiliDirectTarget(trimmed)?.let { target ->
+            return when (target) {
+                is BiliDirectTarget.Bvid -> fetchBilibiliBvid(target.bvid, "B站 ${target.bvid}")
+                is BiliDirectTarget.EpId -> {
+                    val epIdNum = target.epId.toLongOrNull() ?: 0L
+                    val body = downloadText(
+                        "https://api.bilibili.com/pgc/view/web/season?ep_id=${target.epId}",
+                        headers = mapOf("Referer" to "https://www.bilibili.com/"),
+                    )
+                    val result = JSONObject(body).optJSONObject("result")
+                    val title = result?.optString("title").orEmpty().ifBlank { "B站剧集" }
+                    val episodes = result?.optJSONArray("episodes")
+                    var matchedCid = 0L
+                    var epName = "ep${target.epId}"
+                    if (episodes != null) {
+                        for (i in 0 until episodes.length()) {
+                            val ep = episodes.optJSONObject(i) ?: continue
+                            if (ep.optLong("id") == epIdNum || matchedCid == 0L) {
+                                matchedCid = ep.optLong("cid")
+                                epName = ep.optString("title").ifBlank { epName }
+                                if (ep.optLong("id") == epIdNum) break
+                            }
+                        }
+                    }
+                    if (matchedCid <= 0L) throw IOException("未找到该 B 站剧集的弹幕 ID")
+                    fetchBilibiliCid(matchedCid.toString(), "$title · $epName")
+                }
+                is BiliDirectTarget.SeasonId -> {
+                    val body = downloadText(
+                        "https://api.bilibili.com/pgc/view/web/season?season_id=${target.seasonId}",
+                        headers = mapOf("Referer" to "https://www.bilibili.com/"),
+                    )
+                    val result = JSONObject(body).optJSONObject("result")
+                    val title = result?.optString("title").orEmpty().ifBlank { "B站剧集" }
+                    val firstEp = result?.optJSONArray("episodes")?.optJSONObject(0)
+                    val cid = firstEp?.optLong("cid") ?: 0L
+                    if (cid <= 0L) throw IOException("未找到该 B 站番剧的弹幕 ID")
+                    fetchBilibiliCid(cid.toString(), "$title · ${firstEp?.optString("title").orEmpty().ifBlank { "第 1 集" }}")
+                }
+            }
+        }
+        if (!trimmed.startsWith("http://", ignoreCase = true) && !trimmed.startsWith("https://", ignoreCase = true)) {
+            throw IllegalArgumentException("请输入 http(s):// 弹幕地址或 B站 BV/ep/ss 链接")
+        }
+        val body = downloadText(trimmed)
+        val track = DanmakuParser.parseText(body, trimmed.substringAfterLast('/').ifBlank { "网络弹幕" }, "直链弹幕")
+        if (track.items.isEmpty()) throw IOException("未从该地址解析到有效弹幕")
+        return track
+    }
+
+    // --- 1. 哔哩哔哩官方公开弹幕 ---
+
+    private fun ensureBiliCookie(): String {
+        val now = System.currentTimeMillis()
+        if (cachedBiliCookie.isNotEmpty() && now - cachedBiliCookieAt < 25 * 60_000L) return cachedBiliCookie
+        val fetched = runCatching {
+            val req = Request.Builder()
+                .url("https://www.bilibili.com/")
+                .header("User-Agent", BrowserUa)
+                .build()
+            http.newCall(req).execute().use { resp ->
+                resp.headers("Set-Cookie")
+                    .map { it.substringBefore(';').trim() }
+                    .filter { it.startsWith("buvid3=") || it.startsWith("b_nut=") }
+                    .joinToString("; ")
+            }
+        }.getOrDefault("")
+        val resolved = fetched.ifBlank { "buvid3=${UUID.randomUUID().toString().uppercase(Locale.ROOT)}infoc" }
+        cachedBiliCookie = resolved
+        cachedBiliCookieAt = now
+        return resolved
+    }
+
+    private suspend fun searchBilibili(keyword: String): List<DanmakuEpisodeCandidate> = coroutineScope {
+        val cookie = ensureBiliCookie()
+        val encoded = URLEncoder.encode(keyword, "UTF-8")
+        val headers = mapOf("Cookie" to cookie, "Referer" to "https://www.bilibili.com/")
+
+        val bangumiTask = async {
+            runCatching {
+                downloadText("https://api.bilibili.com/x/web-interface/search/type?search_type=media_bangumi&keyword=$encoded", headers)
+            }.getOrNull()
+        }
+        val ftTask = async {
+            runCatching {
+                downloadText("https://api.bilibili.com/x/web-interface/search/type?search_type=media_ft&keyword=$encoded", headers)
+            }.getOrNull()
+        }
+
+        val seasonPairs = ArrayList<Pair<Long, String>>()
+        for (raw in listOfNotNull(bangumiTask.await(), ftTask.await())) {
+            val resultArr = runCatching { JSONObject(raw).optJSONObject("data")?.optJSONArray("result") }.getOrNull() ?: continue
+            for (i in 0 until minOf(resultArr.length(), 3)) {
+                val item = resultArr.optJSONObject(i) ?: continue
+                val sid = item.optLong("season_id", 0L)
+                val title = cleanHtmlTags(item.optString("title"))
+                if (sid > 0L && title.isNotBlank() && seasonPairs.none { it.first == sid }) {
+                    seasonPairs += sid to title
+                }
+            }
+        }
+
+        val out = ArrayList<DanmakuEpisodeCandidate>()
+        if (seasonPairs.isNotEmpty()) {
+            val seasonDetails = seasonPairs.take(3).map { (sid, fallbackTitle) ->
+                async {
+                    runCatching {
+                        val body = downloadText(
+                            "https://api.bilibili.com/pgc/view/web/season?season_id=$sid",
+                            mapOf("Referer" to "https://www.bilibili.com/"),
+                        )
+                        val result = JSONObject(body).optJSONObject("result") ?: return@runCatching emptyList<DanmakuEpisodeCandidate>()
+                        val title = cleanHtmlTags(result.optString("title").ifBlank { fallbackTitle })
+                        val episodes = result.optJSONArray("episodes") ?: return@runCatching emptyList<DanmakuEpisodeCandidate>()
+                        val list = ArrayList<DanmakuEpisodeCandidate>(episodes.length())
+                        for (i in 0 until episodes.length()) {
+                            val ep = episodes.optJSONObject(i) ?: continue
+                            val cid = ep.optLong("cid", 0L)
+                            if (cid <= 0L) continue
+                            val badge = ep.optString("badge")
+                            val rawTitle = ep.optString("title").trim()
+                            val longTitle = ep.optString("long_title").trim()
+                            if (badge.contains("预告") || rawTitle.contains("预告") || rawTitle.startsWith("PV", true)) continue
+                            val epNum = extractEpisodeNumber(rawTitle)
+                            val epLabel = when {
+                                epNum != null && longTitle.isNotBlank() -> "第 $epNum 集 · $longTitle"
+                                epNum != null -> "第 $epNum 集"
+                                rawTitle.isNotBlank() -> rawTitle
+                                longTitle.isNotBlank() -> longTitle
+                                else -> "正片"
+                            }
+                            list += DanmakuEpisodeCandidate(
+                                episodeId = cid.toString(),
+                                animeTitle = title,
+                                episodeTitle = epLabel,
+                                provider = DanmakuProviderKind.BILIBILI_CID,
+                                sourceBadge = "B站",
+                                episodeNumber = epNum ?: if (episodes.length() == 1) 1 else null,
+                            )
+                        }
+                        list
+                    }.getOrDefault(emptyList())
+                }
+            }.awaitAll()
+            seasonDetails.forEach(out::addAll)
+        }
+
+        // 若 PGC 番剧/影视无结果，兜底检索普通投稿视频（常见于冷门老电影或 UP 主搬运解说）。
+        if (out.isEmpty()) {
+            val videoRaw = runCatching {
+                downloadText("https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=$encoded", headers)
+            }.getOrNull()
+            val arr = runCatching { JSONObject(videoRaw.orEmpty()).optJSONObject("data")?.optJSONArray("result") }.getOrNull()
+            if (arr != null) {
+                for (i in 0 until minOf(arr.length(), 8)) {
+                    val v = arr.optJSONObject(i) ?: continue
+                    val bvid = v.optString("bvid").trim()
+                    val title = cleanHtmlTags(v.optString("title"))
+                    val duration = v.optString("duration").trim()
+                    if (bvid.isNotEmpty() && title.isNotEmpty()) {
+                        out += DanmakuEpisodeCandidate(
+                            episodeId = bvid,
+                            animeTitle = title,
+                            episodeTitle = if (duration.isNotBlank()) "投稿 · $duration" else "投稿视频",
+                            provider = DanmakuProviderKind.BILIBILI_BVID,
+                            sourceBadge = "B站投稿",
+                        )
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    private fun fetchBilibiliBvid(bvid: String, label: String): DanmakuTrack {
+        val body = downloadText(
+            "https://api.bilibili.com/x/web-interface/view?bvid=$bvid",
+            headers = mapOf("Referer" to "https://www.bilibili.com/"),
+        )
+        val cid = JSONObject(body).optJSONObject("data")?.optLong("cid", 0L) ?: 0L
+        if (cid <= 0L) throw IOException("无法获取该 B 站视频的弹幕 ID")
+        return fetchBilibiliCid(cid.toString(), label)
+    }
+
+    private fun fetchBilibiliCid(cid: String, label: String): DanmakuTrack {
+        val xml = runCatching {
+            downloadText("https://comment.bilibili.com/$cid.xml", headers = mapOf("Referer" to "https://www.bilibili.com/"))
+        }.getOrElse {
+            downloadText("https://api.bilibili.com/x/v1/dm/list.so?oid=$cid", headers = mapOf("Referer" to "https://www.bilibili.com/"))
+        }
+        val track = DanmakuParser.parseText(xml, label, "哔哩哔哩")
+        if (track.items.isEmpty()) throw IOException("B 站该视频暂无公开弹幕")
+        return track
+    }
+
+    // --- 2. 腾讯视频官方公开弹幕 ---
+
+    private fun searchTencent(keyword: String): List<DanmakuEpisodeCandidate> {
+        val payload = JSONObject().apply {
+            put("version", "25042201")
+            put("clientType", 1)
+            put("filterValue", "")
+            put("uuid", UUID.randomUUID().toString())
+            put("retry", 0)
+            put("query", keyword)
+            put("pagenum", 0)
+            put("isPrefetch", true)
+            put("pagesize", 8)
+            put("queryFrom", 0)
+            put("searchDatakey", "")
+            put("transInfo", "")
+            put("isneedQc", true)
+            put("preQid", "")
+            put("adClientInfo", "")
+            put("extraInfo", JSONObject().put("isNewMarkLabel", "1").put("multi_terminal_pc", "1"))
+        }
+        val req = Request.Builder()
+            .url("https://pbaccess.video.qq.com/trpc.videosearch.mobile_search.MultiTerminalSearch/MbSearch?vplatform=2")
+            .post(payload.toString().toRequestBody(JsonMediaType))
+            .header("User-Agent", BrowserUa)
+            .header("Origin", "https://v.qq.com")
+            .header("Referer", "https://v.qq.com/")
+            .build()
+        val body = executeText(req)
+        val itemList = JSONObject(body)
+            .optJSONObject("data")
+            ?.optJSONObject("normalList")
+            ?.optJSONArray("itemList") ?: return emptyList()
+
+        val out = ArrayList<DanmakuEpisodeCandidate>()
+        for (i in 0 until minOf(itemList.length(), 8)) {
+            val item = itemList.optJSONObject(i) ?: continue
+            val info = item.optJSONObject("videoInfo") ?: continue
+            val title = cleanHtmlTags(info.optString("title"))
+            if (title.isBlank()) continue
+            val isMovie = info.optString("typeName").contains("电影")
+
+            fun collectFromSites(sites: JSONArray?): Int {
+                if (sites == null || sites.length() == 0) return 0
+                var added = 0
+                // 优先取腾讯视频本站站点
+                val orderedIndices = (0 until sites.length()).sortedByDescending { idx ->
+                    val s = sites.optJSONObject(idx)
+                    if (s?.optString("enName") == "qq" || s?.optString("showName")?.contains("腾讯") == true) 1 else 0
+                }
+                for (idx in orderedIndices) {
+                    val site = sites.optJSONObject(idx) ?: continue
+                    val eps = site.optJSONArray("episodeInfoList") ?: continue
+                    if (eps.length() == 0) continue
+                    for (j in 0 until eps.length()) {
+                        val ep = eps.optJSONObject(j) ?: continue
+                        val vid = ep.optString("id").trim()
+                        if (vid.isEmpty()) continue
+                        val rawEpTitle = ep.optString("title").trim()
+                        val durationSec = ep.optString("duration").toIntOrNull() ?: 0
+                        if (rawEpTitle.contains("预告") || rawEpTitle.contains("片花") || rawEpTitle.contains("花絮")) continue
+                        if (isMovie && durationSec in 1..600) continue
+                        val epNum = extractEpisodeNumber(rawEpTitle)
+                        val epLabel = when {
+                            rawEpTitle == "立即播放" || rawEpTitle.isBlank() -> "正片"
+                            epNum != null && rawEpTitle == epNum.toString() -> "第 $epNum 集"
+                            else -> rawEpTitle
+                        }
+                        out += DanmakuEpisodeCandidate(
+                            episodeId = vid,
+                            animeTitle = title,
+                            episodeTitle = epLabel,
+                            provider = DanmakuProviderKind.TENCENT_VID,
+                            sourceBadge = "腾讯",
+                            episodeNumber = epNum ?: if (isMovie) 1 else null,
+                        )
+                        added++
+                    }
+                    if (added > 0) break
+                }
+                return added
+            }
+
+            if (collectFromSites(info.optJSONArray("episodeSites")) == 0) {
+                collectFromSites(info.optJSONArray("playSites"))
+            }
+        }
+        return out
+    }
+
+    private suspend fun fetchTencentVid(vid: String, label: String): DanmakuTrack = coroutineScope {
+        val baseBody = downloadText("https://dm.video.qq.com/barrage/base/$vid", mapOf("Referer" to "https://v.qq.com/"))
+        val segIndex = JSONObject(baseBody).optJSONObject("segment_index")
+            ?: throw IOException("腾讯视频该剧集暂无公开弹幕")
+        val segments = ArrayList<Pair<Long, String>>()
+        val keys = segIndex.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val entry = segIndex.optJSONObject(k) ?: continue
+            val name = entry.optString("segment_name").trim()
+            val start = entry.optString("segment_start", k).toLongOrNull() ?: k.toLongOrNull() ?: 0L
+            if (name.isNotEmpty()) segments += start to name
+        }
+        if (segments.isEmpty()) throw IOException("腾讯视频该剧集暂无公开弹幕")
+        segments.sortBy { it.first }
+
+        // 常规剧集（<= 120 段即 60 分钟内）全段连续拉取；超长电影均匀采样 120 段，兼顾覆盖率与省流量。
+        val maxSegments = 120
+        val selectedSegments = if (segments.size <= maxSegments) {
+            segments
+        } else {
+            val step = segments.size.toDouble() / maxSegments.toDouble()
+            List(maxSegments) { idx -> segments[(idx * step).toInt().coerceIn(0, segments.lastIndex)] }
+        }
+
+        val gate = Semaphore(6)
+        val perSegmentCap = if (selectedSegments.size > 60) 32 else 45
+        val chunks = selectedSegments.map { (_, segName) ->
+            async {
+                gate.withPermit {
+                    runCatching {
+                        val segText = downloadText(
+                            "https://dm.video.qq.com/barrage/segment/$vid/$segName",
+                            mapOf("Referer" to "https://v.qq.com/"),
+                        )
+                        parseTencentSegment(segText, perSegmentCap)
+                    }.getOrDefault(emptyList())
+                }
+            }
+        }.awaitAll()
+
+        val items = chunks.flatten().sortedBy { it.timeMillis }
+        if (items.isEmpty()) throw IOException("腾讯视频该剧集暂无公开弹幕")
+        DanmakuTrack(title = label, sourceLabel = "腾讯视频", items = items)
+    }
+
+    private fun parseTencentSegment(jsonText: String, maxPerSegment: Int): List<DanmakuItem> {
+        val list = JSONObject(jsonText).optJSONArray("barrage_list") ?: return emptyList()
+        val scored = ArrayList<Pair<Double, DanmakuItem>>(list.length())
+        for (i in 0 until list.length()) {
+            val obj = list.optJSONObject(i) ?: continue
+            val content = obj.optString("content").replace('\n', ' ').trim()
+            if (content.isEmpty()) continue
+            val offsetMs = obj.optString("time_offset").toLongOrNull() ?: obj.optLong("time_offset", -1L)
+            if (offsetMs < 0L) continue
+            val styleRaw = obj.optString("content_style")
+            val colorHex = TencentStyleColorRegex.find(styleRaw)?.groupValues?.get(1)
+            val colorArgb = if (colorHex != null) DanmakuParser.parseColorFlexible("#$colorHex") else 0xFFFFFFFF.toInt()
+            val pos = TencentStylePosRegex.find(styleRaw)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+            val mode = when (pos) {
+                2 -> DanmakuMode.TOP
+                3 -> DanmakuMode.BOTTOM
+                else -> DanmakuMode.SCROLL
+            }
+            val weight = obj.optDouble("content_score", 0.0) + (obj.optString("up_count").toDoubleOrNull() ?: 0.0) * 10.0
+            scored += weight to DanmakuItem(
+                timeMillis = offsetMs,
+                mode = mode,
+                colorArgb = colorArgb,
+                text = content.take(120),
+            )
+        }
+        return if (scored.size <= maxPerSegment) {
+            scored.map { it.second }
+        } else {
+            scored.sortedByDescending { it.first }.take(maxPerSegment).map { it.second }
+        }
+    }
+
+    // --- 3. 爱奇艺官方公开弹幕 ---
+
+    private fun searchIqiyi(keyword: String): List<DanmakuEpisodeCandidate> {
+        val encoded = URLEncoder.encode(keyword, "UTF-8")
+        val body = downloadText(
+            "https://mesh.if.iqiyi.com/portal/lw/search/homePageV3?key=$encoded&pageNum=1&pageSize=8",
+            headers = mapOf("Referer" to "https://www.iqiyi.com/"),
+        )
+        val templates = JSONObject(body).optJSONObject("data")?.optJSONArray("templates") ?: return emptyList()
+        val out = ArrayList<DanmakuEpisodeCandidate>()
+        for (i in 0 until templates.length()) {
+            val tmpl = templates.optJSONObject(i) ?: continue
+            val templateCode = tmpl.optInt("template", 0)
+            // 101/102/103/104 为正片专辑模板，跳过 108 等短片解说聚合条目
+            if (templateCode !in setOf(101, 102, 103, 104)) continue
+            val album = tmpl.optJSONObject("albumInfo") ?: continue
+            val albumTitle = cleanHtmlTags(album.optString("title"))
+            if (albumTitle.isBlank()) continue
+            val videos = album.optJSONArray("videos")
+            if (videos != null && videos.length() > 0) {
+                for (j in 0 until videos.length()) {
+                    val v = videos.optJSONObject(j) ?: continue
+                    val qipuId = v.optLong("qipuId", 0L).takeIf { it > 0L }?.toString()
+                        ?: v.optString("qipuId").trim()
+                    if (qipuId.length < 4) continue
+                    val numStr = v.optString("number").trim()
+                    val epNum = numStr.toIntOrNull() ?: extractEpisodeNumber(v.optString("title"))
+                    val epLabel = when {
+                        epNum != null -> "第 $epNum 集"
+                        v.optString("title").isNotBlank() -> cleanHtmlTags(v.optString("title"))
+                        else -> "正片"
+                    }
+                    out += DanmakuEpisodeCandidate(
+                        episodeId = qipuId,
+                        animeTitle = albumTitle,
+                        episodeTitle = epLabel,
+                        provider = DanmakuProviderKind.IQIYI_TVID,
+                        sourceBadge = "爱奇艺",
+                        episodeNumber = epNum,
+                    )
+                }
+            } else {
+                val playUrl = album.optString("playUrl")
+                val tvId = IqiyiTvIdRegex.find(playUrl)?.groupValues?.get(1)
+                    ?: album.optLong("qipuId", 0L).takeIf { it > 0L }?.toString()
+                    ?: continue
+                if (tvId.length < 4) continue
+                out += DanmakuEpisodeCandidate(
+                    episodeId = tvId,
+                    animeTitle = albumTitle,
+                    episodeTitle = "正片",
+                    provider = DanmakuProviderKind.IQIYI_TVID,
+                    sourceBadge = "爱奇艺",
+                    episodeNumber = 1,
+                )
+            }
+        }
+        return out
+    }
+
+    private suspend fun fetchIqiyiTvId(tvId: String, label: String): DanmakuTrack = coroutineScope {
+        if (tvId.length < 4) throw IOException("爱奇艺剧集 ID 无效")
+        val a = tvId.substring(tvId.length - 4, tvId.length - 2)
+        val b = tvId.substring(tvId.length - 2)
+        val collected = ArrayList<DanmakuItem>(2048)
+        val batchSize = 5
+        val maxParts = 30 // 30 * 5 min = 150 min
+        var part = 1
+        while (part <= maxParts) {
+            val end = minOf(part + batchSize - 1, maxParts)
+            val batch = (part..end).map { idx ->
+                async {
+                    val url = "https://cmts.iqiyi.com/bullet/$a/$b/${tvId}_300_${idx}.z"
+                    runCatching {
+                        val xml = downloadText(url, headers = mapOf("Referer" to "https://www.iqiyi.com/"))
+                        DanmakuParser.parseIqiyiBulletXml(xml, maxItems = 260)
+                    }.getOrNull()
+                }
+            }.awaitAll()
+            var anyMissing = false
+            for (chunk in batch) {
+                if (chunk == null) {
+                    anyMissing = true
+                } else {
+                    collected.addAll(chunk)
+                }
+            }
+            if (anyMissing) break
+            part = end + 1
+        }
+        if (collected.isEmpty()) throw IOException("爱奇艺该剧集暂无公开弹幕")
+        DanmakuTrack(title = label, sourceLabel = "爱奇艺", items = collected.sortedBy { it.timeMillis })
+    }
+
+    // --- 4. 自定义弹弹play v2 / danmu_api 兼容源 ---
+
+    fun searchDanDanPlay(rawServerUrl: String, keyword: String): List<DanmakuEpisodeCandidate> {
         val base = normalizeBaseUrl(rawServerUrl)
         val cleanKeyword = keyword.trim()
         if (base.isEmpty() || cleanKeyword.isEmpty()) return emptyList()
@@ -399,44 +1164,46 @@ internal object DanmakuSourceClient {
                 val epId = ep.optString("episodeId").trim().ifBlank { ep.optLong("episodeId", 0L).takeIf { it > 0L }?.toString().orEmpty() }
                 val epTitle = ep.optString("episodeTitle").trim()
                 if (epId.isNotEmpty()) {
-                    results += DanmakuEpisodeCandidate(epId, animeTitle, epTitle.ifBlank { "正片" })
+                    results += DanmakuEpisodeCandidate(
+                        episodeId = epId,
+                        animeTitle = animeTitle,
+                        episodeTitle = epTitle.ifBlank { "正片" },
+                        provider = DanmakuProviderKind.DANDANPLAY,
+                        sourceBadge = "自定义",
+                        episodeNumber = extractEpisodeNumber(epTitle),
+                    )
                 }
             }
         }
         return results
     }
 
-    fun fetchEpisodeComments(rawServerUrl: String, candidate: DanmakuEpisodeCandidate): DanmakuTrack {
+    private fun fetchDanDanPlayComments(rawServerUrl: String, candidate: DanmakuEpisodeCandidate): DanmakuTrack {
         val base = normalizeBaseUrl(rawServerUrl)
+        if (base.isEmpty()) throw IOException("请先填写自定义弹幕源地址")
         val url = "$base/api/v2/comment/${candidate.episodeId}?withRelated=true&format=json"
         val body = downloadText(url)
         val label = listOf(candidate.animeTitle, candidate.episodeTitle).filter { it.isNotBlank() }.joinToString(" · ")
-        val track = DanmakuParser.parseText(body, label, "第三方弹幕源")
+        val track = DanmakuParser.parseText(body, label, "自定义弹幕源")
         if (track.items.isEmpty()) throw IOException("该剧集暂无可用弹幕")
         return track
     }
 
-    fun fetchDirectUrl(rawUrl: String): DanmakuTrack {
-        val trimmed = rawUrl.trim()
-        if (!trimmed.startsWith("http://", ignoreCase = true) && !trimmed.startsWith("https://", ignoreCase = true)) {
-            throw IllegalArgumentException("请输入以 http:// 或 https:// 开头的弹幕地址")
-        }
-        val body = downloadText(trimmed)
-        val track = DanmakuParser.parseText(body, trimmed.substringAfterLast('/').ifBlank { "网络弹幕" }, "直链弹幕")
-        if (track.items.isEmpty()) throw IOException("未从该地址解析到有效弹幕")
-        return track
-    }
-
-    private fun downloadText(url: String): String {
-        val req = Request.Builder()
+    private fun downloadText(url: String, headers: Map<String, String> = emptyMap()): String {
+        val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/json, application/xml, text/xml, */*")
-            .header("User-Agent", "Moying-Android/2.2")
-            .build()
+            .header("User-Agent", BrowserUa)
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        return executeText(builder.build())
+    }
+
+    private fun executeText(req: Request): String {
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("弹幕接口返回 HTTP ${resp.code}")
             val bytes = resp.body?.bytes() ?: throw IOException("弹幕响应为空")
-            return SubtitleParser.decodeBytes(bytes)
+            val plain = DanmakuParser.decompressBytes(bytes, resp.header("Content-Encoding"))
+            return SubtitleParser.decodeBytes(plain)
         }
     }
 }
@@ -600,7 +1367,8 @@ internal fun DanmakuPanelContent(
     onConfigChange: (DanmakuConfig) -> Unit,
     onImportLocal: () -> Unit,
     onClearTrack: () -> Unit,
-    onSearchOnline: (serverUrl: String, keyword: String) -> Unit,
+    onAutoMatch: (preset: DanmakuSourcePreset, serverUrl: String, keyword: String) -> Unit,
+    onSearchOnline: (preset: DanmakuSourcePreset, serverUrl: String, keyword: String) -> Unit,
     onLoadDirectUrl: (url: String) -> Unit,
     onSelectCandidate: (serverUrl: String, candidate: DanmakuEpisodeCandidate) -> Unit,
 ) {
@@ -608,6 +1376,8 @@ internal fun DanmakuPanelContent(
     var serverDraft by remember(config.serverUrl) { mutableStateOf(config.serverUrl) }
     var keywordDraft by remember(movieTitle) { mutableStateOf(movieTitle) }
     var blockDraft by remember(config.blockKeywords) { mutableStateOf(config.blockKeywords) }
+    val preset = config.sourcePreset
+    val isCustomDirect = preset == DanmakuSourcePreset.CUSTOM && DanmakuSourceClient.isDirectDanmakuUrl(serverDraft)
 
     Column(
         Modifier.fillMaxWidth().padding(Theme.Space.Small),
@@ -627,48 +1397,83 @@ internal fun DanmakuPanelContent(
                 DanmakuPanelTab.SOURCE -> {
                     MoyingSwitch(
                         label = "显示弹幕",
-                        subtitle = if (track != null) "已加载「${track.title}」· ${track.items.size} 条" else "支持第三方弹弹play 兼容接口与本地 XML / JSON",
+                        subtitle = if (track != null) "已加载「${track.title}」· ${track.items.size} 条（${track.sourceLabel}）" else "已内置公开弹幕源，点击一键匹配即可载入",
                         checked = config.enabled,
                         onCheckedChange = { onConfigChange(config.copy(enabled = it)) },
                         horizontalPadding = Theme.Space.None,
                         verticalPadding = Theme.Space.XSmall,
                     )
 
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                        ActionButton("导入本地弹幕", onImportLocal, Modifier.weight(1f))
-                        if (track != null) {
-                            ActionButton("清空", onClearTrack, Modifier.weight(0.55f), primary = false)
+                    AppText("弹幕源选择", style = Theme.Type.Label)
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                    ) {
+                        DanmakuSourcePreset.entries.forEach { option ->
+                            PlayerChip(
+                                text = option.label,
+                                selected = preset == option,
+                                onClick = { onConfigChange(config.copy(sourcePreset = option)) },
+                            )
                         }
                     }
+                    AppText(preset.subtitle, style = Theme.Type.Micro, color = Theme.Colors.Secondary)
 
-                    SettingsDivider()
-                    AppText("第三方兼容弹幕源（弹弹play / danmu_api / 直链）", style = Theme.Type.Label)
-                    DanmakuTextField(
-                        value = serverDraft,
-                        placeholder = "输入弹幕源地址，如 https://danmu.example.com 或 .xml/.json 直链",
-                        onValueChange = { serverDraft = it },
-                    )
-                    DanmakuTextField(
-                        value = keywordDraft,
-                        placeholder = "输入片名搜索剧集弹幕",
-                        onValueChange = { keywordDraft = it },
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                        ActionButton(
-                            label = if (searching) "加载中…" else if (DanmakuSourceClient.isDirectDanmakuUrl(serverDraft)) "拉取直链弹幕" else "搜索剧集弹幕",
-                            onClick = {
-                                val trimmed = serverDraft.trim()
-                                onConfigChange(config.copy(serverUrl = trimmed))
-                                if (DanmakuSourceClient.isDirectDanmakuUrl(trimmed)) {
-                                    onLoadDirectUrl(trimmed)
-                                } else {
-                                    onSearchOnline(trimmed, keywordDraft)
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                            enabled = !searching && serverDraft.isNotBlank(),
-                            primary = false,
+                    if (preset == DanmakuSourcePreset.CUSTOM) {
+                        DanmakuTextField(
+                            value = serverDraft,
+                            placeholder = "输入弹弹play/danmu_api 地址、B站链接或 .xml/.json 直链",
+                            onValueChange = { serverDraft = it },
                         )
+                    }
+                    if (!isCustomDirect) {
+                        DanmakuTextField(
+                            value = keywordDraft,
+                            placeholder = "输入片名搜索公开弹幕",
+                            onValueChange = { keywordDraft = it },
+                        )
+                    }
+
+                    val canQuery = when {
+                        searching -> false
+                        preset == DanmakuSourcePreset.CUSTOM -> serverDraft.isNotBlank() && (isCustomDirect || keywordDraft.isNotBlank())
+                        else -> keywordDraft.isNotBlank()
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                        if (isCustomDirect) {
+                            ActionButton(
+                                label = if (searching) "加载中…" else "拉取直链弹幕",
+                                onClick = {
+                                    val trimmed = serverDraft.trim()
+                                    onConfigChange(config.copy(serverUrl = trimmed))
+                                    onLoadDirectUrl(trimmed)
+                                },
+                                modifier = Modifier.weight(1f),
+                                enabled = canQuery,
+                            )
+                        } else {
+                            ActionButton(
+                                label = if (searching) "匹配中…" else "一键匹配本集",
+                                onClick = {
+                                    val trimmed = serverDraft.trim()
+                                    if (preset == DanmakuSourcePreset.CUSTOM) onConfigChange(config.copy(serverUrl = trimmed))
+                                    onAutoMatch(preset, trimmed, keywordDraft)
+                                },
+                                modifier = Modifier.weight(1f),
+                                enabled = canQuery,
+                            )
+                            ActionButton(
+                                label = "手动选集",
+                                onClick = {
+                                    val trimmed = serverDraft.trim()
+                                    if (preset == DanmakuSourcePreset.CUSTOM) onConfigChange(config.copy(serverUrl = trimmed))
+                                    onSearchOnline(preset, trimmed, keywordDraft)
+                                },
+                                modifier = Modifier.weight(0.75f),
+                                enabled = canQuery,
+                                primary = false,
+                            )
+                        }
                     }
 
                     if (!notice.isNullOrBlank()) {
@@ -676,15 +1481,24 @@ internal fun DanmakuPanelContent(
                     }
 
                     if (candidates.isNotEmpty()) {
-                        AppText("匹配到 ${candidates.size} 个剧集 · 点击加载弹幕", style = Theme.Type.Micro, color = Theme.Colors.Secondary)
+                        AppText("匹配到 ${candidates.size} 个公开弹幕剧集 · 点击切换", style = Theme.Type.Micro, color = Theme.Colors.Secondary)
                         Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
                             candidates.take(25).forEach { cand ->
                                 PlayerChip(
-                                    text = "${cand.animeTitle} · ${cand.episodeTitle}",
+                                    text = cand.displayLabel,
+                                    selected = track != null && track.title == cand.displayLabel,
                                     onClick = { onSelectCandidate(serverDraft.trim(), cand) },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
+                        }
+                    }
+
+                    SettingsDivider()
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                        ActionButton("导入本地弹幕", onImportLocal, Modifier.weight(1f), primary = false)
+                        if (track != null) {
+                            ActionButton("清空", onClearTrack, Modifier.weight(0.55f), primary = false)
                         }
                     }
                 }
