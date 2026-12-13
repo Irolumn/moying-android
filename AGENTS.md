@@ -8,7 +8,7 @@
 
 从 `1.9.40` 开始，每个新版本都发布到 `Irolumn/moying-android`。每版交付包含 GitHub `main` 上的源码、指向该版本源码提交的 `v<versionName>` 标签，以及同一标签下的正式 Release APK。核对 GitHub 上的标签和 APK 后，这一版才算交付完成。
 
-**发版节奏**：默认每累计 **5 次**代码更改递增一次 `versionName` / `versionCode` 并发布一次 GitHub Release；第 1–4 次更改仅在本地提交并完成编译/测试验证，不递增版本号、不推送标签也不发布 GitHub（除非用户明确要求提前发布）。
+**发版节奏**：每次完成代码更改并通过编译与测试验证后，均递增 `versionName` / `versionCode`，同步推送源码、版本标签、正式 GitHub Release APK 与 `update.json`（除非用户明确要求仅本地保存）。
 
 1. 修改 `app/build.gradle.kts` 的 `versionName`，同时递增 `versionCode`。发布标签使用 `v<versionName>`，附件使用 `moying-<versionName>.apk`。
 2. 用包含本版全部源码改动的提交构建。Windows 上运行 `./build-debug.ps1 -Task ':app:assembleRelease' -SkipInstall`，产物位于 `app/build/outputs/apk/release/app-release.apk`。确保构建用的工作区与该提交一致。
