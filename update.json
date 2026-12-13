@@ -1,9 +1,9 @@
 {
-    "versionName":  "2.2.26",
-    "versionCode":  151,
-    "apkSize":  5506489,
-    "apkSha256":  "e1df2cbf11b43cb5e22a4147373ea9aa3401271215fd94ed960b4d7d88acc31b",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.2.26/moying-2.2.26.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.2.26",
-    "notes":  "## 墨映 2.2.26\n\n- 内置默认公开弹幕源（开箱即用）：默认「全网公开源」并发聚合哔哩哔哩、爱奇艺与腾讯视频官方公开弹幕接口，打开播放器「弹幕」面板即可「一键匹配本集」或「手动选集」切换来源；新增 Raw DEFLATE / Zlib 弹幕自动解压，并保留弹弹play v2 / 自建 `danmu_api` / B站链接与本地 XML·JSON·ASS 导入。\n- 智能推荐 2.0 排位修复：采集站 `vod_score` 为 `0.0` 时自动兜底解析 `vod_douban_score`；重构「冷门佳片」反热榜算法，按高口碑、经典年份、片单内小众低频题材、完结佳作与深页位置挖掘差异化影片，并在切入分栏时自动扩充候选池，彻底解决「近期热门」与「冷门佳片」重复问题；冷启动「猜你喜欢」启用多题材混排。\n- 应用内更新下载提速：新增多镜像 64 KB 并发测速选优、低速看门狗（5 秒均值低于 120 KB/s 自动切最快备用线路）、跨镜像 HTTP Range 断点续传与下载镜像预设选择（智能竞速 / 香港高速 / 国内加速 / 直连优先）。\n\n版本编号：151\n源码提交：ca4e6c5dc0d47100d6d1c0d0eaf69aa11230b501\nAPK 大小：5506489 字节\nAPK SHA-256：e1df2cbf11b43cb5e22a4147373ea9aa3401271215fd94ed960b4d7d88acc31b"
+    "versionName":  "2.2.27",
+    "versionCode":  152,
+    "apkSize":  27227073,
+    "apkSha256":  "f028f7cff4639cf661bdda086f92239802c5b1e4b03e2a373cc4bd0e834ba83b",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.2.27/moying-2.2.27.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.2.27",
+    "notes":  "## 墨映 2.2.27\n\n- **内置 Clash 代理加速（免装外部软件、无需 VPN 权限）**：\n  - 集成官方 `MetaCubeX/mihomo v1.19.35`（`arm64-v8a`）内核，以本地闭环回环端口运行，仅加速墨映自身网络流量，不干扰手机其他应用与局域网 DLNA 投屏。\n  - 在 **设置 → 网络与存储 → 代理加速（内置 Clash）** 中粘贴 Clash YAML 订阅链接、Base64 机场订阅链接，或直接粘贴 `vmess://` / `vless://` / `ss://` / `trojan://` / `hysteria2://` 节点链接，点击「保存并启动加速」即可为片源检索、视频播放流、海报、弹幕与更新加速。\n  - 内置「自动测速（url-test）」「故障转移（fallback）」策略组及所有节点一键并发测速、单点秒级热切换，并自动解析显示机场剩余流量信息。\n  - 支持「全局加速」与「仅片源与播放」两种分流范围；同时保留「外部 HTTP 代理」与「SOCKS5 代理」模式（兼容非 arm64 设备或已安装 Clash / FlClash / v2rayNG 的场景）。\n  - 代理配置自动纳入 JSON 完整备份与恢复；内核异常退出时自动清空路由回退直连，杜绝断网黑洞。\n\n版本编号：152\n源码提交：c0368d4fabc531f57ac730120474cec64d2ef99e\nAPK 大小：27227073 字节\nAPK SHA-256：f028f7cff4639cf661bdda086f92239802c5b1e4b03e2a373cc4bd0e834ba83b"
 }
