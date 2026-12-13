@@ -455,6 +455,32 @@ internal class StreamingCacheProxy(
     fun stats(url: String, contentKey: String = "", headers: Map<String, String> = emptyMap()): StreamCacheStats =
         findEntry(url, contentKey, headers)?.let { stats(it, 0) } ?: StreamCacheStats()
 
+    /** 只读当前已选线路，不创建代理条目，不改变播放位置、预取窗口或下载任务。 */
+    internal fun previewAsset(url: String, key: String, headers: Map<String, String>, at: Long): PreviewAsset? {
+        var item = findEntry(url, key, headers) ?: return null
+        var offset = at
+        repeat(5) {
+            val manifest = item.manifest
+            if (manifest == null) {
+                if (item.mime.contains("mpegurl", true) || item.url.contains(".m3u", true)) return null
+                return PreviewAsset(item.file, item.available, item.length, item.url,
+                    item.requestHeaders.orEmpty(), offset)
+            }
+            if (manifest.live) return null
+            if (manifest.variants.isNotEmpty()) {
+                item = item.selectedVariant ?: return null
+            } else {
+                val segment = manifest.segments.firstOrNull { at >= it.start && at - it.start < it.duration }
+                    ?: return null
+                // 依赖密钥、初始化段或字节区间的分片不能作为独立视频解码。
+                if (segment.dependencies.isNotEmpty() || segment.neededEnd != null) return null
+                item = segment.entry
+                offset = at - segment.start
+            }
+        }
+        return null
+    }
+
     /** 若代理已嗅探到 HLS 清单（manifest 或 mpegurl MIME），直接告知 Media3 避免无扩展名代理 URL 误判。 */
     fun isKnownHls(url: String, contentKey: String = "", headers: Map<String, String> = emptyMap()): Boolean {
         val item = findEntry(url, contentKey, headers) ?: return false

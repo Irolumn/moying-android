@@ -765,9 +765,14 @@ fun SeekBar(
     trackOffset: Dp = Theme.Space.None,
     detentFractions: List<Float> = emptyList(),
     markerFractions: List<Float> = emptyList(),
+    onPreview: ((Long?) -> Unit)? = null,
 ) {
-    LiquidSlider(position, duration, onSeek, modifier, bufferedPosition, trackOffset,
-        detentFractions = detentFractions, markerFractions = markerFractions, showTimeBubble = true)
+    LiquidSlider(position, duration, { target ->
+        onPreview?.invoke(null)
+        onSeek(target)
+    }, modifier, bufferedPosition, trackOffset,
+        onPreviewChange = onPreview,
+        detentFractions = detentFractions, markerFractions = markerFractions, showTimeBubble = onPreview == null)
 }
 
 @Composable

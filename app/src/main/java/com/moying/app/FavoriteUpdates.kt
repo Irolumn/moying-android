@@ -14,7 +14,7 @@ internal fun sameSeriesWithNewEpisodes(old: Movie, next: Movie): Boolean {
     return next.episodeCount > old.episodeCount
 }
 
-internal fun Context.canAutoCheckSeries(): Boolean = runCatching {
+internal fun Context.hasUnmeteredConnection(): Boolean = runCatching {
     val cm = getSystemService(ConnectivityManager::class.java) ?: return false
     cm.activeNetwork != null && !cm.isActiveNetworkMetered
 }.getOrDefault(false)
@@ -42,7 +42,7 @@ internal suspend fun checkSeries(
             .filterKeys { it.matches(Regex("[a-zA-Z0-9_-]{1,80}")) }
         for (ids in targets.keys.chunked(12)) {
             currentCoroutineContext().ensureActive()
-            if (automatic && !context.canAutoCheckSeries()) return@withContext FavoriteCheck(changed, checked, missed)
+            if (automatic && !context.hasUnmeteredConnection()) return@withContext FavoriteCheck(changed, checked, missed)
             try {
                 val address = cmsRequestUrl(source.api, "detail", filters = mapOf("ids" to ids.joinToString(",")), omitTimeWindow = true)
                 val rows = SourceImport.cmsDocument(SourceImport.download(address)).rows.associateBy { it.optString("vod_id") }

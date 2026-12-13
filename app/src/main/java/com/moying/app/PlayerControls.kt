@@ -167,6 +167,7 @@ internal fun PlaybackControls(
     sleepTimerLabel: String?,
     detentFractions: List<Float> = emptyList(),
     markerFractions: List<Float> = emptyList(),
+    onSeekPreview: (Long?) -> Unit,
     onSeek: (Long) -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -192,6 +193,7 @@ internal fun PlaybackControls(
             key(playbackKey) {
                 SeekBar(
                     position, knownDuration, onSeek,
+                    onPreview = onSeekPreview,
                     modifier = Modifier.height(Theme.Size.PlayerSeekHeight),
                     bufferedPosition = bufferedPosition,
                     trackOffset = Theme.Size.PlayerSeekLowerOffset,

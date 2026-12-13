@@ -328,7 +328,7 @@ class MainActivity : ComponentActivity() {
         var pendingRestoreBackup by remember { mutableStateOf<AppBackupSnapshot?>(null) }
         val toastHost = remember { ToastHostState() }
         LaunchedEffect(hostStarted, appearance.checkFavorites) {
-            if (hostStarted && appearance.checkFavorites && canAutoCheckSeries()) {
+            if (hostStarted && appearance.checkFavorites && hasUnmeteredConnection()) {
                 delay(2500L)
                 repository.refreshFavorites(automatic = true)?.let {
                     if (it.updated.isNotEmpty()) toastHost.show(it.message)

@@ -228,6 +228,7 @@ fun PlayerScreen(
     val introReference = nextIntroReference
         ?: episodes.getOrNull(currentIndex - 1)?.takeIf { it.url.isNotBlank() && it.url != currentUrl }
     val playbackKey = ContentCacheKey.root(movie.id, routeId, episode)
+    val previewTime = remember(playbackKey, active, fullscreen) { mutableStateOf<Long?>(null) }
     var externalSubtitle by remember(playbackKey) { mutableStateOf<SubtitleTrack?>(null) }
     var subtitleNotice by remember(playbackKey) { mutableStateOf<String?>(null) }
     var subtitleStyle by remember(context) { mutableStateOf(SubtitleStylePreferences.read(context)) }
@@ -1253,6 +1254,7 @@ fun PlayerScreen(
                 sleepTimerLabel = sleepTimerLabel,
                 seekDetents = seekDetents,
                 seekMarkers = seekMarkers,
+                onSeekPreview = { previewTime.value = it },
                 hasActiveSubtitle = hasActiveSubtitle,
                 castActive = castDevice != null,
                 reducedMotion = reducedMotion,
@@ -1319,6 +1321,10 @@ fun PlayerScreen(
                 cutoutTop = cutoutTop,
                 reducedMotion = reducedMotion,
             )
+            if (active && !pipMode && !locked && panel == null) {
+                SeekPreview(previewTime, playbackKey, castMediaUrl, castMediaHeaders, knownDuration,
+                    Modifier.align(Alignment.Center))
+            }
             val activePanelName = panel ?: displayedPanel
             PlayerDrawerOverlay(
                 visible = active && !locked && panel != null,
@@ -1599,6 +1605,7 @@ fun PlayerScreen(
                     sleepTimerLabel = sleepTimerLabel,
                     detentFractions = seekDetents,
                     markerFractions = seekMarkers,
+                    onSeekPreview = { previewTime.value = it },
                     onSeek = ::seekTo,
                     onPlayPause = { if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry() },
                     onNext = { nextEpisode?.let { selectEpisode(it.number) } },
