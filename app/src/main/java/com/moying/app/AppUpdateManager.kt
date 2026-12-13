@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -47,6 +48,126 @@ internal data class UpdateRouteCandidate(
     val mirrorPrefix: String,
     val url: String,
 )
+
+/** 更新下载加速策略：默认「自动竞速」，也支持手动优先指定香港或国内备用节点（失败仍自动容灾）。 */
+enum class UpdateMirrorPreset(val key: String, val label: String, val prefix: String) {
+    AUTO("auto", "自动竞速", ""),
+    HK("hk", "香港镜像", "https://hk.gh-proxy.com/"),
+    CN1("cn1", "国内节点 1", "https://gh-proxy.com/"),
+    CN2("cn2", "国内节点 2", "https://ghfast.top/"),
+    ;
+
+    companion object {
+        fun fromKey(raw: String?): UpdateMirrorPreset =
+            entries.firstOrNull { it.key == raw || it.name == raw } ?: AUTO
+    }
+}
+
+internal data class MirrorProbeResult(
+    val route: UpdateRouteCandidate,
+    val bytesRead: Int,
+    val elapsedMillis: Long,
+) {
+    val bytesPerSecond: Long
+        get() = if (bytesRead <= 0) 0L else (bytesRead.toLong() * 1_000L) / elapsedMillis.coerceAtLeast(1L)
+}
+
+/**
+ * 并发起跑竞速：同时对候选加速镜像发起轻量 Range (64 KB) 探针，
+ * 按真实吞吐给镜像动态排序；首个高速节点到达后仅等待短暂宽限窗口即刻启程，避免拖慢起播。
+ */
+internal suspend fun rankDownloadRoutesByRace(
+    routes: List<UpdateRouteCandidate>,
+    raceTimeoutMillis: Long = 2_200L,
+    graceAfterFirstFastMillis: Long = 350L,
+    probe: suspend (UpdateRouteCandidate) -> MirrorProbeResult?,
+): List<UpdateRouteCandidate> = coroutineScope {
+    if (routes.size <= 1) return@coroutineScope routes
+    val probeTargets = routes.take(4)
+    val channel = Channel<MirrorProbeResult?>(probeTargets.size)
+    val jobs = probeTargets.map { candidate ->
+        launch {
+            val result = try {
+                probe(candidate)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            channel.send(result)
+        }
+    }
+    val collected = ArrayList<MirrorProbeResult>(probeTargets.size)
+    try {
+        withTimeoutOrNull(raceTimeoutMillis) {
+            var remaining = probeTargets.size
+            var fastDeadlineMillis: Long? = null
+            while (remaining > 0) {
+                val waitMs = fastDeadlineMillis?.let { (it - System.currentTimeMillis()).coerceAtLeast(1L) }
+                val res = if (waitMs != null) {
+                    withTimeoutOrNull(waitMs) { channel.receive() } ?: break
+                } else {
+                    channel.receive()
+                }
+                remaining--
+                if (res != null && res.bytesRead > 0) {
+                    collected += res
+                    if (fastDeadlineMillis == null && res.bytesRead >= 16 * 1024 && res.bytesPerSecond >= 200L * 1024L) {
+                        fastDeadlineMillis = System.currentTimeMillis() + graceAfterFirstFastMillis
+                    }
+                }
+            }
+        }
+    } finally {
+        jobs.forEach { it.cancel() }
+    }
+    if (collected.isEmpty()) return@coroutineScope routes
+    val rankedProbed = collected
+        .sortedByDescending { res ->
+            // 当香港节点本身流畅（>= 500 KB/s）时给予 15% 优先权重；拥堵时让真正更快的节点胜出。
+            val hkBonus = if (res.route.mirrorPrefix == UpdateMirrorPreset.HK.prefix && res.bytesPerSecond >= 500L * 1024L) 1.15 else 1.0
+            (res.bytesPerSecond.toDouble() * hkBonus).toLong()
+        }
+        .map { it.route }
+    val seen = rankedProbed.mapTo(HashSet()) { it.url }
+    rankedProbed + routes.filter { it.url !in seen }
+}
+
+/**
+ * 下载中低速自动熔断看门狗：
+ * 经过初始预热期后，若连续滑窗内平均速度低于阈值（默认 120 KB/s），立即判定该节点拥堵并切换备用节点。
+ */
+internal class LowSpeedWatchdog(
+    startMillis: Long,
+    initialBytes: Long = 0L,
+    private val graceMillis: Long = DefaultGraceMillis,
+    private val windowMillis: Long = DefaultWindowMillis,
+    private val minBytesPerSecond: Long = DefaultMinBytesPerSecond,
+) {
+    private val startedAt = startMillis
+    private var windowStartMillis = startMillis
+    private var windowStartBytes = initialBytes
+
+    fun isStalled(nowMillis: Long, currentTotalBytes: Long): Boolean {
+        if (nowMillis - startedAt < graceMillis) return false
+        val elapsed = nowMillis - windowStartMillis
+        if (elapsed < windowMillis) return false
+        val deltaBytes = (currentTotalBytes - windowStartBytes).coerceAtLeast(0L)
+        val avgBps = (deltaBytes * 1_000L) / elapsed.coerceAtLeast(1L)
+        if (avgBps < minBytesPerSecond) return true
+        windowStartMillis = nowMillis
+        windowStartBytes = currentTotalBytes
+        return false
+    }
+
+    companion object {
+        const val DefaultGraceMillis = 3_500L
+        const val DefaultWindowMillis = 5_000L
+        const val DefaultMinBytesPerSecond = 120L * 1024L
+    }
+}
+
+private class SlowRouteException(message: String) : IOException(message)
 
 /** 官方发布和首选镜像同时查。其余节点错峰启动，共用一个截止时间，不让旧镜像抢答。 */
 internal suspend fun resolveUpdate(
@@ -302,6 +423,7 @@ internal object AppUpdatePreferences {
     private const val PrefsFile = "moying-updater"
     private const val KeyAutoCheck = "auto-check-enabled"
     private const val KeyCustomMirror = "custom-mirror-prefix"
+    private const val KeyMirrorPreset = "mirror-preset"
     private const val KeyIgnoredVersion = "ignored-version"
 
     private fun prefs(context: Context) =
@@ -316,6 +438,13 @@ internal object AppUpdatePreferences {
     fun writeCustomMirror(context: Context, prefix: String) {
         val clean = AppUpdateProtocol.normalizeMirrorPrefix(prefix)
         prefs(context).edit().putString(KeyCustomMirror, clean).apply()
+    }
+
+    fun readMirrorPreset(context: Context): UpdateMirrorPreset =
+        UpdateMirrorPreset.fromKey(prefs(context).getString(KeyMirrorPreset, UpdateMirrorPreset.AUTO.key))
+
+    fun writeMirrorPreset(context: Context, preset: UpdateMirrorPreset) {
+        prefs(context).edit().putString(KeyMirrorPreset, preset.key).apply()
     }
 
     fun readIgnoredVersion(context: Context): String = prefs(context).getString(KeyIgnoredVersion, "").orEmpty()
@@ -343,9 +472,16 @@ internal object AppUpdateManager {
         .followRedirects(true)
         .build()
 
+    private val probeHttp = OkHttpClient.Builder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(2, TimeUnit.SECONDS)
+        .callTimeout(2_200, TimeUnit.MILLISECONDS)
+        .followRedirects(true)
+        .build()
+
     private val downloadHttp = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -371,9 +507,11 @@ internal object AppUpdateManager {
         val appContext = context.applicationContext
         val (localName, localCode) = currentVersion(appContext)
         val customMirror = AppUpdatePreferences.readCustomMirror(appContext)
+        val preset = AppUpdatePreferences.readMirrorPreset(appContext)
         val candidates = AppUpdateProtocol.buildCandidateRoutes(
             targetUrl = AppUpdateProtocol.RAW_UPDATE_JSON_URL,
             customMirrorPrefix = customMirror,
+            preferredMirrorPrefix = preset.prefix,
         )
 
         val resolved = resolveUpdate(candidates, customMirror, fetch = ::fetchText)
@@ -401,10 +539,12 @@ internal object AppUpdateManager {
     ): File {
         val appContext = context.applicationContext
         val customMirror = AppUpdatePreferences.readCustomMirror(appContext)
-        val routes = AppUpdateProtocol.buildCandidateRoutes(
+        val preset = AppUpdatePreferences.readMirrorPreset(appContext)
+        val effectivePreferred = preset.prefix.ifBlank { preferredMirrorPrefix }
+        val baseRoutes = AppUpdateProtocol.buildCandidateRoutes(
             targetUrl = info.apkUrl,
             customMirrorPrefix = customMirror,
-            preferredMirrorPrefix = preferredMirrorPrefix,
+            preferredMirrorPrefix = effectivePreferred,
         )
         val updatesDir = File(appContext.cacheDir, UpdatesDirName).apply { mkdirs() }
         val finalApk = File(updatesDir, "moying-${info.versionName}.apk")
@@ -420,12 +560,27 @@ internal object AppUpdateManager {
             return finalApk
         }
 
+        // 仅在「自动竞速」且未手填自定义前缀时并发测速；手动指定节点则尊重所选顺位（仍保留慢速熔断切换）。
+        val routes = if (customMirror.isBlank() && preset == UpdateMirrorPreset.AUTO) {
+            onProgress(UpdateDownloadProgress(0L, info.apkSize, 0L, "测速选路"))
+            rankDownloadRoutesByRace(baseRoutes, probe = ::probeDownloadRoute)
+        } else {
+            baseRoutes
+        }
+
+        runCatching { partFile.delete() }
         var lastError: Exception? = null
-        for (route in routes) {
+        for ((index, route) in routes.withIndex()) {
             currentCoroutineContext().ensureActive()
-            runCatching { partFile.delete() }
+            val hasMoreRoutes = index < routes.lastIndex
             try {
-                downloadSingleRoute(route, info.apkSize, partFile, onProgress)
+                downloadSingleRoute(
+                    route = route,
+                    expectedSize = info.apkSize,
+                    targetPart = partFile,
+                    allowSlowAbort = hasMoreRoutes,
+                    onProgress = onProgress,
+                )
                 verifyApkFile(appContext, partFile, info)
                 if (finalApk.exists()) finalApk.delete()
                 if (!partFile.renameTo(finalApk)) {
@@ -436,45 +591,122 @@ internal object AppUpdateManager {
             } catch (cancelled: CancellationException) {
                 runCatching { partFile.delete() }
                 throw cancelled
+            } catch (slow: SlowRouteException) {
+                // 低速熔断时保留已下载的 .part 文件，下一节点若支持 HTTP 206 Range 可直接断点续传！
+                lastError = slow
             } catch (error: SecurityException) {
                 runCatching { partFile.delete() }
                 lastError = error
-                // 安全校验失败立即尝试下一可信源或终止
             } catch (error: Exception) {
-                runCatching { partFile.delete() }
+                // 非 Range 续传异常时清理残缺分片，防止脏数据污染下一轮。
+                if (!partFile.exists() || partFile.length() == 0L) runCatching { partFile.delete() }
                 lastError = error
             }
         }
+        runCatching { partFile.delete() }
         throw IOException(lastError?.message ?: "所有下载通道均失败，可点击「浏览器打开」手动下载")
     }
+
+    private suspend fun probeDownloadRoute(route: UpdateRouteCandidate): MirrorProbeResult? =
+        suspendCancellableCoroutine { cont ->
+            val req = try {
+                Request.Builder()
+                    .url(route.url)
+                    .header("User-Agent", "Moying-Updater/1.0")
+                    .header("Range", "bytes=0-65535")
+                    .header("Accept-Encoding", "identity")
+                    .get()
+                    .build()
+            } catch (_: IllegalArgumentException) {
+                cont.resume(null)
+                return@suspendCancellableCoroutine
+            }
+            val started = System.currentTimeMillis()
+            val call = probeHttp.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(null)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val result = runCatching {
+                        response.use { resp ->
+                            if (resp.code != 206 && resp.code != 200) return@use null
+                            val ctype = resp.header("Content-Type").orEmpty()
+                            if (ctype.contains("text/html", ignoreCase = true)) return@use null
+                            val body = resp.body ?: return@use null
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0
+                            body.byteStream().use { input ->
+                                while (total < 65_536) {
+                                    val n = input.read(buf, 0, minOf(buf.size, 65_536 - total))
+                                    if (n < 0) break
+                                    total += n
+                                }
+                            }
+                            if (total < 4 * 1024) null
+                            else MirrorProbeResult(route, total, (System.currentTimeMillis() - started).coerceAtLeast(1L))
+                        }
+                    }.getOrNull()
+                    if (cont.isActive) cont.resume(result)
+                }
+            })
+        }
 
     private suspend fun downloadSingleRoute(
         route: UpdateRouteCandidate,
         expectedSize: Long,
         targetPart: File,
+        allowSlowAbort: Boolean,
         onProgress: (UpdateDownloadProgress) -> Unit,
     ) {
-        val request = Request.Builder()
+        val existingBytes = if (targetPart.isFile && expectedSize > 0L && targetPart.length() in 1L until expectedSize) {
+            targetPart.length()
+        } else 0L
+        val requestBuilder = Request.Builder()
             .url(route.url)
             .header("User-Agent", "Moying-Updater/1.0")
+            .header("Accept-Encoding", "identity")
             .get()
-            .build()
-        downloadHttp.newCall(request).execute().use { response ->
+        if (existingBytes > 0L) {
+            requestBuilder.header("Range", "bytes=$existingBytes-")
+        }
+        downloadHttp.newCall(requestBuilder.build()).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IOException("${route.label}返回异常（HTTP ${response.code}）")
             }
+            val ctype = response.header("Content-Type").orEmpty()
+            if (ctype.contains("text/html", ignoreCase = true)) {
+                throw IOException("${route.label}返回了非安装包页面")
+            }
             val body = response.body ?: throw IOException("${route.label}未返回安装包内容")
-            val contentLength = body.contentLength().takeIf { it > 0L } ?: expectedSize
+            val contentRange = response.header("Content-Range").orEmpty()
+            val canAppend = existingBytes > 0L &&
+                response.code == 206 &&
+                contentRange.startsWith("bytes $existingBytes-")
+            val baseBytes = if (canAppend) existingBytes else 0L
+            val contentLength = if (canAppend) {
+                contentRange.substringAfterLast('/').toLongOrNull()
+                    ?.takeIf { it > baseBytes }
+                    ?: body.contentLength().takeIf { it > 0L }?.let { baseBytes + it }
+                    ?: expectedSize
+            } else {
+                body.contentLength().takeIf { it > 0L } ?: expectedSize
+            }
             if (contentLength > MaxApkBytes) {
                 throw IOException("安装包体积异常，已中止下载")
             }
-            var downloaded = 0L
-            var lastTickTime = System.currentTimeMillis()
-            var lastTickBytes = 0L
+            var downloaded = baseBytes
+            val nowStart = System.currentTimeMillis()
+            var lastTickTime = nowStart
+            var lastTickBytes = baseBytes
             var currentSpeed = 0L
-            onProgress(UpdateDownloadProgress(0L, contentLength, 0L, route.label))
+            val watchdog = if (allowSlowAbort) LowSpeedWatchdog(nowStart, baseBytes) else null
+            val routeDisplay = if (canAppend) "${route.label}（续传）" else route.label
+            onProgress(UpdateDownloadProgress(downloaded, contentLength, 0L, routeDisplay))
 
-            FileOutputStream(targetPart).use { output ->
+            FileOutputStream(targetPart, canAppend).use { output ->
                 body.byteStream().use { input ->
                     val buffer = ByteArray(32 * 1024)
                     while (true) {
@@ -487,12 +719,16 @@ internal object AppUpdateManager {
                         }
                         output.write(buffer, 0, read)
                         val now = System.currentTimeMillis()
+                        if (watchdog != null && watchdog.isStalled(now, downloaded)) {
+                            output.flush()
+                            throw SlowRouteException("${route.label}持续低速，自动切换更快节点")
+                        }
                         val elapsed = now - lastTickTime
                         if (elapsed >= 220L) {
                             currentSpeed = ((downloaded - lastTickBytes) * 1000L / elapsed.coerceAtLeast(1L)).coerceAtLeast(0L)
                             lastTickTime = now
                             lastTickBytes = downloaded
-                            onProgress(UpdateDownloadProgress(downloaded, contentLength, currentSpeed, route.label))
+                            onProgress(UpdateDownloadProgress(downloaded, contentLength, currentSpeed, routeDisplay))
                         }
                     }
                     output.flush()
@@ -501,7 +737,7 @@ internal object AppUpdateManager {
             if (downloaded < 256 * 1024L) {
                 throw IOException("${route.label}返回的内容不是有效 APK 安装包")
             }
-            onProgress(UpdateDownloadProgress(downloaded, maxOf(contentLength, downloaded), currentSpeed, route.label))
+            onProgress(UpdateDownloadProgress(downloaded, maxOf(contentLength, downloaded), currentSpeed, routeDisplay))
         }
     }
 

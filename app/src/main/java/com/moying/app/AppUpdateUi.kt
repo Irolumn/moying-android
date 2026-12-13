@@ -13,6 +13,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -85,6 +87,8 @@ class AppUpdateController(
         private set
     var autoCheckEnabled by mutableStateOf(AppUpdatePreferences.isAutoCheckEnabled(appContext))
         private set
+    var mirrorPreset by mutableStateOf(AppUpdatePreferences.readMirrorPreset(appContext))
+        private set
     var customMirrorPrefix by mutableStateOf(AppUpdatePreferences.readCustomMirror(appContext))
         private set
 
@@ -93,6 +97,15 @@ class AppUpdateController(
     fun setAutoCheck(enabled: Boolean) {
         autoCheckEnabled = enabled
         AppUpdatePreferences.setAutoCheckEnabled(appContext, enabled)
+    }
+
+    fun selectMirrorPreset(preset: UpdateMirrorPreset) {
+        mirrorPreset = preset
+        AppUpdatePreferences.writeMirrorPreset(appContext, preset)
+        statusText = when (preset) {
+            UpdateMirrorPreset.AUTO -> "已切换为自动竞速：起跑测速选最快节点，低速自动熔断切换"
+            else -> "已设为优先使用${preset.label}（拥堵或失效仍自动切换备用节点）"
+        }
     }
 
     fun saveCustomMirror(raw: String) {
@@ -154,7 +167,12 @@ class AppUpdateController(
         errorText = null
         needsInstallPermissionHint = false
         downloadedApk = null
-        downloadProgress = UpdateDownloadProgress(0L, release.apkSize, 0L, matchedRouteLabel.ifBlank { "加速节点" })
+        val initialRouteLabel = when {
+            customMirrorPrefix.isNotBlank() -> "自定义加速镜像"
+            mirrorPreset == UpdateMirrorPreset.AUTO -> "自动测速选路"
+            else -> mirrorPreset.label
+        }
+        downloadProgress = UpdateDownloadProgress(0L, release.apkSize, 0L, initialRouteLabel)
         downloadJob = scope.launch {
             try {
                 val apkFile = withContext(Dispatchers.IO) {
@@ -232,6 +250,7 @@ class AppUpdateController(
 }
 
 /** 设置页「网络与存储」底部的内置无服务器更新配置卡。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AppUpdateSettingsSection(controller: AppUpdateController) {
     var mirrorDraft by remember(controller.customMirrorPrefix) { mutableStateOf(controller.customMirrorPrefix) }
@@ -242,7 +261,7 @@ internal fun AppUpdateSettingsSection(controller: AppUpdateController) {
     AppearanceSection("应用更新") {
         SettingsNavigationRow(
             title = if (controller.checking) "正在检查更新…" else "检查新版本",
-            subtitle = "国内免梯子多节点自动加速，安装前强制 SHA-256 与签名校验",
+            subtitle = "国内免梯子并发测速 + 低速自动切源续传，安装前强制 SHA-256 与签名校验",
             value = versionSummary,
             onClick = { controller.checkNow(manual = true) },
         )
@@ -258,7 +277,30 @@ internal fun AppUpdateSettingsSection(controller: AppUpdateController) {
             Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
             verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
         ) {
-            AppText("自定义国内加速前缀（可选）", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+            AppText("下载加速策略", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+            ) {
+                UpdateMirrorPreset.entries.forEach { preset ->
+                    PlayerChip(
+                        text = preset.label,
+                        selected = controller.customMirrorPrefix.isBlank() && controller.mirrorPreset == preset,
+                        onClick = { controller.selectMirrorPreset(preset) },
+                        glass = true,
+                    )
+                }
+            }
+            AppText(
+                when {
+                    controller.customMirrorPrefix.isNotBlank() -> "当前优先使用下方自定义加速前缀"
+                    controller.mirrorPreset == UpdateMirrorPreset.AUTO -> "起跑并发测速自动挑选最快节点（优先香港），下载持续低于 120 KB/s 自动无缝续传切源"
+                    else -> "优先使用${controller.mirrorPreset.label}，遇拥堵低速或故障自动无缝切换其他备用节点"
+                },
+                style = Theme.Type.Micro,
+                color = Theme.Colors.Muted,
+            )
+            AppText("自定义加速前缀（可选）", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
             Box(
                 Modifier.fillMaxWidth()
                     .heightIn(min = 44.dp)
@@ -269,7 +311,7 @@ internal fun AppUpdateSettingsSection(controller: AppUpdateController) {
             ) {
                 if (mirrorDraft.isEmpty()) {
                     AppText(
-                        "留空自动使用内置多路节点（如 https://gh-proxy.com/）",
+                        "留空按上方策略自动加速（默认自动竞速，优先香港节点）",
                         style = Theme.Type.Caption,
                         color = Theme.Colors.Muted,
                         maxLines = 1,

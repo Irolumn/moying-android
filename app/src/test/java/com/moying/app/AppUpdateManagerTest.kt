@@ -107,4 +107,58 @@ class AppUpdateManagerTest {
         assertEquals(5271934L, gh.apkSize)
         assertEquals("ba3812a9cd8b0908307046a2d4c754ac10ea667e8ecb9cc404975913b9103834", gh.apkSha256)
     }
+
+    @Test
+    fun mirrorRace_ranksFastestHealthyMirrorFirstAndKeepsFailedRoutesAsFallback() = runBlocking {
+        val routes = listOf(
+            UpdateRouteCandidate("香港加速镜像", "https://hk.gh-proxy.com/", "https://hk.gh-proxy.com/a.apk"),
+            UpdateRouteCandidate("国内加速镜像 1", "https://gh-proxy.com/", "https://gh-proxy.com/a.apk"),
+            UpdateRouteCandidate("国内加速镜像 2", "https://ghfast.top/", "https://ghfast.top/a.apk"),
+            UpdateRouteCandidate("GitHub 直连", "", "https://github.com/a.apk"),
+        )
+        // 香港节点拥堵（80 KB/s），国内节点 1 顺畅（2 MB/s），国内节点 2 失败
+        val ranked = rankDownloadRoutesByRace(routes, raceTimeoutMillis = 1_500L, graceAfterFirstFastMillis = 120L) { route ->
+            when (route.mirrorPrefix) {
+                "https://hk.gh-proxy.com/" -> MirrorProbeResult(route, bytesRead = 16_384, elapsedMillis = 200L) // ~80 KB/s
+                "https://gh-proxy.com/" -> MirrorProbeResult(route, bytesRead = 65_536, elapsedMillis = 32L)     // ~2 MB/s
+                else -> null
+            }
+        }
+        assertEquals("https://gh-proxy.com/", ranked[0].mirrorPrefix)
+        assertEquals("https://hk.gh-proxy.com/", ranked[1].mirrorPrefix)
+        assertEquals(4, ranked.size)
+    }
+
+    @Test
+    fun mirrorRace_prefersHongKongWhenSpeedsAreCloseAndFast() = runBlocking {
+        val routes = listOf(
+            UpdateRouteCandidate("香港加速镜像", "https://hk.gh-proxy.com/", "https://hk.gh-proxy.com/a.apk"),
+            UpdateRouteCandidate("国内加速镜像 1", "https://gh-proxy.com/", "https://gh-proxy.com/a.apk"),
+        )
+        val ranked = rankDownloadRoutesByRace(routes, raceTimeoutMillis = 1_500L, graceAfterFirstFastMillis = 150L) { route ->
+            when (route.mirrorPrefix) {
+                "https://hk.gh-proxy.com/" -> MirrorProbeResult(route, bytesRead = 65_536, elapsedMillis = 65L) // ~1.0 MB/s
+                "https://gh-proxy.com/" -> MirrorProbeResult(route, bytesRead = 65_536, elapsedMillis = 62L)    // ~1.05 MB/s
+                else -> null
+            }
+        }
+        assertEquals("https://hk.gh-proxy.com/", ranked[0].mirrorPrefix)
+    }
+
+    @Test
+    fun lowSpeedWatchdog_ignoresWarmupAndTripsOnSustainedSlowTrickle() {
+        val watchdog = LowSpeedWatchdog(
+            startMillis = 0L,
+            initialBytes = 0L,
+            graceMillis = 3_500L,
+            windowMillis = 5_000L,
+            minBytesPerSecond = 120L * 1024L,
+        )
+        // 预热期不误判
+        assertFalse(watchdog.isStalled(nowMillis = 2_000L, currentTotalBytes = 10_000L))
+        // 第一个 5s 窗口顺畅（2 MB / 5s = 400 KB/s）不熔断
+        assertFalse(watchdog.isStalled(nowMillis = 5_000L, currentTotalBytes = 2L * 1024L * 1024L))
+        // 第二个 5s 窗口骤降到 20 KB/s -> 立即熔断
+        assertTrue(watchdog.isStalled(nowMillis = 10_100L, currentTotalBytes = 2L * 1024L * 1024L + 100L * 1024L))
+    }
 }
