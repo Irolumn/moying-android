@@ -52,6 +52,7 @@ private enum class SettingsSubpage(val title: String) {
     SKIN("滑块与图标"),
     GLASS("液态玻璃"),
     ENGINE("播放内核"),
+    PROXY("代理加速"),
 }
 
 /** 分栏式设置面板：顶部「外观｜播放｜网络与存储」固定胶囊导航 + 最多一层子页渐进披露，清晰易找。 */
@@ -80,6 +81,7 @@ fun AppearancePanelContent(
     val reducedMotion = LocalReducedMotion.current
     // 将临时缓存统计与清理任务提升至整个设置面板生命周期，切换 Tab 时不会取消正在执行的清理或丢失释放提示。
     val appContext = LocalContext.current.applicationContext
+    val proxyManager = remember(appContext) { ProxyAcceleratorManager.get(appContext) }
     val panelScope = rememberCoroutineScope()
     var cacheUsage by remember { mutableStateOf<AppCacheUsage?>(null) }
     var clearingCache by remember { mutableStateOf(false) }
@@ -152,6 +154,7 @@ fun AppearancePanelContent(
                 SettingsSubpage.BACKGROUND -> BackgroundSubpage(appearance, onChooseImage)
                 SettingsSubpage.SKIN -> SkinSubpage(appearance)
                 SettingsSubpage.ENGINE -> PlaybackEngineSubpage(appearance)
+                SettingsSubpage.PROXY -> ProxySettingsSubpage(proxyManager)
             }
             return@Column
         }
@@ -195,6 +198,8 @@ fun AppearancePanelContent(
                     clearNotice = clearNotice,
                     onClearCache = ::triggerClearCache,
                     onSelectCacheLimit = ::applyCacheLimitMb,
+                    proxyBadge = proxyManager.badgeLabel(),
+                    onOpenProxy = { subpage = SettingsSubpage.PROXY },
                     onExportBackup = onExportBackup,
                     onImportBackup = onImportBackup,
                     backupStatus = backupStatus,
@@ -484,6 +489,8 @@ private fun NetworkStorageTabBody(
     clearNotice: String?,
     onClearCache: () -> Unit,
     onSelectCacheLimit: (Int) -> Unit,
+    proxyBadge: String,
+    onOpenProxy: () -> Unit,
     onExportBackup: (() -> Unit)? = null,
     onImportBackup: (() -> Unit)? = null,
     backupStatus: String? = null,
@@ -493,6 +500,14 @@ private fun NetworkStorageTabBody(
         Modifier.fillMaxWidth().verticalScroll(scrollState).padding(Theme.Space.Large),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
     ) {
+        AppearanceSection("网络加速") {
+            SettingsNavigationRow(
+                title = "代理加速（内置 Clash）",
+                subtitle = "粘贴订阅链接即加速片源与视频播放，无需 VPN 权限",
+                value = proxyBadge,
+                onClick = onOpenProxy,
+            )
+        }
         AppearanceSection("存储与缓存") {
             val usage = cacheUsage
             val limitMb = appearance.cacheLimitMb

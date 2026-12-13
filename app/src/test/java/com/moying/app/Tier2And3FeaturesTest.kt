@@ -7,6 +7,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.URI
 import java.util.Calendar
 import java.util.zip.Deflater
 
@@ -270,6 +273,7 @@ class Tier2And3FeaturesTest {
         assertTrue(RECOMMENDATION_FEEDBACK_STORE in stores)
         assertTrue(MOMENT_BOOKMARKS_STORE in stores)
         assertTrue(DANMAKU_PREFS_STORE in stores)
+        assertTrue(PROXY_PREFS_STORE in stores)
     }
 
     // --- 10. 推荐算法回归：真实采集站缺评分/同年份片单下「近期热门」与「冷门佳片」必须显著区分 ---
@@ -377,5 +381,62 @@ class Tier2And3FeaturesTest {
         assertEquals(12, DanmakuSourceClient.extractEpisodeNumber("第12集"))
         assertTrue(DanmakuSourceClient.isDirectDanmakuUrl("https://www.bilibili.com/video/BV1xx411c7mD"))
         assertTrue(DanmakuSourceClient.extractBilibiliDirectTarget("https://www.bilibili.com/bangumi/play/ep733316") is DanmakuSourceClient.BiliDirectTarget.EpId)
+    }
+
+    // --- 12. 内置 Clash (Mihomo) 代理配置生成、订阅校验与动态分流器 ---
+    @Test
+    fun proxyAccelerator_buildsValidMihomoConfigNormalizesSubscriptionsAndRoutesCorrectly() {
+        // 1. 输入类型识别
+        assertEquals(ClashConfigBuilder.InputKind.HTTP_URL, ClashConfigBuilder.detectInputKind("https://sub.example.com/api/v1/client/subscribe?token=abc"))
+        assertEquals(ClashConfigBuilder.InputKind.RAW_YAML, ClashConfigBuilder.detectInputKind("proxies:\n  - name: HK-01\n    type: ss"))
+        assertEquals(ClashConfigBuilder.InputKind.NODE_URIS, ClashConfigBuilder.detectInputKind("vless://uuid@example.com:443#HK\nhy2://pass@example.com:443#JP"))
+        assertEquals(ClashConfigBuilder.InputKind.BASE64_PAYLOAD, ClashConfigBuilder.detectInputKind("dm1lc3M6Ly9leUp6SWpvaU1TSjlmUT09Cg=="))
+        assertEquals(ClashConfigBuilder.InputKind.INVALID, ClashConfigBuilder.detectInputKind("hello world"))
+
+        // 2. 订阅校验与嵌套 proxy-providers 提取
+        val nestedYaml = """
+            proxy-providers:
+              airport:
+                type: http
+                url: "https://cdn.example.com/nodes.yaml"
+        """.trimIndent()
+        assertEquals("https://cdn.example.com/nodes.yaml", ClashConfigBuilder.extractNestedProviderUrl(nestedYaml))
+
+        val normalizedUris = ClashConfigBuilder.normalizeProviderPayload("ss://YWVzLTEyOC1nY206cGFzcw@1.2.3.4:443#HK")
+        assertFalse(normalizedUris.contains("ss://")) // 已转 Base64 供 Mihomo Subscription Vault 解析
+
+        val htmlRejected = runCatching { ClashConfigBuilder.normalizeProviderPayload("<!DOCTYPE html><html><body>403</body></html>") }.isFailure
+        assertTrue(htmlRejected)
+
+        // 3. 运行时配置零 GeoIP 依赖且仅监听回环地址
+        val yaml = ClashConfigBuilder.buildRuntimeConfigYaml(17890, 19090, "secret123")
+        assertTrue(yaml.contains("mixed-port: 17890"))
+        assertTrue(yaml.contains("bind-address: 127.0.0.1"))
+        assertTrue(yaml.contains("external-controller: 127.0.0.1:19090"))
+        assertTrue(yaml.contains("secret: \"secret123\""))
+        assertFalse(yaml.contains("GEOIP"))
+        assertFalse(yaml.contains("GEOSITE"))
+
+        // 4. 机场流量头解析
+        val info = ClashConfigBuilder.formatSubscriptionUserInfo("upload=1073741824; download=2147483648; total=107374182400")
+        assertEquals("流量已用 3.0 GB / 100.0 GB", info)
+
+        // 5. 动态 ProxySelector：回环/局域网永远直连，按分流范围决定片源与弹幕路由
+        try {
+            val localProxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 17890))
+            MoyingProxySelector.updateRoute(localProxy, ProxyScope.SOURCES_AND_VIDEO)
+
+            assertEquals(Proxy.NO_PROXY, MoyingProxySelector.select(URI("http://127.0.0.1:19090/proxies")).first())
+            assertEquals(Proxy.NO_PROXY, MoyingProxySelector.select(URI("http://192.168.1.88:8008/dlna")).first())
+            assertEquals(Proxy.NO_PROXY, MoyingProxySelector.select(URI("https://comment.bilibili.com/1176840.xml")).first())
+            assertEquals(localProxy, MoyingProxySelector.select(URI("https://bfzyapi.com/api.php/provide/vod")).first())
+
+            MoyingProxySelector.updateRoute(localProxy, ProxyScope.ALL_TRAFFIC)
+            assertEquals(localProxy, MoyingProxySelector.select(URI("https://comment.bilibili.com/1176840.xml")).first())
+            assertEquals(Proxy.NO_PROXY, MoyingProxySelector.select(URI("http://10.0.0.5:8080/stream")).first())
+        } finally {
+            MoyingProxySelector.clearRoute()
+        }
+        assertEquals(Proxy.NO_PROXY, MoyingProxySelector.select(URI("https://bfzyapi.com/api.php/provide/vod")).first())
     }
 }

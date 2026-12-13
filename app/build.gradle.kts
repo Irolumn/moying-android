@@ -1,7 +1,93 @@
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+val mihomoVersion = "v1.19.35"
+val mihomoGzSha256 = "e4392f29e9f9858772570c5bac5e5e21d64e8cd7794759c2fdffad17a3201824"
+val mihomoElfSha256 = "e46bfa99847ccfd88e68cd5b3afc522d90b132fd7b699ea92f4527ef13f86a79"
+val generatedMihomoJniDir = layout.buildDirectory.dir("generated/mihomoJniLibs")
+
+fun sha256Of(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    FileInputStream(file).use { input ->
+        val buf = ByteArray(16384)
+        while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            digest.update(buf, 0, n)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+val prepareMihomoCore by tasks.registering {
+    val outFile = generatedMihomoJniDir.map { it.file("arm64-v8a/libmihomo.so") }
+    outputs.file(outFile)
+    doLast {
+        val target = outFile.get().asFile
+        if (target.isFile && sha256Of(target) == mihomoElfSha256) return@doLast
+
+        val cacheDir = gradle.gradleUserHomeDir.resolve("moying-mihomo-cache").apply { mkdirs() }
+        val cachedSo = cacheDir.resolve("libmihomo-arm64-v8a-$mihomoVersion.so")
+        val cachedGz = cacheDir.resolve("mihomo-android-arm64-v8-$mihomoVersion.gz")
+
+        if (!cachedSo.isFile || sha256Of(cachedSo) != mihomoElfSha256) {
+            if (!cachedGz.isFile || sha256Of(cachedGz) != mihomoGzSha256) {
+                val urls = listOf(
+                    "https://github.com/MetaCubeX/mihomo/releases/download/$mihomoVersion/mihomo-android-arm64-v8-$mihomoVersion.gz",
+                    "https://gh-proxy.org/https://github.com/MetaCubeX/mihomo/releases/download/$mihomoVersion/mihomo-android-arm64-v8-$mihomoVersion.gz",
+                    "https://hk.gh-proxy.org/https://github.com/MetaCubeX/mihomo/releases/download/$mihomoVersion/mihomo-android-arm64-v8-$mihomoVersion.gz",
+                )
+                var downloaded = false
+                var lastErr: Throwable? = null
+                for (u in urls) {
+                    try {
+                        val tmp = cacheDir.resolve("mihomo.tmp.gz")
+                        val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                            instanceFollowRedirects = true
+                            connectTimeout = 15_000
+                            readTimeout = 60_000
+                            setRequestProperty("User-Agent", "Moying-Gradle-Build")
+                        }
+                        conn.inputStream.use { inp -> FileOutputStream(tmp).use { out -> inp.copyTo(out) } }
+                        if (sha256Of(tmp) == mihomoGzSha256) {
+                            tmp.copyTo(cachedGz, overwrite = true)
+                            tmp.delete()
+                            downloaded = true
+                            break
+                        }
+                        tmp.delete()
+                    } catch (err: Throwable) {
+                        lastErr = err
+                    }
+                }
+                if (!downloaded) throw GradleException("无法下载或校验 MetaCubeX/mihomo $mihomoVersion 内核", lastErr)
+            }
+            val tmpSo = cacheDir.resolve("libmihomo.tmp.so")
+            GZIPInputStream(FileInputStream(cachedGz)).use { gz ->
+                FileOutputStream(tmpSo).use { out -> gz.copyTo(out) }
+            }
+            val actualSha = sha256Of(tmpSo)
+            if (actualSha != mihomoElfSha256) {
+                tmpSo.delete()
+                throw GradleException("Mihomo ELF 校验失败: $actualSha")
+            }
+            tmpSo.copyTo(cachedSo, overwrite = true)
+            tmpSo.delete()
+        }
+
+        target.parentFile.mkdirs()
+        cachedSo.copyTo(target, overwrite = true)
+    }
 }
 
 android {
@@ -11,11 +97,19 @@ android {
         applicationId = "com.moying.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 151
-        versionName = "2.2.26"
+        versionCode = 152
+        versionName = "2.2.27"
         testInstrumentationRunner = "com.moying.app.SourceDeletionInstrumentation"
     }
     buildFeatures { compose = true }
+    sourceSets["main"].jniLibs.srcDir(generatedMihomoJniDir)
+    packaging {
+        jniLibs {
+            // Android 10+ 仅允许从 nativeLibraryDir 执行内核二进制，开启 legacy 提取以支持内置 Clash (mihomo) 进程。
+            useLegacyPackaging = true
+            keepDebugSymbols += "**/libmihomo.so"
+        }
+    }
     buildTypes {
         getByName("release") {
             isDebuggable = false
@@ -59,4 +153,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
+    dependsOn(prepareMihomoCore)
 }

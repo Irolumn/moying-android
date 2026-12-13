@@ -63,6 +63,7 @@ internal object AppBackupCodec {
         RECOMMENDATION_FEEDBACK_STORE,
         MOMENT_BOOKMARKS_STORE,
         DANMAKU_PREFS_STORE,
+        PROXY_PREFS_STORE,
         "moying-appearance",
         "moying-playback",
         "moying-intro-skip",

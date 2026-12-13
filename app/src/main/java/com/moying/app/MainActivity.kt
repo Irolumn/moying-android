@@ -1178,6 +1178,7 @@ class MainActivity : ComponentActivity() {
                                 watchStatsStore.reloadFromPreferences()
                                 recommendationFeedback.reloadFromPreferences()
                                 momentBookmarksStore.reloadFromPreferences()
+                                ProxyAcceleratorManager.get(applicationContext).reloadFromPreferences()
                                 ResumeWidgetUpdater.refreshIfActive(applicationContext, force = true)
                                 homeState.reloadSearchHistory()
                                 homeState.selectSource(repository.selectedSourceId)
