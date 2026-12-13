@@ -689,11 +689,9 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             genres = detail.genres.ifBlank { baseMovie.genres },
             status = detail.status.ifBlank { "共 ${detail.routes.first().episodes.size} 集" },
             episodeCount = detail.routes.first().episodes.size,
-            synopsis = buildString {
-                if (detail.director.isNotBlank()) append("导演：${detail.director}\n")
-                if (detail.actor.isNotBlank()) append("主演：${detail.actor}\n")
-                append(detail.synopsis.ifBlank { baseMovie.synopsis })
-            }.trim(),
+            director = detail.director,
+            cast = detail.actor,
+            synopsis = detail.synopsis.ifBlank { baseMovie.synopsis },
         )
         cacheIfActive(ref.source) {
             library[id] = Entry(enriched, detail.routes)
@@ -826,6 +824,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             .put("poster", movie.poster)
             .put("backdrop", movie.backdrop)
             .put("synopsis", movie.synopsis)
+            .put("director", movie.director).put("cast", movie.cast)
             .put("durationMillis", movie.durationMillis)
             .put("credit", movie.sourceCredit)
             .put("episodes", SourceImport.episodesJson(entry.routes.firstOrNull()?.episodes.orEmpty()))
@@ -837,7 +836,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             row.optString("year"), row.optString("region"), row.optString("genres"), row.optString("score"),
             row.optString("status"), row.optString("poster"), row.optString("backdrop", row.optString("poster")),
             row.optString("synopsis"), routes.first().episodes.size, row.optLong("durationMillis", Playback.Start),
-            row.optString("credit"))
+            row.optString("credit"), row.optString("director"), row.optString("cast"))
 
     private companion object {
         const val FAVORITE_MOVIES = "favoriteMovies"

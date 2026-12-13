@@ -54,7 +54,11 @@ internal fun HomeScreen(
     heroState: HeroTransitionState? = null,
     onQuickActionMovie: ((Movie) -> Unit)? = null,
     cinemaHome: Boolean = false,
+    onDetails: ((Movie) -> Unit)? = null,
 ) {
+    fun inspect(film: Movie, history: WatchHistory?) {
+        if (cinemaHome && onDetails != null) onDetails(film) else onOpenMovie(film, history)
+    }
     val tvBox = repository as? TvBoxMovieRepository
     val feedback = LocalInteractionHaptics.current
     val historyByMovieId by remember(repository) {
@@ -225,7 +229,7 @@ internal fun HomeScreen(
                         derivedStateOf { state.gridState.firstVisibleItemIndex == 0 && state.gridState.firstVisibleItemScrollOffset < 250 }
                     }
                     CinemaSpotlight(spotlight, atTop && !deferNewPosters, wideContent) { film ->
-                        onOpenMovie(film, historyByMovieId[film.id])
+                        inspect(film, historyByMovieId[film.id])
                     }
                 }
                 if (recent.isNotEmpty() && showRecommendations && panels.active != HomePanel.SEARCH) {
@@ -409,7 +413,7 @@ internal fun HomeScreen(
                 contentType = { "search-candidate" },
             ) { group ->
                 CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
-                    CrossSourceResult(group) { movie -> onOpenMovie(movie, historyByMovieId[movie.id]) }
+                    CrossSourceResult(group) { movie -> inspect(movie, historyByMovieId[movie.id]) }
                 }
             }
         } else if (state.loading && state.movies.isEmpty()) {
@@ -429,7 +433,7 @@ internal fun HomeScreen(
                         isFavorite = tvBox?.isFavorite(movie.id) == true,
                         onLongClick = onQuickActionMovie?.let { action -> { action(movie) } },
                     ) {
-                        onOpenMovie(movie, historyByMovieId[movie.id])
+                        inspect(movie, historyByMovieId[movie.id])
                     }
                 }
             }

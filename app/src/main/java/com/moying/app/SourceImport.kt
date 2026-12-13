@@ -659,7 +659,9 @@ internal object SourceImport {
             .put("genres", clean(if (cms) row.optString("vod_class").ifBlank { row.optString("type_name") } else row.optString("genres")))
             .put("score", row.optString(if (cms) "vod_score" else "score").takeUnless { it == "0" || it == "0.0" }.orEmpty())
             .put("status", clean(row.optString(if (cms) "vod_remarks" else "status")).ifBlank { "共 ${default.size} 集" })
-            .put("poster", poster).put("backdrop", row.optString("backdrop", poster))
+            .put("poster", poster).put("backdrop", row.optString("backdrop", row.optString("vod_pic_slide")).ifBlank { poster })
+            .put("director", clean(row.optString(if (cms) "vod_director" else "director")))
+            .put("cast", clean(row.optString(if (cms) "vod_actor" else "cast")))
             .put("synopsis", clean(if (cms) row.optString("vod_content").ifBlank { row.optString("vod_blurb") } else row.optString("synopsis")))
             .put("credit", row.optString("credit", origin)).put("license", row.optString("license"))
             .put("episodes", episodesJson(default)).put("routes", routesJson(routes))
@@ -703,6 +705,7 @@ internal object SourceImport {
         val rows = mutableListOf<JSONObject>()
         val categories = mutableListOf<SourceCmsCategory>()
         val names = mapOf("id" to "vod_id", "tid" to "type_id", "type_id" to "type_id", "type_pid" to "type_pid",
+            "director" to "vod_director", "actor" to "vod_actor",
             "name" to "vod_name", "type" to "type_name", "pic" to "vod_pic", "year" to "vod_year", "area" to "vod_area",
             "note" to "vod_remarks", "des" to "vod_content", "state" to "vod_remarks", "class" to "vod_class", "score" to "vod_score")
         var row: JSONObject? = null

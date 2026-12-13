@@ -3,6 +3,7 @@ package com.moying.app
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -73,7 +74,13 @@ internal fun PlayerDetailSection(
                         if (routeLine.isNotBlank()) {
                             WallpaperText(routeLine, style = Theme.Type.Caption, color = Theme.Colors.Muted)
                         }
-                        PlayerSynopsis(movie.id, movie.synopsis)
+                        PlayerSynopsis(movie.id, remember(movie) {
+                            listOfNotNull(
+                                movie.director.takeIf { it.isNotBlank() }?.let { "导演  $it" },
+                                movie.cast.takeIf { it.isNotBlank() }?.let { "主演  $it" },
+                                movie.synopsis,
+                            ).joinToString("\n")
+                        })
                     }
                 }
             }

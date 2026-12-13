@@ -15,6 +15,8 @@ data class Movie(
     val episodeCount: Int,
     val durationMillis: Long,
     val sourceCredit: String = "",
+    val director: String = "",
+    val cast: String = "",
 )
 
 data class WatchHistory(

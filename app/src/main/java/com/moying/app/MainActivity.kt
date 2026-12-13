@@ -329,6 +329,7 @@ class MainActivity : ComponentActivity() {
         val toastHost = remember { ToastHostState() }
         val confirmDialogHost = remember { ConfirmDialogHostState() }
         var quickActionMovie by remember { mutableStateOf<Movie?>(null) }
+        var details by remember { mutableStateOf<Movie?>(null) }
         var lastBackPressAt by remember { mutableLongStateOf(0L) }
         val sleepTimer = rememberSaveable(saver = SleepTimerState.Saver) { SleepTimerState() }
 
@@ -503,6 +504,7 @@ class MainActivity : ComponentActivity() {
                     homeState.movies.mapTo(hashSetOf(movieId)) { it.id }.apply {
                         homeState.crossSourceGroups.forEach { group -> group.matches.mapTo(this) { it.movie.id } }
                         quickActionMovie?.let { add(it.id) }
+                        details?.let { add(it.id) }
                         playbackSession.selection?.let { add(it.movieId) }
                     }
                 }
@@ -798,10 +800,11 @@ class MainActivity : ComponentActivity() {
                         Theme.PagerMotion.HomePage -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
                             CompositionLocalProvider(
                                 LocalGlassTuning provides appearance.glassTuningState(GlassArea.CONTINUE),
-                                LocalPageActive provides (pageNavigation.activePage == index && panels.active == null && quickActionMovie == null),
+                                LocalPageActive provides (pageNavigation.activePage == index && panels.active == null && quickActionMovie == null && details == null),
                             ) {
                                 HomeScreen(repository, homeState, ::openMovie, panels,
                                     cinemaHome = appearance.cinemaHome,
+                                    onDetails = { details = it },
                                     posterGlass = appearance.glassTuningState(GlassArea.POSTER),
                                     panelGlass = appearance.glassTuningState(GlassArea.PANELS),
                                     bottomPadding = pageBottomPadding + Theme.Space.Section,
@@ -1028,6 +1031,14 @@ class MainActivity : ComponentActivity() {
                 onPlay = { target -> openMovie(target, repository.history.find { it.movieId == target.id }) },
                 modifier = Modifier.matchParentSize(),
             )
+            details?.takeIf { !inPipMode && !fullscreen }?.let { selected ->
+                FilmDetails(selected, repository, homeState, heroTransition,
+                    dismiss = { details = null },
+                    play = { film ->
+                        details = null
+                        openMovie(film, repository.history.find { it.movieId == film.id })
+                    })
+            }
             LiquidConfirmDialogOverlay(
                 host = confirmDialogHost,
                 reducedMotion = reducedMotion,
