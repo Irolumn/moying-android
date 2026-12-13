@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
     private val playbackOwner = Any()
     private val repository by lazy { TvBoxMovieRepository(applicationContext) }
     private var catalogTrimRequested by mutableStateOf(false)
-    private var hostStarted = false
+    private var hostStarted by mutableStateOf(false)
     private var playbackKeepsScreenOn = false
     private var windowBackgroundColor: Int? = null
     private var inPipMode by mutableStateOf(false)
@@ -327,6 +327,14 @@ class MainActivity : ComponentActivity() {
         var backupStatus by remember { mutableStateOf<String?>(null) }
         var pendingRestoreBackup by remember { mutableStateOf<AppBackupSnapshot?>(null) }
         val toastHost = remember { ToastHostState() }
+        LaunchedEffect(hostStarted, appearance.checkFavorites) {
+            if (hostStarted && appearance.checkFavorites && canAutoCheckSeries()) {
+                delay(2500L)
+                repository.refreshFavorites(automatic = true)?.let {
+                    if (it.updated.isNotEmpty()) toastHost.show(it.message)
+                }
+            }
+        }
         val confirmDialogHost = remember { ConfirmDialogHostState() }
         var quickActionMovie by remember { mutableStateOf<Movie?>(null) }
         var details by remember { mutableStateOf<Movie?>(null) }

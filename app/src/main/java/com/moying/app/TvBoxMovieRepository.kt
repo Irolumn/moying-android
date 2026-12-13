@@ -95,6 +95,12 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     internal val catalogBusy: Boolean get() = activeLookups != 0
     private val records = mutableStateListOf<WatchHistory>()
     private val favoriteEntries = mutableStateOf<List<Entry>>(emptyList())
+    internal var newEpisodes by mutableStateOf<Set<String>>(emptySet())
+        private set
+    internal var checkingFavorites by mutableStateOf(false)
+        private set
+    internal var favoriteCheckMessage by mutableStateOf("")
+        private set
     private val sourceState = mutableStateOf<List<TvBoxSource>>(emptyList())
     private val selectedState = mutableStateOf("")
     private val revisionState = mutableIntStateOf(0)
@@ -224,7 +230,10 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         loadedRecords.addAll(local.history.filter { old -> loadedRecords.none { it.movieId == old.movieId } })
         val nextFavorites = readFavorites()
         nextFavorites.forEach { entry ->
-            if (local.getMovie(entry.movie.id) == null) library.putIfAbsent(entry.movie.id, entry)
+            if (local.getMovie(entry.movie.id) == null) {
+                val saved = library[entry.movie.id]
+                if (saved == null || sameSeriesWithNewEpisodes(saved.movie, entry.movie)) library[entry.movie.id] = entry
+            }
         }
         Snapshot.withMutableSnapshot {
             sourceState.value = nextSources
@@ -232,6 +241,8 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             records.clear()
             records.addAll(loadedRecords)
             favoriteEntries.value = nextFavorites
+            newEpisodes = preferences.getStringSet("series-updates", emptySet()).orEmpty()
+                .intersect(nextFavorites.map { it.movie.id }.toSet())
             if (bumpRevision) revisionState.intValue++
         }
     }
@@ -273,9 +284,43 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         } else {
             current.filterNot { it.movie.id == movie.id }
         }
+        storeFavorites(updated, newEpisodes - movie.id)
+        return true
+    }
+
+    private fun storeFavorites(updated: List<Entry>, badges: Set<String>) {
         val rows = JSONArray().apply { updated.forEach { put(writeMovie(it)) } }
-        preferences.edit().putString(FAVORITE_MOVIES, rows.toString()).apply()
-        Snapshot.withMutableSnapshot { favoriteEntries.value = updated }
+        preferences.edit().putString(FAVORITE_MOVIES, rows.toString())
+            .putStringSet("series-updates", badges).apply()
+        Snapshot.withMutableSnapshot {
+            favoriteEntries.value = updated
+            newEpisodes = badges
+        }
+    }
+
+    internal suspend fun refreshFavorites(automatic: Boolean): FavoriteCheck? {
+        if (checkingFavorites || favorites.isEmpty()) return null
+        checkingFavorites = true
+        try {
+            val result = checkSeries(sources, favorites, automatic, appContext, ::applySeriesUpdate)
+            favoriteCheckMessage = result.message
+            return result
+        } finally {
+            checkingFavorites = false
+        }
+    }
+
+    @Synchronized
+    private fun applySeriesUpdate(source: TvBoxSource, old: Movie, row: JSONObject): Boolean {
+        val before = favoriteEntries.value
+        val index = before.indexOfFirst { it.movie === old }
+        if (index < 0 || sources.none { it === source }) return false
+        val routes = SourceImport.readRoutes(row).ifEmpty { return false }
+        val fresh = readMovie(row, routes)
+        if (!sameSeriesWithNewEpisodes(old, fresh)) return false
+        val updated = Entry(fresh, routes)
+        storeFavorites(before.toMutableList().apply { set(index, updated) }, newEpisodes + old.id)
+        library[old.id] = updated
         return true
     }
 
@@ -765,6 +810,12 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
 
     @Synchronized
     override fun saveHistory(record: WatchHistory) {
+        if (record.movieId in newEpisodes && record.positionMillis > 0L &&
+            favoriteEntries.value.any { it.movie.id == record.movieId && record.episode >= it.movie.episodeCount }) {
+            val remaining = newEpisodes - record.movieId
+            preferences.edit().putStringSet("series-updates", remaining).apply()
+            Snapshot.withMutableSnapshot { newEpisodes = remaining }
+        }
         journal.save(record)
         val head = persistedHead
         if (head != null && head.movieId == record.movieId && persistedEntry === library[record.movieId]) {

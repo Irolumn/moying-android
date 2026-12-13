@@ -408,7 +408,19 @@ internal fun HistoryScreen(
                                 }
                             }
                         } else {
-                            items(favorites, key = { "fav-${it.id}" }, contentType = { "favorite-card" }) { movie ->
+                            if (tvBox != null) item(key = "check-favorites", span = { GridItemSpan(maxLineSpan) }) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    WallpaperText(tvBox.favoriteCheckMessage.ifBlank { "收藏追剧" },
+                                        modifier = Modifier.weight(1f), style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 2)
+                                    AppText(if (tvBox.checkingFavorites) "检查中…" else "检查新集",
+                                        style = Theme.Type.Label, color = Theme.Colors.Accent,
+                                        modifier = Modifier.hapticClickable(enabled = !tvBox.checkingFavorites) {
+                                            scope.launch { tvBox.refreshFavorites(automatic = false) }
+                                        }.padding(12.dp))
+                                }
+                            }
+                            items(favorites.sortedByDescending { tvBox?.newEpisodes?.contains(it.id) == true },
+                                key = { "fav-${it.id}" }, contentType = { "favorite-card" }) { movie ->
                                 ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
                                     Row(
                                         Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.CompactHistoryHeight).padding(Theme.Space.Medium),
@@ -437,7 +449,12 @@ internal fun HistoryScreen(
                                                 if (details.isNotBlank()) {
                                                     WallpaperText(details, style = Theme.Type.Micro, color = Theme.Colors.Muted, maxLines = 1)
                                                 }
-                                                if (movie.status.isNotBlank()) {
+                                                if (tvBox?.newEpisodes?.contains(movie.id) == true) {
+                                                    val last = historyByMovieId[movie.id]?.episode
+                                                    val suffix = if (last == null) "" else " · 看到第 ${last} 集"
+                                                    WallpaperText("有新集 · 更新至 ${movie.episodeCount} 集$suffix",
+                                                        style = Theme.Type.Caption, color = Theme.Colors.Accent, maxLines = 2)
+                                                } else if (movie.status.isNotBlank()) {
                                                     WallpaperText(movie.status, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1)
                                                 }
                                             }

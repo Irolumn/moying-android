@@ -398,6 +398,13 @@ private fun PlaybackTabBody(
     ) {
         AppearanceSection("播放行为") {
             MoyingSwitch(
+                label = "收藏追剧提醒",
+                subtitle = "回到前台时在非计费网络检查 CMS 收藏，有新集时在应用内提醒",
+                checked = appearance.checkFavorites,
+                onCheckedChange = appearance::chooseFavoriteChecks,
+            )
+            SettingsDivider()
+            MoyingSwitch(
                 label = "播完自动连播下一集",
                 subtitle = "剧集播完或跳过片尾时自动倒计时切集",
                 checked = appearance.autoPlayNext,

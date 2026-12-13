@@ -297,6 +297,12 @@ class AppAppearanceState internal constructor(private val context: Context) {
     private val preferences = context.getSharedPreferences("moying-appearance", Context.MODE_PRIVATE)
     var cinemaHome by mutableStateOf(preferences.getBoolean("cinema-home", true))
         private set
+    var checkFavorites by mutableStateOf(preferences.getBoolean("check-favorites", true))
+        private set
+    fun chooseFavoriteChecks(enabled: Boolean) {
+        checkFavorites = enabled
+        preferences.edit().putBoolean("check-favorites", enabled).apply()
+    }
 
     fun chooseCinemaHome(enabled: Boolean) {
         cinemaHome = enabled
@@ -620,6 +626,7 @@ class AppAppearanceState internal constructor(private val context: Context) {
     /** 备份导入后立刻从 SharedPreferences 热重载外观、玻璃与播放设置，无需重启应用。 */
     fun reloadFromPreferences() {
         cinemaHome = preferences.getBoolean("cinema-home", true)
+        checkFavorites = preferences.getBoolean("check-favorites", true)
         tuning.value = readGlassTuning("glass")
         selectedGlassFollowsTilt = preferences.getBoolean(GlassFollowsTiltKey, false)
         selectedGlassLightAngle = preferences.getFloat(GlassLightAngleKey, DefaultGlassLightAngle)
