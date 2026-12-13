@@ -1,43 +1,60 @@
 package com.moying.app
 
 import android.content.Context
-import android.util.Base64
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
 import java.io.IOException
 import java.io.InputStreamReader
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.ServerSocket
 import java.net.SocketAddress
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLEncoder
+import java.net.UnknownHostException
+import java.security.MessageDigest
+import java.util.Base64
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.SSLException
 
 internal const val PROXY_PREFS_STORE = "moying-proxy"
 internal const val MIHOMO_BUNDLED_VERSION = "v1.19.35"
@@ -59,6 +76,26 @@ internal enum class ProxyScope(val id: String, val label: String, val subtitle: 
 
     companion object {
         fun fromId(raw: String?): ProxyScope = entries.firstOrNull { it.id == raw } ?: ALL_TRAFFIC
+    }
+}
+
+/** 精准区分网络超时、连接失败、订阅过期、格式错误与内核启动失败，避免笼统报错误导排查。 */
+internal enum class ProxyFailureKind(val tag: String) {
+    NETWORK_TIMEOUT("网络超时"),
+    NETWORK_CONNECT("连接失败"),
+    SUBSCRIPTION_EXPIRED("订阅失效"),
+    FORMAT_INVALID("格式错误"),
+    CORE_START_FAILED("内核启动失败"),
+}
+
+internal class ProxyOperationException(
+    val kind: ProxyFailureKind,
+    override val message: String,
+    cause: Throwable? = null,
+) : IOException(message, cause) {
+    fun formatted(rolledBack: Boolean = false): String {
+        val base = if (message.startsWith("【")) message else "【${kind.tag}】$message"
+        return if (rolledBack) "$base（已自动保留原有加速连接）" else base
     }
 }
 
@@ -102,6 +139,7 @@ internal data class ProxyRuntimeState(
     val probingHost: Boolean = false,
     val statusText: String = "未开启",
     val errorText: String? = null,
+    val failureKind: ProxyFailureKind? = null,
     val testingLatency: Boolean = false,
 )
 
@@ -159,22 +197,37 @@ internal object ProxyPreferences {
 }
 
 /**
- * 纯 Kotlin Clash / Mihomo 配置与订阅规范化工具（100% JVM 可单测）：
- * - 支持 Clash YAML 订阅、Base64 机场订阅、单条/多条节点 URI（vmess/vless/trojan/ss/ssr/hy2/tuic/wireguard）及带远程 proxy-providers 的配置；
- * - 生成零 GeoIP / Country.mmdb 依赖的自包含本地运行配置，确保离线/弱网下 150ms 内秒启。
+ * 纯 Kotlin Clash / Mihomo 配置与订阅规范化引擎（100% JVM 可单测）：
+ * - 按订阅内容 SHA-256 生成独立缓存键，杜绝切换订阅时新旧缓存混用；
+ * - 完整识别标准 Clash YAML、行内流式 YAML（`proxies: [{...}]` / `{proxies: [...]}` / 无头节点列表）、
+ *   多远程 `proxy-providers`（即使代理组含缩进 `proxies:` 也不漏提）、带注释节点列表与 Base64 订阅；
+ * - 对 Base64 解码实检内容，拦截过期提示/HTML/空配置并给出精准错误分类；
+ * - 生成零 GeoIP / Country.mmdb 依赖的多 provider 本地闭环 Mihomo 配置。
  */
 internal object ClashConfigBuilder {
     const val MAIN_GROUP = "墨映加速"
     const val AUTO_GROUP = "自动测速"
     const val FALLBACK_GROUP = "故障转移"
+    private const val MAX_REMOTE_PROVIDERS = 12
 
     private val NodeSchemePrefixes = listOf(
         "vmess://", "vless://", "trojan://", "ss://", "ssr://",
         "hysteria://", "hysteria2://", "hy2://", "tuic://", "wireguard://", "wg://", "anytls://", "snell://",
     )
-    private val ProxiesKeyRegex = Regex("""(?m)^\s*proxies\s*:""")
-    private val ProxyProvidersRegex = Regex("""(?m)^\s*proxy-providers\s*:""")
-    private val ProviderUrlRegex = Regex("""(?m)^\s*url\s*:\s*['"]?(https?://[^'"\s]+)['"]?""")
+    // 严格只匹配顶层（0 缩进）proxies / proxy-providers，避免误命中 proxy-groups 内部的缩进 proxies:。
+    private val TopLevelProxiesRegex = Regex("""(?m)^proxies\s*:""")
+    private val TopLevelProxyProvidersRegex = Regex("""(?m)^proxy-providers\s*:""")
+    private val InlineRootProxiesRegex = Regex("""^\{\s*["']?proxies["']?\s*:\s*\[""", setOf(RegexOption.DOT_MATCHES_ALL))
+    private val InlineRootProvidersRegex = Regex("""^\{\s*["']?proxy-providers["']?\s*:\s*\{""", setOf(RegexOption.DOT_MATCHES_ALL))
+    private val BareProxyItemRegex = Regex("""(?m)^-\s*(?:\{[^}]*(?:server|type)\s*:|(?:name|type|server)\s*:)""")
+    private val ProviderUrlRegex = Regex("""(?:^|[\s,{])["']?url["']?\s*:\s*["']?(https?://[^"'\s,}]+)["']?""", RegexOption.IGNORE_CASE)
+    private val Base64CharsRegex = Regex("""^[A-Za-z0-9+/=_\-\s]+$""")
+    private val ExpiredHintKeywords = listOf(
+        "过期", "到期", "续费", "流量已用完", "流量耗尽", "流量不足", "已禁用", "无效订阅", "订阅无效",
+        "套餐已", "账号异常", "已失效", "expired", "renew", "invalid token", "token invalid",
+        "subscription expired", "no traffic", "quota exceeded", "account suspended", "unauthorized",
+        "access denied", "not found", "disabled",
+    )
     private val DirectOnlyBypassHosts = setOf(
         "comment.bilibili.com",
         "api.bilibili.com",
@@ -195,113 +248,307 @@ internal object ClashConfigBuilder {
         INVALID,
     }
 
+    /** 根据订阅输入原文生成稳定 16 位十六进制缓存键，确保不同订阅彻底隔离缓存。 */
+    fun subscriptionCacheKey(rawInput: String): String {
+        val normalized = rawInput.trim().replace("\r\n", "\n")
+        val digest = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
+        return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun isCommentOrBlank(line: String): Boolean {
+        val t = line.trim()
+        return t.isEmpty() || t.startsWith("#") || t.startsWith("//") || t.startsWith(";")
+    }
+
+    fun extractValidNodeUris(raw: String): List<String> =
+        raw.replace("\r\n", "\n").lineSequence()
+            .map { it.trim() }
+            .filter { line -> !isCommentOrBlank(line) }
+            .filter { line ->
+                val scheme = NodeSchemePrefixes.firstOrNull { line.startsWith(it, ignoreCase = true) }
+                scheme != null && line.length > scheme.length + 3
+            }
+            .toList()
+
+    /** 检测文本中是否存在顶层且非空的内联 `proxies:` 节点定义（忽略缩进在 proxy-groups 里的 proxies:）。 */
+    fun hasTopLevelInlineProxies(rawYaml: String): Boolean {
+        val cleaned = rawYaml.trimStart('\uFEFF').replace("\r\n", "\n").trim()
+        if (cleaned.isEmpty()) return false
+        if (InlineRootProxiesRegex.containsMatchIn(cleaned)) {
+            val afterBracket = cleaned.substringAfter('[').trimStart()
+            return afterBracket.isNotEmpty() && !afterBracket.startsWith("]")
+        }
+        val lines = cleaned.lines()
+        val headerIdx = lines.indexOfFirst { it.matches(Regex("""^proxies\s*:.*""")) }
+        if (headerIdx < 0) return false
+        val sameLineValue = lines[headerIdx].substringAfter(':').substringBefore('#').trim()
+        if (sameLineValue.isNotEmpty()) {
+            if (sameLineValue == "[]" || sameLineValue.equals("null", true) || sameLineValue == "~") return false
+            if (sameLineValue.startsWith("[")) {
+                // 支持单行或多行流式数组 proxies: [{name: ..., server: ...}]
+                val joined = lines.subList(headerIdx, minOf(lines.size, headerIdx + 20)).joinToString("\n")
+                val inside = joined.substringAfter('[').substringBefore(']').trim()
+                return inside.isNotEmpty()
+            }
+            return true
+        }
+        for (i in (headerIdx + 1) until lines.size) {
+            val line = lines[i]
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            // 遇到下一个顶层（0 缩进）且非列表项的 key 即结束 proxies 块
+            if (!line[0].isWhitespace() && !trimmed.startsWith("-")) break
+            if (trimmed.startsWith("-")) return true
+        }
+        return false
+    }
+
+    /** 提取 YAML 中 `proxy-providers:` 段内的全部远程 HTTP(S) 提供器 URL（最多 12 个，保序去重）。 */
+    fun extractRemoteProviderUrls(rawYaml: String): List<String> {
+        val cleaned = rawYaml.trimStart('\uFEFF').replace("\r\n", "\n").trim()
+        if (cleaned.isEmpty()) return emptyList()
+        val urls = LinkedHashSet<String>()
+
+        // 1. 单行/行内流式 root: {proxy-providers: {a: {url: "https://..."}, b: {url: "https://..."}}}
+        if (InlineRootProvidersRegex.containsMatchIn(cleaned)) {
+            for (m in ProviderUrlRegex.findAll(cleaned)) {
+                val u = m.groupValues[1].trim()
+                if (u.startsWith("http://", true) || u.startsWith("https://", true)) urls += u
+                if (urls.size >= MAX_REMOTE_PROVIDERS) break
+            }
+            return urls.toList()
+        }
+
+        // 2. 标准多行 YAML 顶层 proxy-providers: 块（精确按缩进切段，不串入 rule-providers）
+        val lines = cleaned.lines()
+        val sectionLines = ArrayList<String>()
+        var inSection = false
+        for (line in lines) {
+            if (!inSection) {
+                if (line.matches(Regex("""^proxy-providers\s*:.*"""))) {
+                    inSection = true
+                    val tail = line.substringAfter(':').trim()
+                    if (tail.isNotEmpty()) sectionLines += tail
+                }
+            } else {
+                val trimmed = line.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+                if (!line[0].isWhitespace()) break
+                sectionLines += line
+            }
+        }
+        if (sectionLines.isEmpty()) return emptyList()
+        val block = sectionLines.joinToString("\n")
+        for (m in ProviderUrlRegex.findAll(block)) {
+            val u = m.groupValues[1].trim()
+            if (u.startsWith("http://", true) || u.startsWith("https://", true)) urls += u
+            if (urls.size >= MAX_REMOTE_PROVIDERS) break
+        }
+        return urls.toList()
+    }
+
+    /** 若正文是 Base64 编码的 Clash YAML，则先解包为纯文本 YAML 以便完整提取内联 proxies 与全部远程 proxy-providers。 */
+    fun unwrapBase64YamlIfNeeded(raw: String): String {
+        val cleaned = raw.trimStart('\uFEFF').replace("\r\n", "\n").trim()
+        if (cleaned.isEmpty()) return cleaned
+        if (TopLevelProxiesRegex.containsMatchIn(cleaned) ||
+            TopLevelProxyProvidersRegex.containsMatchIn(cleaned) ||
+            InlineRootProxiesRegex.containsMatchIn(cleaned) ||
+            InlineRootProvidersRegex.containsMatchIn(cleaned) ||
+            BareProxyItemRegex.containsMatchIn(cleaned)
+        ) {
+            return cleaned
+        }
+        val decoded = decodeBase64Flexible(cleaned)?.trimStart('\uFEFF')?.replace("\r\n", "\n")?.trim() ?: return cleaned
+        return if (TopLevelProxiesRegex.containsMatchIn(decoded) ||
+            TopLevelProxyProvidersRegex.containsMatchIn(decoded) ||
+            InlineRootProxiesRegex.containsMatchIn(decoded) ||
+            InlineRootProvidersRegex.containsMatchIn(decoded) ||
+            BareProxyItemRegex.containsMatchIn(decoded)
+        ) decoded else cleaned
+    }
+
+    /** 兼容旧调用方：返回首个远程提供器 URL。 */
+    fun extractNestedProviderUrl(rawYaml: String): String? =
+        extractRemoteProviderUrls(rawYaml).firstOrNull()
+
+    fun decodeBase64Flexible(raw: String): String? {
+        val compact = raw.trim().replace("\r", "").replace("\n", "").replace(" ", "")
+        if (compact.length < 8 || !Base64CharsRegex.matches(compact)) return null
+        val standard = compact.replace('-', '+').replace('_', '/')
+        val padLen = (4 - (standard.length % 4)) % 4
+        val padded = standard + "=".repeat(padLen)
+        return runCatching {
+            val bytes = Base64.getDecoder().decode(padded)
+            if (bytes.isEmpty()) return@runCatching null
+            String(bytes, Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    fun looksLikeExpiredMessage(text: String): Boolean {
+        val lower = text.trim().lowercase(Locale.ROOT)
+        if (lower.isEmpty()) return false
+        return ExpiredHintKeywords.any { it in lower }
+    }
+
+    private fun looksLikeHtml(text: String): Boolean {
+        val lower = text.trimStart('\uFEFF').trim().take(512).lowercase(Locale.ROOT)
+        return lower.startsWith("<!doctype html") || lower.startsWith("<html") || lower.contains("<head>") || lower.contains("<body")
+    }
+
     fun detectInputKind(raw: String): InputKind {
-        val text = raw.trim().trimStart('\uFEFF')
+        val text = raw.trim().trimStart('\uFEFF').replace("\r\n", "\n")
         if (text.isEmpty()) return InputKind.INVALID
-        val firstLine = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-        if (!text.contains('\n') && (firstLine.startsWith("http://", true) || firstLine.startsWith("https://", true))) {
+        val activeLines = text.lineSequence().map { it.trim() }.filter { !isCommentOrBlank(it) }.toList()
+        if (activeLines.isEmpty()) return InputKind.INVALID
+        if (activeLines.size == 1 && (activeLines[0].startsWith("http://", true) || activeLines[0].startsWith("https://", true))) {
             return InputKind.HTTP_URL
         }
-        if (ProxiesKeyRegex.containsMatchIn(text) || ProxyProvidersRegex.containsMatchIn(text)) {
+        if (TopLevelProxiesRegex.containsMatchIn(text) ||
+            TopLevelProxyProvidersRegex.containsMatchIn(text) ||
+            InlineRootProxiesRegex.containsMatchIn(text) ||
+            InlineRootProvidersRegex.containsMatchIn(text) ||
+            BareProxyItemRegex.containsMatchIn(text)
+        ) {
             return InputKind.RAW_YAML
         }
-        if (NodeSchemePrefixes.any { firstLine.startsWith(it, ignoreCase = true) }) {
+        if (extractValidNodeUris(text).isNotEmpty()) {
             return InputKind.NODE_URIS
         }
-        val compact = text.replace("\r", "").replace("\n", "").trim()
-        if (compact.length >= 16 && compact.matches(Regex("""^[A-Za-z0-9+/=_-]+$"""))) {
+        val compact = text.replace("\n", "").replace(" ", "")
+        if (compact.length >= 16 && Base64CharsRegex.matches(compact) && decodeBase64Flexible(compact) != null) {
             return InputKind.BASE64_PAYLOAD
         }
         return InputKind.INVALID
     }
 
-    /** 若订阅 YAML 中未直接写 proxies，而是引用远程 proxy-providers，则提取首个远端节点地址。 */
-    fun extractNestedProviderUrl(rawYaml: String): String? {
-        if (ProxiesKeyRegex.containsMatchIn(rawYaml)) return null
-        val idx = ProxyProvidersRegex.find(rawYaml)?.range?.first ?: return null
-        val tail = rawYaml.substring(idx)
-        return ProviderUrlRegex.find(tail)?.groupValues?.get(1)?.trim()
-    }
-
-    /** 校验并规范化即将写入 sub.yaml 的订阅正文；拒绝 HTML 报错页，自动对明文节点 URI 做 Base64 封装供 Mihomo 订阅容器解析。 */
-    fun normalizeProviderPayload(raw: String, base64Encoder: (ByteArray) -> String = { bytes ->
-        java.util.Base64.getEncoder().encodeToString(bytes)
-    }): String {
+    /**
+     * 严格校验并规范化即将写入 provider 文件的订阅正文：
+     * - 拒绝 HTML 页面、Base64 编码的过期提示/错误信息与无节点文本，抛出带 ProxyFailureKind 的明确异常；
+     * - 支持标准/流式 YAML、无顶层 `proxies:` 头的节点列表、带注释节点 URI 列表与 Base64 编码的 YAML/URI。
+     */
+    fun normalizeProviderPayload(
+        raw: String,
+        base64Encoder: (ByteArray) -> String = { bytes -> Base64.getEncoder().encodeToString(bytes) },
+    ): String {
         val cleaned = raw.trimStart('\uFEFF').replace("\r\n", "\n").trim()
-        if (cleaned.isEmpty()) throw IllegalArgumentException("订阅内容为空")
-        val lowerHead = cleaned.take(256).lowercase(Locale.ROOT)
-        if (lowerHead.startsWith("<!doctype html") || lowerHead.startsWith("<html") || lowerHead.contains("<head>")) {
-            throw IllegalArgumentException("订阅链接返回了网页而非代理配置，请检查订阅地址是否有效或已过期")
+        if (cleaned.isEmpty()) {
+            throw ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "订阅内容为空")
         }
-        if (ProxiesKeyRegex.containsMatchIn(cleaned)) {
+        if (looksLikeHtml(cleaned)) {
+            if (looksLikeExpiredMessage(cleaned)) {
+                throw ProxyOperationException(ProxyFailureKind.SUBSCRIPTION_EXPIRED, "订阅链接返回了过期或鉴权失败网页，请检查订阅状态或重新获取链接")
+            }
+            throw ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "订阅链接返回了网页而非代理配置，请确认订阅地址有效")
+        }
+
+        // 1. 完整 / 流式 Clash YAML（顶层 proxies: 或 {proxies: [...]}）
+        if (hasTopLevelInlineProxies(cleaned)) {
             return cleaned + "\n"
         }
-        val lines = cleaned.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        if (lines.any { line -> NodeSchemePrefixes.any { line.startsWith(it, ignoreCase = true) } }) {
-            val uriBlock = lines.filter { line -> NodeSchemePrefixes.any { line.startsWith(it, ignoreCase = true) } }
-                .joinToString("\n")
-            return base64Encoder(uriBlock.toByteArray(Charsets.UTF_8)) + "\n"
+
+        // 2. 粘贴的无头 YAML 节点列表（如 `- {name: HK, type: ss, server: ...}` 或 `- name: HK`）
+        if (BareProxyItemRegex.containsMatchIn(cleaned) && !TopLevelProxyProvidersRegex.containsMatchIn(cleaned)) {
+            return "proxies:\n$cleaned\n"
         }
-        val compact = cleaned.replace("\n", "").replace(" ", "")
-        if (compact.length >= 16 && compact.matches(Regex("""^[A-Za-z0-9+/=_-]+$"""))) {
-            return compact + "\n"
+
+        // 3. 明文节点 URI 列表（自动跳过 # / // / ; 注释行）
+        val directUris = extractValidNodeUris(cleaned)
+        if (directUris.isNotEmpty()) {
+            return base64Encoder(directUris.joinToString("\n").toByteArray(Charsets.UTF_8)) + "\n"
         }
-        throw IllegalArgumentException("无法识别的订阅格式，请提供 Clash YAML、Base64 订阅链接或节点链接（vmess/vless/ss/trojan/hy2）")
+
+        // 4. Base64 编码负载：必须解码后实检，防止过期提示/错误信息伪装为合法订阅！
+        val decoded = decodeBase64Flexible(cleaned)
+        if (decoded != null) {
+            val decodedTrimmed = decoded.trimStart('\uFEFF').replace("\r\n", "\n").trim()
+            if (looksLikeHtml(decodedTrimmed)) {
+                throw ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "Base64 解码后为网页内容，非有效订阅节点")
+            }
+            val decodedUris = extractValidNodeUris(decodedTrimmed)
+            if (decodedUris.isNotEmpty()) {
+                return base64Encoder(decodedUris.joinToString("\n").toByteArray(Charsets.UTF_8)) + "\n"
+            }
+            if (hasTopLevelInlineProxies(decodedTrimmed)) {
+                return decodedTrimmed + "\n"
+            }
+            if (BareProxyItemRegex.containsMatchIn(decodedTrimmed)) {
+                return "proxies:\n$decodedTrimmed\n"
+            }
+            if (looksLikeExpiredMessage(decodedTrimmed)) {
+                val snippet = decodedTrimmed.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().take(72)
+                throw ProxyOperationException(ProxyFailureKind.SUBSCRIPTION_EXPIRED, "订阅已过期或无效：$snippet")
+            }
+            throw ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "Base64 解码后未包含有效代理节点或 Clash 配置")
+        }
+
+        // 5. 既不是 YAML 也不是节点/Base64：检查是否明文过期提示或 JSON 错误
+        if (looksLikeExpiredMessage(cleaned)) {
+            val snippet = cleaned.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().take(72)
+            throw ProxyOperationException(ProxyFailureKind.SUBSCRIPTION_EXPIRED, "订阅已过期或无效：$snippet")
+        }
+        throw ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "无法识别的订阅格式，请提供 Clash YAML、Base64 订阅链接或节点链接（vmess/vless/ss/trojan/hy2）")
     }
 
-    /** 生成零 GeoIP 依赖的本地闭环 Mihomo 运行配置。 */
+    /** 生成支持多 provider 文件、零 GeoIP 依赖的本地闭环 Mihomo 运行配置。 */
     fun buildRuntimeConfigYaml(
         mixedPort: Int,
         controllerPort: Int,
         secret: String,
-        providerFileName: String = "sub.yaml",
-    ): String = buildString {
-        appendLine("mixed-port: $mixedPort")
-        appendLine("allow-lan: false")
-        appendLine("bind-address: 127.0.0.1")
-        appendLine("mode: rule")
-        appendLine("log-level: warning")
-        appendLine("ipv6: false")
-        appendLine("external-controller: 127.0.0.1:$controllerPort")
-        appendLine("secret: \"$secret\"")
-        appendLine("dns:")
-        appendLine("  enable: false")
-        appendLine("proxy-providers:")
-        appendLine("  sub:")
-        appendLine("    type: file")
-        appendLine("    path: ./$providerFileName")
-        appendLine("    health-check:")
-        appendLine("      enable: true")
-        appendLine("      interval: 300")
-        appendLine("      lazy: true")
-        appendLine("      url: http://www.gstatic.com/generate_204")
-        appendLine("proxy-groups:")
-        appendLine("  - name: \"$MAIN_GROUP\"")
-        appendLine("    type: select")
-        appendLine("    proxies:")
-        appendLine("      - \"$AUTO_GROUP\"")
-        appendLine("      - \"$FALLBACK_GROUP\"")
-        appendLine("    use:")
-        appendLine("      - sub")
-        appendLine("  - name: \"$AUTO_GROUP\"")
-        appendLine("    type: url-test")
-        appendLine("    use:")
-        appendLine("      - sub")
-        appendLine("    url: http://www.gstatic.com/generate_204")
-        appendLine("    interval: 300")
-        appendLine("    tolerance: 80")
-        appendLine("  - name: \"$FALLBACK_GROUP\"")
-        appendLine("    type: fallback")
-        appendLine("    use:")
-        appendLine("      - sub")
-        appendLine("    url: http://www.gstatic.com/generate_204")
-        appendLine("    interval: 300")
-        appendLine("rules:")
-        appendLine("  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve")
-        appendLine("  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve")
-        appendLine("  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve")
-        appendLine("  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve")
-        appendLine("  - MATCH,$MAIN_GROUP")
+        providerFileNames: List<String> = listOf("provider_0.yaml"),
+    ): String {
+        val safeFiles = providerFileNames.filter { it.isNotBlank() }.ifEmpty { listOf("provider_0.yaml") }
+        val providerIds = safeFiles.indices.map { "sub_$it" }
+        return buildString {
+            appendLine("mixed-port: $mixedPort")
+            appendLine("allow-lan: false")
+            appendLine("bind-address: 127.0.0.1")
+            appendLine("mode: rule")
+            appendLine("log-level: warning")
+            appendLine("ipv6: false")
+            appendLine("external-controller: 127.0.0.1:$controllerPort")
+            appendLine("secret: \"$secret\"")
+            appendLine("dns:")
+            appendLine("  enable: false")
+            appendLine("proxy-providers:")
+            safeFiles.forEachIndexed { idx, fileName ->
+                appendLine("  ${providerIds[idx]}:")
+                appendLine("    type: file")
+                appendLine("    path: ./$fileName")
+                appendLine("    health-check:")
+                appendLine("      enable: true")
+                appendLine("      interval: 300")
+                appendLine("      lazy: true")
+                appendLine("      url: http://www.gstatic.com/generate_204")
+            }
+            appendLine("proxy-groups:")
+            appendLine("  - name: \"$MAIN_GROUP\"")
+            appendLine("    type: select")
+            appendLine("    proxies:")
+            appendLine("      - \"$AUTO_GROUP\"")
+            appendLine("      - \"$FALLBACK_GROUP\"")
+            appendLine("    use:")
+            providerIds.forEach { appendLine("      - $it") }
+            appendLine("  - name: \"$AUTO_GROUP\"")
+            appendLine("    type: url-test")
+            appendLine("    use:")
+            providerIds.forEach { appendLine("      - $it") }
+            appendLine("    url: http://www.gstatic.com/generate_204")
+            appendLine("    interval: 300")
+            appendLine("    tolerance: 80")
+            appendLine("  - name: \"$FALLBACK_GROUP\"")
+            appendLine("    type: fallback")
+            appendLine("    use:")
+            providerIds.forEach { appendLine("      - $it") }
+            appendLine("    url: http://www.gstatic.com/generate_204")
+            appendLine("    interval: 300")
+            appendLine("rules:")
+            appendLine("  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve")
+            appendLine("  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve")
+            appendLine("  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve")
+            appendLine("  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve")
+            appendLine("  - MATCH,$MAIN_GROUP")
+        }
     }
 
     /** 解析机场通用响应头 Subscription-Userinfo: upload=...; download=...; total=...; expire=... */
@@ -316,6 +563,52 @@ internal object ClashConfigBuilder {
         val used = (pairs["upload"] ?: 0L) + (pairs["download"] ?: 0L)
         fun fmtGb(bytes: Long): String = String.format(Locale.US, "%.1f GB", bytes.toDouble() / (1024.0 * 1024.0 * 1024.0))
         return "流量已用 ${fmtGb(used)} / ${fmtGb(total)}"
+    }
+
+    /** 检查 Subscription-Userinfo 响应头是否已明确过期或流量耗尽。 */
+    fun isSubscriptionHeaderExpired(header: String?, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (header.isNullOrBlank()) return false
+        val pairs = header.split(';').mapNotNull { part ->
+            val idx = part.indexOf('=')
+            if (idx <= 0) null else part.substring(0, idx).trim().lowercase(Locale.ROOT) to (part.substring(idx + 1).trim().toLongOrNull() ?: 0L)
+        }.toMap()
+        val expireSec = pairs["expire"] ?: 0L
+        if (expireSec > 1_000_000_000L && expireSec * 1000L < nowMillis) return true
+        val total = pairs["total"] ?: 0L
+        val used = (pairs["upload"] ?: 0L) + (pairs["download"] ?: 0L)
+        return total > 0L && used >= total
+    }
+
+    /** 将底层网络/IO 异常归类为面向用户的精准错误类型。 */
+    fun classifyDownloadException(err: Throwable): ProxyOperationException {
+        if (err is ProxyOperationException) return err
+        val root = generateSequence(err) { it.cause }.lastOrNull() ?: err
+        val msg = (err.message ?: root.message).orEmpty()
+        val lower = msg.lowercase(Locale.ROOT)
+        return when {
+            err is SocketTimeoutException || root is SocketTimeoutException ||
+                err is InterruptedIOException || "timeout" in lower || "timed out" in lower ->
+                ProxyOperationException(
+                    ProxyFailureKind.NETWORK_TIMEOUT,
+                    "拉取订阅超时（已尝试直连 DoH 与多 UA 重试），请检查网络或复制订阅正文直接粘贴",
+                    err,
+                )
+            err is UnknownHostException || root is UnknownHostException ||
+                err is ConnectException || root is ConnectException ||
+                err is SSLException || root is SSLException ||
+                "failed to connect" in lower || "unable to resolve" in lower ->
+                ProxyOperationException(
+                    ProxyFailureKind.NETWORK_CONNECT,
+                    "无法连接订阅服务器（可能域名被 DNS 污染、停用或阻断：${msg.take(64)}），可尝试复制订阅正文直接粘贴",
+                    err,
+                )
+            else ->
+                ProxyOperationException(
+                    ProxyFailureKind.NETWORK_CONNECT,
+                    msg.ifBlank { "拉取订阅失败，请检查网络连接" },
+                    err,
+                )
+        }
     }
 
     /** 判断目标主机是否必须直连（永远放行回环与局域网 IP，保障本地缓存代理、DLNA 投屏与内核控台不回环）。 */
@@ -344,13 +637,25 @@ internal object ClashConfigBuilder {
 
 /**
  * 全局动态 ProxySelector：
- * 统一接管应用内所有 OkHttpClient、HttpURLConnection 与 Media3 DefaultHttpDataSource，
- * 支持毫秒级热开关、节点切换以及本机/局域网智能直连放行，无需任何 VPN 权限。
+ * 统一接管应用内所有 OkHttpClient、HttpURLConnection 与 Media3 数据源，
+ * 安装时先保存系统原始 ProxySelector（用于订阅下载直连失败时的系统代理兜底）。
  */
 internal object MoyingProxySelector : ProxySelector() {
+    @Volatile private var originalSystemSelector: ProxySelector? = null
     @Volatile private var activeProxy: Proxy = Proxy.NO_PROXY
     @Volatile private var activeScope: ProxyScope = ProxyScope.ALL_TRAFFIC
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
+
+    fun installAsDefault() {
+        val current = ProxySelector.getDefault()
+        if (current != null && current !== this && originalSystemSelector == null) {
+            originalSystemSelector = current
+        }
+        ProxySelector.setDefault(this)
+    }
+
+    /** 返回安装墨映分流器之前由系统设置的 ProxySelector（例如 Wi-Fi HTTP 代理）。 */
+    fun systemFallbackSelector(): ProxySelector? = originalSystemSelector
 
     fun addRouteChangeListener(listener: () -> Unit) {
         listeners.addIfAbsent(listener)
@@ -382,28 +687,56 @@ internal object MoyingProxySelector : ProxySelector() {
     }
 }
 
+/** 订阅下载专用抗污染 DNS：优先使用实测可用的国内 DoH 返回 IPv4，失败再回退系统 DNS（并排前 IPv4 避开不通 IPv6）。 */
+private object SubscriptionDownloadDns : Dns {
+    override fun lookup(hostname: String): List<InetAddress> {
+        val dohIp = MoyingHostsDns.resolveFirstIpv4(hostname)
+        if (dohIp != null) {
+            runCatching {
+                val parsed = InetAddress.getByName(dohIp)
+                return listOf(InetAddress.getByAddress(hostname, parsed.address))
+            }
+        }
+        val sys = Dns.SYSTEM.lookup(hostname)
+        return sys.sortedBy { if (it is Inet4Address) 0 else 1 }
+    }
+}
+
 /**
- * 内置 Clash (MetaCubeX/mihomo) 生命周期与代理加速总控：
- * - 自动从 nativeLibraryDir 拉起 libmihomo.so 子进程并绑定随机空闲回环端口；
- * - 通过带随机 secret 的本地 REST API 管理节点列表、实时测速与秒级切点；
- * - 进程异常退出时自动清空 MoyingProxySelector，避免断网黑洞。
+ * 内置 Clash (MetaCubeX/mihomo) 生命周期与网络加速总控：
+ * - 独立缓存：按订阅内容 SHA-256 隔离目录（workDir/subs/<hash>/），杜绝新旧订阅混用；
+ * - 串行调度：所有启停/切模式/更新订阅任务统一经单写 Mutex + generation 代次串行执行并取消旧任务，杜绝并发竞态；
+ * - 原子切换与失败回退：新订阅在独立临时目录和全新端口上启动并验出有效节点后，才原子切换路由并停止旧进程；
+ *   任何阶段失败均自动保留原有运行中的加速连接并展示精准错误分类；
+ * - 多级容错下载：直连 DoH（IPv4 优先）→ 切换多 UA 重试 → 复用意在运行的内置 Clash 或系统代理兜底。
  */
 @Stable
 internal class ProxyAcceleratorManager private constructor(private val appContext: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val workDir = File(appContext.filesDir, "mihomo-core")
-    private val subFile = File(workDir, "sub.yaml")
-    private val configFile = File(workDir, "config.yaml")
+    private val subsRootDir = File(workDir, "subs")
     private val hostsDir = File(appContext.filesDir, "moying-hosts")
-    private val remoteHostsFile = File(hostsDir, "remote.hosts")
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private val directHttp: OkHttpClient = OkHttpClient.Builder()
+
+    private val controllerHttp: OkHttpClient = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .callTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    private val subscriptionDirectHttp: OkHttpClient = OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .dns(SubscriptionDownloadDns)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(18, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    private val operationMutex = Mutex()
+    private val operationGeneration = AtomicLong(0L)
+    @Volatile private var activeOperationJob: Job? = null
 
     private val processLock = Any()
     @Volatile private var coreProcess: Process? = null
@@ -421,6 +754,12 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     )
         private set
 
+    init {
+        // 清理旧版共享的单文件缓存，彻底杜绝老版本遗留的 sub.yaml / remote.hosts 污染。
+        runCatching { File(workDir, "sub.yaml").takeIf { it.isFile }?.delete() }
+        runCatching { File(hostsDir, "remote.hosts").takeIf { it.isFile }?.delete() }
+    }
+
     private fun locateMihomoBinary(): File? {
         val dir = appContext.applicationInfo.nativeLibraryDir ?: return null
         val file = File(dir, "libmihomo.so")
@@ -435,35 +774,46 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         val current = ProxyPreferences.read(appContext)
         config = current
         if (current.enabled) {
-            scope.launch { startInternal(current, forceRefreshSub = false) }
+            enqueueOperation { gen -> startInternal(current, forceRefreshSub = false, gen = gen) }
         }
     }
 
     fun updateScope(newScope: ProxyScope) {
         val next = config.copy(scope = newScope)
         persistConfig(next)
-        if (runtime.running) {
+        if (runtime.running && next.mode != ProxyMode.HOSTS_DOH) {
             applyActiveRoute(next, runtime.mixedPort)
         }
     }
 
     fun updateMode(newMode: ProxyMode) {
         val next = config.copy(mode = newMode)
-        persistConfig(next)
-        if (next.enabled) {
-            scope.launch { startInternal(next, forceRefreshSub = false) }
-        } else {
-            runtime = runtime.copy(errorText = null, statusText = "未开启")
+        if (!runtime.running) {
+            persistConfig(next)
+            if (next.enabled) {
+                enqueueOperation { gen -> startInternal(next, forceRefreshSub = false, gen = gen) }
+            } else {
+                runtime = runtime.copy(errorText = null, failureKind = null, statusText = "未开启")
+            }
+            return
         }
+        // 已在运行中切到尚无订阅链接的内置 Clash 标签时，仅切面板显示，保持现有加速连接不断流。
+        if (newMode == ProxyMode.BUILTIN_CLASH && next.subscriptionUrl.isBlank()) {
+            config = next
+            runtime = runtime.copy(errorText = null, failureKind = null)
+            return
+        }
+        config = next
+        enqueueOperation { gen -> startInternal(next, forceRefreshSub = false, gen = gen) }
     }
 
     fun setEnabled(enabled: Boolean) {
-        val next = config.copy(enabled = enabled)
-        persistConfig(next)
+        val target = config.copy(enabled = enabled)
         if (enabled) {
-            scope.launch { startInternal(next, forceRefreshSub = false) }
+            enqueueOperation { gen -> startInternal(target, forceRefreshSub = false, gen = gen) }
         } else {
-            scope.launch { stopInternal("已关闭代理加速") }
+            persistConfig(target)
+            enqueueOperation { stopInternal("已关闭网络加速") }
         }
     }
 
@@ -473,27 +823,26 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         hostsSubscriptionUrl: String,
         forceRefreshRemote: Boolean = true,
     ) {
-        val next = config.copy(
+        val target = config.copy(
             enabled = true,
             mode = ProxyMode.HOSTS_DOH,
             dohEnabled = dohEnabled,
             customHostsText = customHostsText,
             hostsSubscriptionUrl = hostsSubscriptionUrl.trim(),
         )
-        persistConfig(next)
-        scope.launch { startInternal(next, forceRefreshSub = forceRefreshRemote) }
+        enqueueOperation { gen -> startInternal(target, forceRefreshSub = forceRefreshRemote, gen = gen) }
     }
 
     fun probeHostsDomain(rawHost: String) {
         if (runtime.probingHost) return
         scope.launch {
             withContext(Dispatchers.Main) {
-                runtime = runtime.copy(probingHost = true, errorText = null)
+                runtime = runtime.copy(probingHost = true, errorText = null, failureKind = null)
             }
             val res = runCatching { MoyingHostsDns.probeDomain(rawHost) }
             withContext(Dispatchers.Main) {
                 res.onSuccess { result ->
-                    runtime = runtime.copy(probingHost = false, probeResult = result, errorText = null)
+                    runtime = runtime.copy(probingHost = false, probeResult = result, errorText = null, failureKind = null)
                 }.onFailure { err ->
                     runtime = runtime.copy(probingHost = false, errorText = err.message ?: "域名解析测试失败")
                 }
@@ -502,25 +851,40 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     }
 
     fun saveAndStartClash(rawInput: String, forceRefreshSub: Boolean = true) {
-        val next = config.copy(
+        val target = config.copy(
             enabled = true,
             mode = ProxyMode.BUILTIN_CLASH,
             subscriptionUrl = rawInput.trim(),
         )
-        persistConfig(next)
-        scope.launch { startInternal(next, forceRefreshSub = forceRefreshSub) }
+        enqueueOperation { gen -> startInternal(target, forceRefreshSub = forceRefreshSub, gen = gen) }
     }
 
     fun saveAndStartExternal(mode: ProxyMode, host: String, port: Int) {
-        val next = config.copy(
+        val target = config.copy(
             enabled = true,
             mode = mode,
             externalHost = host.trim().ifBlank { "127.0.0.1" },
             externalPort = port.coerceIn(1, 65535),
         )
-        persistConfig(next)
-        scope.launch { startInternal(next, forceRefreshSub = false) }
+        enqueueOperation { gen -> startInternal(target, forceRefreshSub = false, gen = gen) }
     }
+
+    private fun enqueueOperation(block: suspend (gen: Long) -> Unit) {
+        val myGen = operationGeneration.incrementAndGet()
+        activeOperationJob?.cancel()
+        activeOperationJob = scope.launch {
+            operationMutex.withLock {
+                if (operationGeneration.get() != myGen) return@withLock
+                try {
+                    block(myGen)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                }
+            }
+        }
+    }
+
+    private fun isStale(gen: Long): Boolean = operationGeneration.get() != gen
 
     private fun encodePathSegment(raw: String): String =
         URLEncoder.encode(raw, "UTF-8").replace("+", "%20")
@@ -539,11 +903,10 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                     .header("Authorization", "Bearer $sessionSecret")
                     .put(body)
                     .build()
-                directHttp.newCall(req).execute().use { resp ->
+                controllerHttp.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("切换节点失败 (HTTP ${resp.code})")
                 }
                 refreshNodesFromController(currentCtrl)
-                // 切换节点后立刻清理闲置连接池，让后续分片秒切新节点。
                 applyActiveRoute(next, runtime.mixedPort)
             }.onFailure { err ->
                 withContext(Dispatchers.Main) {
@@ -561,7 +924,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         }
         scope.launch {
             withContext(Dispatchers.Main) {
-                runtime = runtime.copy(testingLatency = true, errorText = null)
+                runtime = runtime.copy(testingLatency = true, errorText = null, failureKind = null)
             }
             val gate = Semaphore(6)
             val delays = coroutineScope {
@@ -593,10 +956,10 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
 
     fun testExternalConnectivity() {
         val current = config
-        if (current.mode == ProxyMode.BUILTIN_CLASH || runtime.testingLatency) return
+        if (current.mode == ProxyMode.BUILTIN_CLASH || current.mode == ProxyMode.HOSTS_DOH || runtime.testingLatency) return
         scope.launch {
             withContext(Dispatchers.Main) {
-                runtime = runtime.copy(testingLatency = true, errorText = null, statusText = "正在测试代理连通性…")
+                runtime = runtime.copy(testingLatency = true, errorText = null, failureKind = null, statusText = "正在测试代理连通性…")
             }
             val proxyType = if (current.mode == ProxyMode.EXTERNAL_SOCKS) Proxy.Type.SOCKS else Proxy.Type.HTTP
             val testClient = OkHttpClient.Builder()
@@ -618,220 +981,349 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                     runtime = runtime.copy(
                         testingLatency = false,
                         errorText = null,
+                        failureKind = null,
                         statusText = "外部代理连通正常 · ${ms} ms（${current.externalHost}:${current.externalPort}）",
                     )
                 }.onFailure { err ->
+                    val classified = ClashConfigBuilder.classifyDownloadException(err)
                     runtime = runtime.copy(
                         testingLatency = false,
-                        errorText = "连通性测试失败：${err.message ?: "无法连接外部代理"}",
+                        failureKind = classified.kind,
+                        errorText = classified.formatted(),
                     )
                 }
             }
         }
     }
 
-    private suspend fun startInternal(targetConfig: ProxyConfig, forceRefreshSub: Boolean) {
+    private suspend fun startInternal(targetConfig: ProxyConfig, forceRefreshSub: Boolean, gen: Long) {
+        val previousConfig = config
+        val previousRuntime = runtime
+        val hadWorkingSession = previousRuntime.running
+        val existingClashMixedPort = if (previousRuntime.running && previousConfig.mode == ProxyMode.BUILTIN_CLASH) {
+            previousRuntime.mixedPort
+        } else 0
+
         withContext(Dispatchers.Main) {
-            runtime = runtime.copy(starting = true, errorText = null, statusText = "正在启动加速内核…")
+            runtime = runtime.copy(starting = true, errorText = null, failureKind = null, statusText = "正在准备网络加速…")
         }
+
+        var stagingDir: File? = null
+        var candidateProc: Process? = null
+
         try {
-            if (targetConfig.mode == ProxyMode.HOSTS_DOH) {
-                stopCoreProcessOnly()
-                MoyingProxySelector.clearRoute()
-                var updatedHostsCfg = targetConfig
-                var remoteRaw = if (remoteHostsFile.isFile) runCatching { remoteHostsFile.readText(Charsets.UTF_8) }.getOrDefault("") else ""
-                val subUrl = targetConfig.hostsSubscriptionUrl.trim()
-                if (subUrl.isEmpty()) {
-                    remoteRaw = ""
-                    runCatching { if (remoteHostsFile.isFile) remoteHostsFile.delete() }
-                } else if (forceRefreshSub || remoteRaw.isBlank()) {
-                    withContext(Dispatchers.Main) {
-                        runtime = runtime.copy(statusText = "正在拉取远端 Hosts 规则…")
+            when (targetConfig.mode) {
+                ProxyMode.HOSTS_DOH -> {
+                    val subUrl = targetConfig.hostsSubscriptionUrl.trim()
+                    var remoteRaw = ""
+                    var updatedHostsCfg = targetConfig
+                    if (subUrl.isNotEmpty()) {
+                        val cacheKey = ClashConfigBuilder.subscriptionCacheKey(subUrl)
+                        val cachedFile = File(hostsDir, "remote-$cacheKey.hosts")
+                        if (!forceRefreshSub && cachedFile.isFile && cachedFile.length() > 0L) {
+                            remoteRaw = runCatching { cachedFile.readText(Charsets.UTF_8) }.getOrDefault("")
+                        }
+                        if (remoteRaw.isBlank()) {
+                            withContext(Dispatchers.Main) {
+                                runtime = runtime.copy(statusText = "正在拉取远端 Hosts 规则…")
+                            }
+                            val (downloaded, _) = fetchSubscriptionWithFallback(
+                                url = subUrl,
+                                clashMixedPort = existingClashMixedPort,
+                                userAgents = listOf("Moying-Android/2.2", "Mozilla/5.0 (Linux; Android 14)"),
+                            )
+                            val parsed = HostsRuleTable.parse(downloaded)
+                            if (parsed.isEmpty) {
+                                throw ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "远端地址未解析到有效 Hosts 规则（需 IP 域名 格式或 GitHub520 JSON）")
+                            }
+                            hostsDir.mkdirs()
+                            cachedFile.writeText(downloaded, Charsets.UTF_8)
+                            pruneOldHostsCaches(keepFileName = cachedFile.name)
+                            remoteRaw = downloaded
+                            updatedHostsCfg = targetConfig.copy(hostsUpdatedAt = System.currentTimeMillis())
+                        }
                     }
-                    val req = Request.Builder()
-                        .url(subUrl)
-                        .header("User-Agent", "Moying-Android/2.2")
-                        .build()
-                    val downloaded = directHttp.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) throw IOException("下载 Hosts 订阅失败（HTTP ${resp.code}）")
-                        resp.body?.string().orEmpty()
+
+                    val previewCount = HostsRuleTable.parse(updatedHostsCfg.customHostsText).ruleCount +
+                        HostsRuleTable.parse(remoteRaw).ruleCount
+                    if (previewCount == 0 && !updatedHostsCfg.dohEnabled) {
+                        throw ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "请至少开启「内置加密 DoH」或填入自定义/远端 Hosts 规则")
                     }
-                    val parsed = HostsRuleTable.parse(downloaded)
-                    if (parsed.isEmpty) throw IllegalArgumentException("远端地址未解析到有效 Hosts 规则（需 IP 域名 格式或 GitHub520 JSON）")
-                    hostsDir.mkdirs()
-                    remoteHostsFile.writeText(downloaded, Charsets.UTF_8)
-                    remoteRaw = downloaded
-                    updatedHostsCfg = targetConfig.copy(hostsUpdatedAt = System.currentTimeMillis())
+                    if (isStale(gen)) return
+
+                    // 验证全部通过后再原子切换：停旧代理、激活 Hosts/DoH。
+                    MoyingProxySelector.clearRoute()
+                    stopCoreProcessOnly()
+                    MoyingHostsDns.configure(
+                        enabled = true,
+                        useDoh = updatedHostsCfg.dohEnabled,
+                        customHostsRaw = updatedHostsCfg.customHostsText,
+                        remoteHostsRaw = remoteRaw,
+                    )
                     persistConfig(updatedHostsCfg)
+                    val count = MoyingHostsDns.totalRuleCount
+                    val statusLabel = when {
+                        count > 0 && updatedHostsCfg.dohEnabled -> "Hosts / DoH 运行中 · 已生效 $count 条规则 + 加密 DoH（零中转）"
+                        count > 0 -> "自定义 Hosts 运行中 · 已生效 $count 条规则（零中转）"
+                        else -> "加密 DoH 运行中 · 抗 DNS 污染（AliDNS / DNSPod，零中转）"
+                    }
+                    withContext(Dispatchers.Main) {
+                        runtime = ProxyRuntimeState(
+                            coreAvailable = locateMihomoBinary() != null,
+                            running = true,
+                            starting = false,
+                            hostsRuleCount = count,
+                            activeNode = if (count > 0) "Hosts (${count}条)" else "加密 DoH",
+                            statusText = statusLabel,
+                            errorText = null,
+                            failureKind = null,
+                        )
+                    }
+                    return
                 }
 
-                MoyingHostsDns.configure(
-                    enabled = true,
-                    useDoh = updatedHostsCfg.dohEnabled,
-                    customHostsRaw = updatedHostsCfg.customHostsText,
-                    remoteHostsRaw = remoteRaw,
-                )
-                val count = MoyingHostsDns.totalRuleCount
-                if (count == 0 && !updatedHostsCfg.dohEnabled) {
+                ProxyMode.EXTERNAL_HTTP, ProxyMode.EXTERNAL_SOCKS -> {
+                    if (targetConfig.externalHost.isBlank() || targetConfig.externalPort !in 1..65535) {
+                        throw ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "外部代理主机或端口无效")
+                    }
+                    if (isStale(gen)) return
                     MoyingHostsDns.disable()
-                    throw IllegalArgumentException("请至少开启「内置加密 DoH」或填入自定义/远端 Hosts 规则")
+                    stopCoreProcessOnly()
+                    applyActiveRoute(targetConfig, 0)
+                    persistConfig(targetConfig)
+                    withContext(Dispatchers.Main) {
+                        runtime = ProxyRuntimeState(
+                            coreAvailable = locateMihomoBinary() != null,
+                            running = true,
+                            starting = false,
+                            activeNode = "${targetConfig.externalHost}:${targetConfig.externalPort}",
+                            statusText = "已启用 ${targetConfig.mode.label}（${targetConfig.externalHost}:${targetConfig.externalPort}）",
+                            errorText = null,
+                            failureKind = null,
+                        )
+                    }
+                    return
                 }
-                val statusLabel = when {
-                    count > 0 && updatedHostsCfg.dohEnabled -> "Hosts / DoH 运行中 · 已生效 $count 条规则 + 加密 DoH（零中转）"
-                    count > 0 -> "自定义 Hosts 运行中 · 已生效 $count 条规则（零中转）"
-                    else -> "加密 DoH 运行中 · 抗 DNS 污染（AliDNS / DNSPod，零中转）"
-                }
-                withContext(Dispatchers.Main) {
-                    runtime = ProxyRuntimeState(
-                        coreAvailable = locateMihomoBinary() != null,
-                        running = true,
-                        starting = false,
-                        hostsRuleCount = count,
-                        activeNode = if (count > 0) "Hosts (${count}条)" else "加密 DoH",
-                        statusText = statusLabel,
-                        errorText = null,
+
+                ProxyMode.BUILTIN_CLASH -> {
+                    val binary = locateMihomoBinary()
+                        ?: throw ProxyOperationException(
+                            ProxyFailureKind.CORE_START_FAILED,
+                            "当前设备架构不包含内置 Clash 内核（需 arm64-v8a），请改用「Hosts / DoH」或外部代理",
+                        )
+                    val rawInput = targetConfig.subscriptionUrl.trim()
+                    if (rawInput.isEmpty()) {
+                        throw ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "请先粘贴 Clash 订阅链接或节点链接")
+                    }
+                    val inputKind = ClashConfigBuilder.detectInputKind(rawInput)
+                    if (inputKind == ClashConfigBuilder.InputKind.INVALID) {
+                        throw ProxyOperationException(
+                            ProxyFailureKind.FORMAT_INVALID,
+                            "无法识别输入格式，请粘贴 http(s):// 订阅链接、Clash YAML（含行内/无头格式）或节点链接",
+                        )
+                    }
+
+                    val cacheKey = ClashConfigBuilder.subscriptionCacheKey(rawInput)
+                    val isolatedCacheDir = File(subsRootDir, cacheKey)
+                    val cachedProviders = if (!forceRefreshSub && inputKind == ClashConfigBuilder.InputKind.HTTP_URL) {
+                        loadCachedProviders(isolatedCacheDir)
+                    } else null
+
+                    var updatedConfig = targetConfig
+                    val providerPayloads: List<Pair<String, String>>
+                    if (cachedProviders != null && cachedProviders.providers.isNotEmpty()) {
+                        providerPayloads = cachedProviders.providers
+                        if (cachedProviders.trafficSummary.isNotBlank()) {
+                            updatedConfig = targetConfig.copy(
+                                trafficSummary = cachedProviders.trafficSummary,
+                                lastUpdatedAt = cachedProviders.updatedAt,
+                            )
+                        }
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            runtime = runtime.copy(
+                                statusText = if (inputKind == ClashConfigBuilder.InputKind.HTTP_URL) "正在拉取并校验订阅节点…" else "正在解析节点配置…",
+                            )
+                        }
+                        val resolved = resolveAllProviders(rawInput, inputKind, existingClashMixedPort)
+                        providerPayloads = resolved.providers
+                        updatedConfig = targetConfig.copy(
+                            lastUpdatedAt = System.currentTimeMillis(),
+                            trafficSummary = resolved.trafficSummary.ifBlank {
+                                if (previousConfig.subscriptionUrl == targetConfig.subscriptionUrl) previousConfig.trafficSummary else ""
+                            },
+                        )
+                    }
+
+                    if (isStale(gen)) return
+
+                    // 1. 写入独立临时 staging 目录，绝不覆盖当前正在运行的旧配置！
+                    workDir.mkdirs()
+                    val stage = File(workDir, "staging-${UUID.randomUUID().toString().take(8)}").apply { mkdirs() }
+                    stagingDir = stage
+                    val providerFileNames = ArrayList<String>(providerPayloads.size)
+                    providerPayloads.forEach { (fileName, content) ->
+                        File(stage, fileName).writeText(content, Charsets.UTF_8)
+                        providerFileNames += fileName
+                    }
+
+                    val newMixedPort = pickFreeLocalPort(exclude = existingClashMixedPort)
+                    val newControllerPort = pickFreeLocalPort(exclude = newMixedPort)
+                    val newSecret = UUID.randomUUID().toString().replace("-", "").take(20)
+                    val stageConfigFile = File(stage, "config.yaml")
+                    stageConfigFile.writeText(
+                        ClashConfigBuilder.buildRuntimeConfigYaml(
+                            mixedPort = newMixedPort,
+                            controllerPort = newControllerPort,
+                            secret = newSecret,
+                            providerFileNames = providerFileNames,
+                        ),
+                        Charsets.UTF_8,
                     )
-                }
-                return
-            }
 
-            // 切换到代理模式时关闭本地 Hosts/DoH，交由代理节点远端解析避免双解析冲突。
-            MoyingHostsDns.disable()
+                    withContext(Dispatchers.Main) {
+                        runtime = runtime.copy(statusText = "正在启动并校验 Mihomo $MIHOMO_BUNDLED_VERSION 节点…")
+                    }
 
-            if (targetConfig.mode != ProxyMode.BUILTIN_CLASH) {
-                stopCoreProcessOnly()
-                applyActiveRoute(targetConfig, 0)
-                withContext(Dispatchers.Main) {
-                    runtime = ProxyRuntimeState(
-                        coreAvailable = locateMihomoBinary() != null,
-                        running = true,
-                        starting = false,
-                        activeNode = "${targetConfig.externalHost}:${targetConfig.externalPort}",
-                        statusText = "已启用 ${targetConfig.mode.label}（${targetConfig.externalHost}:${targetConfig.externalPort}）",
-                    )
-                }
-                return
-            }
+                    // 2. 启动全新候选进程并捕获其独立日志（旧进程此刻仍保持正常服务！）
+                    val candidateLogs = ArrayDeque<String>()
+                    val proc = ProcessBuilder(binary.absolutePath, "-d", stage.absolutePath, "-f", stageConfigFile.absolutePath)
+                        .directory(stage)
+                        .redirectErrorStream(true)
+                        .start()
+                    candidateProc = proc
+                    spawnLogDrainer(proc, candidateLogs)
 
-            val binary = locateMihomoBinary()
-                ?: throw IOException("当前设备架构不包含内置 Clash 内核（需 arm64-v8a），请改用外部 HTTP / SOCKS5 代理")
-            val rawInput = targetConfig.subscriptionUrl.trim()
-            if (rawInput.isEmpty()) throw IllegalArgumentException("请先粘贴 Clash 订阅链接或节点链接")
+                    var ready = false
+                    for (attempt in 0 until 55) {
+                        currentCoroutineContext().ensureActive()
+                        if (!proc.isAlive) break
+                        if (isControllerAlive(newControllerPort, newSecret)) {
+                            ready = true
+                            break
+                        }
+                        delay(120L)
+                    }
+                    if (!ready) {
+                        val tail = synchronized(candidateLogs) { candidateLogs.takeLast(3).joinToString(" | ") }
+                        throw ProxyOperationException(
+                            ProxyFailureKind.CORE_START_FAILED,
+                            "Mihomo 内核未能就绪${if (tail.isNotBlank()) "：$tail" else "，请检查订阅格式或节点配置"}",
+                        )
+                    }
 
-            workDir.mkdirs()
-            val inputKind = ClashConfigBuilder.detectInputKind(rawInput)
-            if (inputKind == ClashConfigBuilder.InputKind.INVALID) {
-                throw IllegalArgumentException("链接格式无效，请粘贴 http(s):// 订阅链接、Clash YAML 或节点链接")
-            }
+                    val nodes = readNodesFromController(newControllerPort, newSecret)
+                    val realNodes = nodes.filter { !it.isGroup }
+                    if (realNodes.isEmpty()) {
+                        throw ProxyOperationException(
+                            ProxyFailureKind.CORE_START_FAILED,
+                            "订阅已加载但内核未识别出可用代理节点（可能节点协议过旧或已全部失效）",
+                        )
+                    }
 
-            var updatedConfig = targetConfig
-            if (forceRefreshSub || !subFile.isFile || subFile.length() < 16L || inputKind != ClashConfigBuilder.InputKind.HTTP_URL) {
-                withContext(Dispatchers.Main) {
-                    runtime = runtime.copy(statusText = if (inputKind == ClashConfigBuilder.InputKind.HTTP_URL) "正在拉取订阅节点…" else "正在解析节点配置…")
-                }
-                val (payload, trafficInfo) = resolveSubscriptionPayload(rawInput, inputKind)
-                val normalized = ClashConfigBuilder.normalizeProviderPayload(payload) { bytes ->
-                    Base64.encodeToString(bytes, Base64.NO_WRAP)
-                }
-                subFile.writeText(normalized, Charsets.UTF_8)
-                updatedConfig = targetConfig.copy(
-                    lastUpdatedAt = System.currentTimeMillis(),
-                    trafficSummary = trafficInfo.ifBlank { targetConfig.trafficSummary },
-                )
-                persistConfig(updatedConfig)
-            }
+                    if (isStale(gen)) {
+                        killProcessQuietly(proc)
+                        return
+                    }
 
-            stopCoreProcessOnly()
-            val mixedPort = pickFreeLocalPort()
-            val controllerPort = pickFreeLocalPort(exclude = mixedPort)
-            val secret = UUID.randomUUID().toString().replace("-", "").take(20)
-            sessionSecret = secret
-            configFile.writeText(
-                ClashConfigBuilder.buildRuntimeConfigYaml(mixedPort, controllerPort, secret),
-                Charsets.UTF_8,
-            )
+                    // 3. 新订阅与新内核已 100% 校验通过！现在持久化独立缓存并原子切换路由！
+                    saveCachedProviders(isolatedCacheDir, providerPayloads, updatedConfig.trafficSummary, updatedConfig.lastUpdatedAt)
+                    pruneOldSubCaches(keepKey = cacheKey)
 
-            withContext(Dispatchers.Main) {
-                runtime = runtime.copy(statusText = "正在启动 Mihomo $MIHOMO_BUNDLED_VERSION 内核…")
-            }
-            val proc = ProcessBuilder(binary.absolutePath, "-d", workDir.absolutePath, "-f", configFile.absolutePath)
-                .directory(workDir)
-                .redirectErrorStream(true)
-                .start()
-            synchronized(processLock) {
-                coreProcess = proc
-                lastLogs = ArrayDeque()
-            }
-            spawnLogDrainer(proc)
+                    val preferred = updatedConfig.selectedNode
+                    val targetNode = if (nodes.any { it.name == preferred }) preferred else ClashConfigBuilder.AUTO_GROUP
+                    if (targetNode != ClashConfigBuilder.AUTO_GROUP) {
+                        runCatching {
+                            val encodedGroup = encodePathSegment(ClashConfigBuilder.MAIN_GROUP)
+                            val req = Request.Builder()
+                                .url("http://127.0.0.1:$newControllerPort/proxies/$encodedGroup")
+                                .header("Authorization", "Bearer $newSecret")
+                                .put(JSONObject().put("name", targetNode).toString().toRequestBody(jsonMediaType))
+                                .build()
+                            controllerHttp.newCall(req).execute().close()
+                        }
+                    }
+                    val autoNow = fetchGroupNow(newControllerPort, ClashConfigBuilder.AUTO_GROUP, newSecret).orEmpty()
 
-            // 轮询控制器就绪（最长 6 秒）
-            var ready = false
-            for (attempt in 0 until 50) {
-                if (!proc.isAlive) break
-                if (isControllerAlive(controllerPort, secret)) {
-                    ready = true
-                    break
-                }
-                delay(120L)
-            }
-            if (!ready) {
-                val tail = synchronized(processLock) { lastLogs.takeLast(3).joinToString(" | ") }
-                stopCoreProcessOnly()
-                throw IOException("内核启动失败${if (tail.isNotBlank()) "：$tail" else "，请确认订阅中包含有效节点"}")
-            }
+                    // 先切换全局路由到新端口，再平滑停止旧内核，实现零断流热替换！
+                    MoyingHostsDns.disable()
+                    val oldProc = synchronized(processLock) {
+                        val prev = coreProcess
+                        coreProcess = proc
+                        sessionSecret = newSecret
+                        lastLogs = candidateLogs
+                        prev
+                    }
+                    candidateProc = null
+                    stagingDir = null // 已正式运行中，切勿在 finally 删除其工作目录
+                    applyActiveRoute(updatedConfig, newMixedPort)
+                    persistConfig(updatedConfig.copy(selectedNode = targetNode))
+                    if (oldProc != null && oldProc !== proc) {
+                        killProcessQuietly(oldProc)
+                    }
+                    cleanupInactiveStagingDirs(keepDir = stage)
+                    spawnExitWatchdog(proc)
 
-            val nodes = readNodesFromController(controllerPort, secret)
-            val realNodes = nodes.filter { !it.isGroup }
-            if (realNodes.isEmpty()) {
-                stopCoreProcessOnly()
-                throw IOException("订阅已加载但未发现可用代理节点，请检查订阅链接是否有效")
-            }
-
-            // 恢复用户先前选择的节点（若不存在则回退自动测速）
-            val preferred = updatedConfig.selectedNode
-            val targetNode = if (nodes.any { it.name == preferred }) preferred else ClashConfigBuilder.AUTO_GROUP
-            if (targetNode != ClashConfigBuilder.AUTO_GROUP) {
-                runCatching {
-                    val encodedGroup = encodePathSegment(ClashConfigBuilder.MAIN_GROUP)
-                    val req = Request.Builder()
-                        .url("http://127.0.0.1:$controllerPort/proxies/$encodedGroup")
-                        .header("Authorization", "Bearer $sessionSecret")
-                        .put(JSONObject().put("name", targetNode).toString().toRequestBody(jsonMediaType))
-                        .build()
-                    directHttp.newCall(req).execute().close()
+                    withContext(Dispatchers.Main) {
+                        runtime = ProxyRuntimeState(
+                            coreAvailable = true,
+                            running = true,
+                            starting = false,
+                            mixedPort = newMixedPort,
+                            controllerPort = newControllerPort,
+                            activeNode = targetNode,
+                            resolvedAutoNode = autoNow,
+                            nodes = nodes,
+                            statusText = buildRunningStatus(targetNode, autoNow, realNodes.size, newMixedPort),
+                            errorText = null,
+                            failureKind = null,
+                        )
+                    }
                 }
             }
-            val autoNow = fetchGroupNow(controllerPort, ClashConfigBuilder.AUTO_GROUP).orEmpty()
-            applyActiveRoute(updatedConfig, mixedPort)
-            spawnExitWatchdog(proc)
-
-            withContext(Dispatchers.Main) {
-                runtime = ProxyRuntimeState(
-                    coreAvailable = true,
-                    running = true,
-                    starting = false,
-                    mixedPort = mixedPort,
-                    controllerPort = controllerPort,
-                    activeNode = targetNode,
-                    resolvedAutoNode = autoNow,
-                    nodes = nodes,
-                    statusText = buildRunningStatus(targetNode, autoNow, realNodes.size, mixedPort),
-                    errorText = null,
-                )
-            }
+        } catch (cancelled: CancellationException) {
+            candidateProc?.let(::killProcessQuietly)
+            stagingDir?.let { runCatching { it.deleteRecursively() } }
+            throw cancelled
         } catch (err: Exception) {
-            MoyingProxySelector.clearRoute()
-            val disabled = config.copy(enabled = false)
-            persistConfig(disabled)
-            withContext(Dispatchers.Main) {
-                runtime = runtime.copy(
-                    running = false,
-                    starting = false,
-                    mixedPort = 0,
-                    controllerPort = 0,
-                    statusText = "未开启",
-                    errorText = err.message ?: "启动代理加速失败",
+            candidateProc?.let(::killProcessQuietly)
+            stagingDir?.let { runCatching { it.deleteRecursively() } }
+            val classified = ClashConfigBuilder.classifyDownloadException(err)
+
+            if (hadWorkingSession) {
+                // 失败自动回退：保留原先正常运行的加速连接，不中断观影！
+                withContext(Dispatchers.Main) {
+                    runtime = previousRuntime.copy(
+                        starting = false,
+                        failureKind = classified.kind,
+                        errorText = classified.formatted(rolledBack = true),
+                    )
+                }
+            } else {
+                MoyingHostsDns.disable()
+                MoyingProxySelector.clearRoute()
+                val disabled = previousConfig.copy(
+                    enabled = false,
+                    mode = targetConfig.mode,
+                    subscriptionUrl = targetConfig.subscriptionUrl,
+                    customHostsText = targetConfig.customHostsText,
+                    hostsSubscriptionUrl = targetConfig.hostsSubscriptionUrl,
+                    dohEnabled = targetConfig.dohEnabled,
+                    externalHost = targetConfig.externalHost,
+                    externalPort = targetConfig.externalPort,
                 )
+                persistConfig(disabled)
+                withContext(Dispatchers.Main) {
+                    runtime = runtime.copy(
+                        running = false,
+                        starting = false,
+                        mixedPort = 0,
+                        controllerPort = 0,
+                        statusText = "未开启",
+                        failureKind = classified.kind,
+                        errorText = classified.formatted(rolledBack = false),
+                    )
+                }
             }
         }
     }
@@ -840,6 +1332,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         MoyingHostsDns.disable()
         MoyingProxySelector.clearRoute()
         stopCoreProcessOnly()
+        cleanupInactiveStagingDirs(keepDir = null)
         withContext(Dispatchers.Main) {
             runtime = runtime.copy(
                 running = false,
@@ -851,6 +1344,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                 testingLatency = false,
                 statusText = status,
                 errorText = null,
+                failureKind = null,
             )
         }
     }
@@ -861,15 +1355,19 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
             coreProcess = null
             p
         } ?: return
+        killProcessQuietly(old)
+    }
+
+    private fun killProcessQuietly(proc: Process) {
         runCatching {
-            old.destroy()
-            if (!old.waitFor(400L, TimeUnit.MILLISECONDS)) {
-                old.destroyForcibly()
+            proc.destroy()
+            if (!proc.waitFor(400L, TimeUnit.MILLISECONDS)) {
+                proc.destroyForcibly()
             }
         }
     }
 
-    private fun spawnLogDrainer(proc: Process) {
+    private fun spawnLogDrainer(proc: Process, logBuffer: ArrayDeque<String>) {
         Thread({
             runCatching {
                 BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
@@ -877,9 +1375,9 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                         val line = reader.readLine() ?: break
                         val trimmed = line.trim()
                         if (trimmed.isNotEmpty()) {
-                            synchronized(processLock) {
-                                if (lastLogs.size >= 24) lastLogs.removeFirst()
-                                lastLogs.addLast(trimmed)
+                            synchronized(logBuffer) {
+                                if (logBuffer.size >= 24) logBuffer.removeFirst()
+                                logBuffer.addLast(trimmed)
                             }
                         }
                     }
@@ -912,29 +1410,268 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         }, "Moying-Mihomo-Watchdog").apply { isDaemon = true }.start()
     }
 
-    private fun resolveSubscriptionPayload(rawInput: String, kind: ClashConfigBuilder.InputKind): Pair<String, String> {
-        if (kind != ClashConfigBuilder.InputKind.HTTP_URL) return rawInput to ""
-        val (body, userInfo) = fetchSubscriptionHttp(rawInput)
-        val nestedUrl = ClashConfigBuilder.extractNestedProviderUrl(body)
-        if (nestedUrl != null) {
-            val (nestedBody, nestedInfo) = fetchSubscriptionHttp(nestedUrl)
-            return nestedBody to (userInfo.ifBlank { nestedInfo })
-        }
-        return body to userInfo
+    // --- 独立订阅缓存读写 ---
+
+    private data class ResolvedProviders(
+        val providers: List<Pair<String, String>>,
+        val trafficSummary: String,
+        val updatedAt: Long = 0L,
+    )
+
+    private fun loadCachedProviders(dir: File): ResolvedProviders? {
+        val metaFile = File(dir, "meta.json")
+        if (!metaFile.isFile) return null
+        return runCatching {
+            val meta = JSONObject(metaFile.readText(Charsets.UTF_8))
+            val files = meta.optJSONArray("files") ?: return null
+            val list = ArrayList<Pair<String, String>>(files.length())
+            for (i in 0 until files.length()) {
+                val name = files.optString(i).trim()
+                val f = File(dir, name)
+                if (name.isEmpty() || !f.isFile || f.length() < 8L) return null
+                list += name to f.readText(Charsets.UTF_8)
+            }
+            if (list.isEmpty()) null else ResolvedProviders(
+                providers = list,
+                trafficSummary = meta.optString("traffic").orEmpty(),
+                updatedAt = meta.optLong("updatedAt", 0L),
+            )
+        }.getOrNull()
     }
 
-    private fun fetchSubscriptionHttp(url: String): Pair<String, String> {
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", "clash-verge/v2.0.0 ClashMeta/$MIHOMO_BUNDLED_VERSION")
-            .header("Accept", "*/*")
-            .build()
-        directHttp.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("下载订阅失败（HTTP ${resp.code}）")
-            val text = resp.body?.string().orEmpty()
-            val userInfo = ClashConfigBuilder.formatSubscriptionUserInfo(resp.header("Subscription-Userinfo"))
-            return text to userInfo
+    private fun saveCachedProviders(
+        dir: File,
+        providers: List<Pair<String, String>>,
+        trafficSummary: String,
+        updatedAt: Long,
+    ) {
+        val tmpDir = File(dir.parentFile ?: subsRootDir, "${dir.name}.tmp-${UUID.randomUUID().toString().take(6)}")
+        runCatching {
+            tmpDir.mkdirs()
+            val arr = JSONArray()
+            providers.forEach { (name, content) ->
+                File(tmpDir, name).writeText(content, Charsets.UTF_8)
+                arr.put(name)
+            }
+            val meta = JSONObject()
+                .put("files", arr)
+                .put("traffic", trafficSummary)
+                .put("updatedAt", updatedAt)
+            File(tmpDir, "meta.json").writeText(meta.toString(), Charsets.UTF_8)
+            if (dir.exists()) dir.deleteRecursively()
+            if (!tmpDir.renameTo(dir)) {
+                dir.mkdirs()
+                tmpDir.listFiles()?.forEach { it.copyTo(File(dir, it.name), overwrite = true) }
+                tmpDir.deleteRecursively()
+            }
+        }.onFailure {
+            runCatching { tmpDir.deleteRecursively() }
         }
+    }
+
+    private fun pruneOldSubCaches(keepKey: String) {
+        runCatching {
+            val dirs = subsRootDir.listFiles()?.filter { it.isDirectory && !it.name.contains(".tmp-") } ?: return
+            if (dirs.size <= 8) return
+            dirs.filter { it.name != keepKey }
+                .sortedBy { it.lastModified() }
+                .take(dirs.size - 8)
+                .forEach { it.deleteRecursively() }
+        }
+    }
+
+    private fun pruneOldHostsCaches(keepFileName: String) {
+        runCatching {
+            val files = hostsDir.listFiles()?.filter { it.isFile && it.name.startsWith("remote-") } ?: return
+            if (files.size <= 6) return
+            files.filter { it.name != keepFileName }
+                .sortedBy { it.lastModified() }
+                .take(files.size - 6)
+                .forEach { it.delete() }
+        }
+    }
+
+    private fun cleanupInactiveStagingDirs(keepDir: File?) {
+        runCatching {
+            workDir.listFiles()?.forEach { f ->
+                if (f.isDirectory && f.name.startsWith("staging-") && f.canonicalPath != keepDir?.canonicalPath) {
+                    f.deleteRecursively()
+                }
+            }
+        }
+    }
+
+    // --- 多提供器解析 + 分级容错下载 ---
+
+    private suspend fun resolveAllProviders(
+        rawInput: String,
+        kind: ClashConfigBuilder.InputKind,
+        existingClashMixedPort: Int,
+    ): ResolvedProviders {
+        val (primaryBody, primaryTraffic) = if (kind == ClashConfigBuilder.InputKind.HTTP_URL) {
+            fetchSubscriptionWithFallback(
+                url = rawInput,
+                clashMixedPort = existingClashMixedPort,
+                userAgents = SubscriptionUserAgents,
+            )
+        } else {
+            rawInput to ""
+        }
+
+        val effectiveBody = ClashConfigBuilder.unwrapBase64YamlIfNeeded(primaryBody)
+        val providers = ArrayList<Pair<String, String>>()
+        val remoteUrls = ClashConfigBuilder.extractRemoteProviderUrls(effectiveBody)
+        var trafficInfo = primaryTraffic
+
+        // 1. 若主正文含顶层内联 proxies（即使同时还有 proxy-providers），先保留内联节点！
+        if (remoteUrls.isEmpty() || ClashConfigBuilder.hasTopLevelInlineProxies(effectiveBody)) {
+            val normalizedPrimary = ClashConfigBuilder.normalizeProviderPayload(effectiveBody)
+            providers += "provider_${providers.size}.yaml" to normalizedPrimary
+        }
+
+        // 2. 并发拉取所有远程 proxy-providers（支持多提供器，单个失败不影响其余成功加载）
+        if (remoteUrls.isNotEmpty()) {
+            val gate = Semaphore(4)
+            val fetched = coroutineScope {
+                remoteUrls.map { providerUrl ->
+                    async {
+                        gate.withPermit {
+                            runCatching {
+                                val (pBody, pInfo) = fetchSubscriptionWithFallback(
+                                    url = providerUrl,
+                                    clashMixedPort = existingClashMixedPort,
+                                    userAgents = SubscriptionUserAgents,
+                                )
+                                ClashConfigBuilder.normalizeProviderPayload(pBody) to pInfo
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+            var firstErr: Throwable? = null
+            for (res in fetched) {
+                res.onSuccess { (normalized, pInfo) ->
+                    providers += "provider_${providers.size}.yaml" to normalized
+                    if (trafficInfo.isBlank() && pInfo.isNotBlank()) trafficInfo = pInfo
+                }.onFailure { err ->
+                    if (firstErr == null) firstErr = err
+                }
+            }
+            if (providers.isEmpty()) {
+                throw firstErr?.let(ClashConfigBuilder::classifyDownloadException)
+                    ?: ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "所有远程节点提供器均加载失败")
+            }
+        }
+
+        if (providers.isEmpty()) {
+            throw ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "未在订阅中解析出有效节点提供器")
+        }
+        return ResolvedProviders(providers, trafficInfo)
+    }
+
+    /**
+     * 分级容错下载：
+     * 1. 直连 + 抗污染 DoH（IPv4 优先），依次尝试多款主流客户端 UA；
+     * 2. 若直连超时/被阻断，自动依次回退：当前运行中的内置 Clash 节点 → 系统 Wi-Fi/环境代理；
+     * 3. 识别 HTTP 401/403/404/410 与过期响应头，抛出带明确分类的 ProxyOperationException。
+     */
+    private fun fetchSubscriptionWithFallback(
+        url: String,
+        clashMixedPort: Int,
+        userAgents: List<String>,
+    ): Pair<String, String> {
+        val clients = buildList<Pair<String, OkHttpClient>> {
+            add("direct-doh" to subscriptionDirectHttp)
+            if (clashMixedPort > 0) {
+                add(
+                    "running-clash" to OkHttpClient.Builder()
+                        .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", clashMixedPort)))
+                        .connectTimeout(10, TimeUnit.SECONDS)
+                        .readTimeout(14, TimeUnit.SECONDS)
+                        .callTimeout(20, TimeUnit.SECONDS)
+                        .followRedirects(true)
+                        .build(),
+                )
+            }
+            MoyingProxySelector.systemFallbackSelector()?.let { sysSelector ->
+                val hasSysProxy = runCatching {
+                    sysSelector.select(URI(url)).any { it != Proxy.NO_PROXY }
+                }.getOrDefault(false)
+                if (hasSysProxy) {
+                    add(
+                        "system-proxy" to OkHttpClient.Builder()
+                            .proxySelector(sysSelector)
+                            .connectTimeout(10, TimeUnit.SECONDS)
+                            .readTimeout(14, TimeUnit.SECONDS)
+                            .callTimeout(20, TimeUnit.SECONDS)
+                            .followRedirects(true)
+                            .build(),
+                    )
+                }
+            }
+        }
+
+        var lastError: Throwable? = null
+        for ((routeIndex, pair) in clients.withIndex()) {
+            val client = pair.second
+            val uasForRoute = if (routeIndex == 0) userAgents else listOf(userAgents.first())
+            for (ua in uasForRoute) {
+                try {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", ua)
+                        .header("Accept", "*/*")
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        val code = resp.code
+                        if (code == 401 || code == 404 || code == 410) {
+                            throw ProxyOperationException(
+                                ProxyFailureKind.SUBSCRIPTION_EXPIRED,
+                                "订阅链接已失效或令牌过期（HTTP $code），请前往服务商重新获取",
+                            )
+                        }
+                        if (code == 403 || code == 406) {
+                            lastError = ProxyOperationException(
+                                ProxyFailureKind.SUBSCRIPTION_EXPIRED,
+                                "订阅接口拒绝访问（HTTP $code），可能已过期或限制客户端标识",
+                            )
+                            // 继续尝试下一个 UA
+                            return@use
+                        }
+                        if (!resp.isSuccessful) {
+                            lastError = IOException("下载订阅失败（HTTP $code）")
+                            return@use
+                        }
+                        val text = resp.body?.string().orEmpty()
+                        val rawUserInfo = resp.header("Subscription-Userinfo")
+                        val userInfo = ClashConfigBuilder.formatSubscriptionUserInfo(rawUserInfo)
+                        if (text.isBlank()) {
+                            if (ClashConfigBuilder.isSubscriptionHeaderExpired(rawUserInfo)) {
+                                throw ProxyOperationException(ProxyFailureKind.SUBSCRIPTION_EXPIRED, "订阅已到期或流量已用尽，服务器返回空节点")
+                            }
+                            lastError = ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "订阅服务器返回空白内容")
+                            return@use
+                        }
+                        // 若返回 HTML 且仍有备用 UA（例如机场按 UA 返回网页/YAML），继续试下一个 UA
+                        val lowerHead = text.trimStart('\uFEFF').trim().take(256).lowercase(Locale.ROOT)
+                        if ((lowerHead.startsWith("<!doctype html") || lowerHead.startsWith("<html")) && ua != uasForRoute.last()) {
+                            lastError = ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "订阅链接返回了网页而非配置")
+                            return@use
+                        }
+                        return text to userInfo
+                    }
+                } catch (op: ProxyOperationException) {
+                    if (op.kind == ProxyFailureKind.SUBSCRIPTION_EXPIRED) throw op
+                    lastError = op
+                } catch (err: Exception) {
+                    lastError = err
+                    // 网络级建连/超时错误直接切下一条路由（不再用同一条不通的直连路线重复等 3 次 UA）
+                    break
+                }
+            }
+        }
+        throw lastError?.let(ClashConfigBuilder::classifyDownloadException)
+            ?: ProxyOperationException(ProxyFailureKind.NETWORK_CONNECT, "无法下载订阅链接")
     }
 
     private fun isControllerAlive(controllerPort: Int, secret: String): Boolean = runCatching {
@@ -942,7 +1679,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
             .url("http://127.0.0.1:$controllerPort/version")
             .header("Authorization", "Bearer $secret")
             .build()
-        directHttp.newCall(req).execute().use { it.isSuccessful }
+        controllerHttp.newCall(req).execute().use { it.isSuccessful }
     }.getOrDefault(false)
 
     private fun readNodesFromController(controllerPort: Int, secret: String): List<ProxyNodeInfo> {
@@ -950,7 +1687,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
             .url("http://127.0.0.1:$controllerPort/proxies")
             .header("Authorization", "Bearer $secret")
             .build()
-        val body = directHttp.newCall(req).execute().use { resp ->
+        val body = controllerHttp.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("读取节点列表失败 (HTTP ${resp.code})")
             resp.body?.string().orEmpty()
         }
@@ -974,13 +1711,17 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         return out
     }
 
-    private fun fetchGroupNow(controllerPort: Int, groupName: String): String? = runCatching {
+    private fun fetchGroupNow(
+        controllerPort: Int,
+        groupName: String,
+        secret: String = sessionSecret,
+    ): String? = runCatching {
         val encoded = encodePathSegment(groupName)
         val req = Request.Builder()
             .url("http://127.0.0.1:$controllerPort/proxies/$encoded")
-            .header("Authorization", "Bearer $sessionSecret")
+            .header("Authorization", "Bearer $secret")
             .build()
-        directHttp.newCall(req).execute().use { resp ->
+        controllerHttp.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@runCatching null
             JSONObject(resp.body?.string().orEmpty()).optString("now").trim().takeIf { it.isNotEmpty() }
         }
@@ -993,7 +1734,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
             .url(url)
             .header("Authorization", "Bearer $sessionSecret")
             .build()
-        directHttp.newCall(req).execute().use { resp ->
+        controllerHttp.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@runCatching -1
             JSONObject(resp.body?.string().orEmpty()).optInt("delay", -1)
         }
@@ -1011,6 +1752,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                 nodes = nodes,
                 statusText = buildRunningStatus(active.ifBlank { config.selectedNode }, autoNow, realCount, runtime.mixedPort),
                 errorText = null,
+                failureKind = null,
             )
         }
     }
@@ -1066,6 +1808,11 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     }
 
     companion object {
+        private val SubscriptionUserAgents = listOf(
+            "clash-verge/v2.2.0",
+            "ClashMeta/$MIHOMO_BUNDLED_VERSION",
+            "v2rayN/6.60",
+        )
         @Volatile private var instance: ProxyAcceleratorManager? = null
 
         fun get(context: Context): ProxyAcceleratorManager = instance ?: synchronized(this) {

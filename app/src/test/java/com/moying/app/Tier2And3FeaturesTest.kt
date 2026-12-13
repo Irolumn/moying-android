@@ -7,9 +7,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.SocketTimeoutException
 import java.net.URI
+import java.util.Base64
 import java.util.Calendar
 import java.util.zip.Deflater
 
@@ -488,5 +491,119 @@ class Tier2And3FeaturesTest {
         } finally {
             MoyingHostsDns.disable()
         }
+    }
+
+    // --- 14. Clash 订阅导入审计全场景回归（独立缓存键 / 多远程提供器 / proxy-groups 含 proxies / 行内 YAML / 带注释节点 / Base64 过期提示拦截 / 错误分类）---
+    @Test
+    fun clashConfigBuilder_fixesAllSixSubscriptionAuditCasesAndErrorClassification() {
+        // 1. 独立订阅缓存键：不同 URL 绝对隔离，空白差异归一化
+        val keyA = ClashConfigBuilder.subscriptionCacheKey("https://sub-a.example/clash")
+        val keyB = ClashConfigBuilder.subscriptionCacheKey("https://sub-b.example/clash")
+        assertFalse(keyA == keyB)
+        assertEquals(keyA, ClashConfigBuilder.subscriptionCacheKey("  https://sub-a.example/clash \r\n"))
+
+        // 2. 包含多个远程 proxy-providers + proxy-groups 内含缩进 proxies:（且不串入 rule-providers）
+        val multiProviderYaml = """
+            proxy-providers:
+              hk-provider:
+                type: http
+                url: "https://a.example/hk.yaml"
+                interval: 3600
+              jp-provider:
+                type: http
+                url: 'https://b.example/jp.yaml'
+              sg-provider: {type: http, url: https://c.example/sg.yaml}
+            proxy-groups:
+              - name: Proxy
+                type: select
+                proxies:
+                  - DIRECT
+                use:
+                  - hk-provider
+            rule-providers:
+              reject:
+                type: http
+                url: "https://rules.example/reject.yaml"
+        """.trimIndent()
+        assertFalse("proxy-groups 内缩进的 proxies: 不能误判为顶层内联节点", ClashConfigBuilder.hasTopLevelInlineProxies(multiProviderYaml))
+        assertEquals(
+            listOf("https://a.example/hk.yaml", "https://b.example/jp.yaml", "https://c.example/sg.yaml"),
+            ClashConfigBuilder.extractRemoteProviderUrls(multiProviderYaml),
+        )
+
+        // 同时拥有顶层 proxies: 和远程 proxy-providers: 时两者都要保留
+        val hybridYaml = """
+            proxies:
+              - name: Local-HK
+                type: ss
+                server: 1.2.3.4
+                port: 443
+            proxy-providers:
+              remote1:
+                type: http
+                url: https://remote.example/nodes.yaml
+        """.trimIndent()
+        assertTrue(ClashConfigBuilder.hasTopLevelInlineProxies(hybridYaml))
+        assertEquals(listOf("https://remote.example/nodes.yaml"), ClashConfigBuilder.extractRemoteProviderUrls(hybridYaml))
+
+        // 3. 行内流式 YAML & 无头 YAML 节点列表
+        val inlineArray = """proxies: [{name: HK, type: ss, server: 1.2.3.4, port: 443, cipher: aes-128-gcm, password: pwd}]"""
+        assertEquals(ClashConfigBuilder.InputKind.RAW_YAML, ClashConfigBuilder.detectInputKind(inlineArray))
+        assertTrue(ClashConfigBuilder.hasTopLevelInlineProxies(inlineArray))
+        assertTrue(ClashConfigBuilder.normalizeProviderPayload(inlineArray).contains("HK"))
+
+        val inlineRoot = """{"proxies": [{"name": "JP", "type": "trojan", "server": "2.2.2.2", "port": 443}]}"""
+        assertEquals(ClashConfigBuilder.InputKind.RAW_YAML, ClashConfigBuilder.detectInputKind(inlineRoot))
+        assertTrue(ClashConfigBuilder.hasTopLevelInlineProxies(inlineRoot))
+
+        val bareList = """- {name: SG, type: ss, server: 3.3.3.3, port: 443, cipher: aes-128-gcm, password: pwd}"""
+        assertEquals(ClashConfigBuilder.InputKind.RAW_YAML, ClashConfigBuilder.detectInputKind(bareList))
+        assertTrue(ClashConfigBuilder.normalizeProviderPayload(bareList).startsWith("proxies:\n"))
+
+        // 4. 带注释的节点列表
+        val commentedNodes = """
+            # 我的高速节点
+            // 更新于 2026-12-13
+            ss://YWVzLTEyOC1nY206cGFzcw@1.2.3.4:443#HK-01
+            ; 备用节点
+            vless://11111111-1111-1111-1111-111111111111@2.2.2.2:443#JP-01
+        """.trimIndent()
+        assertEquals(ClashConfigBuilder.InputKind.NODE_URIS, ClashConfigBuilder.detectInputKind(commentedNodes))
+        val normalizedCommented = ClashConfigBuilder.normalizeProviderPayload(commentedNodes)
+        val decodedBack = ClashConfigBuilder.decodeBase64Flexible(normalizedCommented).orEmpty()
+        assertFalse(decodedBack.contains("# 我的高速节点"))
+        assertTrue(decodedBack.contains("ss://"))
+        assertTrue(decodedBack.contains("vless://"))
+
+        // 5. Base64 编码的过期提示 / 乱码必须被精准拦截，不再伪装成有效订阅！
+        val expiredB64 = Base64.getEncoder().encodeToString("您的订阅已过期，请前往官网续费".toByteArray(Charsets.UTF_8))
+        val expiredErr = runCatching { ClashConfigBuilder.normalizeProviderPayload(expiredB64) }.exceptionOrNull()
+        assertTrue(expiredErr is ProxyOperationException)
+        assertEquals(ProxyFailureKind.SUBSCRIPTION_EXPIRED, (expiredErr as ProxyOperationException).kind)
+
+        val garbageB64 = Base64.getEncoder().encodeToString("hello this is not a proxy subscription".toByteArray(Charsets.UTF_8))
+        val garbageErr = runCatching { ClashConfigBuilder.normalizeProviderPayload(garbageB64) }.exceptionOrNull()
+        assertTrue(garbageErr is ProxyOperationException)
+        assertEquals(ProxyFailureKind.FORMAT_INVALID, (garbageErr as ProxyOperationException).kind)
+
+        // Base64 编码的完整 Clash YAML（含远程提供器）可正确解包
+        val b64Yaml = Base64.getEncoder().encodeToString(multiProviderYaml.toByteArray(Charsets.UTF_8))
+        val unwrapped = ClashConfigBuilder.unwrapBase64YamlIfNeeded(b64Yaml)
+        assertEquals(3, ClashConfigBuilder.extractRemoteProviderUrls(unwrapped).size)
+
+        // 6. 多 provider 运行时配置生成 & 错误分类
+        val multiCfg = ClashConfigBuilder.buildRuntimeConfigYaml(
+            mixedPort = 17890,
+            controllerPort = 19090,
+            secret = "sec",
+            providerFileNames = listOf("provider_0.yaml", "provider_1.yaml", "provider_2.yaml"),
+        )
+        assertTrue(multiCfg.contains("sub_0:") && multiCfg.contains("sub_1:") && multiCfg.contains("sub_2:"))
+        assertTrue(multiCfg.contains("path: ./provider_2.yaml"))
+
+        assertEquals(ProxyFailureKind.NETWORK_TIMEOUT, ClashConfigBuilder.classifyDownloadException(SocketTimeoutException("timeout")).kind)
+        assertEquals(ProxyFailureKind.NETWORK_CONNECT, ClashConfigBuilder.classifyDownloadException(ConnectException("Failed to connect to sub.example/127.0.0.1:443")).kind)
+        assertTrue(ClashConfigBuilder.isSubscriptionHeaderExpired("upload=10; download=90; total=100; expire=1900000000", nowMillis = 1_700_000_000_000L))
+        assertTrue(ClashConfigBuilder.isSubscriptionHeaderExpired("upload=1; download=1; total=100; expire=1600000000", nowMillis = 1_700_000_000_000L))
     }
 }

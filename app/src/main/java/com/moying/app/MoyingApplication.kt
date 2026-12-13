@@ -7,7 +7,7 @@ import java.net.ProxySelector
 class MoyingApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        ProxySelector.setDefault(MoyingProxySelector)
+        MoyingProxySelector.installAsDefault()
         ProxyAcceleratorManager.get(this).restoreIfEnabled()
     }
 }
