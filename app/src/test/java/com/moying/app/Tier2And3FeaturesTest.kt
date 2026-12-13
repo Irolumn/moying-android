@@ -617,6 +617,11 @@ class Tier2And3FeaturesTest {
         assertTrue(cfg.contains("119.29.29.29"))
         assertTrue(cfg.contains("223.5.5.5"))
         assertTrue(cfg.contains("https://1.12.12.12/dns-query"))
+        // 对齐 FlClash 性能与测速默认参数
+        assertTrue(cfg.contains("unified-delay: true"))
+        assertTrue(cfg.contains("tcp-concurrent: true"))
+        assertTrue(cfg.contains("keep-alive-idle: 15"))
+        assertTrue(cfg.contains("https://www.gstatic.com/generate_204"))
         // 不绑定 listen 端口，避免无 Root 占用 53 端口冲突
         assertFalse(cfg.contains("listen:"))
         assertFalse(cfg.contains("GEOIP"))

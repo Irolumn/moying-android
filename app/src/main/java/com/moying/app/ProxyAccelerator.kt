@@ -209,7 +209,9 @@ internal object ClashConfigBuilder {
     const val MAIN_GROUP = "墨映加速"
     const val AUTO_GROUP = "自动测速"
     const val FALLBACK_GROUP = "故障转移"
-    const val DEFAULT_DELAY_TEST_URL = "http://www.gstatic.com/generate_204"
+    // 对齐 FlClash 与 Mihomo 官方建议：开启 unified-delay 时使用 HTTPS 204 测速地址，避免明文 HTTP 二次 HEAD 被劫持失败。
+    const val DEFAULT_DELAY_TEST_URL = "https://www.gstatic.com/generate_204"
+    const val DEFAULT_DELAY_TIMEOUT_MS = 8000
     private const val MAX_REMOTE_PROVIDERS = 12
 
     fun encodePathSegment(raw: String): String =
@@ -219,7 +221,7 @@ internal object ClashConfigBuilder {
     fun buildGroupDelayUrl(
         controllerPort: Int,
         groupName: String,
-        timeoutMs: Int = 6000,
+        timeoutMs: Int = DEFAULT_DELAY_TIMEOUT_MS,
         testUrl: String = DEFAULT_DELAY_TEST_URL,
     ): String {
         val encodedGroup = encodePathSegment(groupName)
@@ -231,7 +233,7 @@ internal object ClashConfigBuilder {
     fun buildNodeDelayProbeUrl(
         controllerPort: Int,
         node: ProxyNodeInfo,
-        timeoutMs: Int = 6000,
+        timeoutMs: Int = DEFAULT_DELAY_TIMEOUT_MS,
         testUrl: String = DEFAULT_DELAY_TEST_URL,
     ): String {
         val encodedTarget = URLEncoder.encode(testUrl, "UTF-8")
@@ -560,6 +562,15 @@ internal object ClashConfigBuilder {
             appendLine("mode: rule")
             appendLine("log-level: warning")
             appendLine("ipv6: false")
+            // 对齐 FlClash 默认内核性能参数：
+            // - unified-delay 消除首次 TCP/TLS 冷握手叠加误差，真实反映隧道内单次 RTT；
+            // - tcp-concurrent 并发竞速多 IP 节点（如 *.ai00.de 多入口），自动连上运营商最快出口；
+            // - keep-alive 保持连接池热复用，减少看剧切片重连开销。
+            appendLine("unified-delay: true")
+            appendLine("tcp-concurrent: true")
+            appendLine("keep-alive-idle: 15")
+            appendLine("keep-alive-interval: 30")
+            appendLine("global-client-fingerprint: chrome")
             appendLine("external-controller: 127.0.0.1:$controllerPort")
             appendLine("secret: \"$secret\"")
             // Android 上不存在 /etc/resolv.conf，若关闭内置 DNS，Go 编译的 libmihomo.so 会回退到 [::1]:53 导致全部域名节点超时。
@@ -590,7 +601,7 @@ internal object ClashConfigBuilder {
                 appendLine("      enable: true")
                 appendLine("      interval: 300")
                 appendLine("      lazy: true")
-                appendLine("      url: http://www.gstatic.com/generate_204")
+                appendLine("      url: $DEFAULT_DELAY_TEST_URL")
             }
             appendLine("proxy-groups:")
             appendLine("  - name: \"$MAIN_GROUP\"")
@@ -604,14 +615,14 @@ internal object ClashConfigBuilder {
             appendLine("    type: url-test")
             appendLine("    use:")
             providerIds.forEach { appendLine("      - $it") }
-            appendLine("    url: http://www.gstatic.com/generate_204")
+            appendLine("    url: $DEFAULT_DELAY_TEST_URL")
             appendLine("    interval: 300")
             appendLine("    tolerance: 80")
             appendLine("  - name: \"$FALLBACK_GROUP\"")
             appendLine("    type: fallback")
             appendLine("    use:")
             providerIds.forEach { appendLine("      - $it") }
-            appendLine("    url: http://www.gstatic.com/generate_204")
+            appendLine("    url: $DEFAULT_DELAY_TEST_URL")
             appendLine("    interval: 300")
             appendLine("rules:")
             appendLine("  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve")
@@ -792,8 +803,8 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     private val controllerHttp: OkHttpClient = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
         .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .callTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(14, TimeUnit.SECONDS)
+        .callTimeout(16, TimeUnit.SECONDS)
         .build()
 
     private val subscriptionDirectHttp: OkHttpClient = OkHttpClient.Builder()
@@ -1881,7 +1892,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     }.joinToString(File.pathSeparator)
 
     private fun probeMihomoGroupDelay(controllerPort: Int, groupName: String): GroupDelayResult = runCatching {
-        val url = ClashConfigBuilder.buildGroupDelayUrl(controllerPort, groupName, timeoutMs = 6000)
+        val url = ClashConfigBuilder.buildGroupDelayUrl(controllerPort, groupName)
         val req = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $sessionSecret")
@@ -1928,12 +1939,12 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     }
 
     private fun probeMihomoNodeDelay(controllerPort: Int, node: ProxyNodeInfo): NodeDelayResult = runCatching {
-        val primaryUrl = ClashConfigBuilder.buildNodeDelayProbeUrl(controllerPort, node, timeoutMs = 6000)
+        val primaryUrl = ClashConfigBuilder.buildNodeDelayProbeUrl(controllerPort, node)
         val (code, res) = executeSingleDelayRequest(primaryUrl)
         if (code != 404) return@runCatching res
         // 兼容回退：若主接口返回 404，按归属情况切换到另一路由再试一次
         val fallbackNode = if (node.providerName.isNotBlank()) node.copy(providerName = "") else node.copy(providerName = "sub_0")
-        val fallbackUrl = ClashConfigBuilder.buildNodeDelayProbeUrl(controllerPort, fallbackNode, timeoutMs = 6000)
+        val fallbackUrl = ClashConfigBuilder.buildNodeDelayProbeUrl(controllerPort, fallbackNode)
         executeSingleDelayRequest(fallbackUrl).second
     }.getOrElse { err ->
         NodeDelayResult(-1, (err.message ?: "测速请求异常").take(120))

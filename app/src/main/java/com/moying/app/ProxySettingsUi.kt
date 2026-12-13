@@ -364,8 +364,8 @@ internal fun ProxySettingsSubpage(manager: ProxyAcceleratorManager) {
                                     node.isGroup -> Theme.Colors.Accent
                                     node.delayMs == null -> Theme.Colors.Secondary
                                     node.delayMs <= 0 -> Theme.Colors.Muted
-                                    node.delayMs < 180 -> if (Theme.isDark) Color(0xFF66E29B) else Color(0xFF15803D)
-                                    node.delayMs < 450 -> if (Theme.isDark) Color(0xFFFFC857) else Color(0xFFB45309)
+                                    node.delayMs < 300 -> if (Theme.isDark) Color(0xFF66E29B) else Color(0xFF15803D)
+                                    node.delayMs < 700 -> if (Theme.isDark) Color(0xFFFFC857) else Color(0xFFB45309)
                                     else -> Color(0xFFFF8A80)
                                 }
                                 Row(
