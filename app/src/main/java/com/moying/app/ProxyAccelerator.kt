@@ -23,7 +23,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -35,16 +34,12 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStreamReader
 import java.io.InterruptedIOException
-import java.net.ConnectException
-import java.net.Inet4Address
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketAddress
-import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLEncoder
 import java.net.UnknownHostException
@@ -124,6 +119,7 @@ internal data class ProxyNodeInfo(
     val delayMs: Int? = null,
     val isGroup: Boolean = false,
     val providerName: String = "",
+    val probeFailure: ProbeFailure? = null,
 )
 
 @Immutable
@@ -143,6 +139,7 @@ internal data class ProxyRuntimeState(
     val errorText: String? = null,
     val failureKind: ProxyFailureKind? = null,
     val testingLatency: Boolean = false,
+    val latencyMessage: String? = null,
 )
 
 internal object ProxyPreferences {
@@ -662,35 +659,25 @@ internal object ClashConfigBuilder {
     }
 
     /** 将底层网络/IO 异常归类为面向用户的精准错误类型。 */
-    fun classifyDownloadException(err: Throwable): ProxyOperationException {
+    fun classifyDownloadException(err: Throwable, host: String? = null): ProxyOperationException {
         if (err is ProxyOperationException) return err
-        val root = generateSequence(err) { it.cause }.lastOrNull() ?: err
-        val msg = (err.message ?: root.message).orEmpty()
-        val lower = msg.lowercase(Locale.ROOT)
-        return when {
-            err is SocketTimeoutException || root is SocketTimeoutException ||
-                err is InterruptedIOException || "timeout" in lower || "timed out" in lower ->
-                ProxyOperationException(
-                    ProxyFailureKind.NETWORK_TIMEOUT,
-                    "拉取订阅超时（已尝试直连 DoH 与多 UA 重试），请检查网络或复制订阅正文直接粘贴",
-                    err,
-                )
-            err is UnknownHostException || root is UnknownHostException ||
-                err is ConnectException || root is ConnectException ||
-                err is SSLException || root is SSLException ||
-                "failed to connect" in lower || "unable to resolve" in lower ->
-                ProxyOperationException(
-                    ProxyFailureKind.NETWORK_CONNECT,
-                    "无法连接订阅服务器（可能域名被 DNS 污染、停用或阻断：${msg.take(64)}），可尝试复制订阅正文直接粘贴",
-                    err,
-                )
-            else ->
-                ProxyOperationException(
-                    ProxyFailureKind.NETWORK_CONNECT,
-                    msg.ifBlank { "拉取订阅失败，请检查网络连接" },
-                    err,
-                )
+        val causes = generateSequence(err) { it.cause }.take(8).toList()
+        val server = host?.let { "订阅服务器 $it" } ?: "服务器"
+        val timeout = causes.any {
+            it is InterruptedIOException || it.message.orEmpty().contains("timed out", ignoreCase = true) ||
+                it.message.orEmpty().contains("timeout", ignoreCase = true)
         }
+        // Network errors can contain credentials or the entire subscription path.
+        val message = when {
+            timeout -> "访问$server 超时，请检查网络或向服务商获取最新链接，也可粘贴订阅正文"
+            causes.any { it is UnknownHostException } -> "无法解析$server 的域名，请检查 DNS 或更新链接"
+            causes.any { it is SSLException } -> "无法与$server 建立安全连接，请核对地址和系统时间"
+            else -> "无法连接$server，请检查网络和地址"
+        }
+        return ProxyOperationException(
+            if (timeout) ProxyFailureKind.NETWORK_TIMEOUT else ProxyFailureKind.NETWORK_CONNECT,
+            message, err,
+        )
     }
 
     /** 判断目标主机是否必须直连（永远放行回环与局域网 IP，保障本地缓存代理、DLNA 投屏与内核控台不回环）。 */
@@ -769,28 +756,13 @@ internal object MoyingProxySelector : ProxySelector() {
     }
 }
 
-/** 订阅下载专用抗污染 DNS：优先使用实测可用的国内 DoH 返回 IPv4，失败再回退系统 DNS（并排前 IPv4 避开不通 IPv6）。 */
-private object SubscriptionDownloadDns : Dns {
-    override fun lookup(hostname: String): List<InetAddress> {
-        val dohIp = MoyingHostsDns.resolveFirstIpv4(hostname)
-        if (dohIp != null) {
-            runCatching {
-                val parsed = InetAddress.getByName(dohIp)
-                return listOf(InetAddress.getByAddress(hostname, parsed.address))
-            }
-        }
-        val sys = Dns.SYSTEM.lookup(hostname)
-        return sys.sortedBy { if (it is Inet4Address) 0 else 1 }
-    }
-}
-
 /**
  * 内置 Clash (MetaCubeX/mihomo) 生命周期与网络加速总控：
  * - 独立缓存：按订阅内容 SHA-256 隔离目录（workDir/subs/<hash>/），杜绝新旧订阅混用；
  * - 串行调度：所有启停/切模式/更新订阅任务统一经单写 Mutex + generation 代次串行执行并取消旧任务，杜绝并发竞态；
  * - 原子切换与失败回退：新订阅在独立临时目录和全新端口上启动并验出有效节点后，才原子切换路由并停止旧进程；
  *   任何阶段失败均自动保留原有运行中的加速连接并展示精准错误分类；
- * - 多级容错下载：直连 DoH（IPv4 优先）→ 切换多 UA 重试 → 复用意在运行的内置 Clash 或系统代理兜底。
+ * - 多级容错下载：多地址直连 → 系统 DNS → 运行中的内置 Clash 或系统代理。
  */
 @Stable
 internal class ProxyAcceleratorManager private constructor(private val appContext: Context) {
@@ -807,14 +779,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         .callTimeout(16, TimeUnit.SECONDS)
         .build()
 
-    private val subscriptionDirectHttp: OkHttpClient = OkHttpClient.Builder()
-        .proxy(Proxy.NO_PROXY)
-        .dns(SubscriptionDownloadDns)
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .callTimeout(18, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private val subscriptionDownloader = SubscriptionDownloader()
 
     private val operationMutex = Mutex()
     private val operationGeneration = AtomicLong(0L)
@@ -952,6 +917,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     }
 
     private fun enqueueOperation(block: suspend (gen: Long) -> Unit) {
+        cancelNodeTest()
         val myGen = operationGeneration.incrementAndGet()
         activeOperationJob?.cancel()
         activeOperationJob = scope.launch {
@@ -972,7 +938,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
 
     fun selectNode(nodeName: String) {
         val currentCtrl = runtime.controllerPort
-        if (!runtime.running || config.mode != ProxyMode.BUILTIN_CLASH || currentCtrl <= 0) return
+        if (!runtime.running || runtime.starting || config.mode != ProxyMode.BUILTIN_CLASH || currentCtrl <= 0) return
         val next = config.copy(selectedNode = nodeName)
         persistConfig(next)
         scope.launch {
@@ -997,62 +963,58 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         }
     }
 
-    fun testAllNodesLatency() {
-        val ctrl = runtime.controllerPort
-        val targets = runtime.nodes.filter { !it.isGroup }
-        if (!runtime.running || config.mode != ProxyMode.BUILTIN_CLASH || ctrl <= 0 || targets.isEmpty() || runtime.testingLatency) {
-            return
+    private var nodeTestJob: Job? = null
+
+    fun cancelNodeTest() {
+        val job = nodeTestJob ?: return
+        nodeTestJob = null
+        job.cancel()
+        if (runtime.testingLatency) {
+            runtime = runtime.copy(testingLatency = false, latencyMessage = "已停止测速")
         }
-        scope.launch {
-            withContext(Dispatchers.Main) {
-                runtime = runtime.copy(testingLatency = true, errorText = null, failureKind = null)
-            }
-            // 1. 优先调用 Mihomo v1.19+ 原生策略组批量测速（GET /group/自动测速/delay），
-            //    完美支持 proxy-providers 节点、零路径转义风险，并同步刷新自动测速最快节点。
-            val groupProbe = probeMihomoGroupDelay(ctrl, ClashConfigBuilder.AUTO_GROUP)
-            val delayByName = LinkedHashMap<String, Int>()
-            var sampleError: String? = null
+    }
 
-            if (groupProbe.delays.isNotEmpty()) {
-                delayByName.putAll(groupProbe.delays)
-            } else {
-                // 2. 组测速全超时或报错时，回退至单节点 provider healthcheck（/providers/proxies/{provider}/{node}/healthcheck）获取逐节点延迟与真实报错详情
-                val gate = Semaphore(6)
-                val probeTargets = if (targets.size <= 16) targets else targets.take(16)
-                val results = coroutineScope {
-                    probeTargets.map { node ->
-                        async {
-                            gate.withPermit {
-                                node.name to probeMihomoNodeDelay(ctrl, node)
-                            }
-                        }
-                    }.awaitAll().toMap()
+    fun testAllNodesLatency() {
+        val initial = runtime
+        val ctrl = initial.controllerPort
+        if (!initial.running || initial.starting || config.mode != ProxyMode.BUILTIN_CLASH ||
+            ctrl <= 0 || initial.nodes.none { !it.isGroup } || initial.testingLatency) return
+        val secret = sessionSecret
+        val checks = MihomoNodeChecks(controllerHttp, ctrl, secret)
+        fun current() = runtime.running && runtime.controllerPort == ctrl && sessionSecret == secret
+        runtime = initial.copy(
+            testingLatency = true, latencyMessage = "正在批量测速…", errorText = null, failureKind = null,
+            nodes = initial.nodes.map { it.copy(delayMs = null, probeFailure = null) },
+        )
+        nodeTestJob = scope.launch {
+            try {
+                val results = measureProxyNodes(initial.nodes, checks.group(), { partial ->
+                    val message = latencySummary(partial)
+                    withContext(Dispatchers.Main) {
+                        if (current()) runtime = runtime.copy(nodes = partial, latencyMessage = message)
+                    }
+                }, checks::single)
+                val autoNow = fetchGroupNow(ctrl, ClashConfigBuilder.AUTO_GROUP, secret)
+                val summary = latencySummary(results)
+                withContext(Dispatchers.Main) {
+                    if (!current()) return@withContext
+                    val auto = autoNow ?: runtime.resolvedAutoNode
+                    runtime = runtime.copy(
+                        testingLatency = false, latencyMessage = summary, nodes = results,
+                        resolvedAutoNode = auto,
+                        statusText = buildRunningStatus(runtime.activeNode, auto, results.count { !it.isGroup }, runtime.mixedPort),
+                    )
+                    nodeTestJob = null
                 }
-                results.forEach { (name, res) -> delayByName[name] = res.delayMs }
-                if (results.values.none { it.delayMs > 0 }) {
-                    sampleError = results.values.firstNotNullOfOrNull { it.errorDetail?.takeIf(String::isNotBlank) }
-                        ?: groupProbe.errorDetail
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    if (current()) {
+                        runtime = runtime.copy(testingLatency = false, latencyMessage = "测速中断，请重试")
+                        nodeTestJob = null
+                    }
                 }
-            }
-
-            val autoNow = fetchGroupNow(ctrl, ClashConfigBuilder.AUTO_GROUP)
-            withContext(Dispatchers.Main) {
-                val updatedNodes = runtime.nodes.map { n ->
-                    if (n.isGroup) n else n.copy(delayMs = delayByName[n.name]?.takeIf { it > 0 } ?: -1)
-                }.sortedWith(
-                    compareBy<ProxyNodeInfo> { !it.isGroup }
-                        .thenBy { if (it.isGroup) 0 else if ((it.delayMs ?: -1) > 0) 1 else 2 }
-                        .thenBy { if (it.isGroup) 0 else (it.delayMs ?: Int.MAX_VALUE) },
-                )
-                val resolvedAuto = autoNow ?: runtime.resolvedAutoNode
-                val realCount = updatedNodes.count { !it.isGroup }
-                runtime = runtime.copy(
-                    testingLatency = false,
-                    nodes = updatedNodes,
-                    resolvedAutoNode = resolvedAuto,
-                    statusText = buildRunningStatus(runtime.activeNode, resolvedAuto, realCount, runtime.mixedPort),
-                    errorText = sampleError?.let { "全部节点测速超时：$it" },
-                )
             }
         }
     }
@@ -1130,7 +1092,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                             withContext(Dispatchers.Main) {
                                 runtime = runtime.copy(statusText = "正在拉取远端 Hosts 规则…")
                             }
-                            val (downloaded, _) = fetchSubscriptionWithFallback(
+                            val (downloaded, _) = subscriptionDownloader.fetch(
                                 url = subUrl,
                                 clashMixedPort = existingClashMixedPort,
                                 userAgents = listOf("Moying-Android/2.2", "Mozilla/5.0 (Linux; Android 14)"),
@@ -1409,6 +1371,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                             failureKind = null,
                         )
                     }
+                    if (autoNow.isEmpty()) refreshAutoSelection(newControllerPort, newSecret)
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -1533,6 +1496,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                         starting = false,
                         mixedPort = 0,
                         controllerPort = 0,
+                        testingLatency = false, latencyMessage = null,
                         statusText = "内核已停止（退出码 $code），已自动回退直连",
                     )
                 }
@@ -1639,7 +1603,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         existingClashMixedPort: Int,
     ): ResolvedProviders {
         val (primaryBody, primaryTraffic) = if (kind == ClashConfigBuilder.InputKind.HTTP_URL) {
-            fetchSubscriptionWithFallback(
+            subscriptionDownloader.fetch(
                 url = rawInput,
                 clashMixedPort = existingClashMixedPort,
                 userAgents = SubscriptionUserAgents,
@@ -1667,7 +1631,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                     async {
                         gate.withPermit {
                             runCatching {
-                                val (pBody, pInfo) = fetchSubscriptionWithFallback(
+                                val (pBody, pInfo) = subscriptionDownloader.fetch(
                                     url = providerUrl,
                                     clashMixedPort = existingClashMixedPort,
                                     userAgents = SubscriptionUserAgents,
@@ -1697,111 +1661,6 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
             throw ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "未在订阅中解析出有效节点提供器")
         }
         return ResolvedProviders(providers, trafficInfo)
-    }
-
-    /**
-     * 分级容错下载：
-     * 1. 直连 + 抗污染 DoH（IPv4 优先），依次尝试多款主流客户端 UA；
-     * 2. 若直连超时/被阻断，自动依次回退：当前运行中的内置 Clash 节点 → 系统 Wi-Fi/环境代理；
-     * 3. 识别 HTTP 401/403/404/410 与过期响应头，抛出带明确分类的 ProxyOperationException。
-     */
-    private fun fetchSubscriptionWithFallback(
-        url: String,
-        clashMixedPort: Int,
-        userAgents: List<String>,
-    ): Pair<String, String> {
-        val clients = buildList<Pair<String, OkHttpClient>> {
-            add("direct-doh" to subscriptionDirectHttp)
-            if (clashMixedPort > 0) {
-                add(
-                    "running-clash" to OkHttpClient.Builder()
-                        .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", clashMixedPort)))
-                        .connectTimeout(10, TimeUnit.SECONDS)
-                        .readTimeout(14, TimeUnit.SECONDS)
-                        .callTimeout(20, TimeUnit.SECONDS)
-                        .followRedirects(true)
-                        .build(),
-                )
-            }
-            MoyingProxySelector.systemFallbackSelector()?.let { sysSelector ->
-                val hasSysProxy = runCatching {
-                    sysSelector.select(URI(url)).any { it != Proxy.NO_PROXY }
-                }.getOrDefault(false)
-                if (hasSysProxy) {
-                    add(
-                        "system-proxy" to OkHttpClient.Builder()
-                            .proxySelector(sysSelector)
-                            .connectTimeout(10, TimeUnit.SECONDS)
-                            .readTimeout(14, TimeUnit.SECONDS)
-                            .callTimeout(20, TimeUnit.SECONDS)
-                            .followRedirects(true)
-                            .build(),
-                    )
-                }
-            }
-        }
-
-        var lastError: Throwable? = null
-        for ((routeIndex, pair) in clients.withIndex()) {
-            val client = pair.second
-            val uasForRoute = if (routeIndex == 0) userAgents else listOf(userAgents.first())
-            for (ua in uasForRoute) {
-                try {
-                    val req = Request.Builder()
-                        .url(url)
-                        .header("User-Agent", ua)
-                        .header("Accept", "*/*")
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        val code = resp.code
-                        if (code == 401 || code == 404 || code == 410) {
-                            throw ProxyOperationException(
-                                ProxyFailureKind.SUBSCRIPTION_EXPIRED,
-                                "订阅链接已失效或令牌过期（HTTP $code），请前往服务商重新获取",
-                            )
-                        }
-                        if (code == 403 || code == 406) {
-                            lastError = ProxyOperationException(
-                                ProxyFailureKind.SUBSCRIPTION_EXPIRED,
-                                "订阅接口拒绝访问（HTTP $code），可能已过期或限制客户端标识",
-                            )
-                            // 继续尝试下一个 UA
-                            return@use
-                        }
-                        if (!resp.isSuccessful) {
-                            lastError = IOException("下载订阅失败（HTTP $code）")
-                            return@use
-                        }
-                        val text = resp.body?.string().orEmpty()
-                        val rawUserInfo = resp.header("Subscription-Userinfo")
-                        val userInfo = ClashConfigBuilder.formatSubscriptionUserInfo(rawUserInfo)
-                        if (text.isBlank()) {
-                            if (ClashConfigBuilder.isSubscriptionHeaderExpired(rawUserInfo)) {
-                                throw ProxyOperationException(ProxyFailureKind.SUBSCRIPTION_EXPIRED, "订阅已到期或流量已用尽，服务器返回空节点")
-                            }
-                            lastError = ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "订阅服务器返回空白内容")
-                            return@use
-                        }
-                        // 若返回 HTML 且仍有备用 UA（例如机场按 UA 返回网页/YAML），继续试下一个 UA
-                        val lowerHead = text.trimStart('\uFEFF').trim().take(256).lowercase(Locale.ROOT)
-                        if ((lowerHead.startsWith("<!doctype html") || lowerHead.startsWith("<html")) && ua != uasForRoute.last()) {
-                            lastError = ProxyOperationException(ProxyFailureKind.FORMAT_INVALID, "订阅链接返回了网页而非配置")
-                            return@use
-                        }
-                        return text to userInfo
-                    }
-                } catch (op: ProxyOperationException) {
-                    if (op.kind == ProxyFailureKind.SUBSCRIPTION_EXPIRED) throw op
-                    lastError = op
-                } catch (err: Exception) {
-                    lastError = err
-                    // 网络级建连/超时错误直接切下一条路由（不再用同一条不通的直连路线重复等 3 次 UA）
-                    break
-                }
-            }
-        }
-        throw lastError?.let(ClashConfigBuilder::classifyDownloadException)
-            ?: ProxyOperationException(ProxyFailureKind.NETWORK_CONNECT, "无法下载订阅链接")
     }
 
     // UDP 端口绑定失败时，内核可能仍在 /configs 中报告已关闭的 TCP 监听器。
@@ -1910,12 +1769,30 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
             .build()
         controllerHttp.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@runCatching null
-            JSONObject(resp.body?.string().orEmpty()).optString("now").trim().takeIf { it.isNotEmpty() }
+            resolvedProxyName(JSONObject(resp.body?.string().orEmpty()).optString("now"))
         }
     }.getOrNull()
 
-    private data class NodeDelayResult(val delayMs: Int, val errorDetail: String? = null)
-    private data class GroupDelayResult(val delays: Map<String, Int>, val errorDetail: String? = null)
+    // A provider may return COMPATIBLE before the first automatic health check finishes.
+    private fun refreshAutoSelection(port: Int, secret: String) {
+        scope.launch {
+            for (wait in listOf(750L, 2_000L, 5_000L)) {
+                delay(wait)
+                if (sessionSecret != secret || !runtime.running || runtime.resolvedAutoNode.isNotBlank()) return@launch
+                val chosen = fetchGroupNow(port, ClashConfigBuilder.AUTO_GROUP, secret) ?: continue
+                withContext(Dispatchers.Main) {
+                    val current = runtime
+                    if (current.controllerPort == port && sessionSecret == secret && current.resolvedAutoNode.isBlank()) {
+                        runtime = current.copy(
+                            resolvedAutoNode = chosen,
+                            statusText = buildRunningStatus(current.activeNode, chosen, current.nodes.count { !it.isGroup }, current.mixedPort),
+                        )
+                    }
+                }
+                break
+            }
+        }
+    }
 
     private fun resolveAndroidCaCertDir(): String = listOf(
         "/apex/com.android.conscrypt/cacerts",
@@ -1925,78 +1802,19 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         dir.isDirectory && (dir.list()?.isNotEmpty() == true)
     }.joinToString(File.pathSeparator)
 
-    private fun probeMihomoGroupDelay(controllerPort: Int, groupName: String): GroupDelayResult = runCatching {
-        val url = ClashConfigBuilder.buildGroupDelayUrl(controllerPort, groupName)
-        val req = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $sessionSecret")
-            .build()
-        controllerHttp.newCall(req).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                val detail = runCatching { JSONObject(body).optString("message").trim() }.getOrNull()
-                    ?.takeIf { it.isNotEmpty() }
-                    ?: "HTTP ${resp.code}"
-                return@runCatching GroupDelayResult(emptyMap(), detail.take(120))
-            }
-            val obj = JSONObject(body)
-            val delays = LinkedHashMap<String, Int>()
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                val ms = obj.optInt(k, -1)
-                if (ms > 0) delays[k] = ms
-            }
-            GroupDelayResult(delays, if (delays.isEmpty()) "测速无可用节点" else null)
-        }
-    }.getOrElse { err ->
-        GroupDelayResult(emptyMap(), (err.message ?: "组测速请求异常").take(120))
-    }
-
-    private fun executeSingleDelayRequest(url: String): Pair<Int, NodeDelayResult> {
-        val req = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $sessionSecret")
-            .build()
-        return controllerHttp.newCall(req).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                val detail = runCatching { JSONObject(body).optString("message").trim() }.getOrNull()
-                    ?.takeIf { it.isNotEmpty() }
-                    ?: "HTTP ${resp.code}"
-                resp.code to NodeDelayResult(-1, detail.take(120))
-            } else {
-                val ms = JSONObject(body).optInt("delay", -1)
-                resp.code to NodeDelayResult(ms, if (ms > 0) null else "测速无响应")
-            }
-        }
-    }
-
-    private fun probeMihomoNodeDelay(controllerPort: Int, node: ProxyNodeInfo): NodeDelayResult = runCatching {
-        val primaryUrl = ClashConfigBuilder.buildNodeDelayProbeUrl(controllerPort, node)
-        val (code, res) = executeSingleDelayRequest(primaryUrl)
-        if (code != 404) return@runCatching res
-        // 兼容回退：若主接口返回 404，按归属情况切换到另一路由再试一次
-        val fallbackNode = if (node.providerName.isNotBlank()) node.copy(providerName = "") else node.copy(providerName = "sub_0")
-        val fallbackUrl = ClashConfigBuilder.buildNodeDelayProbeUrl(controllerPort, fallbackNode)
-        executeSingleDelayRequest(fallbackUrl).second
-    }.getOrElse { err ->
-        NodeDelayResult(-1, (err.message ?: "测速请求异常").take(120))
-    }
-
     private suspend fun refreshNodesFromController(controllerPort: Int) {
-        val nodes = runCatching { readNodesFromController(controllerPort, sessionSecret) }.getOrNull() ?: return
-        val active = fetchGroupNow(controllerPort, ClashConfigBuilder.MAIN_GROUP).orEmpty()
-        val autoNow = fetchGroupNow(controllerPort, ClashConfigBuilder.AUTO_GROUP).orEmpty()
-        val realCount = nodes.count { !it.isGroup }
+        val secret = sessionSecret
+        val active = fetchGroupNow(controllerPort, ClashConfigBuilder.MAIN_GROUP, secret).orEmpty()
+        val resolved = fetchGroupNow(controllerPort, ClashConfigBuilder.AUTO_GROUP, secret)
         withContext(Dispatchers.Main) {
+            if (runtime.controllerPort != controllerPort || sessionSecret != secret) return@withContext
+            // File providers only change on restart. Switching nodes should preserve the last test.
+            val autoNow = resolved ?: runtime.resolvedAutoNode
+            val current = active.ifBlank { config.selectedNode }
             runtime = runtime.copy(
-                activeNode = active.ifBlank { config.selectedNode },
-                resolvedAutoNode = autoNow,
-                nodes = nodes,
-                statusText = buildRunningStatus(active.ifBlank { config.selectedNode }, autoNow, realCount, runtime.mixedPort),
-                errorText = null,
-                failureKind = null,
+                activeNode = current, resolvedAutoNode = autoNow,
+                statusText = buildRunningStatus(current, autoNow, runtime.nodes.count { !it.isGroup }, runtime.mixedPort),
+                errorText = null, failureKind = null,
             )
         }
     }

@@ -249,12 +249,18 @@ internal object MoyingHostsDns : Dns {
     }
 
     /** 供 Net.kt 图床防污染兜底复用：直接走实测可用的国内 DoH + 自定义 Hosts。 */
-    fun resolveFirstIpv4(hostname: String): String? {
+    fun resolveFirstIpv4(hostname: String): String? = resolveIpv4s(hostname).firstOrNull()
+
+    // Let OkHttp retry other endpoints of the same hostname while retaining TLS host verification.
+    fun subscriptionAddresses(hostname: String): List<InetAddress> =
+        buildInetAddresses(hostname, resolveIpv4s(hostname).distinct())
+
+    private fun resolveIpv4s(hostname: String): List<String> {
         val host = hostname.trim().lowercase(Locale.ROOT).trimEnd('.')
-        if (host.isEmpty() || shouldSkipCustomDns(host)) return null
-        customTable.lookupIps(host).firstOrNull { !it.contains(':') }?.let { return it }
-        remoteTable.lookupIps(host).firstOrNull { !it.contains(':') }?.let { return it }
-        return resolveViaDohCached(host).firstOrNull { !it.contains(':') }
+        if (host.isEmpty() || shouldSkipCustomDns(host)) return emptyList()
+        customTable.lookupIps(host).filterNot { ':' in it }.takeIf { it.isNotEmpty() }?.let { return it }
+        remoteTable.lookupIps(host).filterNot { ':' in it }.takeIf { it.isNotEmpty() }?.let { return it }
+        return resolveViaDohCached(host).filterNot { ':' in it }
     }
 
     private fun shouldSkipCustomDns(host: String): Boolean {

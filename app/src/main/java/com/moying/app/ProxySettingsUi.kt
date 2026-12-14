@@ -7,7 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,12 +26,37 @@ import java.util.Locale
 internal fun ProxySettingsSubpage(manager: ProxyAcceleratorManager) {
     val config = manager.config
     val runtime = manager.runtime
+    // Keep the draft when the configuration item scrolls out of composition.
+    val subscription = remember(config.subscriptionUrl) { mutableStateOf(config.subscriptionUrl) }
+    var query by remember(runtime.controllerPort) { mutableStateOf("") }
+    val sections = remember(runtime.nodes, query) { proxyNodeSections(runtime.nodes, query) }
+    LazyColumn(
+        Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(Theme.Space.Large),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+    ) {
+        item(key = "configuration") { ProxyConfiguration(manager, subscription) }
+        if (config.mode == ProxyMode.BUILTIN_CLASH && runtime.running && runtime.nodes.isNotEmpty()) {
+            item(key = "node-controls") {
+                ProxyNodeControls(manager, query, sections.sumOf { it.size }) { query = it }
+            }
+            items(sections, contentType = { "nodes" }) { section ->
+                AppearanceSection { ProxyNodeRows(manager, section) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProxyConfiguration(manager: ProxyAcceleratorManager, subscription: MutableState<String>) {
+    val config = manager.config
+    val runtime = manager.runtime
     val clipboard = LocalClipboardManager.current
     var dohDraft by remember(config.dohEnabled) { mutableStateOf(config.dohEnabled) }
     var customHostsDraft by remember(config.customHostsText) { mutableStateOf(config.customHostsText) }
     var hostsSubDraft by remember(config.hostsSubscriptionUrl) { mutableStateOf(config.hostsSubscriptionUrl) }
     var probeHostDraft by remember { mutableStateOf("bfzyapi.com") }
-    var subDraft by remember(config.subscriptionUrl) { mutableStateOf(config.subscriptionUrl) }
+    var subDraft by subscription
     var hostDraft by remember(config.externalHost) { mutableStateOf(config.externalHost) }
     var portDraft by remember(config.externalPort) { mutableStateOf(config.externalPort.toString()) }
 
@@ -44,7 +70,7 @@ internal fun ProxySettingsSubpage(manager: ProxyAcceleratorManager) {
     }
 
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Large),
+        Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
     ) {
         AppearanceSection("加速状态与方式") {
@@ -318,89 +344,6 @@ internal fun ProxySettingsSubpage(manager: ProxyAcceleratorManager) {
                     }
                 }
 
-                if (runtime.running && runtime.nodes.isNotEmpty()) {
-                    val realCount = runtime.nodes.count { !it.isGroup }
-                    AppearanceSection("加速节点（共 $realCount 个）") {
-                        Column(
-                            Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
-                            verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                val currentLabel = if (runtime.activeNode == ClashConfigBuilder.AUTO_GROUP && runtime.resolvedAutoNode.isNotBlank()) {
-                                    "自动测速 → ${runtime.resolvedAutoNode}"
-                                } else {
-                                    runtime.activeNode.ifBlank { ClashConfigBuilder.AUTO_GROUP }
-                                }
-                                AppText(
-                                    "当前：$currentLabel",
-                                    style = Theme.Type.Caption,
-                                    color = Theme.Colors.Accent,
-                                    maxLines = 1,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                ActionButton(
-                                    label = if (runtime.testingLatency) "测速中…" else "一键测速",
-                                    onClick = manager::testAllNodesLatency,
-                                    enabled = !runtime.testingLatency,
-                                    primary = false,
-                                )
-                            }
-                            runtime.nodes.take(60).forEachIndexed { idx, node ->
-                                if (idx > 0) SettingsDivider()
-                                val selected = runtime.activeNode == node.name
-                                val delayText = when {
-                                    node.isGroup && node.name == ClashConfigBuilder.AUTO_GROUP && runtime.resolvedAutoNode.isNotBlank() ->
-                                        runtime.resolvedAutoNode
-                                    node.isGroup -> "策略组"
-                                    node.delayMs == null -> node.type.ifBlank { "节点" }
-                                    node.delayMs <= 0 -> "超时"
-                                    else -> "${node.delayMs} ms"
-                                }
-                                val delayColor = when {
-                                    node.isGroup -> Theme.Colors.Accent
-                                    node.delayMs == null -> Theme.Colors.Secondary
-                                    node.delayMs <= 0 -> Theme.Colors.Muted
-                                    node.delayMs < 300 -> if (Theme.isDark) Color(0xFF66E29B) else Color(0xFF15803D)
-                                    node.delayMs < 700 -> if (Theme.isDark) Color(0xFFFFC857) else Color(0xFFB45309)
-                                    else -> Color(0xFFFF8A80)
-                                }
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .heightIn(min = 46.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (selected) Theme.Colors.AccentSurface else Color.Transparent)
-                                        .hapticClickable { manager.selectNode(node.name) }
-                                        .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.Small),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                                ) {
-                                    Box(
-                                        Modifier.size(8.dp)
-                                            .clip(RoundedCornerShape(Theme.Radius.Pill))
-                                            .background(if (selected) Theme.Colors.Accent else Theme.Colors.Border),
-                                    )
-                                    AppText(
-                                        node.name,
-                                        style = if (selected) Theme.Type.Label else Theme.Type.Body,
-                                        color = if (selected) Theme.Colors.Accent else Theme.Colors.Text,
-                                        maxLines = 1,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    AppText(
-                                        delayText,
-                                        style = Theme.Type.NumericCaption,
-                                        color = delayColor,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
 
             ProxyMode.EXTERNAL_HTTP, ProxyMode.EXTERNAL_SOCKS -> {
@@ -459,6 +402,111 @@ internal fun ProxySettingsSubpage(manager: ProxyAcceleratorManager) {
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProxyNodeControls(
+    manager: ProxyAcceleratorManager, query: String, matchCount: Int, onQuery: (String) -> Unit,
+) {
+    val runtime = manager.runtime
+    val total = runtime.nodes.count { !it.isGroup }
+    AppearanceSection("加速节点（共 $total 个）") {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+            verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val current = if (runtime.activeNode == ClashConfigBuilder.AUTO_GROUP && runtime.resolvedAutoNode.isNotBlank()) {
+                    "自动测速 → ${runtime.resolvedAutoNode}"
+                } else runtime.activeNode.ifBlank { ClashConfigBuilder.AUTO_GROUP }
+                AppText(
+                    "当前：$current", style = Theme.Type.Caption, color = Theme.Colors.Accent,
+                    maxLines = 2, modifier = Modifier.weight(1f),
+                )
+                ActionButton(
+                    label = if (runtime.testingLatency) "停止测速" else "一键测速",
+                    onClick = { if (runtime.testingLatency) manager.cancelNodeTest() else manager.testAllNodesLatency() },
+                    enabled = !runtime.starting,
+                    primary = false,
+                )
+            }
+            runtime.latencyMessage?.let { AppText(it, style = Theme.Type.Caption, color = Theme.Colors.Secondary) }
+            if (total > 12 || query.isNotEmpty()) {
+                ProxyInputBox(query, "搜索节点名称或协议", singleLine = true, onValueChange = onQuery)
+                if (query.isNotBlank()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        AppText(
+                            if (matchCount == 0) "没有匹配的节点" else "匹配 $matchCount 个节点",
+                            style = Theme.Type.Caption, modifier = Modifier.weight(1f),
+                        )
+                        ActionButton("清空", { onQuery("") }, primary = false)
+                    }
+                }
+            }
+        }
+        ProxyNodeRows(manager, runtime.nodes.filter { it.isGroup })
+    }
+}
+
+@Composable
+private fun ProxyNodeRows(manager: ProxyAcceleratorManager, nodes: List<ProxyNodeInfo>) {
+    val runtime = manager.runtime
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+    ) {
+        nodes.forEachIndexed { idx, node ->
+            if (idx > 0) SettingsDivider()
+            val selected = runtime.activeNode == node.name
+            val delayText = when {
+                node.isGroup && node.name == ClashConfigBuilder.AUTO_GROUP && runtime.resolvedAutoNode.isNotBlank() ->
+                    runtime.resolvedAutoNode
+                node.isGroup -> "策略组"
+                node.probeFailure != null -> node.probeFailure.label
+                node.delayMs == null && runtime.testingLatency -> "待测"
+                node.delayMs == null && runtime.latencyMessage != null -> "未测速"
+                node.delayMs == null -> node.type.ifBlank { "未测速" }
+                else -> "${node.delayMs} ms"
+            }
+            val delayColor = when {
+                node.isGroup -> Theme.Colors.Accent
+                node.probeFailure != null -> Theme.Colors.Muted
+                node.delayMs == null -> Theme.Colors.Secondary
+                node.delayMs < 300 -> if (Theme.isDark) Color(0xFF66E29B) else Color(0xFF15803D)
+                node.delayMs < 700 -> if (Theme.isDark) Color(0xFFFFC857) else Color(0xFFB45309)
+                else -> Color(0xFFFF8A80)
+            }
+            Row(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (selected) Theme.Colors.AccentSurface else Color.Transparent)
+                    .hapticClickable { manager.selectNode(node.name) }
+                    .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.Small),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+            ) {
+                Box(
+                    Modifier.size(8.dp)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(if (selected) Theme.Colors.Accent else Theme.Colors.Border),
+                )
+                AppText(
+                    node.name,
+                    style = if (selected) Theme.Type.Label else Theme.Type.Body,
+                    color = if (selected) Theme.Colors.Accent else Theme.Colors.Text,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                AppText(
+                    delayText,
+                    style = Theme.Type.NumericCaption,
+                    color = delayColor,
+                    maxLines = 1,
+                )
             }
         }
     }
