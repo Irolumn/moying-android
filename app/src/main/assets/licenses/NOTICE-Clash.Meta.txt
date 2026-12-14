@@ -9,7 +9,12 @@ Modified by Moying on 2026-12-13. The build restores the commented
 updateListeners(cfg.General, cfg.Listeners, force) call in
 hub/executor/executor.go for the standalone CLI. TUN remains disabled.
 
-Build instructions and exact source change
-https://github.com/Irolumn/moying-android/blob/v2.2.35/app/build.gradle.kts
+Modified by Moying on 2026-12-14. The standalone build omits gVisor,
+EasyTier, ZeroTier and Tailscale. The provider parser skips those nodes.
+The local controller only registers the authenticated routes used by Moying.
+
+Build instructions and exact source changes (GPL v3)
+https://github.com/Irolumn/moying-android/blob/v2.2.36/app/build.gradle.kts
+https://github.com/Irolumn/moying-android/tree/v2.2.36/app/moying-core
 Run ./gradlew :app:prepareMihomoCore with Go 1.21+ available.
 The executable is distributed without warranty under the included license.

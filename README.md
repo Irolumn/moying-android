@@ -93,7 +93,9 @@
 | JDK / JVM Target | `17` |
 | Compose BOM | `2024.12.01`（UI / Foundation / Runtime `1.7.6`） |
 | `minSdk` / `compileSdk` / `targetSdk` | `26` / `35` / `35` |
-| 内置代理内核（arm64-v8a） | [Clash.Meta · FlClash](https://github.com/chen08209/Clash.Meta/tree/fea29264f541cba170bb8b7dda84697aa1dbcc3b) · `fea29264` |
+| 墨映轻量内核（arm64-v8a） | 基于 [Clash.Meta · FlClash](https://github.com/chen08209/Clash.Meta/tree/fea29264f541cba170bb8b7dda84697aa1dbcc3b) · [定制源码](app/moying-core) |
+
+内置 Clash 仅在本机为墨映提供代理，保留节点选择、自动测速和故障转移。混合订阅会跳过 EasyTier、ZeroTier、Tailscale 以及明确指定 gVisor 的节点。普通 WireGuard 仍使用上游默认协议栈。如需这些组网能力，可在外部客户端启用，再将墨映切到 HTTP 或 SOCKS5 代理。
 
 首次构建请将 Go 1.21+ 加入 PATH，或用环境变量 `MOYING_GO` 指向 Go 可执行文件。Gradle 会获取固定提交的源码，使用 Go 1.27.5 交叉编译并校验 SHA-256。首次需要访问 GitHub 和 Go 模块源，后续会复用 Gradle 用户目录下的 `moying-flclash` 缓存。仅安装 APK 无需 Go 或其他客户端。详见[内核来源与许可](THIRD_PARTY_NOTICES.md)。
 

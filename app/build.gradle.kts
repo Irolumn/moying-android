@@ -10,9 +10,11 @@ plugins {
 
 // Build the standalone CLI from the requested FlClash fork, never a moving branch or a Flutter JNI library.
 val flClashCommit = "fea29264f541cba170bb8b7dda84697aa1dbcc3b"
-val flClashVersion = "FlClash-" + flClashCommit.take(8)
+val flClashVersion = "Moying-FlClash-" + flClashCommit.take(8)
+// No mesh networks or gVisor. The upstream default userspace stack still supports WireGuard.
+val flClashTags = "no_easytier,no_zerotier,no_tailscale"
 val flClashSourceSha256 = "98e20912b1fa36193a81a46a9c9fce06d40c9661f23f0b1a5e201d848e9d4812"
-val flClashElfSha256 = "b8bbbb41d1159da5a9153ce3849cd82f5a056fa749e2839b8b0b48f3ff97ad05"
+val flClashElfSha256 = "11d1b91ca0539d52ad0a68af40d2c13485102ccad62b8f1b8b34ea8c987b25b6"
 val flClashGo = "go1.27.5"
 val flClashBuildTime = "2026-11-21T05:28:09Z" // UTC timestamp of the pinned commit
 val generatedMihomoJniDir = layout.buildDirectory.dir("generated/mihomoJniLibs")
@@ -42,6 +44,13 @@ val prepareMihomoCore by tasks.registering {
     val goCommand = providers.environmentVariable("MOYING_GO").orElse("go")
     val offline = gradle.startParameter.isOffline
     val ops = objects.newInstance<CoreBuildOps>()
+    val profile = layout.projectDirectory.dir("moying-core")
+    val overlays = listOf("hub/route/moying_router.go", "hub/route/moying_router_test.go", "adapter/provider/moying_profile.go")
+    val testCore = providers.gradleProperty("testMoyingCore").orNull.toBoolean()
+    inputs.property("testCore", testCore)
+    inputs.files(overlays.map { profile.file(it) })
+    inputs.property("coreVersion", flClashVersion)
+    inputs.property("buildTags", flClashTags)
     inputs.property("revision", flClashCommit)
     inputs.property("sourceSha256", flClashSourceSha256)
     inputs.property("elfSha256", flClashElfSha256)
@@ -50,8 +59,9 @@ val prepareMihomoCore by tasks.registering {
     outputs.file(outFile)
     doLast {
         val target = outFile.get().asFile
-        val cached = cache.resolve("arm64-v8a-$flClashElfSha256.so")
-        if (!cached.isFile || sha256Of(cached) != flClashElfSha256) {
+        val profileKey = overlays.joinToString("") { sha256Of(profile.file(it).asFile).take(12) }
+        val cached = cache.resolve("arm64-v8a-$profileKey-$flClashElfSha256.so")
+        if (testCore || !cached.isFile || sha256Of(cached) != flClashElfSha256) {
             val archive = cache.resolve("$flClashCommit.zip")
             if (!archive.isFile || sha256Of(archive) != flClashSourceSha256) {
                 if (offline) throw GradleException("离线缓存中缺少 $flClashVersion 源码，请先联网构建一次")
@@ -74,11 +84,43 @@ val prepareMihomoCore by tasks.registering {
             // FlClash delegates listener startup to its Flutter host. Restore the CLI listener
             // in the extracted build copy only. Leave updateTun disabled.
             val core = sources.resolve("Clash.Meta-$flClashCommit")
-            val executor = core.resolve("hub/executor/executor.go")
-            val original = executor.readText()
+            fun patch(path: String, before: String, after: String) {
+                val file = core.resolve(path)
+                val original = file.readText()
+                check(before in original && original.indexOf(before) == original.lastIndexOf(before)) {
+                    "FlClash 源码不匹配，请核对 $path 的墨映适配"
+                }
+                file.writeText(original.replaceFirst(before, after))
+            }
             val call = "updateListeners(cfg.General, cfg.Listeners, force)"
-            check("//$call" in original) { "FlClash 启动代码已变更，请重新核对本地监听逻辑" }
-            executor.writeText(original.replaceFirst("//$call", call))
+            patch("hub/executor/executor.go", "//$call", call)
+            overlays.forEach { path ->
+                core.resolve(path).writeText(profile.file(path).asFile.readText().replace("\r\n", "\n"))
+            }
+            // Replace the general management router with the app's authenticated API subset.
+            val server = "hub/route/server.go"
+            val source = core.resolve(server).readText()
+            val start = source.indexOf("func router(")
+            val end = source.indexOf("func start(cfg *Config)")
+            check(start >= 0 && end > start) { "请核对 FlClash 控制器入口" }
+            patch(server, source.substring(start, end), "")
+            patch(server, "\t\"runtime/debug\"\n", "")
+            patch(server, "\t\"github.com/metacubex/chi/middleware\"\n", "")
+            // A disabled adapter must not invalidate the rest of a mixed subscription.
+            val loop = "for idx, mapping := range schema.Proxies {"
+            patch("adapter/provider/provider.go", loop, "$loop\n\t\t\t\tif moyingUnsupported(mapping) { continue }")
+            if (testCore) {
+                ops.processes.exec {
+                    workingDir(core)
+                    environment("GOTOOLCHAIN", flClashGo)
+                    environment("GOWORK", "off")
+                    environment("CGO_ENABLED", "0")
+                    environment("GOFLAGS", "")
+                    if (offline) environment("GOPROXY", "off")
+                    commandLine(goCommand.get(), "test", "-mod=readonly", "-trimpath", "-buildvcs=false",
+                        "-tags", flClashTags, "-run", "^TestMoying", "-v", "./hub/route")
+                }
+            }
             val binary = temporaryDir.resolve("libmihomo.so")
             val constants = "github.com/metacubex/mihomo/constant"
             val flags = "-s -w -buildid= -X $constants.Version=$flClashVersion -X $constants.BuildTime=$flClashBuildTime"
@@ -94,9 +136,10 @@ val prepareMihomoCore by tasks.registering {
                 environment("GOFLAGS", "")
                 if (offline) environment("GOPROXY", "off")
                 commandLine(goCommand.get(), "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
-                    "-tags", "with_gvisor", "-ldflags", flags, "-o", binary.absolutePath, ".")
+                    "-tags", flClashTags, "-ldflags", flags, "-o", binary.absolutePath, ".")
             }
-            if (sha256Of(binary) != flClashElfSha256) throw GradleException("FlClash ARM64 内核校验失败")
+            val actual = sha256Of(binary)
+            if (actual != flClashElfSha256) throw GradleException("墨映 ARM64 内核校验失败，实际 SHA-256 为 $actual")
             binary.copyTo(cached, overwrite = true)
         }
         cached.copyTo(target, overwrite = true)
@@ -111,8 +154,8 @@ android {
         applicationId = "com.moying.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 160
-        versionName = "2.2.35"
+        versionCode = 161
+        versionName = "2.2.36"
         buildConfigField("String", "CLASH_CORE_VERSION", "\"$flClashVersion\"")
         testInstrumentationRunner = "com.moying.app.SourceDeletionInstrumentation"
     }

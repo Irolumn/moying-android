@@ -1285,7 +1285,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                     )
 
                     withContext(Dispatchers.Main) {
-                        runtime = runtime.copy(statusText = "正在启动 $MIHOMO_BUNDLED_VERSION 并校验节点…")
+                        runtime = runtime.copy(statusText = "正在启动墨映轻量内核并校验节点…")
                     }
 
                     // 2. 启动全新候选进程并捕获其独立日志（旧进程此刻仍保持正常服务！）
@@ -1347,7 +1347,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                     if (realNodes.isEmpty()) {
                         throw ProxyOperationException(
                             ProxyFailureKind.CORE_START_FAILED,
-                            "订阅已加载但内核未识别出可用代理节点（可能节点协议过旧或已全部失效）",
+                            "没有可用节点。请检查订阅格式，若仅含组网或指定 gVisor 的节点，请改用外部代理。",
                         )
                     }
 
@@ -2054,7 +2054,8 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     companion object {
         private val SubscriptionUserAgents = listOf(
             "clash-verge/v2.2.0",
-            "ClashMeta/$MIHOMO_BUNDLED_VERSION",
+            // 保留订阅服务识别的上游版本格式，定制标识只用于本机校验。
+            "ClashMeta/${MIHOMO_BUNDLED_VERSION.removePrefix("Moying-")}",
             "v2rayN/6.60",
         )
         @Volatile private var instance: ProxyAcceleratorManager? = null

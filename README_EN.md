@@ -70,7 +70,8 @@ Built for Android engineers exploring custom Compose rendering without heavy thi
 ## Build from Source
 
 - **Toolchain**: JDK 17 · Kotlin & Compose Compiler `2.2.21` · AGP `8.7.3` · Gradle `8.9` · Compose BOM `2024.12.01` · `minSdk 26` / `compileSdk 35`
-- **Bundled proxy** · [Clash.Meta, FlClash branch at fea29264](https://github.com/chen08209/Clash.Meta/tree/fea29264f541cba170bb8b7dda84697aa1dbcc3b) for Android arm64. Put Go 1.21+ on PATH or point `MOYING_GO` to the executable. The first build needs GitHub and Go module access. Gradle pins Go 1.27.5, checks the source and binary SHA-256 hashes and caches the binary under `moying-flclash` in Gradle user home. APK users need no extra software. See [third-party notices](THIRD_PARTY_NOTICES.md).
+- **Bundled proxy** · [Moying's lightweight core](app/moying-core) for Android arm64 builds on [FlClash at fea29264](https://github.com/chen08209/Clash.Meta/tree/fea29264f541cba170bb8b7dda84697aa1dbcc3b). Mixed subscriptions skip EasyTier, ZeroTier, Tailscale and nodes requiring gVisor. WireGuard with its default stack remains available. For mesh networks, use an external HTTP or SOCKS5 proxy.
+- **Building the core** · Put Go 1.21+ on PATH or point `MOYING_GO` to the executable. The first build needs GitHub and Go module access. Gradle pins Go 1.27.5, checks the source and binary SHA-256 hashes and caches the binary under `moying-flclash` in Gradle user home. APK users need no extra software. See [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ```bash
 # macOS / Linux
