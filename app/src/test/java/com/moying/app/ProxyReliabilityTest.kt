@@ -1,6 +1,5 @@
 package com.moying.app
 
-import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -12,10 +11,12 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
 import java.net.InetAddress
-import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 class ProxyReliabilityTest {
     private val groups = listOf("自动测速", "故障转移").map { ProxyNodeInfo(it, "Selector", isGroup = true) }
@@ -94,23 +95,34 @@ class ProxyReliabilityTest {
 
     private fun withServer(test: suspend (String, AtomicInteger) -> Unit) {
         val count = AtomicInteger()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/") { exchange ->
-            count.incrementAndGet()
-            val status = when (exchange.requestHeaders.getFirst("User-Agent")) {
-                "expired" -> 410
-                "web" -> 406
-                else -> 200
+        val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val worker = thread(isDaemon = true) {
+            try {
+                while (!server.isClosed) {
+                    server.accept().use { socket ->
+                        socket.soTimeout = 2000
+                        count.incrementAndGet()
+                        val lines = socket.getInputStream().bufferedReader()
+                        val headers = generateSequence { lines.readLine() }.takeWhile { it.isNotEmpty() }.toList()
+                        val status = when {
+                            "User-Agent: expired" in headers -> "410 Gone"
+                            "User-Agent: web" in headers -> "406 Not Acceptable"
+                            else -> "200 OK"
+                        }
+                        val body = "proxies: []"
+                        val reply = "HTTP/1.1 $status\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+                        socket.getOutputStream().write(reply.toByteArray())
+                    }
+                }
+            } catch (closed: SocketException) {
+                if (!server.isClosed) throw closed
             }
-            val body = "proxies: []".toByteArray()
-            exchange.sendResponseHeaders(status, body.size.toLong())
-            exchange.responseBody.use { it.write(body) }
         }
-        server.start()
         try {
-            runBlocking { test("http://unit.invalid:${server.address.port}/test", count) }
+            runBlocking { test("http://unit.invalid:${server.localPort}/test", count) }
         } finally {
-            server.stop(0)
+            server.close()
+            worker.join(2000)
         }
     }
 
