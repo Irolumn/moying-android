@@ -1,9 +1,9 @@
 {
-  "versionName": "2.2.36",
-  "versionCode": 161,
-  "apkSize": 19369980,
-  "apkSha256": "05ecc8c76d2624a6cae1a3f6562a9856723775343e899256f5b60667598cb7e2",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.36/moying-2.2.36.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.36",
-  "notes": "## 墨映 2.2.36 · 轻量内核\n\n- 安装包从 27.17 MB 减至 19.37 MB，减少 28.7%。内核随安装包提供，无需额外下载。\n- 基于 FlClash 定制本机控制接口，保留节点选择、自动测速、故障转移和默认协议栈的 WireGuard。\n- 混合订阅会跳过 EasyTier、ZeroTier、Tailscale 及明确要求 gVisor 的节点，保留其他兼容节点。如需这些功能，请连接外部 HTTP 或 SOCKS5 代理。\n\n[上游版本](https://github.com/chen08209/Clash.Meta/tree/fea29264f541cba170bb8b7dda84697aa1dbcc3b) · [定制代码](https://github.com/Irolumn/moying-android/tree/v2.2.36/app/moying-core) · [构建与许可](https://github.com/Irolumn/moying-android/blob/v2.2.36/THIRD_PARTY_NOTICES.md)\n\n### 构建信息\n\n- versionCode  `161`\n- 源码提交  `9b6693652566bbadb7e4a8eb68acb17f3b28817d`\n- moying-2.2.36.apk  19369980 字节\n- APK SHA-256  `05ecc8c76d2624a6cae1a3f6562a9856723775343e899256f5b60667598cb7e2`"
+  "versionName": "2.2.37",
+  "versionCode": 162,
+  "apkSize": 19375488,
+  "apkSha256": "7e70f0624b9228dbfb5b67eb8faff5417b4eff173025b43034763df85d579a98",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.37/moying-2.2.37.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.37",
+  "notes": "## 墨映 2.2.37 · 网络加速\n- 节点列表取消 60 项截断，按需加载。自动测速和故障转移单独展示，大列表支持按名称或协议搜索。\n- 一键测速保留批量成功结果，分批补测所有漏测节点。进度和结果分别显示成功、超时、失败和待测数量，支持中途停止。\n- 订阅直连支持同一域名的多个地址。网络失败时尝试系统 DNS 和可用代理，单个链接整轮最多等待 30 秒。区分域名解析、连接、超时和订阅失效，网络错误提示隐藏订阅路径。\n\n### 构建信息\n- versionCode  162\n- 源码提交  fd7c4c3d44bbbc95cf5e2118a829fdf098b53cfe\n- moying-2.2.37.apk  19375488 字节\n- APK SHA-256  7e70f0624b9228dbfb5b67eb8faff5417b4eff173025b43034763df85d579a98"
 }
