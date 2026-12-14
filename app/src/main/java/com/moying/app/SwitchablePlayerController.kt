@@ -43,6 +43,8 @@ class SwitchablePlayerController(context: Context) : PlayerController {
     override val isCompleted: Boolean get() = delegate.isCompleted
     override val speed: Float get() = delegate.speed
     override val isBuffering: Boolean get() = delegate.isBuffering
+    override val waitingForConnection: Boolean get() = delegate.waitingForConnection
+    override val reconnectAttempt: Int get() = delegate.reconnectAttempt
     override val hasRenderedVideoFrame: Boolean get() = delegate.hasRenderedVideoFrame
     override val frameCommitVersion: Long get() = delegate.frameCommitVersion
     override val mainSurfaceAttached: Boolean get() = delegate.mainSurfaceAttached

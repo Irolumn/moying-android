@@ -58,6 +58,8 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
     currentUrl: String,
     isBuffering: Boolean,
     bufferingBytesPerSecond: Long,
+    waitingForConnection: Boolean,
+    reconnectAttempt: Int,
     currentEngine: PlaybackEngine,
     reducedMotion: Boolean,
     autoSwitching: Boolean = false,
@@ -75,7 +77,9 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
         val message = when {
             autoSwitching -> "线路异常，正在自动切换可用片源…"
             resolving -> "正在解析播放地址…"
+            waitingForConnection && resolutionError == null -> "网络已断开，联网后继续播放"
             error != null -> error
+            isBuffering && reconnectAttempt > 0 -> "正在重连 · 第 ${reconnectAttempt} 次"
             currentUrl.isBlank() -> "暂无可播放地址"
             isBuffering -> if (bufferingBytesPerSecond > 0L) {
                 "正在缓冲… ${formatSpeed(bufferingBytesPerSecond)}"

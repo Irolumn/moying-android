@@ -45,7 +45,7 @@ object NativePlayerRegression {
         PlaybackNetworkPreferences.write(isolated, false)
         val server = MediaOrigin(media)
         var activity: DebugPlaybackActivity? = null
-        var controller: AndroidPlayerController? = null
+        var controller: PlayerController? = null
         var assertions = 0
         val started = SystemClock.elapsedRealtime()
         fun assertThat(condition: Boolean, description: String) {
@@ -70,6 +70,70 @@ object NativePlayerRegression {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as DebugPlaybackActivity
             activity = host
             check(host.surfaceReady.await(4, TimeUnit.SECONDS)) { "Debug video surface did not become ready" }
+            if (args.getString("suite") == "playback-recovery") {
+                val summary = Bundle()
+                for (engine in listOf(PlaybackEngine.MEDIA3, PlaybackEngine.SYSTEM)) {
+                    val player: PlayerController = main {
+                        val p = if (engine == PlaybackEngine.MEDIA3) Media3PlayerController(isolated)
+                            else AndroidPlayerController(isolated)
+                        controller = p
+                        p.attachSurface(host.surfaceView.holder)
+                        p
+                    }
+                    fun startFault(name: String) {
+                        val before = server.requestCount
+                        server.rejectPlayback = true
+                        main { player.setDataSource(server.url("$engine-$name.mp4"), 4_000L) }
+                        waitFor("$engine retry $name", 10_000L) {
+                            check(player.errorMessage == null) { "$engine unexpected error: ${player.errorMessage}" }
+                            player.reconnectAttempt > 0
+                        }
+                        assertThat(server.requestCount > before, "$engine did not reach the local origin")
+                        assertThat(main { player.isBuffering && player.getPosition() >= 4_000L },
+                            "$engine lost intent or resume position on $name")
+                        server.rejectPlayback = false
+                    }
+                    startFault("recover")
+                    waitFor("$engine resumes from position", 15_000L) {
+                        player.isPlaying && player.getPosition() in 4_300L..9_000L
+                    }
+                    assertThat(main { player.playbackRequested && player.errorMessage == null },
+                        "$engine failed to recover")
+                    startFault("pause")
+                    main { player.pause() }
+                    Thread.sleep(1_600L)
+                    assertThat(main { !player.playbackRequested && !player.isPlaying && !player.isBuffering },
+                        "$engine retry overrode pause")
+                    startFault("switch")
+                    val replacement = server.url("$engine-replacement.mp4")
+                    main { player.setDataSource(replacement, 1_000L) }
+                    waitFor("$engine replacement starts", 12_000L) { player.isPlaying && player.getPosition() > 1_200L }
+                    val instanceField = if (engine == PlaybackEngine.MEDIA3) "exoPlayer" else "player"
+                    val (decoder, position) = main { checkNotNull(field(player, instanceField)) to player.getPosition() }
+                    assertThat(position < 4_000L, "$engine inherited the previous position: $position")
+                    Thread.sleep(1_500L)
+                    // Check the actual episode and decoder across the old retry deadline. Device clocks can drift.
+                    assertThat(main {
+                        field(player, "source") == replacement && field(player, instanceField) === decoder &&
+                            field(player, "retryTask") == null && player.reconnectAttempt == 0
+                    }, "$engine stale retry replaced the new episode")
+                    waitFor("$engine replacement keeps playing", 4_000L) {
+                        player.isPlaying && player.getPosition() > position + 500L
+                    }
+                    main { player.setDataSource(server.url("$engine-missing.mp4"), 0L) }
+                    waitFor("$engine missing file", 8_000L) {
+                        check(player.reconnectAttempt == 0) { "$engine retried 404" }
+                        player.errorMessage != null
+                    }
+                    assertThat(main { player.errorMessage?.contains("404") == true && !player.isBuffering },
+                        "$engine did not report the original status")
+                    main { player.release(); controller = null }
+                    summary.putString(engine.name, "resume, pause, episode change and 404 passed")
+                    instrumentation.sendStatus(0, Bundle().apply { putString("stream", "\n$engine recovery passed\n") })
+                }
+                summary.putInt("assertions", assertions)
+                return summary
+            }
             val firstUrl = server.url("first.mp4")
             val nextUrl = server.url("next.mp4")
             main {
@@ -79,7 +143,7 @@ object NativePlayerRegression {
                 controller!!.prepare(90_000L, 0L)
                 controller!!.play()
             }
-            val player = checkNotNull(controller)
+            val player = controller as AndroidPlayerController
             waitFor("first playback advances") { player.getPosition() >= 600L && player.isPlaying }
             val firstFrameMillis = SystemClock.elapsedRealtime() - started
             assertThat(main { field(player, "sourceCacheKey") == ContentCacheKey.fallback(firstUrl) }, "Legacy data source must forward to a real fallback content identity")
@@ -160,6 +224,7 @@ object NativePlayerRegression {
         private val sockets = ConcurrentHashMap.newKeySet<Socket>()
         val pausedRequestStarted = CountDownLatch(1)
         val releasePausedResponse = CountDownLatch(1)
+        @Volatile var rejectPlayback = false
         @Volatile var requestCount = 0
             private set
         private val acceptor = Thread({
@@ -188,6 +253,14 @@ object NativePlayerRegression {
                 headers[line.substringBefore(':').lowercase()] = line.substringAfter(':').trim()
             }
             synchronized(this) { requestCount++ }
+            if (request[1].substringBefore('?').endsWith("-missing.mp4")) {
+                socket.getOutputStream().write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                return
+            }
+            if (rejectPlayback) {
+                socket.getOutputStream().write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                return
+            }
             if (request[1].substringBefore('?') == "/paused.mp4") {
                 pausedRequestStarted.countDown()
                 if (!releasePausedResponse.await(5, TimeUnit.SECONDS)) return

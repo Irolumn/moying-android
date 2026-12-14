@@ -24,6 +24,8 @@ interface PlayerController {
     val isCompleted: Boolean get() = false
     val speed: Float
     val isBuffering: Boolean get() = false
+    val waitingForConnection: Boolean get() = false
+    val reconnectAttempt: Int get() = 0
     /** 当前媒体是否已在画布上渲染出有效视频帧；首帧出现前可用海报平滑承接，避免黑屏闪断。 */
     val hasRenderedVideoFrame: Boolean get() = isPlaying && !isBuffering
     /** 画布新帧渲染或 Seek 完成递增序号，用于暂停态慢速跳转后精确触发视频折射补采。 */

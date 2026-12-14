@@ -1067,7 +1067,14 @@ fun PlayerScreen(
             }
         }
     }
+    // A disconnected device cannot reach an alternative either. Cancel any in-flight
+    // source search when a local retry, pause or a connectivity change takes priority.
+    val waitingForConnection = controller.waitingForConnection
+    val reconnectAttempt = controller.reconnectAttempt
+    val canSwitchAfterFailure = !waitingForConnection && reconnectAttempt == 0 &&
+        (effectiveResolutionError != null || controller.playbackRequested)
     suspend fun runAutoFailover(reasonLabel: String) {
+        if (!canSwitchAfterFailure) return
         if (appearance?.autoSwitchSource != true || !activeNow.value || pipMode || routesOverride != null || autoSwitchingSource) return
         val nowElapsed = SystemClock.elapsedRealtime()
         if (!failoverTracker.canTrigger(nowElapsed)) return
@@ -1140,7 +1147,8 @@ fun PlayerScreen(
         }
     }
     // 故障触发 1：解析或播放报错时延迟 1.4 秒自动尝试换源并恢复进度。
-    LaunchedEffect(effectiveResolutionError, controller.errorMessage, playbackKey, active, appearance?.autoSwitchSource, autoSwitchCancelToken, resolving, pipMode) {
+    LaunchedEffect(effectiveResolutionError, controller.errorMessage, playbackKey, active, appearance?.autoSwitchSource, autoSwitchCancelToken, resolving, pipMode, canSwitchAfterFailure) {
+        if (!canSwitchAfterFailure) return@LaunchedEffect
         val err = effectiveResolutionError ?: controller.errorMessage
         if (!active || pipMode || resolving || err == null || appearance?.autoSwitchSource != true || autoSwitchCancelToken != 0) return@LaunchedEffect
         delay(maxOf(AutoSourceFailoverTracker.ErrorTriggerDelayMillis, failoverTracker.remainingCooldown(SystemClock.elapsedRealtime())))
@@ -1149,16 +1157,21 @@ fun PlayerScreen(
         }
     }
     // 故障触发 2：连续缓冲卡顿超过 12 秒且进度未推进时自动尝试换源。
-    LaunchedEffect(controller.isBuffering, controller.isPlaying, controller.playbackRequested, playbackKey, active, appearance?.autoSwitchSource, autoSwitchCancelToken, resolving, pipMode, effectiveResolutionError, controller.errorMessage) {
+    LaunchedEffect(controller.isBuffering, controller.isPlaying, controller.playbackRequested, playbackKey, active, appearance?.autoSwitchSource, autoSwitchCancelToken, resolving, pipMode, effectiveResolutionError, controller.errorMessage, canSwitchAfterFailure) {
+        if (!canSwitchAfterFailure) return@LaunchedEffect
         if (!active || pipMode || resolving || appearance?.autoSwitchSource != true || autoSwitchCancelToken != 0) return@LaunchedEffect
         if (!controller.playbackRequested || !controller.isBuffering || controller.isPlaying) return@LaunchedEffect
         if (effectiveResolutionError != null || controller.errorMessage != null) return@LaunchedEffect
-        val startPos = controller.getPosition()
-        delay(AutoSourceFailoverTracker.StallThresholdMillis)
-        if (activeNow.value && controller.playbackRequested && controller.isBuffering && !controller.isPlaying &&
-            controller.getPosition() <= startPos + 500L
-        ) {
-            runAutoFailover("持续卡顿")
+        while (activeNow.value && controller.playbackRequested && controller.isBuffering && !controller.isPlaying) {
+            val startPos = controller.getPosition()
+            val startBuffered = controller.bufferedPosition
+            delay(maxOf(AutoSourceFailoverTracker.StallThresholdMillis, failoverTracker.remainingCooldown(SystemClock.elapsedRealtime())))
+            if (!controller.waitingForConnection && controller.reconnectAttempt == 0 &&
+                controller.isBuffering && !controller.isPlaying && controller.playbackRequested &&
+                controller.getPosition() <= startPos + 500L && controller.bufferedPosition <= startBuffered) {
+                runAutoFailover("持续卡顿")
+                break
+            }
         }
     }
     DisposableEffect(movie.id, playbackOwner, active) {
@@ -1380,6 +1393,8 @@ fun PlayerScreen(
                 currentUrl = currentUrl,
                 isBuffering = controller.isBuffering,
                 bufferingBytesPerSecond = controller.bufferingBytesPerSecond,
+                waitingForConnection = waitingForConnection,
+                reconnectAttempt = reconnectAttempt,
                 currentEngine = controller.engine,
                 reducedMotion = reducedMotion,
                 autoSwitching = autoSwitchingSource,

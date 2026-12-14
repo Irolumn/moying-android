@@ -9,9 +9,6 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.PlaybackParams
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -83,7 +80,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     private var awaitingResumeSeek = false
     private var queuedSeekPosition: Long? = null
     private var nativeBuffering = false
-    private var playRequested = false
+    private var playRequested by mutableStateOf(false)
     private var bufferedPercent = 0
     private var resumePosition = Playback.Start
     private var durationHint = Playback.Start
@@ -92,7 +89,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     private var watchdogTask: Runnable? = null
     private var frameReadyFallbackTask: Runnable? = null
     private var sourceGeneration = 0L
-    private var automaticRetries = 0
+    private var automaticRetries by mutableStateOf(0)
     private var desiredNextSource = ""
     private var preloadRetryAt = 0L
     private var preloadFailures = 0
@@ -102,19 +99,13 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     private var waitingForNetworkRecovery = false
     private var networkRecoveryTask: Runnable? = null
     private var lastNetworkRecoveryAt = -PlaybackRecoveryTuning.NetworkRecoveryCooldownMillis
-    private var networkCallbackRegistered = false
-    private val connectivity = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        private var usableNetwork: Network? = null
-        override fun onAvailable(network: Network) { scheduleNetworkRecovery() }
-        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            val usable = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            if (usable && usableNetwork != network) { usableNetwork = network; scheduleNetworkRecovery() }
-            else if (!usable && usableNetwork == network) usableNetwork = null
-        }
-        override fun onLost(network: Network) { if (usableNetwork == network) usableNetwork = null }
-    }
+    private val network = PlaybackNetworkMonitor(context, recoveryHandler, ::scheduleNetworkRecovery)
+    private var networkStream = false
+    private val disconnected get() = networkStream && network.offline
+    override val waitingForConnection: Boolean
+        get() = playRequested && disconnected && (isBuffering || (waitingForNetworkRecovery && errorMessage != null))
+    override val reconnectAttempt: Int get() = if (playRequested && isBuffering) automaticRetries else 0
+
     private var playbackSpeed by mutableFloatStateOf(Playback.DefaultSpeed)
     private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val audioAttributes: AudioAttributes = AudioAttributes.Builder()
@@ -322,6 +313,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         sourceGeneration++
         cancelNetworkRecovery()
         waitingForNetworkRecovery = false
+        lastNetworkRecoveryAt = -PlaybackRecoveryTuning.NetworkRecoveryCooldownMillis
         stablePlaybackSince = 0L
         lastAdvanceAt = 0L
         automaticRetries = 0
@@ -346,6 +338,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         preloadFailures = 0
         releasePlayer()
         source = nextSource
+        networkStream = isNetworkStream(nextSource)
         sourceCacheKey = contentKey
         sourceHeaders = requestHeaders
         resumePosition = startMillis.coerceAtLeast(Playback.Start)
@@ -555,12 +548,13 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             false
         }
         current.setOnErrorListener { active, what, extra ->
-            if (player === active) fail(
-                "片源暂时无法播放（$what/$extra）",
-                recoverable = extra == MediaPlayer.MEDIA_ERROR_IO || extra == MediaPlayer.MEDIA_ERROR_TIMED_OUT ||
-                    what == MediaPlayer.MEDIA_ERROR_IO || what == MediaPlayer.MEDIA_ERROR_TIMED_OUT,
-            )
-            else preloaded?.takeIf { it.player === active }?.let { next ->
+            if (player === active) {
+                if (!handleInitialHttpFailure()) fail(
+                    "片源暂时无法播放（$what/$extra）",
+                    recoverable = extra == MediaPlayer.MEDIA_ERROR_IO || extra == MediaPlayer.MEDIA_ERROR_TIMED_OUT ||
+                        what == MediaPlayer.MEDIA_ERROR_IO || what == MediaPlayer.MEDIA_ERROR_TIMED_OUT,
+                )
+            } else preloaded?.takeIf { it.player === active }?.let { next ->
                 // 解码预准备失败不取消磁盘续缓存；下一次切集重新创建解码实例。
                 failPreload(next)
             }
@@ -574,6 +568,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         runCatching {
             cancelWatchdog()
             prepared = true
+            waitingForNetworkRecovery = false
             ready.setVolume(1f, 1f)
             applyOutputSurface(ready)
             updateVideoSize(ready.videoWidth, ready.videoHeight)
@@ -725,6 +720,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     override fun pause() {
         captureConfirmedProgress()
         playRequested = false
+        waitingForNetworkRecovery = false
         cancelNetworkRecovery()
         cancelRetry()
         cancelWatchdog()
@@ -826,6 +822,12 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         stablePlaybackSince = 0L
         releasePreload(clearCache = false)
         releasePlayer()
+        if (recoverable && playRequested && disconnected) {
+            errorMessage = null
+            isBuffering = hasOutputSurface
+            syncCacheState()
+            return
+        }
         if (recoverable && playRequested && source.isNotBlank() && automaticRetries < PlaybackRecoveryTuning.MaxAutomaticRetries) {
             automaticRetries++
             errorMessage = null
@@ -835,7 +837,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             retry = Runnable {
                 if (retryTask !== retry) return@Runnable
                 retryTask = null
-                if (sourceGeneration == generation && playRequested && hasOutputSurface) openSource()
+                if (sourceGeneration == generation && playRequested && hasOutputSurface && !disconnected) openSource()
             }
             retryTask = retry
             recoveryHandler.postDelayed(retry, PlaybackRecoveryTuning.RetryDelayMillis * automaticRetries)
@@ -843,33 +845,44 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         syncCacheState()
     }
 
+    private fun handleInitialHttpFailure(): Boolean {
+        if (prepared) return false
+        val status = streamCache?.initialPlaybackError(source, sourceHeaders) ?: return false
+        fail("片源服务器返回 HTTP $status，请重试或换源", recoverable = retryablePlaybackStatus(status))
+        return true
+    }
+
     /** 输入：当前等待网络的实例；输出：准备/续播/再缓冲超时后有界重连，旧集定时器无效。 */
     private fun armNetworkWatchdog(current: MediaPlayer) {
         cancelWatchdog()
         if (!playRequested || !hasOutputSurface) return
         val generation = sourceGeneration
+        val deadline = SystemClock.elapsedRealtime() + PlaybackRecoveryTuning.NetworkWaitMillis
         lateinit var watchdog: Runnable
         watchdog = Runnable {
             if (watchdogTask !== watchdog) return@Runnable
             watchdogTask = null
-            if (sourceGeneration == generation && player === current && playRequested &&
-                (!prepared || awaitingResumeSeek || nativeBuffering)) {
+            if (sourceGeneration != generation || player !== current || !playRequested ||
+                (prepared && !awaitingResumeSeek && !nativeBuffering)) return@Runnable
+            if (handleInitialHttpFailure()) return@Runnable
+            val remaining = deadline - SystemClock.elapsedRealtime()
+            if (remaining <= 0L) {
                 fail("片源连接超时，已保留观看进度，请重试或换源", recoverable = true)
+                return@Runnable
             }
+            watchdogTask = watchdog
+            recoveryHandler.postDelayed(watchdog, if (prepared) remaining else minOf(remaining, 1_000L))
         }
         watchdogTask = watchdog
-        recoveryHandler.postDelayed(watchdog, PlaybackRecoveryTuning.NetworkWaitMillis)
+        recoveryHandler.postDelayed(watchdog, if (prepared) PlaybackRecoveryTuning.NetworkWaitMillis else 1_000L)
     }
 
-    private fun ensureNetworkCallback() {
-        if (networkCallbackRegistered) return
-        runCatching { connectivity.registerDefaultNetworkCallback(networkCallback, recoveryHandler) }
-            .onSuccess { networkCallbackRegistered = true }
-    }
+    private fun ensureNetworkCallback() = network.start()
 
     /** 系统恢复可用网络时只恢复仍有播放意愿的等待会话，暂停或旧集不能被唤醒。 */
     private fun scheduleNetworkRecovery() {
-        fun needsRecovery() = (waitingForNetworkRecovery || nativeBuffering) &&
+        fun needsRecovery() = networkStream && !disconnected && !pausedByAudioFocus &&
+            (waitingForNetworkRecovery || nativeBuffering || (isBuffering && !prepared)) &&
             (player == null || !prepared || nativeBuffering || awaitingResumeSeek || errorMessage != null)
         if (!playRequested || !hasOutputSurface || !needsRecovery()) return
         cancelNetworkRecovery()
@@ -1054,8 +1067,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         sourceGeneration++
         playRequested = false
         cancelNetworkRecovery()
-        if (networkCallbackRegistered) runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
-        networkCallbackRegistered = false
+        network.stop()
         waitingForNetworkRecovery = false
         automaticRetries = 0
         releasePlayer()

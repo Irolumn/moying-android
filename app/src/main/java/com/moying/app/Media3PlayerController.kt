@@ -1,9 +1,6 @@
 package com.moying.app
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -37,6 +34,8 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -78,10 +77,10 @@ class Media3PlayerController(context: Context) : PlayerController {
     private var desiredNextHeaders = emptyMap<String, String>()
     private var resumePosition = Playback.Start
     private var durationHint = Playback.Start
-    private var playRequested = false
+    private var playRequested by mutableStateOf(false)
     private var completed = false
     private var sourceGeneration = 0L
-    private var automaticRetries = 0
+    private var automaticRetries by mutableStateOf(0)
     private var decoderRecoveryAttempted = false
     private var triedAlternateContainer = false
     private var usingHls = false
@@ -96,19 +95,14 @@ class Media3PlayerController(context: Context) : PlayerController {
     private var livePlayingFlag = false
     private var retryTask: Runnable? = null
     private var networkRecoveryTask: Runnable? = null
-    private var networkCallbackRegistered = false
-    private val connectivity = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        private var usableNetwork: Network? = null
-        override fun onAvailable(network: Network) { scheduleNetworkRecovery() }
-        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            val usable = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            if (usable && usableNetwork != network) { usableNetwork = network; scheduleNetworkRecovery() }
-            else if (!usable && usableNetwork == network) usableNetwork = null
-        }
-        override fun onLost(network: Network) { if (usableNetwork == network) usableNetwork = null }
-    }
+    private val network = PlaybackNetworkMonitor(appContext, handler, ::scheduleNetworkRecovery)
+    private val stallClock = PlaybackStallClock()
+    private var stallTask: Runnable? = null
+    private var networkStream = false
+    private val disconnected get() = networkStream && network.offline
+    override val waitingForConnection: Boolean
+        get() = playRequested && disconnected && (isBuffering || (waitingForNetworkRecovery && errorMessage != null))
+    override val reconnectAttempt: Int get() = if (playRequested && isBuffering) automaticRetries else 0
 
     private var playbackSpeed by mutableFloatStateOf(Playback.DefaultSpeed)
     override val engine: PlaybackEngine = PlaybackEngine.MEDIA3
@@ -179,6 +173,7 @@ class Media3PlayerController(context: Context) : PlayerController {
                     isPlaying = false
                     livePlayingFlag = false
                     waitingForNetworkRecovery = playRequested
+                    watchProgress()
                     stablePlaybackSince = 0L
                     syncCacheState()
                     if (isBuffering) runCatching { streamCache?.setNext("") }
@@ -192,6 +187,7 @@ class Media3PlayerController(context: Context) : PlayerController {
                     isPlaying = active.isPlaying
                     livePlayingFlag = isPlaying
                     waitingForNetworkRecovery = false
+                    cancelNetworkRecovery()
                     frameCommitVersion++
                     syncCacheState()
                 }
@@ -204,12 +200,16 @@ class Media3PlayerController(context: Context) : PlayerController {
                     isPlaying = false
                     livePlayingFlag = false
                     playRequested = false
+                    waitingForNetworkRecovery = false
+                    stopWatchingProgress()
+                    cancelNetworkRecovery()
                     syncCacheState()
                 }
                 Player.STATE_IDLE -> {
                     isPlaying = false
                     livePlayingFlag = false
-                    isBuffering = false
+                    // Media3 dispatches IDLE after onPlayerError. Preserve the pending retry UI.
+                    isBuffering = playRequested && waitingForNetworkRecovery && errorMessage == null && hasOutputSurface
                 }
             }
         }
@@ -218,6 +218,7 @@ class Media3PlayerController(context: Context) : PlayerController {
             isPlaying = playing
             livePlayingFlag = playing
             if (playing) {
+                watchProgress()
                 isBuffering = false
                 completed = false
                 isCompleted = false
@@ -233,6 +234,10 @@ class Media3PlayerController(context: Context) : PlayerController {
                 )
             ) {
                 playRequested = false
+                waitingForNetworkRecovery = false
+                cancelRetry()
+                cancelNetworkRecovery()
+                stopWatchingProgress()
                 isBuffering = false
             }
         }
@@ -403,7 +408,8 @@ class Media3PlayerController(context: Context) : PlayerController {
             }
             if (playRequested) {
                 current.playWhenReady = true
-                if (current.playbackState == Player.STATE_IDLE) current.prepare()
+                if (current.playbackState == Player.STATE_IDLE && retryTask == null && errorMessage == null) current.prepare()
+                watchProgress()
             }
         }
     }
@@ -425,7 +431,8 @@ class Media3PlayerController(context: Context) : PlayerController {
             }
             if (playRequested) {
                 current.playWhenReady = true
-                if (current.playbackState == Player.STATE_IDLE) current.prepare()
+                if (current.playbackState == Player.STATE_IDLE && retryTask == null && errorMessage == null) current.prepare()
+                watchProgress()
             }
         }
     }
@@ -439,6 +446,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         mainSurfaceAttached = false
         if (holder == null) this.outputSurface = null
         if (this.outputSurface == null) {
+            stopWatchingProgress()
             exoPlayer?.let { current ->
                 current.playWhenReady = false
                 if (detachedHolder != null) runCatching { current.clearVideoSurfaceHolder(detachedHolder) }
@@ -461,6 +469,7 @@ class Media3PlayerController(context: Context) : PlayerController {
             mainSurfaceAttached = false
         }
         if (this.holder == null) {
+            stopWatchingProgress()
             exoPlayer?.let { current ->
                 current.playWhenReady = false
                 if (detachedSurface != null) runCatching { current.clearVideoSurface(detachedSurface) }
@@ -485,9 +494,11 @@ class Media3PlayerController(context: Context) : PlayerController {
     override fun setDataSource(url: String, startMillis: Long, contentKey: String, headers: Map<String, String>) {
         captureConfirmedProgress()
         sourceGeneration++
+        stopWatchingProgress()
         cancelRetry()
         cancelNetworkRecovery()
         waitingForNetworkRecovery = false
+        lastNetworkRecoveryAt = -Media3RecoveryTuning.NetworkRecoveryCooldownMillis
         stablePlaybackSince = 0L
         automaticRetries = 0
         decoderRecoveryAttempted = false
@@ -497,6 +508,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         val requestHeaders = MediaRequestHeaders.normalize(headers)
         releasePreload()
         source = nextSource
+        networkStream = isNetworkStream(nextSource)
         sourceCacheKey = contentKey
         sourceHeaders = requestHeaders
         resumePosition = startMillis.coerceAtLeast(Playback.Start)
@@ -575,7 +587,7 @@ class Media3PlayerController(context: Context) : PlayerController {
             resumePosition = Playback.Start
         }
         val current = exoPlayer
-        if (errorMessage != null || current == null) {
+        if (errorMessage != null || current == null || current.playerError != null) {
             errorMessage = null
             automaticRetries = 0
             decoderRecoveryAttempted = false
@@ -592,12 +604,18 @@ class Media3PlayerController(context: Context) : PlayerController {
         if (hasOutputSurface) {
             applyOutputSurface(current)
             current.playWhenReady = true
+            isBuffering = current.playbackState == Player.STATE_BUFFERING
+            waitingForNetworkRecovery = isBuffering
+            watchProgress()
         }
     }
 
     override fun pause() {
         captureConfirmedProgress()
         cancelRetry()
+        cancelNetworkRecovery()
+        stopWatchingProgress()
+        waitingForNetworkRecovery = false
         playRequested = false
         isBuffering = false
         isPlaying = false
@@ -611,6 +629,9 @@ class Media3PlayerController(context: Context) : PlayerController {
             positionMillis.coerceIn(Playback.Start, maxDuration)
         } else positionMillis.coerceAtLeast(Playback.Start)
         resumePosition = target
+        stallClock.reset()
+        stablePlaybackSince = 0L
+        lastObservedPosition = target
         completed = false
         isCompleted = false
         val current = exoPlayer ?: return
@@ -629,7 +650,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         val current = exoPlayer
         if (current != null && current.playbackState != Player.STATE_IDLE) {
             val pos = current.currentPosition
-            if (pos >= Playback.Start) {
+            if (pos >= resumePosition) {
                 resumePosition = pos
                 updateDurationFrom(current)
                 updateBufferedFrom(current)
@@ -666,8 +687,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         playRequested = false
         cancelRetry()
         cancelNetworkRecovery()
-        if (networkCallbackRegistered) runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
-        networkCallbackRegistered = false
+        network.stop()
         waitingForNetworkRecovery = false
         automaticRetries = 0
         releaseExoPlayer()
@@ -688,6 +708,8 @@ class Media3PlayerController(context: Context) : PlayerController {
 
     private fun openSource(forceContainer: Boolean?) {
         if (source.isBlank()) return
+        stopWatchingProgress()
+        cancelNetworkRecovery()
         cancelRetry()
         val generation = sourceGeneration
         val proxiedUrl = try {
@@ -717,6 +739,15 @@ class Media3PlayerController(context: Context) : PlayerController {
                 .createMediaSource(mediaItem)
         } else {
             ProgressiveMediaSource.Factory(dataSourceFactory)
+                // Bound internal retries before the controller can report and recover the failure.
+                .setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy(2) {
+                    override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                        if (!retryablePlaybackError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, info.exception)) {
+                            return C.TIME_UNSET
+                        }
+                        return super.getRetryDelayMsFor(info)
+                    }
+                })
                 .createMediaSource(mediaItem)
         }
         applyOutputSurface(current)
@@ -724,6 +755,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         current.setMediaSource(mediaSource, resumePosition.coerceAtLeast(Playback.Start))
         current.playWhenReady = playRequested && hasOutputSurface
         current.prepare()
+        watchProgress()
     }
 
     private fun ensureExoPlayer(): ExoPlayer {
@@ -785,9 +817,13 @@ class Media3PlayerController(context: Context) : PlayerController {
             openSource(forceContainer = usingHls)
             return
         }
-        val ioRecoverable = error.errorCode in 2000..2999
+        val ioRecoverable = retryablePlaybackError(error.errorCode, error)
+        val http = generateSequence<Throwable>(error) { it.cause }.take(10)
+            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
         val message = when {
-            error.errorCode in 2000..2999 -> "片源网络连接中断，请重试或换源"
+            http != null -> "片源服务器返回 HTTP ${http.responseCode}，请重试或换源"
+            ioRecoverable -> "片源网络连接中断，请重试或换源"
+            error.errorCode in 2000..2999 -> "无法读取当前片源，请检查地址或换源"
             error.errorCode in 4000..4999 -> "当前设备 Media3 解码异常，可切至系统内核续播"
             else -> "片源暂时无法播放（Media3/${error.errorCode}）"
         }
@@ -805,25 +841,72 @@ class Media3PlayerController(context: Context) : PlayerController {
     }
 
     private fun fail(message: String, recoverable: Boolean) {
+        stopWatchingProgress()
+        cancelRetry()
+        cancelNetworkRecovery()
+        stablePlaybackSince = 0L
         isPlaying = false
         isBuffering = false
-        if (recoverable && playRequested && hasOutputSurface && automaticRetries < Media3RecoveryTuning.MaxAutomaticRetries) {
-            automaticRetries++
-            waitingForNetworkRecovery = true
+        waitingForNetworkRecovery = recoverable && playRequested
+        if (waitingForNetworkRecovery && hasOutputSurface &&
+            (disconnected || automaticRetries < Media3RecoveryTuning.MaxAutomaticRetries)) {
+            errorMessage = null
             isBuffering = true
+            syncCacheState()
+            if (disconnected) return
+            automaticRetries++
             val generation = sourceGeneration
             val delayMillis = Media3RecoveryTuning.RetryDelayMillis * automaticRetries
-            cancelRetry()
             retryTask = Runnable {
-                if (sourceGeneration == generation && playRequested && hasOutputSurface) {
-                    openSource(forceContainer = null)
+                retryTask = null
+                if (sourceGeneration == generation && playRequested && hasOutputSurface && !disconnected) {
+                    openSource(forceContainer = usingHls)
                 }
             }.also { handler.postDelayed(it, delayMillis) }
             return
         }
         errorMessage = message
-        waitingForNetworkRecovery = recoverable && playRequested
         syncCacheState()
+    }
+
+    // A stalled loader can stay in BUFFERING indefinitely without dispatching an error.
+    // Sample independently of the Compose screen so full screen and floating playback also recover.
+    private fun watchProgress() {
+        val current = exoPlayer ?: return
+        if (!playRequested || !hasOutputSurface || stallTask != null || retryTask != null) return
+        val generation = sourceGeneration
+        val tick = object : Runnable {
+            override fun run() {
+                if (stallTask !== this) return
+                if (generation != sourceGeneration || current !== exoPlayer || !playRequested ||
+                    !hasOutputSurface || completed || errorMessage != null) {
+                    stopWatchingProgress()
+                    return
+                }
+                val loading = current.playbackState == Player.STATE_BUFFERING
+                if (!loading && !current.isPlaying) {
+                    stopWatchingProgress()
+                    return
+                }
+                captureConfirmedProgress()
+                updateBufferedFrom(current)
+                observeStablePlayback()
+                if (stallClock.stalled(SystemClock.elapsedRealtime(), current.currentPosition, current.bufferedPosition, loading)) {
+                    releaseExoPlayer()
+                    fail("播放暂时停滞，已保留观看进度，请重试或换源", recoverable = true)
+                    return
+                }
+                handler.postDelayed(this, 2_000L)
+            }
+        }
+        stallTask = tick
+        handler.post(tick)
+    }
+
+    private fun stopWatchingProgress() {
+        stallTask?.let(handler::removeCallbacks)
+        stallTask = null
+        stallClock.reset()
     }
 
     private fun observeStablePlayback() {
@@ -861,7 +944,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         val current = exoPlayer ?: return
         if (current.playbackState != Player.STATE_IDLE) {
             val pos = current.currentPosition
-            if (pos > Playback.Start) resumePosition = pos
+            if (pos >= resumePosition) resumePosition = pos
         }
     }
 
@@ -876,28 +959,24 @@ class Media3PlayerController(context: Context) : PlayerController {
         bufferingBytesPerSecond = if (playRequested && isBuffering) cache.playbackBytesPerSecond() else 0L
     }
 
-    private fun ensureNetworkCallback() {
-        if (networkCallbackRegistered) return
-        networkCallbackRegistered = runCatching {
-            connectivity.registerDefaultNetworkCallback(networkCallback)
-            true
-        }.getOrDefault(false)
-    }
+    private fun ensureNetworkCallback() = network.start()
 
     private fun scheduleNetworkRecovery() {
-        val now = SystemClock.elapsedRealtime()
-        if (!waitingForNetworkRecovery || !playRequested || !hasOutputSurface) return
-        if (now - lastNetworkRecoveryAt < Media3RecoveryTuning.NetworkRecoveryCooldownMillis) return
-        lastNetworkRecoveryAt = now
+        fun needed() = networkStream && !disconnected && waitingForNetworkRecovery &&
+            playRequested && hasOutputSurface && !completed
+        if (!needed()) return
         cancelNetworkRecovery()
         val generation = sourceGeneration
+        val delay = maxOf(Media3RecoveryTuning.NetworkRecoveryDelayMillis,
+            lastNetworkRecoveryAt + Media3RecoveryTuning.NetworkRecoveryCooldownMillis - SystemClock.elapsedRealtime())
         networkRecoveryTask = Runnable {
-            if (sourceGeneration == generation && waitingForNetworkRecovery && playRequested && hasOutputSurface) {
-                automaticRetries = 0
-                errorMessage = null
-                openSource(forceContainer = null)
-            }
-        }.also { handler.postDelayed(it, Media3RecoveryTuning.NetworkRecoveryDelayMillis) }
+            networkRecoveryTask = null
+            if (sourceGeneration != generation || !needed()) return@Runnable
+            lastNetworkRecoveryAt = SystemClock.elapsedRealtime()
+            captureConfirmedProgress()
+            automaticRetries = 0
+            openSource(forceContainer = usingHls)
+        }.also { handler.postDelayed(it, delay) }
     }
 
     private fun cancelRetry() {
@@ -911,6 +990,8 @@ class Media3PlayerController(context: Context) : PlayerController {
     }
 
     private fun releaseExoPlayer() {
+        stopWatchingProgress()
+        cancelNetworkRecovery()
         cancelRetry()
         val old = exoPlayer
         exoPlayer = null

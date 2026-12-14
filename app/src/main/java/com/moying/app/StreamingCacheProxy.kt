@@ -147,6 +147,8 @@ internal class StreamingCacheProxy(
         @Volatile var mediaDurationMillis = 0L
         @Volatile var resolvedBase = url
         @Volatile var bypass = false
+        // Only for initial playback reads. Never persist a failed response or apply it to a new epoch.
+        @Volatile var startFailure: Pair<Long, Int>? = null
         /** HLS 密钥/init map 等辅助资源：体积小，不做 Range 预检，避免无谓的整条直连。 */
         @Volatile var auxiliary = false
         /** 用户主动缓存：永久保留，不参与保鲜期和逐出。 */
@@ -449,6 +451,16 @@ internal class StreamingCacheProxy(
 
     /** 在线播放上游实测缓冲速率（字节/秒）。 */
     fun playbackBytesPerSecond(): Long = playbackSpeedMeter.sampleBytesPerSecond()
+
+    // MediaPlayer can silently keep preparing even after the local server sent an HTTP error.
+    internal fun initialPlaybackError(url: String, headers: Map<String, String>): Int? {
+        val entry = current ?: return null
+        val (epoch, status) = entry.startFailure ?: return null
+        return status.takeIf {
+            entry.epoch == epoch && entry.url == url && entry.requestHeaders == headers &&
+                !entry.pinned && !entry.bypass && entry.available == 0L && entry.manifest == null
+        }
+    }
 
     /** 当前是否满足多路并行缓冲激活条件（开关开启且处于非受限网络）。 */
     fun multiStreamBufferActive(): Boolean = multiStreamBufferEnabled() && !restrictedNetwork()
@@ -982,7 +994,11 @@ internal class StreamingCacheProxy(
             val now = System.currentTimeMillis()
             val refresh = value.manifest?.live == true && now - value.fetchedAt >= StreamCacheTuning.ManifestRefreshMillis
             val offline = offlineDemand(value)
-            val retryCooldown = if (offline) 800L else StreamCacheTuning.RetryMillis
+            val retryCooldown = when {
+                offline -> 800L
+                value.requests > 0 && value.startFailure != null -> 1_000L
+                else -> StreamCacheTuning.RetryMillis
+            }
             if ((!offline && value.bypass) || (offline && value.offlineIssue?.terminal == true) ||
                 value.downloading || (value.initialized && value.complete && !refresh) ||
                 now - value.lastAttempt < retryCooldown || !needed(value) || !online()) return
@@ -991,6 +1007,7 @@ internal class StreamingCacheProxy(
             if (!offline && value.initialized && value.manifest == null && prefetchBudgetExhausted(value)) return
             if (value.limited && !writeHasSpace(offline, 1L)) return
             value.limited = false
+            value.startFailure = null
             value.downloading = true
             value.lastAttempt = now
             // 只要当前没有播放器读流占用，所有离线任务（含刚暂停的当前集）全部走 12 路离线独立高并发池。
@@ -1362,6 +1379,9 @@ internal class StreamingCacheProxy(
                 }
                 if (offline) {
                     recordOfflineIssue(value, epoch, httpOfflineIssue(status))
+                } else if (value.available == 0L && value.manifest == null &&
+                    (retryablePlaybackStatus(status) || status in listOf(401, 403, 404, 410))) {
+                    value.startFailure = epoch to status
                 }
                 return
             }
@@ -2425,15 +2445,21 @@ internal class StreamingCacheProxy(
         return output.toString()
     }
 
-    private fun awaitReady(value: Entry): Boolean {
+    /** 200 表示本地已就绪，0 沿用直连回退。明确的上游错误不再等待整个缓存窗口。 */
+    private fun awaitReady(value: Entry): Int {
         val deadline = System.currentTimeMillis() + StreamCacheTuning.RequestWaitMillis
         while (!closed && !Thread.currentThread().isInterrupted && System.currentTimeMillis() < deadline) {
-            if (value.bypass && !value.pinned) return false
-            if (value.initialized && (value.manifest != null || value.available > 0L || value.length >= 0L)) return true
+            if (value.bypass && !value.pinned) return 0
+            if (value.initialized && (value.manifest != null || value.available > 0L || value.length >= 0L)) return 200
             ensure(value)
-            synchronized(value.signal) { value.signal.wait(StreamCacheTuning.WaitMillis) }
+            synchronized(value.signal) {
+                value.startFailure?.let { (epoch, status) ->
+                    if (epoch == value.epoch && !value.pinned) return status
+                }
+                value.signal.wait(StreamCacheTuning.WaitMillis)
+            }
         }
-        return false
+        return 0
     }
 
     /** 输入：回环客户端请求；输出：Range 或重写列表，未缓存的远端 seek 直接转发不等待整集。 */
@@ -2493,9 +2519,13 @@ internal class StreamingCacheProxy(
                 }
                 if (value.prefixSuppressed && (earlyStart == null || earlyStart <= value.available)) value.prefixSuppressed = false
                 ensure(value)
-                val ready = awaitReady(value)
+                val readiness = awaitReady(value)
+                if (readiness >= 400) {
+                    respond(output, readiness, mapOf("Content-Length" to "0"))
+                    return
+                }
                 val uncached = value.bypass && !value.pinned && value.hasRequestContext
-                if (!ready && !uncached) {
+                if (readiness == 0 && !uncached) {
                     upstreamFailure(value, output)
                     return
                 }
@@ -2572,7 +2602,7 @@ internal class StreamingCacheProxy(
     }
 
     private fun respond(output: OutputStream, status: Int, headers: Map<String, String>) {
-        val reason = when (status) { 206 -> "Partial Content"; 302 -> "Found"; 416 -> "Range Not Satisfiable"; 502 -> "Bad Gateway"; 503 -> "Service Unavailable"; else -> "OK" }
+        val reason = when (status) { 206 -> "Partial Content"; 302 -> "Found"; 416 -> "Range Not Satisfiable"; 502 -> "Bad Gateway"; 503 -> "Service Unavailable"; in 400..599 -> "Upstream Error"; else -> "OK" }
         val text = buildString {
             append("HTTP/1.1 $status $reason\r\nConnection: close\r\n")
             headers.forEach { (name, value) -> append("$name: $value\r\n") }
