@@ -3,11 +3,7 @@ package com.moying.app
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import com.moying.app.RecommendationMode.*
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Calendar
@@ -29,14 +25,18 @@ internal data class FeedResult(
 internal class HomeFeed {
     var batch by mutableIntStateOf(0)
         private set
-    var extras by mutableStateOf<List<Movie>?>(null)
+    var categoryPicks by mutableStateOf<List<Movie>?>(null)
+    var companionPicks by mutableStateOf<List<Movie>?>(null)
+    var waitingForUnmetered by mutableStateOf(false)
+    val extras by derivedStateOf { mixPools(categoryPicks.orEmpty(), companionPicks.orEmpty()) }
     var result by mutableStateOf<FeedResult?>(null)
     private val recent = linkedSetOf<Pair<String, String>>()
     private var lastTop = emptyList<String>()
     fun newBatch() {
         lastTop = result?.items.orEmpty().take(6).map { it.movie.id }
         batch++
-        extras = null
+        categoryPicks = null
+        companionPicks = null
         result = null
     }
 
@@ -56,6 +56,7 @@ internal class HomeFeed {
     fun restoreOrder(before: FeedResult?, feedback: RecommendationFeedbackSnapshot) {
         val after = result ?: return
         if (before == null || before.key != after.key || before.feedback != feedback || before.count > after.count) return
+        if (before.extras.any { it !in after.extras }) return
         val restored = (before.items + after.items).distinctBy { it.movie.recommendationTitleKey() }
         result = before.copy(items = restored, count = after.count, extras = after.extras)
     }
@@ -70,37 +71,50 @@ internal fun supplementalChannels(channels: List<CatalogChannel>, batch: Int, to
     return (groups.drop(shift) + groups.take(shift)).sortedBy { standardChannel(it.label) in represented }.take(2)
 }
 
-/** 只请求当前源的分类目录，补充失败不覆盖主列表。 */
+/** 首页先显示主片单。只在非计费网络补充，分类和跨源各一轮，每轮最多两次并发请求。 */
 @Composable
-private fun SupplementHome(repository: TvBoxMovieRepository?, state: HomeState, active: Boolean) {
+private fun SupplementHome(
+    repository: TvBoxMovieRepository?, state: HomeState, active: Boolean, multiSource: Boolean,
+) {
     val context = LocalContext.current.applicationContext
     val feed = state.feed
-    val channels = state.catalog.channels
-    val ready = active && !state.catalogLoading && state.movies.isNotEmpty() && feed.extras == null
-    LaunchedEffect(state.catalogKey, feed.batch, ready, channels) {
-        if (!ready || repository == null || !state.catalogKey.isRecommendation) return@LaunchedEffect
+    val directory = state.catalog
+    val ready = active && !state.catalogLoading && state.movies.isNotEmpty() && state.catalogKey.isRecommendation
+    LaunchedEffect(state.catalogKey, feed.batch, ready, directory, multiSource) {
+        feed.waitingForUnmetered = false
+        if (!multiSource) feed.companionPicks = null
+        if (!ready || repository == null) return@LaunchedEffect
         val source = state.sourceId
         val batch = feed.batch
-        val targets = supplementalChannels(channels, batch, state.movies)
-        if (targets.isEmpty() || repository.sources.none { it.id == source && it.format == "cms" }) return@LaunchedEffect
+        if (repository.sources.none { it.id == source && it.canRecommend() }) return@LaunchedEffect
+        if (feed.categoryPicks != null && (!multiSource || feed.companionPicks != null)) return@LaunchedEffect
         delay(350)
-        if (!context.hasUnmeteredConnection()) return@LaunchedEffect
-        val extra = coroutineScope {
-            targets.map { channel ->
-                async {
-                    try {
-                        SourceRequests.run(timeoutMillis = 4_000L) {
-                            repository.getCatalogMovies(source, Catalog.FirstPage, channel.id, "", emptyMap()).items.take(12)
-                        }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-                }
-            }.awaitAll().flatten()
+        fun current() = batch == feed.batch && source == state.sourceId &&
+            repository.sourceRevision == state.catalogKey.revision
+        suspend fun fetch(query: SupplementQuery): List<Movie> {
+            if (!context.hasUnmeteredConnection()) return emptyList()
+            return SourceRequests.run(timeoutMillis = 3_000L) {
+                repository.getCatalogMovies(query.sourceId, query.page, query.channelId, "", query.filters).items
+            }
         }
-        if (feed.batch == batch && source == state.sourceId) feed.extras = extra
+        if (!current()) return@LaunchedEffect
+        if (!context.hasUnmeteredConnection()) {
+            feed.waitingForUnmetered = true
+            return@LaunchedEffect
+        }
+        if (feed.categoryPicks == null) {
+            val main = state.movies.toList()
+            val queries = categoryQueries(source, directory, batch, main)
+            val local = withContext(Dispatchers.Default) { loadSupplements(queries, main, 18, ::fetch) }
+            if (!current()) return@LaunchedEffect
+            feed.categoryPicks = local
+        }
+        if (multiSource && feed.companionPicks == null && context.hasUnmeteredConnection()) {
+            val queries = repository.recommendationQueries(source, batch)
+            val existing = state.movies.toList() + feed.categoryPicks.orEmpty()
+            val remote = withContext(Dispatchers.Default) { loadSupplements(queries, existing, 12, ::fetch) }
+            if (current()) feed.companionPicks = remote
+        }
     }
 }
 
@@ -118,19 +132,30 @@ internal fun orderFeed(
     val append = same != null && same.extras == extras
     val prefix = when {
         append -> if (same!!.feedback == feedback) same.items else same.items.filterNot { feedback.isDismissed(it.movie) }
-        same != null -> same.items.take(locked).filterNot { feedback.isDismissed(it.movie) }
+        same != null -> {
+            // Disabling multi-source must remove those cards even if the visible prefix was locked.
+            val retained = (raw + extras).mapTo(hashSetOf()) { it.id }
+            same.items.take(locked).filter { it.movie.id in retained && !feedback.isDismissed(it.movie) }
+        }
         else -> emptyList()
     }
-    val added = if (append) raw.drop(same!!.count) else raw + extras
     val skip = if (append) extras else prefix.map { it.movie }
     val ids = skip.mapTo(hashSetOf()) { it.id }
     val titles = skip.mapTo(hashSetOf()) { it.recommendationTitleKey() }
-    val choices = added.filter {
-        !feedback.isDismissed(it) && ids.add(it.id) && titles.add(it.recommendationTitleKey())
+    fun eligible(movie: Movie) = !feedback.isDismissed(movie) &&
+        ids.add(movie.id) && titles.add(movie.recommendationTitleKey())
+    val choices = if (append) {
+        // HomeState has already deduplicated the main catalog across pages.
+        raw.drop(same!!.count).filter(::eligible)
+    } else {
+        val main = raw.filter(::eligible)
+        val more = extras.filter(::eligible)
+        if (key.mode == FOR_YOU) mixPools(main, more, stride = 2) else main + more
     }
     val anchors = (profile.watched + profile.favorites).distinctBy { it.recommendationTitleKey() }.take(12)
     val anchor = if (key.mode == SIMILAR) {
-        same?.anchor ?: anchors.getOrNull(key.anchorIndex % anchors.size.coerceAtLeast(1))
+        same?.anchor?.takeIf { append || it in anchors || it in raw || it in extras }
+            ?: anchors.getOrNull(key.anchorIndex % anchors.size.coerceAtLeast(1))
             ?: choices.maxByOrNull { parseMovieScore(it.score) }
     } else null
     val year = Calendar.getInstance().apply { timeInMillis = now }.get(Calendar.YEAR)
@@ -159,16 +184,16 @@ internal fun orderFeed(
 @Composable
 internal fun rememberHomeFeed(
     repository: MovieRepository, state: HomeState, mode: RecommendationMode, anchorIndex: Int,
-    feedback: RecommendationFeedbackSnapshot, active: Boolean,
+    feedback: RecommendationFeedbackSnapshot, active: Boolean, multiSource: Boolean,
 ): FeedResult? {
     if (!state.catalogKey.isRecommendation) return null
     val tvBox = repository as? TvBoxMovieRepository
-    SupplementHome(tvBox, state, active)
+    SupplementHome(tvBox, state, active, multiSource)
     val stats = WatchStatsStore.get(LocalContext.current)
     val feed = state.feed
     val key = FeedKey(feed.batch, mode, if (mode == SIMILAR) anchorIndex else 0)
     val raw = state.movies.toList()
-    val extra = feed.extras.orEmpty()
+    val extra = if (multiSource) feed.extras else feed.categoryPicks.orEmpty()
     val result = feed.result?.takeIf { it.key == key }
     LaunchedEffect(key, raw, extra, feedback) {
         if (raw.isEmpty() || (result != null && result.count == raw.size && result.extras == extra && result.feedback == feedback)) return@LaunchedEffect

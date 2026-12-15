@@ -31,7 +31,8 @@ internal data class RecommendationFeedbackSnapshot(
     val dismissedCount: Int get() = dismissedMovieIds.size
 
     fun isDismissed(movie: Movie): Boolean =
-        movie.id in dismissedMovieIds || movie.recommendationTitleKey().encodeKey() in dismissedTitleKeys
+        movie.id in dismissedMovieIds ||
+            (dismissedTitleKeys.isNotEmpty() && movie.recommendationTitleKey().encodeKey() in dismissedTitleKeys)
 
     // 单片屏蔽保留到撤销或清空，题材影响每两周衰减一级。旧版数据从升级时起算。
     fun aged(now: Long): RecommendationFeedbackSnapshot {
@@ -65,7 +66,11 @@ internal object RecommendationFeedbackCodec {
             }
             val titles = LinkedHashSet<String>()
             root.optJSONArray("titles")?.let { arr ->
-                for (i in 0 until arr.length()) arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(titles::add)
+                // Migrate stored title/year keys too so a different source cannot undo a dismissal.
+                for (i in 0 until arr.length()) {
+                    val key = arr.optString(i)
+                    if ('|' in key) titles.add(recommendationIdentity(key.substringBeforeLast('|'), key.substringAfterLast('|')).encodeKey())
+                }
             }
             val genres = LinkedHashMap<String, Int>()
             root.optJSONObject("genres")?.let { obj ->
@@ -89,6 +94,14 @@ internal class RecommendationFeedbackStore private constructor(context: Context)
     var snapshot by mutableStateOf(readSnapshot())
         private set
 
+    var multiSource by mutableStateOf(prefs.getBoolean(KeyMultiSource, false))
+        private set
+
+    fun toggleMultiSource() {
+        multiSource = !multiSource
+        prefs.edit().putBoolean(KeyMultiSource, multiSource).apply()
+    }
+
     private fun readSnapshot(): RecommendationFeedbackSnapshot {
         val raw = prefs.getString(KeyPayload, null)
         val value = RecommendationFeedbackCodec.decode(raw)
@@ -101,6 +114,7 @@ internal class RecommendationFeedbackStore private constructor(context: Context)
     @Synchronized
     fun reloadFromPreferences() {
         snapshot = readSnapshot()
+        multiSource = prefs.getBoolean(KeyMultiSource, false)
     }
 
     private fun commit(next: RecommendationFeedbackSnapshot) {
@@ -145,6 +159,7 @@ internal class RecommendationFeedbackStore private constructor(context: Context)
 
     companion object {
         private const val KeyPayload = "payload"
+        private const val KeyMultiSource = "multi-source"
         @Volatile private var instance: RecommendationFeedbackStore? = null
 
         fun get(context: Context): RecommendationFeedbackStore = instance ?: synchronized(this) {
@@ -409,7 +424,7 @@ internal fun mixHomeRecommendations(movies: List<Movie>, previousTop: List<Strin
 
 private val recommendationWhitespace = Regex("\\s+")
 
-internal fun Movie.recommendationTitleKey(): Pair<String, String> {
+internal fun Movie.catalogTitleKey(): Pair<String, String> {
     val normalizedTitle = Normalizer.normalize(title, Normalizer.Form.NFKC)
         .trim().lowercase().replace(recommendationWhitespace, " ")
     val normalizedYear = Normalizer.normalize(year, Normalizer.Form.NFKC).trim()

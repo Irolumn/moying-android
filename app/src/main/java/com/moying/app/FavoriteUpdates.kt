@@ -120,7 +120,7 @@ internal object SeriesUpdateNotifier {
 }
 
 internal fun sameSeriesWithNewEpisodes(old: Movie, next: Movie): Boolean {
-    if (old.id != next.id || old.recommendationTitleKey().first != next.recommendationTitleKey().first) return false
+    if (old.id != next.id || old.catalogTitleKey().first != next.catalogTitleKey().first) return false
     if (old.year.isNotBlank() && next.year.isNotBlank() && old.year != next.year) return false
     return next.episodeCount > old.episodeCount
 }

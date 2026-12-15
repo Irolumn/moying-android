@@ -79,7 +79,13 @@ internal fun HomeScreen(
     var similarAnchorIndex by rememberSaveable { mutableIntStateOf(0) }
     val feedbackSnapshot = recommendationFeedback?.snapshot ?: RecommendationFeedbackSnapshot()
     val active = LocalPageActive.current && LocalWindowInfo.current.isWindowFocused
-    val feed = rememberHomeFeed(repository, state, recommendationMode, similarAnchorIndex, feedbackSnapshot, active)
+    val sources = tvBox?.sources.orEmpty()
+    val showMultiSource = remember(sources, state.sourceId) {
+        val current = sources.firstOrNull { it.id == state.sourceId && it.canRecommend() }
+        current != null && sources.any { it.canRecommend() && it.api != current.api }
+    }
+    val multiSource = showMultiSource && recommendationFeedback?.multiSource == true
+    val feed = rememberHomeFeed(repository, state, recommendationMode, similarAnchorIndex, feedbackSnapshot, active, multiSource)
     val similarAnchor = feed?.anchor
     val displayed = if (state.catalogKey.isRecommendation) feed?.items.orEmpty() else null
     val displayedMovies = remember(displayed, state.movies.toList()) {
@@ -458,12 +464,22 @@ internal fun HomeScreen(
                             else -> recommendationMode.subtitle
                         }
                         WallpaperText(
-                            modeHint,
+                            if (multiSource && state.feed.waitingForUnmetered) "多源推荐仅在非计费网络下加载" else modeHint,
                             style = Theme.Type.Caption,
                             color = Theme.Colors.Secondary,
                             maxLines = 1,
                             modifier = Modifier.weight(1f),
                         )
+                        if (showMultiSource && recommendationFeedback != null) {
+                            CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
+                                PlayerChip(
+                                    text = if (multiSource) "多源推荐 · 开" else "多源推荐 · 关",
+                                    selected = multiSource,
+                                    onClick = recommendationFeedback::toggleMultiSource,
+                                    glass = true,
+                                )
+                            }
+                        }
                         if (recommendationMode == RecommendationMode.SIMILAR && (feed?.anchors?.size ?: 0) > 1) {
                             AppText(
                                 "换一部",
@@ -533,7 +549,9 @@ internal fun HomeScreen(
                         staggerIndex = index,
                         heroState = heroState,
                         isFavorite = tvBox?.isFavorite(movie.id) == true,
-                        recommendationReason = displayed?.getOrNull(index)?.reason,
+                        recommendationReason = movie.sourceCredit.takeIf {
+                            multiSource && displayed != null && !movie.id.startsWith("tvbox:${state.sourceId}:") && it.isNotBlank()
+                        }?.removePrefix("片源：") ?: displayed?.getOrNull(index)?.reason,
                         onLongClick = onQuickActionMovie?.let { action -> { action(movie) } },
                     ) {
                         inspect(movie, historyByMovieId[movie.id])

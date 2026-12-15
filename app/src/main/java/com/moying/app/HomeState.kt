@@ -115,7 +115,7 @@ class HomeState internal constructor(
     // 按首次到达的位置合并；后来的片源只补充已有行，不移动用户正在看的结果。
     private fun appendMatches(source: TvBoxSource, items: List<Movie>) {
         for (movie in items) {
-            val key = movie.recommendationTitleKey()
+            val key = movie.catalogTitleKey()
             val index = groupIndices.getOrPut(key) { searchGroups.size }
             val match = OtherSourceMatch(source, movie)
             if (index == searchGroups.size) {
@@ -149,7 +149,7 @@ class HomeState internal constructor(
         private set
     internal val canReplaceRecommendations: Boolean
         get() = catalogKey.isRecommendation && movies.isNotEmpty() &&
-            (hasMore || loadedPage > Catalog.FirstPage || replacingRecommendations)
+            (hasMore || loadedPage > Catalog.FirstPage || replacingRecommendations || feed.extras.isNotEmpty())
     var page by mutableIntStateOf(Catalog.FirstPage)
         private set
     var loadedPage by mutableIntStateOf(Catalog.FirstPage - 1)

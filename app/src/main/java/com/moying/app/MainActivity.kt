@@ -548,7 +548,7 @@ class MainActivity : ComponentActivity() {
                 if (settled == null) return@collect
                 repository.compactCatalog(catalogTrimRequested) {
                     homeState.movies.mapTo(hashSetOf(movieId)) { it.id }.apply {
-                        homeState.feed.extras.orEmpty().mapTo(this) { it.id }
+                        homeState.feed.extras.mapTo(this) { it.id }
                         homeState.crossSourceGroups.forEach { group -> group.matches.mapTo(this) { it.movie.id } }
                         quickActionMovie?.let { add(it.id) }
                         details?.let { add(it.id) }

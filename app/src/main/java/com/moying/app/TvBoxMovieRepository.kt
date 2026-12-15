@@ -123,6 +123,9 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     internal fun preferredSources(candidates: List<TvBoxSource>): List<TvBoxSource> =
         prioritizeSources(candidates, history.toList(), sourceResponses.toMap(), System.currentTimeMillis())
 
+    internal fun recommendationQueries(current: String, batch: Int): List<SupplementQuery> =
+        companionQueries(current, sources, history.toList(), sourceResponses.toMap(), batch, System.currentTimeMillis())
+
     init {
         WebViewMediaSniffer.init(appContext)
         reloadFromPreferences(bumpRevision = false)
