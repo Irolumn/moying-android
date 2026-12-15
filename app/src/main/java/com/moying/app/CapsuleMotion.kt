@@ -113,8 +113,10 @@ internal data class DropBounds(val surface: Rect, val drop: Rect, val radius: Fl
         val inset = 2f - kotlin.math.sqrt(2f)
         val cut = inset * radius
         val finalCut = inset * min(corner, min(width, height) * .5f)
-        return min((surface.width - cut) / (width - finalCut), (surface.height - cut) / (height - finalCut))
-            .coerceAtLeast(.001f)
+        val cornerLimit = min((surface.width - cut) / (width - finalCut), (surface.height - cut) / (height - finalCut))
+        // During spring overshoot the rounded content can clear the corners but cross a flat edge.
+        val edgeLimit = min(surface.width / width, surface.height / height)
+        return min(cornerLimit, edgeLimit).coerceAtLeast(.001f)
     }
 }
 
