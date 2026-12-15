@@ -727,11 +727,6 @@ object Theme {
     }
     object PanelMotion {
         val MaxWidth = 640.dp
-        const val Damping = .86f
-        const val Stiffness = 360f
-        const val SettleThreshold = .001f
-        const val ContentStart = .24f
-        const val GlyphEnd = .36f
         const val ContentReady = .995f
     }
     object Appearance {

@@ -38,13 +38,10 @@ class GlassDynamicsTest {
         assertEquals(0f, spring.value, 0f)
     }
 
-    @Test fun anchorAndLightAreNeutralAtEndpointsAndOutsideTheSpringRange() {
+    @Test fun lightIsNeutralAtEndpointsAndOutsideTheSpringRange() {
         for (endpoint in listOf(-.2f, 0f, 1f, 1.2f)) {
-            assertEquals(0f, panelDropPulse(endpoint), 0f)
             assertEquals(0f, releaseGlow(endpoint), 0f)
         }
-        assertEquals(1f, panelDropPulse(.26f), .0001f)
-        assertEquals(0f, panelDropPulse(.8f), 0f)
         assertTrue(releaseGlow(.15f) > .5f)
         assertTrue(releaseGlow(.5f) < releaseGlow(.15f))
     }

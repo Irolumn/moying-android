@@ -32,6 +32,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -212,12 +214,15 @@ internal fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                    Row(Modifier.searchNeighbors(panels), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                         BrandIcon(Modifier.size(Theme.Size.Badge))
                         AppText("墨映", style = Theme.Type.Brand)
                     }
                     CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
-                        HomeGlassActions(panels, currentSourceName)
+                        Box(Modifier.searchNeighbors(panels, actions = true)) {
+                            HomeGlassActions(panels, currentSourceName)
+                        }
                     }
                 }
                 if (state.importBusy || state.importMessage != null) {
@@ -584,7 +589,7 @@ internal fun HomeScreen(
 
     // iOS 风格滚动折叠大标题顶栏：大标题滑出视口后浮现精致的悬浮玻璃紧凑顶栏。
     AnimatedVisibility(
-        visible = headerCollapsed && panels.active == null,
+        visible = headerCollapsed && (panels.active == null || panels.compact),
         modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = horizontalPadding, vertical = Theme.Space.Small),
         enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
             slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { -it / 2 },
@@ -595,7 +600,7 @@ internal fun HomeScreen(
             val pillShape = RoundedCornerShape(Theme.Radius.Pill)
             val pillWidth = if (wideContent) Modifier.widthIn(max = 720.dp).fillMaxWidth() else Modifier.fillMaxWidth()
             AmbientGlassSurface(
-                pillWidth,
+                pillWidth.searchNeighbors(panels),
                 shape = pillShape,
                 lightResponse = false,
                 style = CatalogGlassStyle.SCROLL,
@@ -610,8 +615,9 @@ internal fun HomeScreen(
                     Row(
                         Modifier.heightIn(min = Theme.Size.Touch)
                             .widthIn(max = 116.dp)
+                            .onGloballyPositioned { panels.compactAnchors[HomePanel.SOURCES] = it.boundsInRoot() }
                             .dampedJellyClickable(tier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true, shape = pillShape) {
-                                panels.open(HomePanel.SOURCES)
+                                panels.openCompact(HomePanel.SOURCES)
                             }
                             .padding(horizontal = Theme.Space.Small),
                         verticalAlignment = Alignment.CenterVertically,
@@ -627,7 +633,11 @@ internal fun HomeScreen(
                             maxLines = 1,
                         )
                     }
-                    IconAction("搜索影片", Theme.IconPaths.Search, { panels.open(HomePanel.SEARCH) }, jellyTier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true)
+                    Box(Modifier.onGloballyPositioned { panels.compactAnchors[HomePanel.SEARCH] = it.boundsInRoot() }
+                        .graphicsLayer { alpha = if (panels.presented == HomePanel.SEARCH) 0f else 1f }) {
+                        IconAction("搜索影片", Theme.IconPaths.Search, { panels.openCompact(HomePanel.SEARCH) },
+                            jellyTier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true)
+                    }
                 }
             }
         }
