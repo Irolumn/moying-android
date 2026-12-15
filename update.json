@@ -1,9 +1,9 @@
 {
-  "versionName": "2.2.40",
-  "versionCode": 165,
-  "apkSize": 19393032,
-  "apkSha256": "48f0461b88726f419d7f7f1801899f6a04c63d12de659efe8767d684ac848a32",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.40/moying-2.2.40.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.40",
-  "notes": "## 墨映 2.2.40 · 液态玻璃动效\n- 底栏和片库滑块按下时抬起，随移动速度拉伸，急停或反向拖动时回弹。松手后从当前位置继续滑向目标。\n- 滑块抬起时，经过的文字和图标会局部放大、折射。落稳后恢复清晰显示。\n- 按住首页的片源、搜索或外观按钮时，相邻的玻璃边缘会自然连接。三个按钮仍可独立点击。\n- 片源、搜索与外观面板展开时先拉宽，收回时先折叠内容，再缩回按钮。搜索面板响应更快。\n- 松手后高光从触点向外扩散并淡出。\n- 「外观与设置 → 液态玻璃 → 玻璃画质」新增标准、极致和自定义三档。此前开启流畅性能模式的用户沿用标准档，其他用户默认极致档。自定义可单独调整文字透镜、按钮融合、高光扩散和流畅性能模式。\n\n文字透镜与按钮融合需要 Android 13 或更高版本。原有玻璃参数和滑杆保留。\n\n### 构建信息\n- versionCode  165\n- 源码提交  0ca2a96e8836023a72d8e57531a21a8e43925e89\n- moying-2.2.40.apk  19393032 字节\n- APK SHA-256  48f0461b88726f419d7f7f1801899f6a04c63d12de659efe8767d684ac848a32"
+  "versionName": "2.2.41",
+  "versionCode": 166,
+  "apkSize": 19392420,
+  "apkSha256": "aeaef466e55a870d420e77b031d6e6caf763c9ab13eaf879c062fda64168e55a",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.41/moying-2.2.41.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.41",
+  "notes": "## 墨映 2.2.41 · 顶栏与玻璃面板动效\n- 点片源或外观时，按钮融入正在展开的面板，圆角稍后舒展。收回时内容先淡出，玻璃按钮从面板分离并弹回原位。\n- 搜索框沿顶栏横向展开，右侧出现关闭按钮。最近搜索和竖排候选在下方单独滚动，收起时顶栏按钮依次回位。\n- 从滚动后的紧凑顶栏打开片源或搜索，会从实际点击位置展开。动画中途反向操作会从当前画面继续。\n\n### 构建信息\n- versionCode  166\n- 源码提交  55d5c8bc35f0dc384da84c16c67bee352915e892\n- moying-2.2.41.apk  19392420 字节\n- APK SHA-256  aeaef466e55a870d420e77b031d6e6caf763c9ab13eaf879c062fda64168e55a"
 }
