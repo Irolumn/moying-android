@@ -41,11 +41,14 @@ import kotlin.math.min
 
 /** 同帧由 CapsulePanelHost 的 Layout 写入、由 LiquidMorphGlassSurface 的 Draw 阶段零重组读取的三体几何快照。 */
 @Stable
-internal class LiquidMorphGeometry {
+internal class LiquidMorphGeometry(val buttonRow: Boolean = false) {
     var anchorLocal: Rect = Rect.Zero
     var anchorRadiusPx: Float = 0f
     var panelLocal: Rect = Rect.Zero
     var panelRadiusPx: Float = 0f
+    // Optional third capsule in a row. A zero-width rectangle disables its contribution.
+    var thirdLocal: Rect = Rect.Zero
+    var thirdFilletPx: Float = 0f
     var bridgePointA: Offset = Offset.Zero
     var bridgePointP: Offset = Offset.Zero
     var neckEndA: Float = 0f
@@ -60,6 +63,13 @@ internal class LiquidMorphGeometry {
     var active: Boolean = false
 }
 
+// Scrolling a stationary row changes the backdrop origin, but not its optical filter.
+private data class ButtonRowOptics(
+    val first: Rect, val second: Rect, val third: Rect,
+    val leftJoin: Float, val rightJoin: Float,
+    val light: Offset, val tint: Color, val tuning: GlassTuning, val dark: Boolean,
+)
+
 /**
  * 按钮 ↔ 面板「悬链面细颈液桥」液态玻璃渲染层：
  * 保持源按钮与展开面板各自轮廓规整，通过对称悬链面液桥与局部小润湿倒角连接并自然收细断丝，
@@ -68,7 +78,7 @@ internal class LiquidMorphGeometry {
 @Composable
 internal fun LiquidMorphGlassSurface(
     geometry: LiquidMorphGeometry,
-    progressProvider: () -> Float,
+    beforeDraw: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val backdrop = LocalAmbientBackdrop.current
@@ -97,8 +107,9 @@ internal fun LiquidMorphGlassSurface(
                     ceil(size.height + padding * 2f).toInt().coerceAtLeast(1),
                 )
                 val fallbackPath = Path()
+                var previousRow: ButtonRowOptics? = null
                 onDrawBehind {
-                    progressProvider()
+                    beforeDraw()
                     if (!geometry.active) return@onDrawBehind
                     val curAnchor = geometry.anchorLocal
                     val curAnchorRadius = geometry.anchorRadiusPx
@@ -116,14 +127,22 @@ internal fun LiquidMorphGlassSurface(
                     if (activeEffect != null && activeBackdrop != null && sourceCoords != null && targetCoords != null) {
                         val lightDir = if (tuning.highlight > 0f) light.value
                         else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY)
-                        activeEffect.update(
-                            padding = padding,
-                            geometry = geometry,
-                            expansion = clampedExpansion,
-                            tint = surfaceTint,
-                            tuning = tuning,
-                            lightDirection = lightDir,
-                        )
+                        val row = if (geometry.buttonRow) ButtonRowOptics(
+                            curAnchor, curPanel, geometry.thirdLocal,
+                            geometry.overlapFilletPx, geometry.thirdFilletPx,
+                            lightDir, surfaceTint, tuning, Theme.isDark,
+                        ) else null
+                        if (row == null || row != previousRow) {
+                            activeEffect.update(
+                                padding = padding,
+                                geometry = geometry,
+                                expansion = clampedExpansion,
+                                tint = surfaceTint,
+                                tuning = tuning,
+                                lightDirection = lightDir,
+                            )
+                            previousRow = row
+                        }
                         if (glassLayer.renderEffect !== activeEffect.effect) {
                             glassLayer.renderEffect = activeEffect.effect
                         }
@@ -150,10 +169,14 @@ internal fun LiquidMorphGlassSurface(
                             drawPath(fallbackPath, fill)
                             drawPath(fallbackPath, rim, style = Stroke(stroke))
                         }
-                        drawRoundRect(fill, curAnchor.topLeft, curAnchor.size, CornerRadius(curAnchorRadius))
-                        drawRoundRect(rim, curAnchor.topLeft, curAnchor.size, CornerRadius(curAnchorRadius), style = Stroke(stroke))
-                        drawRoundRect(fill, curPanel.topLeft, curPanel.size, CornerRadius(curPanelRadius))
-                        drawRoundRect(rim, curPanel.topLeft, curPanel.size, CornerRadius(curPanelRadius), style = Stroke(stroke))
+                        fun drawCapsule(rect: Rect, radius: Float) {
+                            if (rect.isEmpty) return
+                            drawRoundRect(fill, rect.topLeft, rect.size, CornerRadius(radius))
+                            drawRoundRect(rim, rect.topLeft, rect.size, CornerRadius(radius), style = Stroke(stroke))
+                        }
+                        drawCapsule(curAnchor, curAnchorRadius)
+                        drawCapsule(curPanel, curPanelRadius)
+                        drawCapsule(geometry.thirdLocal, geometry.thirdLocal.height * .5f)
                     }
                 }
             },
@@ -225,6 +248,9 @@ private class Api33LiquidMorphEffect(private val density: Float) : LiquidMorphEf
         shader.setFloatUniform("anchorRadius", geometry.anchorRadiusPx)
         shader.setFloatUniform("panelRect", panel.left, panel.top, panel.right, panel.bottom)
         shader.setFloatUniform("panelRadius", geometry.panelRadiusPx)
+        val third = geometry.thirdLocal
+        shader.setFloatUniform("thirdRect", third.left, third.top, third.right, third.bottom)
+        shader.setFloatUniform("thirdFillet", geometry.thirdFilletPx)
         shader.setFloatUniform(
             "bridgePoints",
             geometry.bridgePointA.x,
@@ -302,6 +328,8 @@ uniform float4 anchorRect;
 uniform float anchorRadius;
 uniform float4 panelRect;
 uniform float panelRadius;
+uniform float4 thirdRect;
+uniform float thirdFillet;
 uniform float4 bridgePoints;
 uniform float4 bridgeProfile;
 uniform float4 bridgeFillets;
@@ -335,6 +363,7 @@ float smin(float a, float b, float k) {
 }
 
 float sdAnchor(float2 p) {
+    if (anchorRect.z <= anchorRect.x) return 1e5;
     float2 h = max((anchorRect.zw - anchorRect.xy) * 0.5, float2(0.5));
     float2 c = (anchorRect.xy + anchorRect.zw) * 0.5;
     float r = min(anchorRadius, min(h.x, h.y));
@@ -342,6 +371,7 @@ float sdAnchor(float2 p) {
 }
 
 float sdPanel(float2 p) {
+    if (panelRect.z <= panelRect.x) return 1e5;
     float2 h = max((panelRect.zw - panelRect.xy) * 0.5, float2(0.5));
     float2 c = (panelRect.xy + panelRect.zw) * 0.5;
     float r = min(panelRadius, min(h.x, h.y));
@@ -390,7 +420,11 @@ float sdMorph(float2 p) {
         float dAll = smin(dAB, dP, bridgeFillets.y);
         return bridgeFillets.z > 0.1 ? smin(dAll, smin(dA, dP, bridgeFillets.z), 1.5) : dAll;
     }
-    return bridgeFillets.z > 0.1 ? smin(dA, dP, bridgeFillets.z) : min(dA, dP);
+    float pairDist = smin(dA, dP, bridgeFillets.z);
+    if (thirdRect.z <= thirdRect.x) return pairDist;
+    float2 h = (thirdRect.zw - thirdRect.xy) * 0.5;
+    float dC = sdRoundedRect(p - thirdRect.xy - h, h, min(h.x, h.y));
+    return smin(pairDist, dC, thirdFillet);
 }
 
 float2 gradMorph(float2 p) {

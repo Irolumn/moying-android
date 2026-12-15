@@ -45,6 +45,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -54,17 +55,11 @@ import kotlin.math.roundToInt
 import kotlin.math.tanh
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-private object NavigationGestureTiming {
-    const val FirstEventMillis = 16L
-    const val MillisPerSecond = 1_000f
-}
 
 private const val PressExpansionYRatio = .25f
 private const val LensTouchFollow = .08f
@@ -107,6 +102,7 @@ fun NavLiquidGlass(
     content: @Composable BoxScope.(State<Float>) -> Unit,
 ) {
     val tuningState = LocalGlassTuning.current
+    val features = LocalGlassFeatures.current
     val samplingScale = remember(tuningState) {
         derivedStateOf { glassSampleScale(catalogBlurRadius(CatalogGlassStyle.BOTTOM_TABS, 0f, tuningState.value)) }
     }
@@ -129,12 +125,11 @@ fun NavLiquidGlass(
     val touchInteraction = rememberGlassTouchInteraction(enabled = windowFocused)
     var dragging by remember { mutableStateOf(false) }
     var navigationWidth by remember { mutableFloatStateOf(1f) }
-    var dragVelocity by remember { mutableFloatStateOf(0f) }
-    var linkedVelocity by remember { mutableFloatStateOf(0f) }
+    var releaseSequence by remember { mutableIntStateOf(0) }
+    var releasePosition by remember { mutableStateOf<Float?>(null) }
     var releaseVelocity by remember { mutableStateOf<Float?>(null) }
     val selection = remember { Animatable(selectedIndex.toFloat()) }
-    // 点击切页也触发液滴膨胀脉冲，让滑行中的玻璃胶囊饱满Q弹、边缘泛起微妙棱镜色散。
-    val travelPulse = remember { Animatable(0f) }
+    val lift = remember { Animatable(0f) }
     val pull = remember { NavigationGlassPull() }
     val latestSelected by rememberUpdatedState(selectedIndex)
     val latestOnSelected by rememberUpdatedState(onSelected)
@@ -148,53 +143,58 @@ fun NavLiquidGlass(
         derivedStateOf {
             // 拖动时 1:1 紧跟手指与页面；点击切页与松手后交由独立欠阻尼弹簧完成，不被 Pager 边界锁死，呈现真实过冲 Q 弹。
             val linked = latestLinkedPosition?.value
-            if (dragging && linked != null) linked else selection.value
+            if (dragging && linked != null) linked else releasePosition ?: selection.value
         }
     }
     val lensPosition = remember {
         derivedStateOf { selectionPosition.value + if (dragging && latestLinkedPosition != null) pull.offset.y else 0f }
     }
-    LaunchedEffect(selectedIndex, dragging, reducedMotion) {
-        if (!dragging) {
-            val velocity = releaseVelocity ?: selection.velocity
-            releaseVelocity = null
-            if (abs(selection.value - selectedIndex.toFloat()) > 0.05f && !reducedMotion) {
-                launch {
-                    travelPulse.stop()
-                    travelPulse.animateTo(0.62f, spring(dampingRatio = 0.72f, stiffness = 620f))
-                    travelPulse.animateTo(0f, spring(dampingRatio = 0.66f, stiffness = 280f))
-                }
-            }
+    val spot = remember { LiquidTouchSpotlight() }
+    val strain = rememberDockStrain(lensPosition, enabled = !reducedMotion && windowFocused)
+    LaunchedEffect(selectedIndex, dragging, releaseSequence, reducedMotion) {
+        if (dragging) return@LaunchedEffect
+        val velocity = releaseVelocity ?: selection.velocity
+        val from = releasePosition
+        // Keep the release sample visible until the spring has taken it, even on a same-frame flick.
+        if (reducedMotion) selection.snapTo(selectedIndex.toFloat())
+        else if (from != null) selection.snapTo(from)
+        releaseVelocity = null
+        releasePosition = null
+        if (!reducedMotion) {
             selection.animateTo(
-                selectedIndex.toFloat(),
-                if (reducedMotion) spring(1f, 1000f) else spring(Theme.NavGlass.SelectionDamping, Theme.NavGlass.SelectionStiffness),
+                selectedIndex.toFloat(), spring(Theme.NavGlass.SelectionDamping, Theme.NavGlass.SelectionStiffness),
                 initialVelocity = velocity,
             )
         }
     }
-    LaunchedEffect(linkedPosition) {
-        val position = linkedPosition ?: return@LaunchedEffect
-        linkedVelocity = 0f
-        var previous = position.value
-        var previousAt = SystemClock.uptimeMillis()
-        snapshotFlow { position.value }.drop(1).collectLatest { currentPosition ->
-            val delta = currentPosition - previous
-            val now = SystemClock.uptimeMillis()
-            val sample = delta / (now - previousAt).coerceAtLeast(1L) * NavigationGestureTiming.MillisPerSecond
-            val boundedVelocity = sample.coerceIn(-Theme.NavGlass.MaxSwipeVelocity, Theme.NavGlass.MaxSwipeVelocity)
-            linkedVelocity += (boundedVelocity - linkedVelocity) * Theme.NavGlass.TetherFollow
-            previous = currentPosition
-            previousAt = now
-            // 仅主动拖动时同步底栏基准，切勿在点击切页动画中 snapTo 掐死 Q 弹过冲弹簧。
-            if (dragging) {
-                selection.snapTo(currentPosition)
-            }
-            delay(Theme.BottomTabsGlass.VelocityResetMillis)
-            Animatable(linkedVelocity).animateTo(
-                0f, spring(Theme.NavGlass.TetherDamping, Theme.NavGlass.TetherStiffness),
-            ) { linkedVelocity = this.value }
-            linkedVelocity = 0f
+    // A short tap still lifts completely. Navigation commits independently and can retarget mid-flight.
+    LaunchedEffect(touchInteraction.contactSequence, selectedIndex, reducedMotion, windowFocused) {
+        if (!windowFocused || reducedMotion) {
+            lift.snapTo(0f)
+            return@LaunchedEffect
         }
+        if (touchInteraction.touch == null && abs(selection.value - selectedIndex) < .01f) return@LaunchedEffect
+        lift.animateTo(1f, spring(.84f, 620f, .012f))
+        snapshotFlow { !touchInteraction.pressed && !dragging && abs(lensPosition.value - latestSelected) < .05f }
+            .first { it }
+        lift.animateTo(0f, spring(.86f, 435f))
+    }
+
+    // Use exactly the same local rectangle for the page shader and the separate foreground layer.
+    fun Density.lensBounds(size: Size): Rect {
+        val inset = Theme.NavGlass.CapsuleInset.toPx()
+        val cell = ((size.width - inset * 2f) / itemCount.coerceAtLeast(1)).coerceAtLeast(1f)
+        val pressure = lift.value.coerceIn(0f, 1f)
+        val stretch = strain.value
+        val scale = 1f + pressure * .105f
+        val w = (cell - Theme.NavGlass.CapsuleGap.toPx() * 2f) * scale * (1f + stretch)
+        val h = (size.height - inset * 2f) * (1f + .19f * pressure) * (1f - stretch * .8f)
+        val position = lensPosition.value
+        val bounded = position.coerceIn(0f, (itemCount - 1).coerceAtLeast(0).toFloat())
+        val center = inset + (bounded + .5f + .32f * tanh((position - bounded) * 2.2f)) * cell
+        val follow = tanh(((touchInteraction.touch?.x ?: center) - center) / cell) * cell * LensTouchFollow *
+            touchInteraction.pressProgress.coerceIn(0f, 1f)
+        return Rect(center + follow - w / 2f, (size.height - h) / 2f, center + follow + w / 2f, (size.height + h) / 2f)
     }
     LaunchedEffect(scrollState, feedback) {
         if (scrollState != null) snapshotFlow { scrollState.boundaryEvent }.drop(1).collect { feedback.boundary() }
@@ -209,7 +209,7 @@ fun NavLiquidGlass(
         val edgeOvershoot = if (reducedMotion) 0f else (selection.value - selection.value.coerceIn(0f, lastIdx))
         val edgeRecoilX = edgeOvershoot * 7.dp.toPx()
         val edgeSquash = abs(edgeOvershoot).coerceAtMost(0.20f)
-        val pressure = maxOf(touchInteraction.pressProgress, travelPulse.value * 0.45f).coerceIn(0f, Theme.NavGlass.MaxPress)
+        val pressure = if (reducedMotion) 0f else maxOf(touchInteraction.pressProgress, lift.value * .45f).coerceIn(0f, Theme.NavGlass.MaxPress)
         val expansion = Theme.BottomTabsGlass.PressExpansion.toPx() * pressure
         val pressScaleX = 1f + expansion / size.width.coerceAtLeast(1f)
         val pressScaleY = 1f + expansion * PressExpansionYRatio / size.height.coerceAtLeast(1f)
@@ -226,7 +226,6 @@ fun NavLiquidGlass(
         var startIndex = 0
         var distance = 0f
         var lastBounded = 0f
-        var lastMoveAt = 0L
         var lastDetent = 0
         var boundarySent = false
         val velocityTracker = VelocityTracker()
@@ -237,8 +236,10 @@ fun NavLiquidGlass(
         fun cancelDrag() {
             if (!dragInProgress) return
             dragInProgress = false
-            dragging = false
+            releasePosition = lensPosition.value
             releaseVelocity = 0f
+            releaseSequence++
+            dragging = false
             pull.stopReturning()
             pull.offset = Offset.Zero
             touchInteraction.reset()
@@ -253,12 +254,10 @@ fun NavLiquidGlass(
                     startIndex = startPosition.roundToInt().coerceIn(0, (itemCount - 1).coerceAtLeast(0))
                     distance = 0f
                     lastBounded = startPosition
-                    lastMoveAt = SystemClock.uptimeMillis()
                     velocityTracker.resetTracking()
-                    velocityTracker.addPosition(lastMoveAt, Offset.Zero)
+                    velocityTracker.addPosition(SystemClock.uptimeMillis(), Offset.Zero)
                     lastDetent = startIndex
                     boundarySent = false
-                    dragVelocity = 0f
                     dragging = true
                     pull.stopReturning()
                     touchInteraction.moveTouch(point)
@@ -274,7 +273,9 @@ fun NavLiquidGlass(
                         .coerceIn(-Theme.NavGlass.MaxSwipeVelocity, Theme.NavGlass.MaxSwipeVelocity)
                     val target = (lastBounded + velocity * Theme.BottomTabsGlass.FlingProjectionSeconds)
                         .roundToInt().coerceIn(0, lastIndex)
+                    releasePosition = lensPosition.value
                     releaseVelocity = velocity
+                    releaseSequence++
                     dragInProgress = false
                     dragging = false
                     pull.settle(animationScope)
@@ -287,9 +288,6 @@ fun NavLiquidGlass(
                 change.consume() // 超过系统横向 slop 后取消子项点击；单击和无障碍仍交给 clickable。
                 touchInteraction.moveTouch(change.position)
                 distance += amount
-                val now = SystemClock.uptimeMillis()
-                val elapsed = if (lastMoveAt == 0L) NavigationGestureTiming.FirstEventMillis else (now - lastMoveAt).coerceAtLeast(1L)
-                lastMoveAt = now
                 val cell = tabWidth()
                 val raw = startPosition + distance / cell
                 val lastIndex = (itemCount - 1).coerceAtLeast(0).toFloat()
@@ -297,9 +295,6 @@ fun NavLiquidGlass(
                 lastBounded = bounded
                 val overshoot = raw - bounded
                 val resisted = bounded + Theme.NavGlass.SwipeRubber * tanh(overshoot)
-                val velocity = (amount / cell / elapsed * NavigationGestureTiming.MillisPerSecond)
-                    .coerceIn(-Theme.NavGlass.MaxSwipeVelocity, Theme.NavGlass.MaxSwipeVelocity)
-                dragVelocity += (velocity - dragVelocity) * Theme.NavGlass.TetherFollow
                 velocityTracker.addPosition(change.uptimeMillis, Offset(distance, 0f))
                 // A bounded rubber pull inspired by OShin's LiquidButton.
                 pull.offset = Offset(horizontalLimit * tanh(distance / cell), resisted - bounded)
@@ -327,42 +322,20 @@ fun NavLiquidGlass(
             ceil((size.width + padding * 2f) * sampleRatio).toInt(),
             ceil((size.height + padding * 2f) * sampleRatio).toInt(),
         )
-        val capsuleInset = Theme.NavGlass.CapsuleInset.toPx()
-        val capsuleGap = Theme.NavGlass.CapsuleGap.toPx()
         val stroke = Theme.NavGlass.CapsuleStroke.toPx()
         val outerStroke = Theme.NavGlass.OuterStroke.toPx()
         val radius = size.height / 2f
+        val outline = androidx.compose.ui.graphics.Outline.Rounded(
+            androidx.compose.ui.geometry.RoundRect(Rect(Offset.Zero, size), CornerRadius(radius)))
         val outerRim = Brush.verticalGradient(listOf(Theme.NavGlass.TopRim, Theme.NavGlass.QuietRim, Theme.NavGlass.BottomRim))
         var recordedLayer: GraphicsLayer? = null
         var recordedOffset = Offset.Unspecified
         var recordedScale = Size.Unspecified
         onDrawBehind {
-            val pressure = maxOf(touchInteraction.pressProgress, travelPulse.value).coerceIn(0f, Theme.NavGlass.MaxPress)
-            val progress = pressure.coerceAtMost(1f)
-            val cell = ((size.width - capsuleInset * 2f) / itemCount.coerceAtLeast(1)).coerceAtLeast(1f)
-            val verticalPull = abs(scrollState?.pullFraction ?: 0f)
-            val horizontal = abs(pull.offset.x) / Theme.NavGlass.HorizontalTether.toPx().coerceAtLeast(1f)
-            val rawVel = if (dragging) dragVelocity else maxOf(abs(linkedVelocity), abs(selection.velocity))
-            val velocity = abs(rawVel) / ((itemCount - 1).coerceAtLeast(1) * Theme.BottomTabsGlass.VelocityDivisor)
-            val lensScale = Theme.BottomTabsGlass.LensRestScale +
-                (Theme.BottomTabsGlass.LensPressedScale - Theme.BottomTabsGlass.LensRestScale) * pressure
-            val velocityX = (velocity * Theme.BottomTabsGlass.VelocityStretchX)
-                .coerceAtMost(Theme.BottomTabsGlass.MaxVelocityDistortion)
-            val velocityY = (velocity * Theme.BottomTabsGlass.VelocitySquashY)
-                .coerceAtMost(Theme.BottomTabsGlass.MaxVelocityDistortion)
-            val tether = (verticalPull + horizontal) * Theme.NavGlass.TetherScaleX
-            val lensWidth = (cell - capsuleGap * 2f) * lensScale / (1f - velocityX) * (1f + tether)
-            val lensHeight = (size.height - capsuleInset * 2f) * lensScale * (1f - velocityY)
-            val rawPos = lensPosition.value
-            val lastIdx = (itemCount - 1).coerceAtLeast(0).toFloat()
-            val clampedPos = rawPos.coerceIn(0f, lastIdx)
-            val bounceOver = rawPos - clampedPos
-            val rubberPos = clampedPos + 0.32f * tanh(bounceOver * 2.2f)
-            val center = capsuleInset + (rubberPos + .5f) * cell
-            val contact = touchInteraction.touch ?: Offset(center, size.height / 2f)
-            val follow = tanh((contact.x - center) / cell) * cell * LensTouchFollow * progress
-            val capsule = Rect(center + follow - lensWidth / 2f, (size.height - lensHeight) / 2f,
-                center + follow + lensWidth / 2f, (size.height + lensHeight) / 2f)
+            val progress = lift.value.coerceIn(0f, 1f)
+            val capsule = lensBounds(size)
+            val lensHeight = capsule.height
+            val contact = touchInteraction.touch ?: capsule.center
             val placed = coordinates?.takeIf { it.isAttached }
             // Keep the same backdrop through a drag so the glass does not change tint.
             val usePage = backdrop?.enabled == true && backdrop.ready
@@ -414,8 +387,13 @@ fun NavLiquidGlass(
                     scale(1f / sampleRatio, 1f / sampleRatio, pivot = Offset.Zero) { drawLayer(glassLayer) }
                 }
             }
-            drawRoundRect(Theme.Colors.Text.copy(alpha = Theme.NavGlass.CapsuleTintAlpha * (1f - progress)),
+            val fillFade = if (effect == null) .25f else 1f
+            drawRoundRect(Theme.Colors.Text.copy(alpha = Theme.NavGlass.CapsuleTintAlpha * (1f - progress * fillFade)),
                 capsule.topLeft, capsule.size, CornerRadius(lensHeight / 2f))
+            if (glassEnabled && features.spreadingLight && !reducedMotion) {
+                spot.draw(this, outline, touchInteraction.pressProgress, contact, Theme.isDark,
+                    touchInteraction.releaseProgress, tuning.highlight * 1.5f)
+            }
             // 不因切页首帧临时补亮边，继续保留 1.7.3 的闪白修复。
             if (effect == null && (!glassEnabled || inputLayer != null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)) {
                 drawRoundRect(Theme.NavGlass.CapsuleRim, capsule.topLeft, capsule.size,
@@ -427,7 +405,11 @@ fun NavLiquidGlass(
             }
         }
       })
-      Box(Modifier.fillMaxSize().zIndex(Theme.NavGlass.ForegroundZ)) {
+      Box(Modifier.fillMaxSize().zIndex(Theme.NavGlass.ForegroundZ).dockContentLens(
+          enabled = glassEnabled && features.textLens && !reducedMotion,
+          amount = { lift.value * (tuningState.value.refraction / GlassTuning.Default.refraction) },
+          bounds = { lensBounds(it) },
+      )) {
           content(selectionPosition)
       }
     }

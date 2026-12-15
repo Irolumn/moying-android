@@ -84,7 +84,10 @@ internal class GlassTouchInteraction(
         private set
     private var pressOrigin = Offset.Zero
     private var pressStartedAt = 0L
-    private var pressed = false
+    var pressed by mutableStateOf(false)
+        private set
+    var contactSequence by mutableIntStateOf(0)
+        private set
     private var accepting = false
     @Volatile var clickCancelled: Boolean = false
         private set
@@ -119,6 +122,7 @@ internal class GlassTouchInteraction(
             return
         }
         pressed = true
+        contactSequence++
         clickCancelled = false
         pressStartedAt = android.os.SystemClock.uptimeMillis()
         pressOrigin = point

@@ -112,6 +112,7 @@ fun GlassSurface(
     var surfaceBounds by remember { mutableStateOf(Rect.Zero) }
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
     val touchInteraction = rememberGlassTouchInteraction(lightResponse, tier = pressTier)
+    val spread = LocalGlassFeatures.current.spreadingLight && !LocalReducedMotion.current
     val touchSpotlight = remember(lightResponse) { if (lightResponse) LiquidTouchSpotlight() else null }
 
     val reducedMotion = LocalReducedMotion.current
@@ -172,8 +173,9 @@ fun GlassSurface(
                 drawOutline(outline, edge, style = Stroke(Theme.Glass.Edge.toPx()))
             }
             surfaceOverlay?.invoke(this, outline)
-            if (touchSpotlight != null && touchProgress > 0.001f) {
-                touchSpotlight.draw(this, outline, touchProgress, touchInteraction.touch, isDark = true)
+            if (touchSpotlight != null) {
+                touchSpotlight.draw(this, outline, touchProgress, touchInteraction.touch, true,
+                    release = if (spread) touchInteraction.releaseProgress else 0f, intensity = tuning.highlight * 2f)
             }
             // 所有材质和光线先画；最后才绘制按钮、进度与文字，防止被玻璃盖住。
             drawContent()

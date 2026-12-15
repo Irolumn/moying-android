@@ -96,6 +96,8 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
             GlassPreview(preview, compareOriginal, appearance.navigationGlassEnabled, previewLight)
         }
 
+        GlassQualitySection(appearance)
+
         // 前置直觉场景预设，标题实时标明作用范围，且不越权修改底栏玻璃折射开关。
         AppearanceSection(if (current == null) "全局预设" else "${current.label}预设") {
             Row(
@@ -130,13 +132,6 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
                 subtitle = "关闭可省电并使用柔和半透明底栏",
                 checked = appearance.navigationGlassEnabled,
                 onCheckedChange = appearance::setNavigationGlassEnabled,
-            )
-            SettingsDivider()
-            MoyingSwitch(
-                label = "流畅性能模式",
-                subtitle = "减少离屏阴影与海报单卡玻璃采样，中低端机滑屏更顺滑省电",
-                checked = appearance.glassPerformanceMode,
-                onCheckedChange = appearance::setGlassPerformanceMode,
             )
             SettingsDivider()
             Row(
@@ -240,6 +235,50 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun GlassQualitySection(appearance: AppAppearanceState) {
+    val quality = appearance.glassQuality
+    val capable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    AppearanceSection("玻璃画质") {
+        Row(Modifier.fillMaxWidth().selectableGroup().padding(Theme.Space.XSmall)) {
+            for (entry in GlassQuality.entries) {
+                val selected = entry == quality
+                Box(
+                    Modifier.weight(1f).heightIn(min = Theme.Size.Touch).clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(if (selected) Theme.Colors.AccentSurface else Color.Transparent)
+                        .selectable(selected, role = Role.RadioButton) { appearance.chooseGlassQuality(entry) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText(entry.label, style = Theme.Type.Label,
+                        color = if (selected) Theme.Colors.Accent else Theme.Colors.Text)
+                }
+            }
+        }
+        if (!capable || quality != GlassQuality.CUSTOM) {
+            AppText(when {
+                !capable -> "当前系统使用轻量玻璃，文字折射与按钮融合需要 Android 13 或更高版本"
+                quality == GlassQuality.STANDARD -> "简化阴影和海报采样，保留滑块动效与触摸高光"
+                else -> "滑块抬起时折射文字，按住首页按钮时相邻玻璃自然相连"
+            }, style = Theme.Type.Caption, color = Theme.Colors.Secondary,
+                modifier = Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small))
+        }
+        if (quality == GlassQuality.CUSTOM) {
+            val options = appearance.customGlass
+            fun update(change: GlassFeatures.() -> GlassFeatures) = appearance.saveCustomGlass(appearance.customGlass.change())
+            if (capable) {
+                MoyingSwitch(label = "文字透镜", subtitle = "在玻璃底栏和片库滑块内放大并折射内容",
+                    checked = options.textLens, onCheckedChange = { update { copy(textLens = it) } })
+                MoyingSwitch(label = "按钮融合", subtitle = "按压时连接首页顶部相邻按钮",
+                    checked = options.joinButtons, onCheckedChange = { update { copy(joinButtons = it) } })
+            }
+            MoyingSwitch(label = "高光扩散", subtitle = "松手后从触点向外淡出",
+                checked = options.spreadingLight, onCheckedChange = { update { copy(spreadingLight = it) } })
+            MoyingSwitch(label = "流畅性能模式", subtitle = "减少离屏阴影与海报单卡玻璃采样",
+                checked = options.lowPower, onCheckedChange = { update { copy(lowPower = it) } })
         }
     }
 }

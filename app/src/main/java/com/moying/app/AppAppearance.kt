@@ -18,6 +18,10 @@ import androidx.compose.runtime.setValue
 private const val GlassFollowsTiltKey = "glass-light-follows-tilt"
 private const val GlassLightAngleKey = "glass-light-angle"
 private const val GlassPerformanceModeKey = "glass-performance-mode"
+private const val GlassQualityKey = "glass-quality"
+private const val GlassTextLensKey = "glass-text-lens"
+private const val GlassJoinKey = "glass-join-buttons"
+private const val GlassSpreadKey = "glass-spreading-light"
 private const val DefaultGlassLightAngle = 45f
 internal const val MaxGlassLightAngle = 359L
 
@@ -443,14 +447,19 @@ class AppAppearanceState internal constructor(private val context: Context) {
     private val defaultLowPowerGlass = runCatching {
         (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
     }.getOrDefault(false)
-    private var selectedGlassPerformanceMode by mutableStateOf(
-        if (preferences.contains(GlassPerformanceModeKey)) {
-            preferences.getBoolean(GlassPerformanceModeKey, defaultLowPowerGlass)
-        } else {
-            defaultLowPowerGlass
-        },
+    private fun readCustomGlass() = GlassFeatures(
+        lowPower = preferences.getBoolean(GlassPerformanceModeKey, defaultLowPowerGlass),
+        textLens = preferences.getBoolean(GlassTextLensKey, true),
+        joinButtons = preferences.getBoolean(GlassJoinKey, true),
+        spreadingLight = preferences.getBoolean(GlassSpreadKey, true),
     )
-    val glassPerformanceMode: Boolean get() = selectedGlassPerformanceMode
+    internal var customGlass by mutableStateOf(readCustomGlass())
+        private set
+    internal var glassQuality by mutableStateOf(GlassQuality.restore(
+        preferences.getString(GlassQualityKey, null), customGlass.lowPower,
+    ))
+        private set
+    internal val glassFeatures get() = glassQuality.resolve(customGlass)
     var customImageUri by mutableStateOf(preferences.getString("background-image", "").orEmpty())
         private set
     private var selectedBackground by mutableStateOf(readBackground())
@@ -564,10 +573,17 @@ class AppAppearanceState internal constructor(private val context: Context) {
         PlaybackNetworkPreferences.writeSeriesNotify(context, enabled)
     }
 
-    fun setGlassPerformanceMode(enabled: Boolean) {
-        if (selectedGlassPerformanceMode == enabled) return
-        selectedGlassPerformanceMode = enabled
-        preferences.edit().putBoolean(GlassPerformanceModeKey, enabled).apply()
+    internal fun chooseGlassQuality(value: GlassQuality) {
+        glassQuality = value
+        preferences.edit().putString(GlassQualityKey, value.key).apply()
+    }
+
+    internal fun saveCustomGlass(value: GlassFeatures) {
+        customGlass = value
+        preferences.edit().putBoolean(GlassPerformanceModeKey, value.lowPower)
+            .putBoolean(GlassTextLensKey, value.textLens)
+            .putBoolean(GlassJoinKey, value.joinButtons)
+            .putBoolean(GlassSpreadKey, value.spreadingLight).apply()
     }
 
     fun setWallpaperSoftness(value: Float) {
@@ -682,9 +698,8 @@ class AppAppearanceState internal constructor(private val context: Context) {
             IconPack.valueOf(preferences.getString("icon-pack", null).orEmpty())
         }.getOrDefault(IconPack.FOLLOW_THEME)
         selectedNavigationGlassEnabled = preferences.getBoolean("navigation-glass-enabled", true)
-        selectedGlassPerformanceMode = if (preferences.contains(GlassPerformanceModeKey)) {
-            preferences.getBoolean(GlassPerformanceModeKey, defaultLowPowerGlass)
-        } else defaultLowPowerGlass
+        customGlass = readCustomGlass()
+        glassQuality = GlassQuality.restore(preferences.getString(GlassQualityKey, null), customGlass.lowPower)
         customImageUri = preferences.getString("background-image", "").orEmpty()
         selectedBackground = readBackground()
         selectedWallpaper = runCatching {

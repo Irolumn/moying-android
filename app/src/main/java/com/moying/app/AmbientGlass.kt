@@ -165,6 +165,7 @@ internal fun AmbientGlassSurface(
         }
         else -> null
     }
+    val spread = LocalGlassFeatures.current.spreadingLight && !LocalReducedMotion.current
     val touchSpotlight = remember(lightResponse) { if (lightResponse) LiquidTouchSpotlight() else null }
     val sampleScale = if (style == CatalogGlassStyle.SCROLL && !alignedBackdrop && !refractContent) {
         val scaleState = remember(tuningState, style) {
@@ -294,8 +295,9 @@ internal fun AmbientGlassSurface(
                     drawOutline(outline, fallbackTint.copy(alpha = tuning.translucentOpacity))
                 }
                 surfaceOverlay?.invoke(this, outline)
-                if (touchSpotlight != null && touchInteraction.pressProgress > 0.001f) {
-                    touchSpotlight.draw(this, outline, touchInteraction.pressProgress, touchInteraction.touch, Theme.isDark)
+                if (touchSpotlight != null) {
+                    touchSpotlight.draw(this, outline, touchInteraction.pressProgress, touchInteraction.touch, Theme.isDark,
+                        release = if (spread) touchInteraction.releaseProgress else 0f, intensity = tuning.highlight * 2f)
                 }
                 // 输入 GPU 能力；输出仅永久降级时描边，背景首帧未就绪不闪白边。
                 if (material == null && !posterStyle && !useExternalHighlight) {

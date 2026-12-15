@@ -669,6 +669,12 @@ private class LiquidGlassHighlightNode(
 // region Finger-Tracking Radial Touch Spotlight (Kyant0 InteractiveHighlight)
 
 /** 复刻 Kyant0 InteractiveHighlight：按压/拖指时叠加 BlendMode.Plus 径向高光与微亮泛光。 */
+internal fun releaseGlow(progress: Float): Float {
+    val t = progress.coerceIn(0f, 1f)
+    val rise = (t * 7f).coerceAtMost(1f)
+    return .76f * rise * (1f - t) * (1f - t)
+}
+
 internal class LiquidTouchSpotlight {
     private val runtimeShader: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         runCatching { RuntimeShader(LIQUID_TOUCH_SPOTLIGHT_SHADER) }.getOrNull()
@@ -680,15 +686,17 @@ internal class LiquidTouchSpotlight {
         progress: Float,
         touch: Offset?,
         isDark: Boolean,
+        release: Float = 0f,
+        intensity: Float = 1f,
     ) {
-        val clamped = progress.coerceIn(0f, 1f)
+        val clamped = maxOf(progress, releaseGlow(release)).coerceIn(0f, 1f) * intensity.coerceIn(0f, 1f)
         if (clamped <= 0.001f || scope.size.width <= 0f || scope.size.height <= 0f) return
-        val washAlpha = (if (isDark) 0.08f else 0.06f) * clamped
-        val spotAlpha = (if (isDark) 0.16f else 0.12f) * clamped
+        val washAlpha = (if (isDark) 0.044f else 0.028f) * clamped
+        val spotAlpha = (if (isDark) 0.12f else 0.075f) * clamped
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader is RuntimeShader) {
             scope.drawOutline(outline, Color.White.copy(alpha = washAlpha), blendMode = BlendMode.Plus)
             val point = touch ?: Offset(scope.size.width * 0.5f, scope.size.height * 0.5f)
-            val radius = (scope.size.minDimension * 1.5f).coerceAtLeast(1f)
+            val radius = (scope.size.minDimension * (.88f + 1.7f * release)).coerceAtLeast(1f)
             runtimeShader.setFloatUniform("size", scope.size.width, scope.size.height)
             runtimeShader.setColorUniform("color", Color.White.copy(alpha = spotAlpha).toArgb())
             runtimeShader.setFloatUniform("radius", radius)
@@ -780,7 +788,7 @@ uniform float2 position;
 
 half4 main(float2 coord) {
     float dist = distance(coord, position);
-    float intensity = smoothstep(radius, radius * 0.5, dist);
+    float intensity = 1.0 - smoothstep(0.0, radius, dist);
     return color * half(intensity);
 }
 """

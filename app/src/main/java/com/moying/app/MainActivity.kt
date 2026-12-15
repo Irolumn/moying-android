@@ -834,7 +834,8 @@ class MainActivity : ComponentActivity() {
             LocalWindowLayout provides windowLayout,
             LocalInteractionHaptics provides interactionHaptics,
             LocalReducedMotion provides reducedMotion,
-            LocalGlassPerformanceMode provides appearance.glassPerformanceMode,
+            LocalGlassFeatures provides appearance.glassFeatures,
+            LocalGlassPerformanceMode provides appearance.glassFeatures.lowPower,
             LocalConfirmDialogHost provides confirmDialogHost) {
         Box(Modifier.fillMaxSize().background(windowColor)) {
             PageBackdropHost(pageBackdrop, Modifier.fillMaxSize().nestedScroll(scrollNavigation.connection)

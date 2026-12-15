@@ -60,6 +60,12 @@ internal enum class HomePanel(val title: String) {
     SOURCES("片源与导入"), SEARCH("搜索影片"), APPEARANCE("设置"), CACHE("离线缓存"), FAVORITES("我的收藏"),
 }
 
+/** Swell near the anchor, then settle fully before the panel switches to its resting material. */
+internal fun panelDropPulse(progress: Float): Float {
+    val t = (progress / .78f).coerceIn(0f, 1f)
+    return 6.75f * t * (1f - t) * (1f - t)
+}
+
 /** 底部设置面板顶部标题栏专用的下拉收起修饰符，避免正文滚动/滑块拖动误触关闭。 */
 internal val LocalSheetHeaderDrag = compositionLocalOf<Modifier> { Modifier }
 
@@ -142,16 +148,17 @@ internal fun CapsulePanelHost(
     LaunchedEffect(state.active, reducedMotion) {
         val opening = state.active != null
         val target = if (opening) 1f else 0f
-        // 克制顺滑的液态粘滞弹簧：弹性收敛不夸张，并留出清晰可感的拉丝融桥→收细断丝过渡节奏。
-        val widthSpec = if (reducedMotion) snap<Float>() else if (opening) {
-            spring(0.82f, 290f, Theme.PanelMotion.SettleThreshold)
-        } else {
-            spring(0.88f, 340f, Theme.PanelMotion.SettleThreshold)
+        // Width leads on the way out. On return the content folds first, then the capsule settles.
+        val search = state.presented == HomePanel.SEARCH
+        val widthSpec = when {
+            reducedMotion -> snap<Float>()
+            opening -> spring(.77f, if (search) 410f else 330f, Theme.PanelMotion.SettleThreshold)
+            else -> spring(.86f, if (search) 530f else 455f, Theme.PanelMotion.SettleThreshold)
         }
-        val heightSpec = if (reducedMotion) snap<Float>() else if (opening) {
-            spring(0.78f, 235f, Theme.PanelMotion.SettleThreshold)
-        } else {
-            spring(0.86f, 285f, Theme.PanelMotion.SettleThreshold)
+        val heightSpec = when {
+            reducedMotion -> snap<Float>()
+            opening -> spring(.84f, if (search) 315f else 255f, Theme.PanelMotion.SettleThreshold)
+            else -> spring(.90f, if (search) 650f else 570f, Theme.PanelMotion.SettleThreshold)
         }
         coroutineScope {
             launch { state.widthProgress.animateTo(target, widthSpec) }
@@ -243,7 +250,7 @@ internal fun CapsulePanelHost(
             content = {
                 LiquidMorphGlassSurface(
                     geometry = morphGeometry,
-                    progressProvider = { state.progress.value },
+                    beforeDraw = { state.widthProgress.value; state.progress.value },
                 )
                 AmbientGlassSurface(
                     modifier = absorbPanelTap,
@@ -347,7 +354,7 @@ internal fun CapsulePanelHost(
             } else null
             val bodyHeight = lastGeometry.bodyHeight.coerceIn(1, targetMaxHeight)
             val targetX = (width - targetWidth) / 2f
-            // 顶部触发的弹窗落在源按钮下方 14dp，与底栏/居中弹窗一样留出清晰间距，让按钮↔面板拉丝融桥与断丝完整可见。
+            // 顶部触发的弹窗落在源按钮下方 18dp，与底栏/居中弹窗一样留出清晰间距，让按钮↔面板拉丝融桥与断丝完整可见。
             val targetY = when {
                 widePanel || panel == HomePanel.FAVORITES -> (height - bodyHeight) / 2f
                 panel == HomePanel.APPEARANCE -> (height - bodyHeight).toFloat()
@@ -358,6 +365,8 @@ internal fun CapsulePanelHost(
             val horizontal = rawHorizontal.coerceIn(0f, 1f)
             val vertical = rawVertical.coerceIn(0f, 1f)
             val visibility = vertical
+            val pulse = if (reducedMotion) 0f else panelDropPulse(vertical)
+            val swell = 2.4.dp.toPx() * pulse
             // 克制微弹呼吸感，不再出现夸张弹跳。
             val bounceScaleX = if (reducedMotion) 1f else (1f + (rawHorizontal - 1f).coerceIn(-0.02f, 0.05f) * 0.22f)
             val bounceScaleY = if (reducedMotion) 1f else (1f + (rawVertical - 1f).coerceIn(-0.02f, 0.05f) * 0.26f)
@@ -394,7 +403,7 @@ internal fun CapsulePanelHost(
             val neckEndA = anchorR * 0.54f
             val neckEndP = anchorR * 0.68f
             val maxEnd = max(neckEndA, neckEndP)
-            val fullWaist = anchorR * 0.40f
+            val fullWaist = anchorR * (0.40f + 0.12f * pulse)
             val anchorFilletBase = 5.5.dp.toPx()
             val panelFilletBase = 7.0.dp.toPx()
             val neckWaist: Float
@@ -451,8 +460,8 @@ internal fun CapsulePanelHost(
             val unionH = (unionBottom - unionTop).coerceAtLeast(1)
 
             morphGeometry.active = morphActive
-            morphGeometry.anchorLocal = anchor.translate(-unionLeft.toFloat(), -unionTop.toFloat())
-            morphGeometry.anchorRadiusPx = anchor.height / 2f
+            morphGeometry.anchorLocal = anchor.inflate(swell).translate(-unionLeft.toFloat(), -unionTop.toFloat())
+            morphGeometry.anchorRadiusPx = anchor.height / 2f + swell
             morphGeometry.panelLocal = panelRect.translate(-unionLeft.toFloat(), -unionTop.toFloat())
             morphGeometry.panelRadiusPx = radius
             morphGeometry.bridgePointA = Offset(pAx - unionLeft.toFloat(), pAy - unionTop.toFloat())
@@ -508,7 +517,10 @@ internal fun CapsulePanelHost(
                     }
                 }
                 // 源胶囊图标始终留在原按钮位，展开期间清晰展示“面板从这枚按钮里拉丝扯出”，点击也可顺滑吸回关闭。
-                glyph.place(anchorX, anchorY)
+                glyph.placeWithLayer(anchorX, anchorY) {
+                    scaleX = 1f + .055f * pulse
+                    scaleY = 1f + .055f * pulse
+                }
             }
         }
     }

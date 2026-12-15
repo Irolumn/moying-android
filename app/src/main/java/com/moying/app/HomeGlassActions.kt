@@ -1,0 +1,118 @@
+package com.moying.app
+
+import android.os.Build
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.toSize
+
+private val headerActions = listOf(HomePanel.SOURCES, HomePanel.SEARCH, HomePanel.APPEARANCE)
+
+/** Share only the optical layer. Each button retains its original input, semantics and panel anchor. */
+@Composable
+internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String) {
+    val features = LocalGlassFeatures.current
+    val joined = features.joinButtons && !LocalReducedMotion.current &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val spacing = Arrangement.spacedBy(Theme.Space.XSmall)
+    if (!joined) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = spacing) {
+            for (action in headerActions) {
+                AmbientGlassSurface(
+                    Modifier.capsuleAnchor(panels, action),
+                    shape = RoundedCornerShape(Theme.Radius.Pill),
+                    style = CatalogGlassStyle.SCROLL,
+                    pressDeformation = true,
+                    pressTier = JellyPressTier.FULL,
+                ) { HeaderAction(action, panels, sourceName) }
+            }
+        }
+        return
+    }
+
+    val density = LocalDensity.current.density
+    val tuning = LocalGlassTuning.current
+    val bounds = remember { mutableStateListOf(Rect.Zero, Rect.Zero, Rect.Zero) }
+    val touches = listOf(rememberGlassTouchInteraction(), rememberGlassTouchInteraction(), rememberGlassTouchInteraction())
+    val geometry = remember { LiquidMorphGeometry(buttonRow = true) }
+    Box {
+        LiquidMorphGlassSurface(
+            geometry = geometry,
+            modifier = Modifier.matchParentSize(),
+            beforeDraw = {
+                // The open panel draws its own anchor. Exclude that shape until the collapse has settled.
+                val hidden = panels.presented
+                fun amount(i: Int) = if (hidden == headerActions[i]) 0f else touches[i].pressProgress.coerceIn(0f, 1f)
+                fun capsule(i: Int, pressure: Float): Rect {
+                    val rect = bounds[i]
+                    if (hidden == headerActions[i] || rect.isEmpty) return Rect.Zero
+                    return rect.inflate(pressure * 2.4f * density)
+                }
+                val left = amount(0)
+                val middle = amount(1)
+                val right = amount(2)
+                geometry.anchorLocal = capsule(0, left)
+                geometry.panelLocal = capsule(1, middle)
+                geometry.thirdLocal = capsule(2, right)
+                geometry.anchorRadiusPx = geometry.anchorLocal.height * .5f
+                geometry.panelRadiusPx = geometry.panelLocal.height * .5f
+                geometry.overlapFilletPx = maxOf(left, middle) * 16f * density
+                geometry.thirdFilletPx = maxOf(middle, right) * 16f * density
+                geometry.active = true
+            },
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = spacing) {
+            for ((i, action) in headerActions.withIndex()) {
+                val touch = touches[i]
+                val spot = remember { LiquidTouchSpotlight() }
+                Box(
+                    Modifier.onGloballyPositioned {
+                        val rect = Rect(it.positionInParent(), it.size.toSize())
+                        if (bounds[i] != rect) bounds[i] = rect
+                    }.capsuleAnchor(panels, action)
+                        .observeGlassTouch(touch, cancelOnDrag = true)
+                        .liquidGlassJelly(touch)
+                        .drawWithCache {
+                            val outline = Outline.Rounded(RoundRect(Rect(Offset.Zero, size), CornerRadius(size.height / 2f)))
+                            onDrawBehind {
+                                spot.draw(this, outline, touch.pressProgress, touch.touch, Theme.isDark,
+                                    release = if (features.spreadingLight) touch.releaseProgress else 0f,
+                                    intensity = tuning.value.highlight * 2f)
+                            }
+                        },
+                ) {
+                    CompositionLocalProvider(LocalGlassTouchInteraction provides touch) {
+                        HeaderAction(action, panels, sourceName)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeaderAction(action: HomePanel, panels: CapsulePanelState, sourceName: String) {
+    val open = { panels.open(action) }
+    when (action) {
+        HomePanel.SOURCES -> SourceCapsuleLabel(sourceName, onClick = open)
+        HomePanel.SEARCH -> IconAction("搜索影片", Theme.IconPaths.Search, open, jelly = false)
+        HomePanel.APPEARANCE -> IconAction("外观与设置", Theme.IconPaths.Appearance, open, jelly = false)
+        else -> error("Unexpected header action: $action")
+    }
+}
