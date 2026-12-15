@@ -1,9 +1,9 @@
 {
-  "versionName": "2.2.38",
-  "versionCode": 163,
-  "apkSize": 19380776,
-  "apkSha256": "5e4d2f1ac9fe5f345cdccf5f6ea1b0b94f124b67c3846df363834f6ed2f46184",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.38/moying-2.2.38.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.38",
-  "notes": "## 墨映 2.2.38 · 弱网续播与滑动回归\n- Media3 和系统播放器在断网时保留观看进度，网络恢复后按播放意愿续播。暂停、切集和退出会取消旧任务，避免旧视频突然重新播放。\n- 起播时尽快反馈片源返回的常见 HTTP 错误。短暂故障最多自动重连两次，界面显示等待联网或重连次数，缓冲仍在增长时减少误换源。\n- 开发测试加入首页、历史、切换底栏、玻璃变化、前台恢复和快速滑动场景，同时检查松手前的位移和窗口帧耗时。测试页只随调试版构建。\n\n### 构建信息\n- versionCode  163\n- 源码提交  6bf70fb74380b0e0895726e353c84bf6a989c5ab\n- moying-2.2.38.apk  19380776 字节\n- APK SHA-256  5e4d2f1ac9fe5f345cdccf5f6ea1b0b94f124b67c3846df363834f6ed2f46184"
+  "versionName": "2.2.39",
+  "versionCode": 164,
+  "apkSize": 19384688,
+  "apkSha256": "11a0a50c767b679cc67eb8937ae6c7a51c210585acf194514907d47c4421535e",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.39/moying-2.2.39.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.39",
+  "notes": "## 墨映 2.2.39 · 首页推荐\n- 「换一批」会轮换子分类和页码，减少反复看到相同的海报。\n- 有多个 CMS 片源时，可在首页推荐区开启「多源推荐」。默认关闭，开启后仅在非计费网络下从最多两个其他片源补充片单，海报下方标明来源。补充请求不附带观看记录、收藏或搜索词。\n- 合并常见的画质和配音后缀，保留不同季和不同年份的版本。「不感兴趣」也会过滤其他片源的同片。\n- 补充加载保留已展示海报的位置。单个补充请求超时不会清空主片单，关闭多源后恢复仅看当前片源。\n### 构建信息\n- versionCode  164\n- 源码提交  0933bd92aad1439eb06d675b48bb927af6d39a42\n- moying-2.2.39.apk  19384688 字节\n- APK SHA-256  11a0a50c767b679cc67eb8937ae6c7a51c210585acf194514907d47c4421535e"
 }
