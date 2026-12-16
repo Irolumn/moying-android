@@ -1,9 +1,9 @@
 {
-  "versionName": "2.2.42",
-  "versionCode": 167,
-  "apkSize": 19397516,
-  "apkSha256": "dc5f7d4b69c08cdb5bd3ba05c62cbb810d072c11b33a540f3451249c1c767a5e",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.42/moying-2.2.42.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.42",
-  "notes": "## 墨映 2.2.42 · 弹幕多源匹配\n- 自动匹配优先读取实际集号，识别 S02E08、中文集数和平台前缀，结合片名、季数、年份与可用时长筛选。预告、彩蛋等保留供手动选择。\n- 同一集加载失败时优先尝试不同来源。手动选集支持翻页，查找可以取消，切集后旧请求不会覆盖新结果。\n- 弹幕 → 自定义源可保存最多 6 个兼容弹弹play v2 的服务，每行一个。开启「加入全网搜索」后才会向这些服务同时发送片名。\n- 支持在自定义源的片名框粘贴优酷、芒果 TV 单集页面，由列表中第一个服务解析。实际覆盖取决于所填服务。\n\n### 构建信息\n- versionCode  167\n- 源码提交  92ea35a732f69c0f2244bcca1e7932cbd064a78b\n- moying-2.2.42.apk  19397516 字节\n- APK SHA-256  dc5f7d4b69c08cdb5bd3ba05c62cbb810d072c11b33a540f3451249c1c767a5e"
+  "versionName": "2.2.43",
+  "versionCode": 168,
+  "apkSize": 19398272,
+  "apkSha256": "3bc9dade0ae97584f6163558ee6b7bea9d9c865dd20a84aa560eb82cc5634bd9",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.2.43/moying-2.2.43.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.2.43",
+  "notes": "## 墨映 2.2.43 · 修复弹幕跳行\n- 修复上方弹幕从屏幕左侧消失后，下方弹幕突然向上跳一行的问题。滚动弹幕在播放中保持原来的高度，顶部和底部的固定弹幕也不会跟着补位。\n- 新弹幕入场时检查同行间距，避免长弹幕追上前面的短弹幕。轨道已满时跳过无法放下的弹幕，避免中途突然出现。\n- 复用已测量的文字宽度和轨道位置，减少播放时的重复计算。\n\n### 构建信息\n- versionCode  168\n- 源码提交  af35afd45cc56efc2788283024d3a555e5e8c76a\n- moying-2.2.43.apk  19398272 字节\n- APK SHA-256  3bc9dade0ae97584f6163558ee6b7bea9d9c865dd20a84aa560eb82cc5634bd9"
 }
