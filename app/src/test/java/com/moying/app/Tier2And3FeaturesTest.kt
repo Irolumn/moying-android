@@ -252,15 +252,15 @@ class Tier2And3FeaturesTest {
         assertEquals(DanmakuMode.TOP, track.items[1].mode)
         assertEquals(DanmakuMode.BOTTOM, track.items[2].mode)
 
-        val visible = DanmakuParser.activeWindow(
+        val visible = mutableListOf<DanmakuItem>()
+        DanmakuLayout(
             items = track.items,
-            positionMillis = 17_000L,
-            scrollDurationMillis = 8_000L,
-            staticDurationMillis = 4_000L,
+            scrollDurationMs = 8_000L,
             showTopBottom = true,
             blockWords = listOf("剧透"),
             maxVisible = 20,
-        )
+            measureWidth = { 120f },
+        ).forEachVisible(17_000L, 1080f, 8) { item, _, _ -> visible.add(item) }
         assertEquals(2, visible.size)
         assertFalse(visible.any { it.text.contains("剧透") })
         assertTrue(DanmakuSourceClient.isDirectDanmakuUrl("https://cdn.example/ep1.xml"))

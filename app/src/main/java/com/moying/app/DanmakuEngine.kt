@@ -517,42 +517,6 @@ internal object DanmakuParser {
             if (code != null && code in 32..0x10FFFF) String(Character.toChars(code)) else ""
         }
     }
-
-    /** 二分查找当前时间窗口内活跃弹幕，保证拖动进度条后画面瞬间对齐、无滞留。 */
-    fun activeWindow(
-        items: List<DanmakuItem>,
-        positionMillis: Long,
-        scrollDurationMillis: Long,
-        staticDurationMillis: Long,
-        showTopBottom: Boolean,
-        blockWords: List<String>,
-        maxVisible: Int,
-    ): List<DanmakuItem> {
-        if (items.isEmpty()) return emptyList()
-        val windowStart = (positionMillis - maxOf(scrollDurationMillis, staticDurationMillis)).coerceAtLeast(0L)
-        var low = 0
-        var high = items.size
-        while (low < high) {
-            val mid = (low + high) ushr 1
-            if (items[mid].timeMillis < windowStart) low = mid + 1 else high = mid
-        }
-        val active = ArrayList<DanmakuItem>(minOf(maxVisible, 48))
-        var idx = low
-        while (idx < items.size) {
-            val item = items[idx++]
-            if (item.timeMillis > positionMillis) break
-            val life = if (item.mode == DanmakuMode.SCROLL) scrollDurationMillis else staticDurationMillis
-            if (positionMillis - item.timeMillis > life) continue
-            if (!showTopBottom && item.mode != DanmakuMode.SCROLL) continue
-            if (blockWords.isNotEmpty()) {
-                val lower = item.text.lowercase(Locale.ROOT)
-                if (blockWords.any { it in lower }) continue
-            }
-            active += item
-            if (active.size >= maxVisible) break
-        }
-        return active
-    }
 }
 
 /**
@@ -1229,7 +1193,6 @@ internal fun DanmakuOverlay(
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
     val scrollDurationMs = (8_500L / config.speedMultiplier).toLong().coerceIn(3_500L, 14_000L)
-    val staticDurationMs = 4_000L
     val blockWords = remember(config.blockKeywords) { config.parsedBlockWords }
 
     // 在 500ms 播放器轮询之间用真实帧时钟平滑插值毫秒时间，让滚动弹幕丝滑无阶梯抖动。
@@ -1275,81 +1238,37 @@ internal fun DanmakuOverlay(
     val rowPaddingPx = with(density) { 6.dp.toPx() }
     val topMarginPx = with(density) { 10.dp.toPx() }
 
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val nowMs = renderTimeMillis
-        val visible = DanmakuParser.activeWindow(
-            items = track.items,
-            positionMillis = nowMs,
-            scrollDurationMillis = scrollDurationMs,
-            staticDurationMillis = staticDurationMs,
-            showTopBottom = config.showTopBottom,
-            blockWords = blockWords,
-            maxVisible = config.maxVisible,
-        )
-        if (visible.isEmpty()) return@Canvas
+    val layout = remember(track, scrollDurationMs, config.showTopBottom, blockWords, config.maxVisible, textSizePx) {
+        DanmakuLayout(track.items, scrollDurationMs, config.showTopBottom, blockWords, config.maxVisible) { item ->
+            fillPaint.textSize = textSizePx * item.fontScale
+            fillPaint.measureText(item.text)
+        }
+    }
 
+    Canvas(modifier = modifier.fillMaxSize()) {
         val lineHeight = textSizePx + rowPaddingPx
         val usableHeight = (size.height * config.displayAreaFraction).coerceAtLeast(lineHeight)
         val laneCount = (usableHeight / lineHeight).toInt().coerceIn(2, 16)
         val alphaInt = (config.opacity * 255f).toInt().coerceIn(32, 255)
-        val strokeAlphaInt = (config.opacity * 220f).toInt().coerceIn(28, 220)
-
-        // 简易轨道占用表：按开始时间稳定分配轨道，避免同行字叠字。
-        val scrollLaneRightEdge = FloatArray(laneCount) { -Float.MAX_VALUE }
-        val topLaneUsed = BooleanArray(laneCount)
-        val bottomLaneUsed = BooleanArray(laneCount)
+        strokePaint.color = (config.opacity * 220f).toInt().coerceIn(28, 220) shl 24
+        strokePaint.strokeWidth = strokePx
 
         drawIntoCanvas { canvas ->
             val native = canvas.nativeCanvas
-            for (item in visible) {
+            layout.forEachVisible(renderTimeMillis, size.width, laneCount) { item, lane, x ->
+                val baselineY = if (item.mode == DanmakuMode.BOTTOM) {
+                    val bottom = size.height - topMarginPx - lane * lineHeight - rowPaddingPx
+                    if (bottom < lineHeight) return@forEachVisible
+                    bottom
+                } else {
+                    topMarginPx + (lane + 1) * lineHeight - rowPaddingPx * 0.5f
+                }
                 val scaledTextPx = textSizePx * item.fontScale
                 fillPaint.textSize = scaledTextPx
                 strokePaint.textSize = scaledTextPx
-                strokePaint.strokeWidth = strokePx
                 fillPaint.color = (item.colorArgb and 0x00FFFFFF) or (alphaInt shl 24)
-                strokePaint.color = (0x000000) or (strokeAlphaInt shl 24)
-
-                val textWidth = fillPaint.measureText(item.text)
-                when (item.mode) {
-                    DanmakuMode.SCROLL -> {
-                        val progress = ((nowMs - item.timeMillis).toFloat() / scrollDurationMs.toFloat()).coerceIn(0f, 1f)
-                        val x = size.width - (size.width + textWidth) * progress
-                        val rightEdge = x + textWidth + 24f
-                        val preferred = abs((item.timeMillis / 137L).toInt()) % laneCount
-                        var lane = -1
-                        for (offset in 0 until laneCount) {
-                            val candidate = (preferred + offset) % laneCount
-                            if (scrollLaneRightEdge[candidate] <= x) {
-                                lane = candidate
-                                break
-                            }
-                        }
-                        if (lane < 0) continue
-                        scrollLaneRightEdge[lane] = rightEdge
-                        val baselineY = topMarginPx + (lane + 1) * lineHeight - rowPaddingPx * 0.5f
-                        native.drawText(item.text, x, baselineY, strokePaint)
-                        native.drawText(item.text, x, baselineY, fillPaint)
-                    }
-                    DanmakuMode.TOP -> {
-                        val lane = topLaneUsed.indexOfFirst { !it }
-                        if (lane < 0) continue
-                        topLaneUsed[lane] = true
-                        val x = ((size.width - textWidth) * 0.5f).coerceAtLeast(8f)
-                        val baselineY = topMarginPx + (lane + 1) * lineHeight - rowPaddingPx * 0.5f
-                        native.drawText(item.text, x, baselineY, strokePaint)
-                        native.drawText(item.text, x, baselineY, fillPaint)
-                    }
-                    DanmakuMode.BOTTOM -> {
-                        val lane = bottomLaneUsed.indexOfFirst { !it }
-                        if (lane < 0) continue
-                        bottomLaneUsed[lane] = true
-                        val x = ((size.width - textWidth) * 0.5f).coerceAtLeast(8f)
-                        val baselineY = size.height - topMarginPx - lane * lineHeight - rowPaddingPx
-                        if (baselineY < lineHeight) continue
-                        native.drawText(item.text, x, baselineY, strokePaint)
-                        native.drawText(item.text, x, baselineY, fillPaint)
-                    }
-                }
+                native.drawText(item.text, x, baselineY, strokePaint)
+                native.drawText(item.text, x, baselineY, fillPaint)
             }
         }
     }
