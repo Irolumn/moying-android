@@ -571,7 +571,7 @@ internal fun SubtitleAndTracksPanelContent(
         }
 
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
         ) {
             when (activeTab) {

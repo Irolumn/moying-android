@@ -183,19 +183,19 @@ internal fun defaultLiquidGlassInnerShadow(
 ): LiquidGlassInnerShadow? = when {
     isDark || lowPower -> null
     style == CatalogGlassStyle.OSHIN_CONTROL -> LiquidGlassInnerShadow(
-        radius = 5.dp,
-        offset = DpOffset(0.dp, 1.5.dp),
-        color = Color.Black.copy(alpha = 0.08f),
+        radius = 6.dp,
+        offset = DpOffset(0.dp, 2.dp),
+        color = Color.Black.copy(alpha = 0.10f),
     )
     style == CatalogGlassStyle.SCROLL -> LiquidGlassInnerShadow(
-        radius = 7.dp,
+        radius = 8.dp,
         offset = DpOffset(0.dp, 2.dp),
-        color = Color.Black.copy(alpha = 0.06f),
+        color = Color.Black.copy(alpha = 0.08f),
     )
     style == CatalogGlassStyle.OSHIN_PANEL -> LiquidGlassInnerShadow(
-        radius = 10.dp,
-        offset = DpOffset(0.dp, 2.5.dp),
-        color = Color.Black.copy(alpha = 0.07f),
+        radius = 11.dp,
+        offset = DpOffset(0.dp, 3.dp),
+        color = Color.Black.copy(alpha = 0.09f),
     )
     else -> null
 }
@@ -215,37 +215,37 @@ internal fun defaultLiquidGlassHighlight(
     if (highlightScale <= 0.01f) return null
     return if (isDark) {
         val baseAlpha = when (style) {
-            CatalogGlassStyle.OSHIN_PANEL -> 0.28f
-            CatalogGlassStyle.OSHIN_CONTROL -> 0.34f
-            CatalogGlassStyle.SCROLL, CatalogGlassStyle.BOTTOM_TABS -> 0.30f
-            CatalogGlassStyle.SLIDER_THUMB -> 0.32f
-            else -> 0.26f
+            CatalogGlassStyle.OSHIN_PANEL -> 0.34f
+            CatalogGlassStyle.OSHIN_CONTROL -> 0.42f
+            CatalogGlassStyle.SCROLL, CatalogGlassStyle.BOTTOM_TABS -> 0.38f
+            CatalogGlassStyle.SLIDER_THUMB -> 0.38f
+            else -> 0.32f
         }
         LiquidGlassHighlight(
-            width = 0.65.dp,
+            width = 0.80.dp,
             blurRadius = 0.35.dp,
-            alpha = (baseAlpha * highlightScale).coerceIn(0f, 0.72f),
+            alpha = (baseAlpha * highlightScale).coerceIn(0f, 0.78f),
             mode = LiquidGlassHighlightMode.DEFAULT_PLUS,
             color = Color.White,
-            falloff = 1.90f,
+            falloff = 1.80f,
             lightDirection = lightDirection,
         )
     } else {
         val baseAlpha = when (style) {
-            CatalogGlassStyle.OSHIN_PANEL -> 0.32f
-            CatalogGlassStyle.OSHIN_CONTROL -> 0.42f
-            CatalogGlassStyle.SCROLL, CatalogGlassStyle.BOTTOM_TABS -> 0.36f
-            CatalogGlassStyle.SLIDER_THUMB -> 0.34f
-            else -> 0.32f
+            CatalogGlassStyle.OSHIN_PANEL -> 0.40f
+            CatalogGlassStyle.OSHIN_CONTROL -> 0.48f
+            CatalogGlassStyle.SCROLL, CatalogGlassStyle.BOTTOM_TABS -> 0.44f
+            CatalogGlassStyle.SLIDER_THUMB -> 0.40f
+            else -> 0.38f
         }
         LiquidGlassHighlight(
-            width = 0.75.dp,
+            width = 0.85.dp,
             blurRadius = 0.38.dp,
-            alpha = (baseAlpha * highlightScale).coerceIn(0f, 0.75f),
+            alpha = (baseAlpha * highlightScale).coerceIn(0f, 0.82f),
             mode = LiquidGlassHighlightMode.AMBIENT,
             color = Color.White,
-            falloff = 1.65f,
-            darkWeight = 0.72f,
+            falloff = 1.60f,
+            darkWeight = 0.78f,
             lightDirection = lightDirection,
         )
     }

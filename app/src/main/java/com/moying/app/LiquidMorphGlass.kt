@@ -19,7 +19,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -67,7 +66,9 @@ internal fun LiquidMorphGlassSurface(
     geometry: LiquidMorphGeometry,
     beforeDraw: () -> Unit,
     modifier: Modifier = Modifier,
+    usePageBackdrop: Boolean = false,
 ) {
+    val pageBackdrop = if (usePageBackdrop) LocalPageBackdrop.current else null
     val backdrop = LocalAmbientBackdrop.current
     val density = LocalDensity.current.density
     val tuningState = LocalGlassTuning.current
@@ -75,17 +76,12 @@ internal fun LiquidMorphGlassSurface(
     val morphEffect = remember(density) { createLiquidMorphEffect(density) }
     val glassLayer = rememberGraphicsLayer()
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
-    var hostBounds by remember { mutableStateOf(Rect.Zero) }
     val surfaceTint = Theme.Colors.Elevated
 
     Box(
         modifier
             .onGloballyPositioned { placed ->
                 coordinates = placed
-                hostBounds = Rect(
-                    placed.localToRoot(Offset.Zero),
-                    Size(placed.size.width.toFloat(), placed.size.height.toFloat()),
-                )
             }
             .drawWithCache {
                 val padding = ceil(Theme.NavGlass.SamplePadding.toPx())
@@ -104,14 +100,15 @@ internal fun LiquidMorphGlassSurface(
                     val curPanelRadius = geometry.panelRadiusPx
                     val tuning = tuningState.value
                     val clampedExpansion = geometry.expansion.coerceIn(0f, 1f)
+                    val targetCoords = coordinates?.takeIf { it.isAttached && it.size.width > 0 && it.size.height > 0 }
+                    val activePage = pageBackdrop?.takeIf { it.enabled && it.ready && !it.hostBounds.isEmpty }
                     val sourceCoords = backdrop?.coordinates?.takeIf { it.isAttached }
-                    val targetCoords = coordinates?.takeIf { it.isAttached }
                     val sameHierarchy = sourceCoords != null && targetCoords != null &&
                         sourceCoords.findRootCoordinates() === targetCoords.findRootCoordinates()
-                    val activeBackdrop = backdrop?.takeIf { it.ready && sameHierarchy && !hostBounds.isEmpty }
+                    val activeAmbient = backdrop?.takeIf { it.ready && sameHierarchy }
                     val activeEffect = morphEffect
 
-                    if (activeEffect != null && activeBackdrop != null && sourceCoords != null && targetCoords != null) {
+                    if (activeEffect != null && targetCoords != null && (activePage != null || (activeAmbient != null && sourceCoords != null))) {
                         val lightDir = if (tuning.highlight > 0f) light.value
                         else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY)
                         val row = if (geometry.buttonRow) ButtonRowOptics(
@@ -127,21 +124,39 @@ internal fun LiquidMorphGlassSurface(
                                 tint = surfaceTint,
                                 tuning = tuning,
                                 lightDirection = lightDir,
+                                samplingPage = activePage != null,
                             )
                             previousRow = row
                         }
                         if (glassLayer.renderEffect !== activeEffect.effect) {
                             glassLayer.renderEffect = activeEffect.effect
                         }
-                        val origin = targetCoords.localPositionOf(sourceCoords, Offset.Zero)
-                        val endX = targetCoords.localPositionOf(sourceCoords, Offset(sourceCoords.size.width.toFloat(), 0f))
-                        val endY = targetCoords.localPositionOf(sourceCoords, Offset(0f, sourceCoords.size.height.toFloat()))
-                        val sx = (endX.x - origin.x) / sourceCoords.size.width.toFloat().coerceAtLeast(1f)
-                        val sy = (endY.y - origin.y) / sourceCoords.size.height.toFloat().coerceAtLeast(1f)
-                        glassLayer.record(size = dimensions) {
-                            clipRect(0f, 0f, dimensions.width.toFloat(), dimensions.height.toFloat()) {
-                                translate(padding + origin.x, padding + origin.y) {
-                                    scale(sx, sy, pivot = Offset.Zero) { drawLayer(activeBackdrop.layer) }
+                        if (activePage != null) {
+                            val rootOrigin = targetCoords.localToRoot(Offset.Zero)
+                            val rootEndX = targetCoords.localToRoot(Offset(size.width, 0f))
+                            val rootEndY = targetCoords.localToRoot(Offset(0f, size.height))
+                            val sx = ((rootEndX.x - rootOrigin.x) / size.width.coerceAtLeast(1f)).coerceAtLeast(.01f)
+                            val sy = ((rootEndY.y - rootOrigin.y) / size.height.coerceAtLeast(1f)).coerceAtLeast(.01f)
+                            val offsetX = padding + (activePage.hostBounds.left - rootOrigin.x) / sx
+                            val offsetY = padding + (activePage.hostBounds.top - rootOrigin.y) / sy
+                            glassLayer.record(size = dimensions) {
+                                clipRect(0f, 0f, dimensions.width.toFloat(), dimensions.height.toFloat()) {
+                                    translate(offsetX, offsetY) {
+                                        scale(1f / sx, 1f / sy, pivot = Offset.Zero) { drawLayer(activePage.pageLayer) }
+                                    }
+                                }
+                            }
+                        } else if (activeAmbient != null && sourceCoords != null) {
+                            val origin = targetCoords.localPositionOf(sourceCoords, Offset.Zero)
+                            val endX = targetCoords.localPositionOf(sourceCoords, Offset(sourceCoords.size.width.toFloat(), 0f))
+                            val endY = targetCoords.localPositionOf(sourceCoords, Offset(0f, sourceCoords.size.height.toFloat()))
+                            val sx = (endX.x - origin.x) / sourceCoords.size.width.toFloat().coerceAtLeast(1f)
+                            val sy = (endY.y - origin.y) / sourceCoords.size.height.toFloat().coerceAtLeast(1f)
+                            glassLayer.record(size = dimensions) {
+                                clipRect(0f, 0f, dimensions.width.toFloat(), dimensions.height.toFloat()) {
+                                    translate(padding + origin.x, padding + origin.y) {
+                                        scale(sx, sy, pivot = Offset.Zero) { drawLayer(activeAmbient.layer) }
+                                    }
                                 }
                             }
                         }
@@ -177,6 +192,7 @@ internal interface LiquidMorphEffect {
         tint: Color,
         tuning: GlassTuning,
         lightDirection: Offset,
+        samplingPage: Boolean = false,
     )
 }
 
@@ -205,6 +221,7 @@ private class Api33LiquidMorphEffect(private val density: Float) : LiquidMorphEf
         tint: Color,
         tuning: GlassTuning,
         lightDirection: Offset,
+        samplingPage: Boolean,
     ) {
         val anchor = geometry.anchorLocal
         val panel = geometry.panelLocal
@@ -238,21 +255,30 @@ private class Api33LiquidMorphEffect(private val density: Float) : LiquidMorphEf
         shader.setFloatUniform("panelHighlight", panelHighlight)
 
         val satScale = tuning.saturation * 2f
-        shader.setFloatUniform("scrollSaturation", Theme.NavGlass.Saturation * satScale)
-        shader.setFloatUniform("panelSaturation", 1.5f * satScale)
+        shader.setFloatUniform("scrollSaturation", 1.42f * satScale)
+        shader.setFloatUniform("panelSaturation", 1.50f * satScale)
         shader.setFloatUniform("panelBrightness", if (!Theme.isDark) 0.04f else 0f)
         shader.setFloatUniform("lightDirection", lightDirection.x, lightDirection.y)
-        shader.setFloatUniform("scrollTintAlpha", opticalTintAlpha(CatalogGlassStyle.SCROLL, tuning))
-        shader.setFloatUniform("panelTintAlpha", opticalTintAlpha(CatalogGlassStyle.OSHIN_PANEL, tuning, 1f))
-        shader.setColorUniform("tint", tint.toArgb())
-
         val scrollBlurDp = catalogBlurRadius(CatalogGlassStyle.SCROLL, 0f, tuning)
-        val panelBlurDp = catalogBlurRadius(CatalogGlassStyle.OSHIN_PANEL, 0f, tuning, panelExpansion = 1f)
+        val panelBlurBase = catalogBlurRadius(CatalogGlassStyle.OSHIN_PANEL, 0f, tuning, panelExpansion = 1f)
+        // 实时折射整页海报时，随展开进度平滑加深内部光学雾化，兼顾液态边棱折射与正文清晰可读。
+        val panelBlurDp = if (samplingPage) maxOf(panelBlurBase, 8.5f + tuning.blur * 6f) else panelBlurBase
         val blurPx = (scrollBlurDp + (panelBlurDp - scrollBlurDp) * smoothExp) * density
         if (blurPx != previousBlurRadius) {
             blur = if (blurPx > 0.25f) RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP) else null
             previousBlurRadius = blurPx
         }
+        val basePanelTint = opticalTintAlpha(CatalogGlassStyle.OSHIN_PANEL, tuning, 1f)
+        val resolvedPanelTint = if (samplingPage) {
+            (basePanelTint + if (Theme.isDark) 0.34f else 0.44f).coerceIn(basePanelTint, 0.78f)
+        } else basePanelTint
+        shader.setFloatUniform("scrollTintAlpha", opticalTintAlpha(CatalogGlassStyle.SCROLL, tuning))
+        shader.setFloatUniform("panelTintAlpha", resolvedPanelTint)
+        shader.setFloatUniform("shadowRadius", if (geometry.buttonRow) 0f else 15f * density)
+        shader.setFloatUniform("shadowOffsetY", if (geometry.buttonRow) 0f else 4f * density)
+        shader.setFloatUniform("shadowStrength", if (geometry.buttonRow) 0f else if (Theme.isDark) 0.34f else 0.16f)
+        shader.setColorUniform("tint", tint.toArgb())
+
         val lens = RenderEffect.createRuntimeShaderEffect(shader, "content")
         val chained = if (blur == null) lens else RenderEffect.createChainEffect(lens, blur!!)
         boundEffect = chained.asComposeRenderEffect()
@@ -284,6 +310,9 @@ uniform float panelBrightness;
 uniform float2 lightDirection;
 uniform float scrollTintAlpha;
 uniform float panelTintAlpha;
+uniform float shadowRadius;
+uniform float shadowOffsetY;
+uniform float shadowStrength;
 layout(color) uniform half4 tint;
 
 float sdRoundedRect(float2 p, float2 halfSize, float r) {
@@ -333,48 +362,68 @@ half4 main(float2 coord) {
     float2 point = coord - padding;
     float sd = sdMorph(point);
     float mask = 1.0 - smoothstep(-0.75, 0.75, sd);
-    if (mask <= 0.0) return half4(0.0);
+    float shadowAlpha = 0.0;
+    if (shadowRadius > 0.5 && shadowStrength > 0.001 && mask < 1.0) {
+        float shadowSd = sdMorph(point - float2(0.0, shadowOffsetY));
+        float fall = 1.0 - smoothstep(0.0, shadowRadius, max(shadowSd, 0.0));
+        shadowAlpha = fall * fall * shadowStrength;
+    }
+    if (mask <= 0.0) return half4(0.0, 0.0, 0.0, half(shadowAlpha));
 
     float panelMix = expansion;
-    float2 grad = -sd <= max(max(scrollLensHeight, panelLensHeight), highlightWidth * 1.6)
+    float2 grad = -sd <= max(max(scrollLensHeight, panelLensHeight), highlightWidth * 1.8)
         ? gradMorph(point) : float2(0.0);
     float lensH = mix(scrollLensHeight, panelLensHeight, panelMix);
     float lensAmt = mix(scrollRefraction, panelRefraction, panelMix);
     float2 disp = float2(0.0);
+    float rimCrystal = 0.0;
     if (lensH > 0.0 && lensAmt > 0.0 && -sd < lensH) {
         float t = clamp(1.0 - max(-sd, 0.0) / lensH, 0.0, 1.0);
         float arc = 1.0 - sqrt(max(1.0 - t * t, 0.0));
         disp = -arc * lensAmt * grad;
+        rimCrystal = t * t;
     }
 
     float2 sampleCoord = coord + disp;
-    half4 source = content.eval(sampleCoord);
-    half3 color = source.rgb;
+    half3 color;
+    if (dot(disp, disp) > 0.25) {
+        // 曲边折射棱镜微色散：沿法线折射位移做轻量三通道分离，增强厚玻璃立体通透感。
+        float2 split = disp * 0.14;
+        half r = content.eval(sampleCoord + split).r;
+        half g = content.eval(sampleCoord).g;
+        half b = content.eval(sampleCoord - split).b;
+        color = half3(r, g, b);
+    } else {
+        color = content.eval(sampleCoord).rgb;
+    }
     half luma = dot(color, half3(0.2126, 0.7152, 0.0722));
     float sat = mix(scrollSaturation, panelSaturation, panelMix);
     color = mix(half3(luma), color, half(sat));
     color += half3(half(panelBrightness * panelMix));
-    color = mix(color, tint.rgb, half(mix(scrollTintAlpha, panelTintAlpha, panelMix)));
+    // 面板曲边透镜带保持更晶莹通透，让外缘折射立体感更醒目，中央内容区保持温和护读底色。
+    float effectiveTint = mix(scrollTintAlpha, panelTintAlpha, panelMix) * (1.0 - 0.38 * rimCrystal);
+    color = mix(color, tint.rgb, half(effectiveTint));
 
-    // 与 NavigationGlassEffect 严格对齐：定向高次幂角光微闪，无整圈白框、零交接色差。
+    // 与 NavigationGlassEffect 严格对齐：定向高次幂角光微闪 + 立体明暗双棱。
     float hw = max(highlightWidth, 0.5);
-    if (-sd < hw * 1.6) {
-        float edge = 1.0 - smoothstep(hw * 0.5, hw * 1.5, max(-sd, 0.0));
+    if (-sd < hw * 1.8) {
+        float edge = 1.0 - smoothstep(hw * 0.45, hw * 1.65, max(-sd, 0.0));
         float lightLen = length(lightDirection);
         float2 light = lightLen > 1.0 ? (lightDirection / lightLen) : lightDirection;
         float dLight = dot(grad, light);
-        float bright = pow(smoothstep(0.04, 0.62, dLight), 1.75);
-        float dark = pow(smoothstep(0.04, 0.65, -dLight), 1.45) * 0.48;
+        float bright = pow(smoothstep(0.02, 0.60, dLight), 1.65);
+        float dark = pow(smoothstep(0.02, 0.62, -dLight), 1.40) * 0.58;
         float total = bright + dark;
-        float tone = total > 0.0001 ? ((bright / total) * 0.90) : 0.45;
+        float tone = total > 0.0001 ? ((bright / total) * 0.94) : 0.47;
         float falloff = clamp(total, 0.0, 1.0);
-        float hl = mix(scrollHighlight, panelHighlight, panelMix);
+        float hl = mix(scrollHighlight, panelHighlight, panelMix) * 1.25;
         color = mix(color, half3(half(tone)), half(edge * falloff * hl));
-        color += half3(half(edge * 0.025 * hl));
+        color += half3(half(edge * 0.032 * hl));
     }
 
     color = clamp(color, half3(0.0), half3(1.0));
     half alpha = half(mask);
-    return half4(color * alpha, alpha);
+    half outAlpha = alpha + half(shadowAlpha) * (half(1.0) - alpha);
+    return half4(color * alpha, outAlpha);
 }
 """

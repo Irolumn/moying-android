@@ -214,12 +214,12 @@ internal fun BottomNavigationScrim(dark: Boolean, modifier: Modifier = Modifier)
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val tint = if (dark) Color.Black else Theme.Colors.Background
     Box(
-        modifier.height(navBottom + Theme.Size.NavHeight + 36.dp)
+        modifier.height(navBottom + Theme.Size.NavHeight + 24.dp)
             .background(
                 Brush.verticalGradient(
                     0f to Color.Transparent,
-                    .42f to tint.copy(alpha = if (dark) .28f else .24f),
-                    1f to tint.copy(alpha = if (dark) .54f else .46f),
+                    .52f to tint.copy(alpha = if (dark) .18f else .14f),
+                    1f to tint.copy(alpha = if (dark) .36f else .26f),
                 ),
             ),
     )

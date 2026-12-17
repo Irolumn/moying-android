@@ -38,6 +38,11 @@ private fun ramp(ms: Float, start: Int, end: Int): Float {
     return t * t * (3f - 2f * t)
 }
 
+private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+    val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
 private fun pulse(ms: Float, start: Int, peak: Int, end: Int) =
     ramp(ms, start, peak) * (1f - ramp(ms, peak, end))
 
@@ -47,75 +52,80 @@ internal class CapsuleTransition(
     private val search: Boolean,
 ) {
     val duration = when {
-        opening -> 450
-        search -> 550
-        else -> 500
+        search && opening -> 360
+        search -> 340
+        opening -> 380
+        else -> 340
     }
     private val target = if (opening) CapsuleFrame.Open else CapsuleFrame.Closed
     private val distance = abs(target.growth - from.growth).coerceAtMost(1f)
-    private val delay = when {
-        !search || (from != CapsuleFrame.Closed && from != CapsuleFrame.Open) -> 0
-        opening -> 50
-        else -> 40
-    }
     private val travel = when {
-        search && opening -> FloatSpringSpec(.75f, 390f)
-        search -> FloatSpringSpec(.75f, 600f)
-        opening -> FloatSpringSpec(.754f, 400f)
-        else -> FloatSpringSpec(.80f, 165f)
+        search && opening -> FloatSpringSpec(.82f, 440f)
+        search -> FloatSpringSpec(.84f, 480f)
+        opening -> FloatSpringSpec(.80f, 430f)
+        else -> FloatSpringSpec(.86f, 460f)
     }
-    private val cornerSpring = FloatSpringSpec(.75f, 324f)
-    // Limit momentum inherited by the slower return so a quick reversal cannot fling a full panel offscreen.
-    private val initialSpeed = if (search) from.velocity else from.velocity.coerceIn(-4f, 4f)
+    // Limit momentum inherited by the return so a quick reversal cannot fling a panel offscreen.
+    private val initialSpeed = if (search) from.velocity.coerceIn(-6f, 6f) else from.velocity.coerceIn(-4f, 4f)
 
     fun at(ms: Float): CapsuleFrame {
         if (ms <= 0f) return from
         if (ms >= duration) return target
-        val nanos = ((ms - delay).coerceAtLeast(0f) * 1_000_000).toLong()
-        val tail = ramp(ms, duration - 95, duration)
+        val nanos = (ms.coerceAtLeast(0f) * 1_000_000f).toLong()
+        val tail = ramp(ms, duration - 75, duration)
         val raw = travel.getValueFromNanos(nanos, from.growth, target.growth, initialSpeed)
-        val growth = mix(raw, target.growth, tail).coerceIn(-.04f, 1.04f)
+        val growth = mix(raw, target.growth, tail).coerceIn(-.03f, 1.03f)
         val velocity = travel.getVelocityFromNanos(nanos, from.growth, target.growth, initialSpeed) * (1f - tail)
-        val fade = 1f - ramp(ms, 0, 100)
+        val clampedGrowth = growth.coerceIn(0f, 1f)
+        val fade = 1f - ramp(ms, 0, 90)
         if (search) {
-            val lift = if (opening) pulse(ms, 20, 125, 290) else pulse(ms, 60, 163, 320)
+            val lift = if (opening) pulse(ms, 15, 115, 250) else pulse(ms, 30, 110, 220)
             return CapsuleFrame(
                 growth = growth, velocity = velocity,
-                content = mix(from.content, target.content, if (opening) ramp(ms, 70, 220) else ramp(ms, 0, 40)),
-                glyph = mix(from.glyph, target.glyph, if (opening) ramp(ms, 0, 30) else ramp(ms, 285, 455)),
-                neighbors = mix(from.neighbors, target.neighbors, if (opening) ramp(ms, 15, 80) else ramp(ms, 155, 255)),
-                slot = mix(from.slot, target.slot, if (opening) ramp(ms, 0, 80) else ramp(ms, 170, 330)),
-                cancel = mix(from.cancel, target.cancel, if (opening) ramp(ms, 80, 200) else ramp(ms, 100, 195)),
-                swell = from.swell * fade + if (opening) 0f else distance * pulse(ms, 265, 360, 550),
+                content = mix(from.content, target.content, if (opening) ramp(ms, 55, 200) else ramp(ms, 0, 130)),
+                glyph = mix(from.glyph, target.glyph, if (opening) ramp(ms, 0, 60) else ramp(ms, 165, 295)),
+                neighbors = mix(from.neighbors, target.neighbors, if (opening) ramp(ms, 0, 95) else ramp(ms, 115, 255)),
+                slot = mix(from.slot, target.slot, if (opening) ramp(ms, 0, 95) else ramp(ms, 100, 240)),
+                cancel = mix(from.cancel, target.cancel, if (opening) ramp(ms, 65, 195) else ramp(ms, 15, 145)),
+                swell = from.swell * fade + if (opening) 0f else distance * pulse(ms, 175, 245, 340) * 0.5f,
                 fieldLift = (from.fieldLift * fade + lift * distance).coerceIn(0f, 1f),
             )
         }
-        val corners = if (opening) {
-            val elapsed = ((ms - 70f).coerceAtLeast(0f) * 1_000_000).toLong()
-            cornerSpring.getValueFromNanos(elapsed, from.roundness, 0f, 0f) * (1f - tail)
-        } else mix(from.roundness, 1f, ramp(ms, 0, 285))
-        val join = if (opening) pulse(ms, 0, 56, 205) else pulse(ms, 0, 72, 440)
+        // 单体连续玻璃展开/收起：内容随玻璃尺寸同步缩放淡入淡出，关闭时不出现长时间空白壳，角标在收口瞬间无缝回归。
+        val roundness = (1f - clampedGrowth).coerceIn(0f, 1f)
+        val contentAlpha = if (opening) {
+            mix(from.content, 1f, smoothstep(0.14f, 0.84f, clampedGrowth))
+        } else {
+            min(from.content, smoothstep(0.22f, 0.90f, clampedGrowth))
+        }
+        val glyphAlpha = if (opening) {
+            from.glyph * (1f - ramp(ms, 0, 72))
+        } else {
+            max(from.glyph, 1f - smoothstep(0.06f, 0.40f, clampedGrowth))
+        }
         return CapsuleFrame(
-            growth = growth, velocity = velocity, roundness = corners.coerceIn(0f, 1f),
-            dip = from.dip * fade + distance * if (opening) 2f * pulse(ms, 0, 97, 275) else pulse(ms, 0, 72, 195),
-            lift = from.lift * fade + if (opening) 0f else distance * pulse(ms, 0, 176, 374),
-            join = (from.join * fade + join * distance).coerceAtMost(1f),
-            content = if (opening) mix(from.content, 1f, growth.coerceIn(0f, 1f)) else from.content * fade * fade,
-            glyph = if (opening) from.glyph * (1f - ramp(ms, 0, 48)) else mix(from.glyph, 1f, ramp(ms, 0, 405)),
+            growth = growth,
+            velocity = velocity,
+            roundness = roundness,
+            dip = 0f,
+            lift = 0f,
+            join = 0f,
+            content = contentAlpha.coerceIn(0f, 1f),
+            glyph = glyphAlpha.coerceIn(0f, 1f),
         )
     }
 }
 
 internal data class DropBounds(val surface: Rect, val drop: Rect, val radius: Float) {
-    /** Fit the content's rounded corners inside the moving outline, including its circular phase. */
+    /** Fit the content's rounded corners inside the moving outline cleanly across all aspect ratios. */
     fun contentScale(width: Float, height: Float, corner: Float): Float {
-        // Combined inset of both 45° tangents of a rounded rectangle, in units of radius.
         val inset = 2f - kotlin.math.sqrt(2f)
         val cut = inset * radius
         val finalCut = inset * min(corner, min(width, height) * .5f)
-        val cornerLimit = min((surface.width - cut) / (width - finalCut), (surface.height - cut) / (height - finalCut))
-        // During spring overshoot the rounded content can clear the corners but cross a flat edge.
-        val edgeLimit = min(surface.width / width, surface.height / height)
+        val safeW = (width - finalCut).coerceAtLeast(1f)
+        val safeH = (height - finalCut).coerceAtLeast(1f)
+        val cornerLimit = min((surface.width - cut) / safeW, (surface.height - cut) / safeH)
+        val edgeLimit = min(surface.width / width.coerceAtLeast(1f), surface.height / height.coerceAtLeast(1f))
         return min(cornerLimit, edgeLimit).coerceAtLeast(.001f)
     }
 }
@@ -123,38 +133,24 @@ internal data class DropBounds(val surface: Rect, val drop: Rect, val radius: Fl
 private fun centered(center: Offset, w: Float, h: Float) =
     Rect(center.x - w / 2f, center.y - h / 2f, center.x + w / 2f, center.y + h / 2f)
 
-/** The small drop and the growing surface move independently, sharing a single optical outline. */
+/** 单体平滑形变：玻璃表面从触发按钮的精确像素胶囊连续展开为目标面板并原路收回，彻底消除分离孤点与葫芦凸起。 */
 internal fun CapsuleFrame.popupBounds(
     anchor: Rect, target: Rect, corner: Float, density: Float,
 ): DropBounds {
-    val t = growth.coerceIn(0f, 1f)
     val axis = target.center - anchor.center
-    val travel = abs(axis.y)
-    val short = min(anchor.width, anchor.height)
-    val seed = .42f * short
-    val span = mix(seed, target.width, growth).coerceAtLeast(1f)
-    val width = span + (anchor.width - short) * (1f - t)
-    val height = (span * mix(1f, target.height / target.width, t) + (anchor.height - short) * (1f - t))
-        .coerceAtLeast(1f)
-    val dipLimit = min(22f * density, travel * .12f)
-    val center = anchor.center + axis * growth + Offset(0f, sign(axis.y) * dipLimit * dip)
-    val rounding = min(width, height) * .5f
-    val radius = mix(min(corner, rounding), rounding, roundness)
-    val dropScale = 1f - .75f * t
-    val inset = max(anchor.width, anchor.height) * .125f + 32f * density
-    val inner = target.deflate(inset)
-    val sink = if (inner.isEmpty) target.center else Offset(
-        (anchor.center.x + axis.x * .25f).coerceIn(inner.left, inner.right),
-        (anchor.center.y + axis.y * .25f).coerceIn(inner.top, inner.bottom),
-    )
-    val rebound = sign(axis.y) * min(19f * density, travel * .25f) * lift
-    val dropCenter = anchor.center + (sink - anchor.center) * growth - Offset(0f, rebound)
-    return DropBounds(centered(center, width, height),
-        centered(dropCenter, anchor.width * dropScale, anchor.height * dropScale), radius)
+    val width = mix(anchor.width, target.width, growth).coerceAtLeast(1f)
+    val height = mix(anchor.height, target.height, growth).coerceAtLeast(1f)
+    val center = anchor.center + axis * growth
+    val startRadius = min(anchor.width, anchor.height) * .5f
+    val endRadius = min(corner, min(target.width, target.height) * .5f)
+    val maxCurrentRadius = min(width, height) * .5f
+    val radius = mix(endRadius, startRadius, roundness).coerceIn(0f, maxCurrentRadius)
+    val surface = centered(center, width, height)
+    return DropBounds(surface = surface, drop = surface, radius = radius)
 }
 
 internal fun CapsuleFrame.searchBounds(anchor: Rect, field: Rect, density: Float): Rect {
-    val extra = (fieldLift * 1.8f + swell * 2.8f) * density
+    val extra = (fieldLift * 1.4f + swell * 2.2f) * density
     val w = mix(anchor.width, field.width, growth).coerceAtLeast(1f)
     val h = mix(anchor.height, field.height, growth).coerceAtLeast(1f)
     return centered(anchor.center + (field.center - anchor.center) * growth, w, h).inflate(extra)

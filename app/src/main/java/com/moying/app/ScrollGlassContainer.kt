@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -119,13 +117,11 @@ internal fun ScrollGlassContainer(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val cardShape = RoundedCornerShape(Theme.ScrollGlass.Radius)
-    val cardWash = if (Theme.isDark) Color(0xFF101520).copy(alpha = 0.20f) else Color(0xFFFFFFFF).copy(alpha = 0.28f)
     AmbientGlassSurface(
         modifier = modifier
             .graphicsLayer { translationY = motion?.edgePull ?: 0f },
         shape = cardShape,
         style = CatalogGlassStyle.SCROLL,
-        surfaceOverlay = { outline -> drawOutline(outline, cardWash) },
         content = content,
     )
 }
@@ -235,7 +231,6 @@ internal fun PlaybackHistoryGlassContainer(
             }
         } else Modifier
 
-        val cardWash = if (isDarkCard) Color(0xFF101520).copy(alpha = 0.22f) else Color(0xFFFFFFFF).copy(alpha = 0.30f)
         AmbientGlassSurface(
             modifier = Modifier.fillMaxWidth()
                 .graphicsLayer {
@@ -246,7 +241,6 @@ internal fun PlaybackHistoryGlassContainer(
             shape = cardShape,
             style = CatalogGlassStyle.SCROLL,
             disableDefaultShadow = true,
-            surfaceOverlay = { outline -> drawOutline(outline, cardWash) },
         ) {
             Row(
                 Modifier.fillMaxWidth()

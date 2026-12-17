@@ -37,6 +37,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -1599,6 +1600,9 @@ fun PlayerScreen(
             )
         }
     }
+    val playerDensity = LocalDensity.current
+    var portraitControlsBottomDp by remember { mutableStateOf(360.dp) }
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()
         .background(if (fullscreen) Theme.Colors.Black else Theme.Colors.Transparent)
         .drawBehind {
@@ -2089,24 +2093,36 @@ fun PlayerScreen(
                 else -> Modifier.fillMaxWidth().aspectRatio(videoAspect.coerceAtLeast(Theme.Size.MinPortraitVideoAspect))
             }
             videoStage(portraitStageModifier)
-            if (!fullscreen) controlsBar()
             if (!fullscreen) {
-                Box(Modifier.fillMaxWidth().weight(Theme.Size.Weight)) {
-                    details(Modifier.fillMaxSize())
-                    PlayerPortraitDrawerHost(
-                        visible = active && !locked && panel != null,
-                        activePanelName = activePanelName,
-                        canToggleEpisodeOrder = episodes.size > 1,
-                        reverseEpisodes = reverseEpisodes,
-                        bottomPadding = bottomPadding,
-                        reducedMotion = reducedMotion,
-                        onToggleReverseEpisodes = { reverseEpisodes = !reverseEpisodes },
-                        onDismiss = { panel = null; controlsVisible = true },
-                    ) {
-                        drawerContent(false)
-                    }
+                Box(
+                    Modifier.fillMaxWidth().onGloballyPositioned { coords ->
+                        val bottomDp = with(playerDensity) { (coords.positionInParent().y + coords.size.height).toDp() }
+                        if (bottomDp > 0.dp) portraitControlsBottomDp = bottomDp
+                    },
+                ) {
+                    controlsBar()
                 }
             }
+            if (!fullscreen) {
+                details(Modifier.fillMaxWidth().weight(Theme.Size.Weight))
+            }
         }
+    }
+    if (portraitBelowVideoDrawer) {
+        PlayerPortraitDrawerHost(
+            visible = active && !locked && panel != null,
+            activePanelName = activePanelName,
+            canToggleEpisodeOrder = episodes.size > 1,
+            reverseEpisodes = reverseEpisodes,
+            topInset = topInset,
+            controlsBottom = portraitControlsBottomDp,
+            bottomPadding = bottomPadding,
+            reducedMotion = reducedMotion,
+            onToggleReverseEpisodes = { reverseEpisodes = !reverseEpisodes },
+            onDismiss = { panel = null; controlsVisible = true },
+        ) {
+            drawerContent(false)
+        }
+    }
     }
 }

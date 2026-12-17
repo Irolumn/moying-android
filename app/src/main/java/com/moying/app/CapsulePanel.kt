@@ -161,6 +161,14 @@ internal fun CapsulePanelHost(
     val dismissFadeRangePx = with(density) { 280.dp.toPx() }
     val sheetDragOffset = remember { Animatable(0f) }
     var rawDragOffset by remember { mutableFloatStateOf(0f) }
+    // 持久化宿主坐标系原点，并用状态栏+外边距做首帧精确兜底，彻底消灭展开第 1 帧按钮向下跳位的错觉。
+    var measuredContainerOrigin by remember { mutableStateOf<Offset?>(null) }
+    val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+    val fallbackContainerOrigin = Offset(
+        with(density) { Theme.Space.Medium.toPx() },
+        statusTopPx + with(density) { Theme.Space.Small.toPx() },
+    )
+    val containerOrigin = measuredContainerOrigin ?: fallbackContainerOrigin
     LaunchedEffect(state.active, reducedMotion) {
         val opening = state.active != null
         val destination = if (opening) CapsuleFrame.Open else CapsuleFrame.Closed
@@ -196,7 +204,6 @@ internal fun CapsulePanelHost(
     val widePanel = LocalWindowLayout.current.isWide
     val bottomSheetDraggable = isActive && !widePanel && panel == HomePanel.APPEARANCE
     val dismissInteraction = remember { MutableInteractionSource() }
-    var containerOrigin by remember { mutableStateOf(Offset.Zero) }
     val latestOnDismiss by rememberUpdatedState(onDismiss)
 
     fun settleSheetDrag(currentDrag: Float, velocityY: Float) {
@@ -259,11 +266,12 @@ internal fun CapsulePanelHost(
         Layout(
             modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
                 .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small)
-                .onGloballyPositioned { containerOrigin = it.localToRoot(Offset.Zero) },
+                .onGloballyPositioned { measuredContainerOrigin = it.localToRoot(Offset.Zero) },
             content = {
                 LiquidMorphGlassSurface(
                     geometry = morphGeometry,
                     beforeDraw = { state.frame; sheetDragOffset.value },
+                    usePageBackdrop = true,
                 )
                 if (isActive) savedPanels.SaveableStateProvider(panel.name) {
                     val scroll = when (panel) {
@@ -374,15 +382,15 @@ internal fun CapsulePanelHost(
                 pose.popupBounds(anchor, target, panelRadius, density.density)
             }
 
-            // Both silhouettes are rendered by one filter. The button disappears into the panel.
+            // 搜索栏需与右侧取消圆钮做液态桥接；普通面板采用单体连续玻璃展开/收回，避免分离孤点与异形凸起。
             val surface = frame.surface
             val drop = frame.drop
-            val showDrop = if (search) pose.cancel > .001f else settled < 1f || pose.lift > 0f
+            val showDrop = search && pose.cancel > .001f
             val bounds = if (!showDrop) surface else Rect(
                 min(drop.left, surface.left), min(drop.top, surface.top),
                 max(drop.right, surface.right), max(drop.bottom, surface.bottom),
             )
-            val pad = 9.dp.toPx()
+            val pad = 16.dp.toPx()
             val left = floor(bounds.left - pad).toInt()
             val top = floor(bounds.top - pad).toInt()
             val origin = Offset(left.toFloat(), top.toFloat())
@@ -391,7 +399,7 @@ internal fun CapsulePanelHost(
             morphGeometry.anchorRadiusPx = drop.height / 2f
             morphGeometry.panelLocal = surface.translate(-origin)
             morphGeometry.panelRadiusPx = frame.radius
-            morphGeometry.overlapFilletPx = if (search) 18.dp.toPx() * pose.fieldLift else 28.dp.toPx() * pose.join
+            morphGeometry.overlapFilletPx = if (search) 18.dp.toPx() * pose.fieldLift else 0f
             morphGeometry.expansion = if (search) 0f else settled
             val glass = measurables[0].measure(Constraints.fixed(
                 (ceil(bounds.right + pad).toInt() - left).coerceAtLeast(1),
@@ -403,8 +411,8 @@ internal fun CapsulePanelHost(
             } else null
             val glyph = measurables.last().measure(Constraints.fixed(
                 anchor.width.roundToInt().coerceAtLeast(1), anchor.height.roundToInt().coerceAtLeast(1)))
-            val iconBounds = if (search) anchor.inflate(pose.swell * 2.8.dp.toPx()) else drop
-            val blur = if (search || reducedMotion) 0f else 4.dp.toPx() * (1f - pose.content)
+            val iconBounds = if (search) anchor.inflate(pose.swell * 2.8.dp.toPx()) else surface
+            val blur = if (search || reducedMotion) 0f else 3.dp.toPx() * (1f - pose.content)
             layout(width, height) {
                 glass.place(left, top)
                 if (body != null && pose.content > .001f) {
@@ -417,6 +425,7 @@ internal fun CapsulePanelHost(
                         val scale = frame.contentScale(targetWidth.toFloat(), bodyHeight.toFloat(), panelRadius)
                         val x = surface.center.x - targetWidth * .5f
                         val y = surface.center.y - bodyHeight * .5f
+                        val dynamicShape = if (settled >= 0.99f) panelShape else RoundedCornerShape(frame.radius)
                         body.placeWithLayer(x.roundToInt(), y.roundToInt()) {
                             transformOrigin = TransformOrigin.Center
                             translationX = x - x.roundToInt()
@@ -424,7 +433,7 @@ internal fun CapsulePanelHost(
                             scaleX = scale
                             scaleY = scale
                             alpha = pose.content
-                            shape = panelShape
+                            shape = dynamicShape
                             clip = true
                             renderEffect = if (blur > .5f && android.os.Build.VERSION.SDK_INT >= 31) BlurEffect(blur, blur) else null
                         }
@@ -439,10 +448,14 @@ internal fun CapsulePanelHost(
                     }
                 }
                 if (pose.glyph > .001f) {
+                    val glyphScaleX = if (search) iconBounds.width / glyph.width.coerceAtLeast(1)
+                    else (iconBounds.width / glyph.width.coerceAtLeast(1)).coerceIn(0.82f, 1.15f)
+                    val glyphScaleY = if (search) iconBounds.height / glyph.height.coerceAtLeast(1)
+                    else (iconBounds.height / glyph.height.coerceAtLeast(1)).coerceIn(0.82f, 1.15f)
                     glyph.placeWithLayer((iconBounds.center.x - glyph.width * .5f).roundToInt(),
                         (iconBounds.center.y - glyph.height * .5f).roundToInt()) {
-                        scaleX = iconBounds.width / glyph.width
-                        scaleY = iconBounds.height / glyph.height
+                        scaleX = glyphScaleX
+                        scaleY = glyphScaleY
                         alpha = pose.glyph
                     }
                 }

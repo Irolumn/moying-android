@@ -75,26 +75,86 @@ class Moying3PolishTest {
     }
 
     @Test
-    fun opticalLensGeometryPreventsFoldOverAndPreservesCentralReadingBand() {
+    fun opticalLensGeometryRestoresVivid3dRefractionAndRestingEdgeDispersion() {
         val density = 3f
         val barHeightPx = 64f * density
-        val bottomTabs = resolveOpticalLensGeometry(
+        val defaultTabs = resolveOpticalLensGeometry(
             style = CatalogGlassStyle.BOTTOM_TABS,
             minDimensionPx = barHeightPx,
             density = density,
-            tuning = GlassTuning(refraction = 1f),
+            tuning = GlassTuning.Default,
             panelExpansion = 1f,
             sliderScale = 1f,
             pressure = 0f,
             selectionLens = true,
         )
-        assertTrue("Bottom tabs lens rim should stay <= 24% of bar height", bottomTabs.lensHeightPx <= barHeightPx * 0.24f + 0.5f)
-        assertTrue("Refraction must not fold over lens rim", bottomTabs.refractionAmountPx <= bottomTabs.lensHeightPx * 0.90f + 0.5f)
+        // 默认 64dp 底栏完整保留 24dp 厚玻璃透镜与 30.8dp（44dp * 0.70）原版立体折射位移
+        assertEquals(24f * density, defaultTabs.lensHeightPx, 0.5f)
+        assertEquals(
+            Theme.GlassTuning.MaxRefraction.value * GlassTuning.Default.refraction * density,
+            defaultTabs.refractionAmountPx,
+            0.5f,
+        )
+        assertEquals(14f * density, defaultTabs.capsuleRefractionPx, 0.5f)
 
-        assertEquals(0f, resolveOpticalDispersion(CatalogGlassStyle.BOTTOM_TABS, pressure = 0f), 0.0001f)
-        assertEquals(0f, resolveOpticalDispersion(CatalogGlassStyle.SCROLL, pressure = 0f), 0.0001f)
-        assertTrue(resolveOpticalDispersion(CatalogGlassStyle.BOTTOM_TABS, pressure = 0.8f) > 0.3f)
-        assertTrue(resolveOpticalDispersion(CatalogGlassStyle.SLIDER_THUMB, pressure = 0f) > 0f)
+        // 极窄小控件上仍安全限幅不越中轴撕裂
+        val tiny = resolveOpticalLensGeometry(
+            style = CatalogGlassStyle.OSHIN_CONTROL,
+            minDimensionPx = 20f * density,
+            density = density,
+            tuning = GlassTuning(refraction = 1f),
+        )
+        assertTrue(tiny.lensHeightPx <= 20f * density * 0.44f + 0.5f)
+        assertTrue(tiny.refractionAmountPx <= tiny.lensHeightPx * 2.10f + 0.5f)
+
+        // 恢复静息态克制边缘棱镜微光，按压时随压力增强
+        val restTabsDisp = resolveOpticalDispersion(CatalogGlassStyle.BOTTOM_TABS, pressure = 0f, capsuleStrength = Theme.BottomTabsGlass.RestLensStrength)
+        val pressedTabsDisp = resolveOpticalDispersion(CatalogGlassStyle.BOTTOM_TABS, pressure = 0.8f, capsuleStrength = 0.8f)
+        assertTrue(restTabsDisp > 0.08f && pressedTabsDisp > restTabsDisp)
+        assertTrue(resolveOpticalDispersion(CatalogGlassStyle.SCROLL, pressure = 0f) > 0.08f)
+        assertTrue(resolveOpticalDispersion(CatalogGlassStyle.OSHIN_CONTROL, pressure = 0f) > 0.10f)
+        assertTrue(resolveOpticalDispersion(CatalogGlassStyle.SLIDER_THUMB, pressure = 0f) > 0.5f)
+    }
+
+    @Test
+    fun portraitDrawerVerticalInsetsStaySpaciousUnderImeWithoutDoublePadding() {
+        // 正常关闭键盘：锚定在控制栏正下方，底部避让悬浮导航栏
+        val closed = computePortraitDrawerVerticalInsets(
+            totalHeightDp = 840f,
+            topInsetDp = 36f,
+            controlsBottomDp = 376f,
+            navBottomPaddingDp = 96f,
+            imeBottomDp = 0f,
+        )
+        assertEquals(382f, closed.topPaddingDp, 0.5f)
+        assertEquals(104f, closed.bottomPaddingDp, 0.5f)
+        assertEquals(354f, 840f - closed.topPaddingDp - closed.bottomPaddingDp, 1f)
+
+        // 弹出 320dp 软键盘：底部仅避让键盘（绝不叠加 96dp 底栏），顶缘自动上移保障 >= 360dp 充裕输入区
+        val imeOpen = computePortraitDrawerVerticalInsets(
+            totalHeightDp = 840f,
+            topInsetDp = 36f,
+            controlsBottomDp = 376f,
+            navBottomPaddingDp = 96f,
+            imeBottomDp = 320f,
+        )
+        assertEquals(328f, imeOpen.bottomPaddingDp, 0.5f)
+        val openHeight = 840f - imeOpen.topPaddingDp - imeOpen.bottomPaddingDp
+        assertTrue("Drawer height under keyboard should stay spacious (>= 320dp), was $openHeight", openHeight >= 320f)
+        assertTrue("Drawer top must stay below status bar", imeOpen.topPaddingDp >= 44f)
+
+        // 小屏 660dp 弹出 300dp 键盘：同样保证无挤压折叠，顶部安全落于状态栏下方
+        val compactIme = computePortraitDrawerVerticalInsets(
+            totalHeightDp = 660f,
+            topInsetDp = 28f,
+            controlsBottomDp = 350f,
+            navBottomPaddingDp = 96f,
+            imeBottomDp = 300f,
+        )
+        assertEquals(36f, compactIme.topPaddingDp, 0.5f)
+        assertEquals(308f, compactIme.bottomPaddingDp, 0.5f)
+        val compactHeight = 660f - compactIme.topPaddingDp - compactIme.bottomPaddingDp
+        assertTrue("Compact screen drawer height under keyboard should remain >= 300dp, was $compactHeight", compactHeight >= 300f)
     }
 
     @Test

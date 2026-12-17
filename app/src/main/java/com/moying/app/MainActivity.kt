@@ -685,9 +685,9 @@ class MainActivity : ComponentActivity() {
         val navigationContentPadding = Theme.Size.NavHeight + Theme.Space.Large + Theme.NavGlass.TetherUp + navBarBottom
         val showTabletRail = windowLayout.useTabletSideRail && !fullscreen && !inPipMode
         val pageBottomPadding = if (showTabletRail) navBarBottom + Theme.Space.Large else navigationContentPadding
-        // 平板端使用左侧 AmbientGlass 悬浮侧轨，无需为隐藏底栏录制整屏 2560px Offscreen PageBackdrop，彻底释放切页 GPU 带宽。
+        // 平板端平时免录整屏 PageBackdrop 省带宽；开启底栏玻璃或展开顶栏浮层面板时启用，确保面板变形实时折射首页海报。
         val pageBackdrop = rememberPageBackdrop(
-            enabled = navigationGlassEnabled && !fullscreen && !inPipMode && !showTabletRail,
+            enabled = !fullscreen && !inPipMode && ((navigationGlassEnabled && !showTabletRail) || panels.presented != null),
             page = screen,
             shareRenderedPage = pageNavigation.activePage != Theme.PagerMotion.PlayerPage,
         )
@@ -1134,7 +1134,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            if (!fullscreen && !inPipMode && !showTabletRail) Box(Modifier.align(Alignment.BottomCenter).then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier)) {
+            val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            if (!fullscreen && !inPipMode && !showTabletRail && !imeVisible) Box(Modifier.align(Alignment.BottomCenter).then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier)) {
                 CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.NAVIGATION)) {
                     BottomNavigation(screen, onNavigate = { destination ->
                         navigateToPage(Theme.PagerMotion.PageNames.indexOf(destination).coerceAtLeast(Theme.PagerMotion.HomePage))
