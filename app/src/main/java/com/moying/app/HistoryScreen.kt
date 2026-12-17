@@ -78,7 +78,10 @@ internal fun HistoryScreen(
     watchReport: WatchReport? = null,
     onOpenWatchReport: (() -> Unit)? = null,
     onManageMovieCollections: ((Movie) -> Unit)? = null,
+    onEditCollection: ((CustomCollection?, onCreated: (String) -> Unit) -> Unit)? = null,
+    onOpenSettings: (() -> Unit)? = null,
     onNotice: ((String) -> Unit)? = null,
+    onUndoNotice: ((String, () -> Unit) -> Unit)? = null,
 ) {
     val tvBox = repository as? TvBoxMovieRepository
     val scope = rememberCoroutineScope()
@@ -114,21 +117,20 @@ internal fun HistoryScreen(
     val favorites = tvBox?.favorites.orEmpty()
     val collectionSnapshot = collectionsStore?.snapshot
     var selectedFavFilter by remember { mutableStateOf("ALL") }
-    var creatingCollection by remember { mutableStateOf(false) }
-    var renamingCollection by remember { mutableStateOf<CustomCollection?>(null) }
-    var collectionDraftName by remember { mutableStateOf("") }
+    var confirmDeleteCollection by remember { mutableStateOf<CustomCollection?>(null) }
     val customCollections = collectionSnapshot?.collections.orEmpty()
     LaunchedEffect(selectedFavFilter, customCollections) {
         if (selectedFavFilter.startsWith("COL:") && customCollections.none { it.id == selectedFavFilter.removePrefix("COL:") }) {
             selectedFavFilter = "ALL"
         }
     }
-    val offlineCount = offlineCache?.state?.completedCount ?: 0
+    val offlineCount = offlineCache?.state?.records?.size ?: 0
     val scrollMotion = rememberScrollGlassMotion()
     val deferHistoryPosters by remember(listState) { derivedStateOf { listState.isScrollInProgress } }
     val deferFavoritePosters by remember(favoritesGridState) { derivedStateOf { favoritesGridState.isScrollInProgress } }
 
-    val (todayStartMillis, weekStartMillis) = remember(history.size) {
+    val dayStamp = Calendar.getInstance().let { it.get(Calendar.YEAR) * 1000 + it.get(Calendar.DAY_OF_YEAR) }
+    val (todayStartMillis, weekStartMillis) = remember(dayStamp) {
         val cal = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
@@ -246,10 +248,10 @@ internal fun HistoryScreen(
         ) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AppText("片库", style = Theme.Type.PageTitle, modifier = Modifier.weight(Theme.Size.Weight))
+                WallpaperText("片库", style = Theme.Type.PageTitle, color = Theme.Colors.Text, modifier = Modifier.weight(Theme.Size.Weight))
                 AnimatedVisibility(
                     visible = section == LibrarySection.HISTORY && history.isNotEmpty(),
                     enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
@@ -280,6 +282,16 @@ internal fun HistoryScreen(
                                 AppText(if (editing) "完成" else "管理", style = Theme.Type.Label, color = Theme.Colors.Secondary)
                             }
                         }
+                    }
+                }
+                if (onOpenSettings != null) {
+                    AmbientGlassSurface(
+                        shape = RoundedCornerShape(Theme.Radius.Pill),
+                        style = CatalogGlassStyle.SCROLL,
+                        pressDeformation = true,
+                        pressTier = JellyPressTier.LIGHT,
+                    ) {
+                        IconAction("设置", Theme.IconPaths.Settings, onOpenSettings, jelly = false)
                     }
                 }
             }
@@ -329,7 +341,7 @@ internal fun HistoryScreen(
                         horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                     ) {
-                        if (watchReport != null && onOpenWatchReport != null) {
+                        if (watchReport != null && watchReport.totalSeconds > 0L && onOpenWatchReport != null) {
                             item(key = "history-watch-stats", contentType = "watch-stats", span = { GridItemSpan(maxLineSpan) }) {
                                 WatchStatsSummaryCard(watchReport, scrollMotion, onOpenWatchReport)
                             }
@@ -347,14 +359,14 @@ internal fun HistoryScreen(
                                             WallpaperText("点击右侧删除图标移除单条记录", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                                         }
                                         Box(
-                                            Modifier.heightIn(min = 38.dp)
+                                            Modifier.heightIn(min = 44.dp)
                                                 .clip(RoundedCornerShape(Theme.Radius.Pill))
-                                                .background(Theme.Colors.BatteryLow.copy(alpha = .16f))
+                                                .background(Theme.Colors.Danger.copy(alpha = .16f))
                                                 .hapticClickable { confirmClear = true }
                                                 .padding(horizontal = Theme.Space.Large),
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            AppText("清空全部", style = Theme.Type.Label, color = Theme.Colors.BatteryLow)
+                                            AppText("清空全部", style = Theme.Type.Label, color = Theme.Colors.Danger)
                                         }
                                     }
                                 }
@@ -381,8 +393,13 @@ internal fun HistoryScreen(
                                     allowSwipeToDelete = false,
                                     onOpen = { onOpenMovie(movie, record) },
                                     onDelete = {
-                                        onHistoryDeleted?.invoke(movie.id)
-                                        repository.deleteHistory(movie.id)
+                                        val removedMovie = movie
+                                        val removedRecord = record
+                                        onHistoryDeleted?.invoke(removedMovie.id)
+                                        repository.deleteHistory(removedMovie.id)
+                                        onUndoNotice?.invoke("已移除「${removedMovie.title}」记录") {
+                                            repository.saveHistory(removedRecord)
+                                        }
                                     },
                                 )
                             }
@@ -472,8 +489,9 @@ internal fun HistoryScreen(
                                                 PlayerChip("${col.name} $cnt", { selectedFavFilter = key }, selected = selectedFavFilter == key, glass = true)
                                             }
                                             PlayerChip("+ 新建夹", {
-                                                collectionDraftName = ""
-                                                creatingCollection = true
+                                                onEditCollection?.invoke(null) { newId ->
+                                                    selectedFavFilter = "COL:$newId"
+                                                }
                                             }, glass = true)
                                         }
                                         val activeCol = if (selectedFavFilter.startsWith("COL:")) {
@@ -486,15 +504,24 @@ internal fun HistoryScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                                             ) {
                                                 WallpaperText("收藏夹「${activeCol.name}」", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f), maxLines = 1)
-                                                AppText("重命名", style = Theme.Type.Caption, color = Theme.Colors.Accent, modifier = Modifier.hapticClickable {
-                                                    collectionDraftName = activeCol.name
-                                                    renamingCollection = activeCol
-                                                }.padding(horizontal = 8.dp, vertical = 6.dp))
-                                                AppText("删除", style = Theme.Type.Caption, color = Theme.Colors.BatteryLow, modifier = Modifier.hapticClickable {
-                                                    collectionsStore.deleteCollection(activeCol.id)
-                                                    selectedFavFilter = "ALL"
-                                                    onNotice?.invoke("已删除收藏夹「${activeCol.name}」")
-                                                }.padding(horizontal = 8.dp, vertical = 6.dp))
+                                                Box(
+                                                    Modifier.heightIn(min = 40.dp)
+                                                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                                        .hapticClickable { onEditCollection?.invoke(activeCol) {} }
+                                                        .padding(horizontal = Theme.Space.Medium),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    AppText("重命名", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                                                }
+                                                Box(
+                                                    Modifier.heightIn(min = 40.dp)
+                                                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                                        .hapticClickable { confirmDeleteCollection = activeCol }
+                                                        .padding(horizontal = Theme.Space.Medium),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    AppText("删除", style = Theme.Type.Caption, color = Theme.Colors.Danger)
+                                                }
                                             }
                                         }
                                     }
@@ -592,19 +619,26 @@ internal fun HistoryScreen(
                                         ) {
                                             FavoriteButton(
                                                 isFavorite = true,
-                                                onClick = { tvBox?.setFavorite(movie, false) },
+                                                onClick = {
+                                                    tvBox?.setFavorite(movie, false)
+                                                    collectionsStore?.removeMovieFromAll(movie.id)
+                                                    onUndoNotice?.invoke("已取消收藏「${movie.title}」") {
+                                                        tvBox?.setFavorite(movie, true)
+                                                    }
+                                                },
                                                 title = movie.title,
                                             )
                                             if (onManageMovieCollections != null) {
-                                                AppText(
-                                                    "分组",
-                                                    style = Theme.Type.Micro,
-                                                    color = Theme.Colors.Accent,
-                                                    modifier = Modifier
+                                                Box(
+                                                    Modifier.heightIn(min = 38.dp)
                                                         .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                                        .background(Theme.Colors.AccentSurface.copy(alpha = 0.55f))
                                                         .hapticClickable { onManageMovieCollections(movie) }
-                                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                                )
+                                                        .padding(horizontal = Theme.Space.Medium),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    AppText("分组", style = Theme.Type.Micro, color = Theme.Colors.Accent)
+                                                }
                                             }
                                         }
                                     }
@@ -666,77 +700,19 @@ internal fun HistoryScreen(
         )
     }
 
-    if ((creatingCollection || renamingCollection != null) && collectionsStore != null) {
-        val editingCol = renamingCollection
-        val title = if (editingCol != null) "重命名收藏夹" else "新建收藏夹"
-        val dialogShape = RoundedCornerShape(28.dp)
-        Box(
-            Modifier.fillMaxSize()
-                .background(Theme.Appearance.PanelScrim)
-                .hapticClickable(pressScale = false) {
-                    creatingCollection = false
-                    renamingCollection = null
-                }
-                .padding(horizontal = Theme.Space.XXLarge),
-            contentAlignment = Alignment.Center,
-        ) {
-            AmbientGlassSurface(
-                Modifier.widthIn(max = 380.dp).fillMaxWidth(),
-                shape = dialogShape,
-                lightResponse = false,
-                style = CatalogGlassStyle.OSHIN_PANEL,
-            ) {
-                Column(Modifier.padding(Theme.Space.XLarge), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
-                    AppText(title, style = Theme.Type.Section)
-                    val inputShape = RoundedCornerShape(Theme.Radius.Control)
-                    Box(
-                        Modifier.fillMaxWidth().heightIn(min = 46.dp)
-                            .clip(inputShape)
-                            .background(Theme.Glass.FieldFill)
-                            .border(Theme.Space.Hairline, Theme.Colors.Border, inputShape)
-                            .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (collectionDraftName.isEmpty()) {
-                            AppText("输入收藏夹名称（如：经典必看）", style = Theme.Type.Caption, color = Theme.Colors.Muted)
-                        }
-                        BasicTextField(
-                            value = collectionDraftName,
-                            onValueChange = { collectionDraftName = it.take(LibraryCollectionsLogic.MaxCollectionNameLength) },
-                            singleLine = true,
-                            textStyle = Theme.Type.Body.copy(color = Theme.Colors.Text),
-                            cursorBrush = SolidColor(Theme.Colors.Accent),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                        ActionButton("取消", {
-                            creatingCollection = false
-                            renamingCollection = null
-                        }, Modifier.weight(1f), primary = false)
-                        ActionButton(if (editingCol != null) "保存" else "创建", {
-                            if (editingCol != null) {
-                                if (collectionsStore.renameCollection(editingCol.id, collectionDraftName)) {
-                                    onNotice?.invoke("已重命名为「${collectionDraftName.trim()}」")
-                                    renamingCollection = null
-                                } else {
-                                    onNotice?.invoke("名称无效或已存在")
-                                }
-                            } else {
-                                val created = collectionsStore.createCollection(collectionDraftName)
-                                if (created != null) {
-                                    selectedFavFilter = "COL:${created.id}"
-                                    onNotice?.invoke("已创建收藏夹「${created.name}」")
-                                    creatingCollection = false
-                                } else {
-                                    onNotice?.invoke("名称无效或已存在")
-                                }
-                            }
-                        }, Modifier.weight(1f), enabled = collectionDraftName.isNotBlank())
-                    }
-                }
-            }
-        }
+    confirmDeleteCollection?.let { targetCol ->
+        GlassConfirmDialog(
+            title = "删除收藏夹「${targetCol.name}」？",
+            body = "仅移除此自定义收藏夹，里面的影片仍保留在「我的收藏」中。",
+            confirmLabel = "确认删除",
+            onDismiss = { confirmDeleteCollection = null },
+            onConfirm = {
+                collectionsStore?.deleteCollection(targetCol.id)
+                if (selectedFavFilter == "COL:${targetCol.id}") selectedFavFilter = "ALL"
+                onNotice?.invoke("已删除收藏夹「${targetCol.name}」")
+                confirmDeleteCollection = null
+            },
+        )
     }
 }
 

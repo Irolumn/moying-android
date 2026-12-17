@@ -51,7 +51,6 @@ private enum class SettingsSubpage(val title: String) {
     BACKGROUND("背景与壁纸"),
     SKIN("滑块与图标"),
     GLASS("液态玻璃"),
-    ENGINE("播放内核"),
     PROXY("网络加速"),
 }
 
@@ -153,7 +152,6 @@ fun AppearancePanelContent(
                 SettingsSubpage.STYLE_PACKS -> StylePacksSubpage(appearance)
                 SettingsSubpage.BACKGROUND -> BackgroundSubpage(appearance, onChooseImage)
                 SettingsSubpage.SKIN -> SkinSubpage(appearance)
-                SettingsSubpage.ENGINE -> PlaybackEngineSubpage(appearance)
                 SettingsSubpage.PROXY -> ProxySettingsSubpage(proxyManager)
             }
             return@Column
@@ -185,7 +183,6 @@ fun AppearancePanelContent(
                 SettingsTab.PLAYBACK -> PlaybackTabBody(
                     appearance = appearance,
                     scrollState = playbackScroll,
-                    onOpenEngine = { subpage = SettingsSubpage.ENGINE },
                     onRequestNotificationPermission = onRequestNotificationPermission,
                     onClearNotInterested = onClearNotInterested,
                     notInterestedCount = notInterestedCount,
@@ -401,11 +398,13 @@ private fun AppearanceTabBody(
 private fun PlaybackTabBody(
     appearance: AppAppearanceState,
     scrollState: androidx.compose.foundation.ScrollState,
-    onOpenEngine: () -> Unit,
     onRequestNotificationPermission: (() -> Unit)? = null,
     onClearNotInterested: (() -> Unit)? = null,
     notInterestedCount: Int = 0,
 ) {
+    val appContext = LocalContext.current.applicationContext
+    var globalAutoSkipIntro by remember(appContext) { mutableStateOf(IntroSkipPreferences.readGlobalAutoSkip(appContext)) }
+    var globalAutoDetectNext by remember(appContext) { mutableStateOf(IntroSkipPreferences.readGlobalAutoDetectNext(appContext)) }
     Column(
         Modifier.fillMaxWidth().verticalScroll(scrollState).padding(Theme.Space.Large),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
@@ -449,6 +448,27 @@ private fun PlaybackTabBody(
                 onCheckedChange = appearance::setAutoPipOnLeave,
             )
         }
+        AppearanceSection("片头跳过偏好") {
+            MoyingSwitch(
+                label = "新剧集默认自动跳过片头",
+                subtitle = "当剧集已识别或手动设置片头结束点时自动快进跳过",
+                checked = globalAutoSkipIntro,
+                onCheckedChange = { enabled ->
+                    globalAutoSkipIntro = enabled
+                    IntroSkipPreferences.writeGlobalAutoSkip(appContext, enabled)
+                },
+            )
+            SettingsDivider()
+            MoyingSwitch(
+                label = "临近看完时自动识别下一集片头",
+                subtitle = "仅在非计费网络静默比对相邻两集音频，不打断当前播放",
+                checked = globalAutoDetectNext,
+                onCheckedChange = { enabled ->
+                    globalAutoDetectNext = enabled
+                    IntroSkipPreferences.writeGlobalAutoDetectNext(appContext, enabled)
+                },
+            )
+        }
         if (onClearNotInterested != null && notInterestedCount > 0) {
             AppearanceSection("智能推荐偏好") {
                 SettingsNavigationRow(
@@ -470,12 +490,10 @@ private fun PlaybackTabBody(
             )
         }
         AppearanceSection("解码与内核") {
-            SettingsNavigationRow(
-                title = "播放内核",
-                subtitle = "支持热切换并保留当前播放进度",
-                value = appearance.playbackEngine.label,
-                onClick = onOpenEngine,
-            )
+            PlaybackEngineSelector(appearance.playbackEngine) { engine ->
+                appearance.setPlaybackEngine(engine)
+                PlaybackSession.get(appContext).controller.switchEngine(engine, persist = true)
+            }
         }
     }
 }
@@ -648,7 +666,7 @@ private fun NetworkStorageTabBody(
             AppearanceSection("数据备份与迁移") {
                 SettingsNavigationRow(
                     title = "导出完整备份",
-                    subtitle = "备份片源、观看历史、收藏、片头规则与外观播放设置",
+                    subtitle = "包含片源、观看历史、收藏与片单、书签、统计、弹幕、代理与外观播放设置",
                     value = "JSON",
                     onClick = onExportBackup,
                 )
@@ -697,10 +715,13 @@ internal fun SettingsNavigationRow(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 AppText(title, style = Theme.Type.Body)
                 if (compact && !value.isNullOrBlank()) {
-                    // 窄屏或大字号下将当前值放在标题下方优先保完整，避免左右互相挤压截断。
+                    // 窄屏或大字号下同时保留说明与当前值，避免丢弃关键提示信息。
                     AppText(value, style = Theme.Type.Caption, color = Theme.Colors.Accent, maxLines = 2)
+                    if (subtitle.isNotBlank()) {
+                        AppText(subtitle, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 2)
+                    }
                 } else {
-                    AppText(subtitle, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
+                    AppText(subtitle, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 2)
                 }
             }
             if (!compact && !value.isNullOrBlank()) {

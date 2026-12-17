@@ -123,8 +123,8 @@ fun AppBackground(
         while (true) {
             val now = withFrameNanos { it }
             if (startNanos == 0L) startNanos = now
-            // 30Hz 节流更新动态光影与氛围粒子，确保丝滑与低功耗兼得。
-            if (now - lastPublishNanos >= 33_000_000L) {
+            // 20Hz 节流更新缓慢漂浮的动态光影与氛围粒子，视觉同样平滑且大幅降低待机 GPU 玻璃重绘功耗。
+            if (now - lastPublishNanos >= 50_000_000L) {
                 lastPublishNanos = now
                 elapsedSeconds = (now - startNanos) / 1_000_000_000f
             }
@@ -203,13 +203,14 @@ private fun BackgroundReadabilityScrim(
     }
     val maxBodyAlpha = when {
         darkTheme -> if (builtIn) .44f else Theme.Background.ImageMaxScrimAlpha
-        else -> .12f
+        else -> .22f
     }
     val maxHeaderAlpha = when {
         darkTheme -> if (builtIn) .52f else Theme.Background.ImageHeaderMaxAlpha
-        else -> .22f
+        else -> .34f
     }
-    val softnessFloor = wallpaperSoftness.coerceIn(0f, 1f) * if (darkTheme) .28f else .10f
+    val soft = wallpaperSoftness.coerceIn(0f, 1f)
+    val softnessFloor = soft * if (darkTheme) .30f else .14f
     val baseAlpha = maxOf(
         softnessFloor,
         backgroundScrimAlpha(tone, bodyTarget, scrimTone, 0f, maxBodyAlpha),
@@ -218,10 +219,10 @@ private fun BackgroundReadabilityScrim(
         baseAlpha,
         backgroundScrimAlpha(topTone, headerTarget, scrimTone, baseAlpha, maxHeaderAlpha),
     )
-    if (headerAlpha == 0f) return
+    val vignetteAlpha = if (soft > 0.02f) soft * (if (darkTheme) .36f else .18f) else 0f
+    if (headerAlpha == 0f && vignetteAlpha == 0f) return
 
-    // One cached gradient carries the total opacity, including its small floor.
-    // This avoids stacking two full-screen fills and keeps the header cap exact.
+    // One cached gradient carries the total opacity, plus an optional radial corner vignette when softness > 0.
     Box(Modifier.fillMaxSize().drawWithCache {
         val baseColor = scrim.copy(alpha = baseAlpha)
         val gradient = if (headerAlpha > baseAlpha) {
@@ -231,8 +232,20 @@ private fun BackgroundReadabilityScrim(
                 endY = size.height * Theme.Background.ImageHeaderFraction,
             )
         } else null
+        val vignette = if (vignetteAlpha > 0f) {
+            val center = Offset(size.width * 0.5f, size.height * 0.46f)
+            val radius = size.maxDimension * 0.78f
+            Brush.radialGradient(
+                0f to Theme.Colors.Transparent,
+                0.58f to Theme.Colors.Transparent,
+                1f to scrim.copy(alpha = vignetteAlpha),
+                center = center,
+                radius = radius.coerceAtLeast(1f),
+            )
+        } else null
         onDrawBehind {
-            if (gradient != null) drawRect(gradient) else drawRect(baseColor)
+            if (gradient != null) drawRect(gradient) else if (baseAlpha > 0f) drawRect(baseColor)
+            if (vignette != null) drawRect(vignette)
         }
     })
 }

@@ -4,6 +4,7 @@
     android:initialLayout="@layout/widget_resume"
     android:minWidth="250dp"
     android:minHeight="84dp"
+    android:previewLayout="@layout/widget_resume"
     android:resizeMode="horizontal|vertical"
     android:targetCellWidth="4"
     android:targetCellHeight="1"

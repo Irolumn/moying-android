@@ -59,6 +59,7 @@ private fun ProxyConfiguration(manager: ProxyAcceleratorManager, subscription: M
     var subDraft by subscription
     var hostDraft by remember(config.externalHost) { mutableStateOf(config.externalHost) }
     var portDraft by remember(config.externalPort) { mutableStateOf(config.externalPort.toString()) }
+    var nodeFilter by remember { mutableStateOf("") }
 
     val updatedText = remember(config.lastUpdatedAt) {
         if (config.lastUpdatedAt <= 0L) ""
@@ -162,9 +163,9 @@ private fun ProxyConfiguration(manager: ProxyAcceleratorManager, subscription: M
                         Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                         ) {
-                            AppText("远端 Hosts 订阅链接（可选）", style = Theme.Type.Label)
+                            AppText("远端 Hosts 订阅链接（可选）", style = Theme.Type.Label, modifier = Modifier.weight(1f))
                             PlayerChip(
                                 text = "一键填入 GitHub520",
                                 selected = hostsSubDraft.trim() == GITHUB520_HOSTS_URL,
@@ -187,20 +188,23 @@ private fun ProxyConfiguration(manager: ProxyAcceleratorManager, subscription: M
                         Row(
                             Modifier.fillMaxWidth().padding(top = Theme.Space.XSmall),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                         ) {
-                            AppText("自定义 Hosts 规则（支持通配符 *.域名）", style = Theme.Type.Label)
-                            AppText(
-                                "粘贴",
-                                style = Theme.Type.Caption,
-                                color = Theme.Colors.Accent,
-                                modifier = Modifier.hapticClickable {
-                                    val pasted = clipboard.getText()?.text?.trim().orEmpty()
-                                    if (pasted.isNotEmpty()) {
-                                        customHostsDraft = if (customHostsDraft.isBlank()) pasted else "$customHostsDraft\n$pasted"
+                            AppText("自定义 Hosts 规则（支持通配符 *.域名）", style = Theme.Type.Label, modifier = Modifier.weight(1f))
+                            Box(
+                                Modifier.heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                    .hapticClickable {
+                                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                        if (pasted.isNotEmpty()) {
+                                            customHostsDraft = if (customHostsDraft.isBlank()) pasted else "$customHostsDraft\n$pasted"
+                                        }
                                     }
-                                }.padding(horizontal = 4.dp, vertical = 2.dp),
-                            )
+                                    .padding(horizontal = Theme.Space.Small),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AppText("粘贴", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                            }
                         }
                         ProxyInputBox(
                             value = customHostsDraft,
@@ -227,7 +231,7 @@ private fun ProxyConfiguration(manager: ProxyAcceleratorManager, subscription: M
                             }
                         }
                         if (!runtime.errorText.isNullOrBlank()) {
-                            AppText(runtime.errorText, style = Theme.Type.Caption, color = Color(0xFFFF8A80))
+                            AppText(runtime.errorText, style = Theme.Type.Caption, color = Theme.Colors.Danger)
                         }
                         AppText(
                             "仅作用于墨映内部（含片源检索、Media3 播放流、海报与更新），保留原始 TLS SNI，无需 Root 或 VPN；若遇 SNI 阻断站点，请切换到「内置 Clash」。",
@@ -268,7 +272,7 @@ private fun ProxyConfiguration(manager: ProxyAcceleratorManager, subscription: M
                             AppText(
                                 "${probe.host} → [${probe.sourceLabel}] $ipLine$msLine",
                                 style = Theme.Type.NumericCaption,
-                                color = if (probe.tcpLatencyMs != null) Theme.Colors.Accent else Color(0xFFFF8A80),
+                                color = if (probe.tcpLatencyMs != null) Theme.Colors.Accent else Theme.Colors.Danger,
                             )
                         }
                     }
@@ -284,18 +288,21 @@ private fun ProxyConfiguration(manager: ProxyAcceleratorManager, subscription: M
                         Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                         ) {
-                            AppText("订阅链接或节点链接", style = Theme.Type.Label)
-                            AppText(
-                                "粘贴剪贴板",
-                                style = Theme.Type.Caption,
-                                color = Theme.Colors.Accent,
-                                modifier = Modifier.hapticClickable {
-                                    val pasted = clipboard.getText()?.text?.trim().orEmpty()
-                                    if (pasted.isNotEmpty()) subDraft = pasted
-                                }.padding(horizontal = 4.dp, vertical = 2.dp),
-                            )
+                            AppText("订阅链接或节点链接", style = Theme.Type.Label, modifier = Modifier.weight(1f))
+                            Box(
+                                Modifier.heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                    .hapticClickable {
+                                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                        if (pasted.isNotEmpty()) subDraft = pasted
+                                    }
+                                    .padding(horizontal = Theme.Space.Small),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AppText("粘贴剪贴板", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                            }
                         }
                         ProxyInputBox(
                             value = subDraft,
@@ -330,11 +337,11 @@ private fun ProxyConfiguration(manager: ProxyAcceleratorManager, subscription: M
                             AppText(
                                 "当前设备架构不包含内置 Clash 内核（需 arm64-v8a），请切换到「Hosts / DoH」或外部代理。",
                                 style = Theme.Type.Caption,
-                                color = Color(0xFFFF8A80),
+                                color = Theme.Colors.Danger,
                             )
                         }
                         if (!runtime.errorText.isNullOrBlank()) {
-                            AppText(runtime.errorText, style = Theme.Type.Caption, color = Color(0xFFFF8A80))
+                            AppText(runtime.errorText, style = Theme.Type.Caption, color = Theme.Colors.Danger)
                         }
                         AppText(
                             "墨映轻量内核 · 基于 FlClash，仅加速墨映，无需 VPN 权限。自动跳过 EasyTier、ZeroTier、Tailscale 和指定 gVisor 的节点。",
@@ -343,7 +350,6 @@ private fun ProxyConfiguration(manager: ProxyAcceleratorManager, subscription: M
                         )
                     }
                 }
-
             }
 
             ProxyMode.EXTERNAL_HTTP, ProxyMode.EXTERNAL_SOCKS -> {
@@ -384,8 +390,11 @@ private fun ProxyConfiguration(manager: ProxyAcceleratorManager, subscription: M
                             ActionButton(
                                 label = if (runtime.testingLatency) "测速中…" else "测试连通",
                                 onClick = {
-                                    manager.saveAndStartExternal(config.mode, hostDraft, portDraft.toIntOrNull() ?: 7890)
-                                    manager.testExternalConnectivity()
+                                    manager.testExternalConnectivity(
+                                        mode = config.mode,
+                                        host = hostDraft,
+                                        port = portDraft.toIntOrNull() ?: 7890,
+                                    )
                                 },
                                 modifier = Modifier.weight(0.8f),
                                 enabled = !runtime.testingLatency && hostDraft.isNotBlank() && (portDraft.toIntOrNull() ?: 0) in 1..65535,
@@ -393,7 +402,7 @@ private fun ProxyConfiguration(manager: ProxyAcceleratorManager, subscription: M
                             )
                         }
                         if (!runtime.errorText.isNullOrBlank()) {
-                            AppText(runtime.errorText, style = Theme.Type.Caption, color = Color(0xFFFF8A80))
+                            AppText(runtime.errorText, style = Theme.Type.Caption, color = Theme.Colors.Danger)
                         }
                         AppText(
                             "适合手机已安装 Clash / FlClash / v2rayNG 的场景，直接填入本机回环或局域网代理端口即可加速片源。",
@@ -475,9 +484,9 @@ private fun ProxyNodeRows(manager: ProxyAcceleratorManager, nodes: List<ProxyNod
                 node.isGroup -> Theme.Colors.Accent
                 node.probeFailure != null -> Theme.Colors.Muted
                 node.delayMs == null -> Theme.Colors.Secondary
-                node.delayMs < 300 -> if (Theme.isDark) Color(0xFF66E29B) else Color(0xFF15803D)
-                node.delayMs < 700 -> if (Theme.isDark) Color(0xFFFFC857) else Color(0xFFB45309)
-                else -> Color(0xFFFF8A80)
+                node.delayMs < 300 -> Theme.Colors.Success
+                node.delayMs < 700 -> Theme.Colors.Warning
+                else -> Theme.Colors.Danger
             }
             Row(
                 Modifier.fillMaxWidth()

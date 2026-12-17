@@ -166,10 +166,13 @@ private class FloatingWindowController(
     private lateinit var playButton: GlassCircleIconButton
     private lateinit var rewindButton: GlassCircleTextButton
     private lateinit var forwardButton: GlassCircleTextButton
+    private lateinit var nextButton: GlassCircleIconButton
+    private lateinit var subtitleView: TextView
     private lateinit var bufferingSpinner: ProgressBar
     private lateinit var seekSlider: FloatingSeekSlider
     private lateinit var timeView: TextView
     private lateinit var sizeBadge: TextView
+    private var lastAutoNextKey: String? = null
 
     private val autoHideTask = Runnable { setControlsVisible(false, animated = true) }
     private val pollTask = object : Runnable {
@@ -349,6 +352,33 @@ private class FloatingWindowController(
             FrameLayout.LayoutParams.MATCH_PARENT,
             Gravity.CENTER,
         ))
+        updateTextureAspectLayout(params.width, params.height)
+
+        // 轻量内嵌字幕叠加层（与控件解耦，收起控制栏时仍可见字幕）。
+        subtitleView = TextView(context).apply {
+            setTextColor(0xFFFFFFFF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(8f), dp(2f), dp(8f), dp(2f))
+            setShadowLayer(dpF(2.5f), 0f, dpF(1f), 0xE0000000.toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = dpF(6f)
+                setColor(0x78000000)
+            }
+            visibility = View.GONE
+        }
+        root.addView(subtitleView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+        ).apply {
+            bottomMargin = dp(10f)
+            marginStart = dp(12f)
+            marginEnd = dp(12f)
+        })
 
         controlsOverlay = FrameLayout(context).apply {
             alpha = 1f
@@ -397,18 +427,18 @@ private class FloatingWindowController(
         topBar.addView(titleView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
             marginEnd = dp(6f)
         })
-        val expandBtn = GlassCircleIconButton(context, Theme.IconPaths.Fullscreen, filled = false, iconSizeDp = 14f).apply {
+        val expandBtn = GlassCircleIconButton(context, Theme.IconPaths.Fullscreen, filled = false, iconSizeDp = 15f).apply {
             contentDescription = "返回播放页"
             setOnClickListener {
                 onExpand()
             }
         }
-        topBar.addView(expandBtn, LinearLayout.LayoutParams(dp(30f), dp(30f)).apply { marginEnd = dp(6f) })
-        val closeBtn = GlassCircleIconButton(context, Theme.IconPaths.Close, filled = false, iconSizeDp = 14f).apply {
+        topBar.addView(expandBtn, LinearLayout.LayoutParams(dp(36f), dp(36f)).apply { marginEnd = dp(6f) })
+        val closeBtn = GlassCircleIconButton(context, Theme.IconPaths.Close, filled = false, iconSizeDp = 15f).apply {
             contentDescription = "关闭小窗"
             setOnClickListener { detach(keepPlayback = false) }
         }
-        topBar.addView(closeBtn, LinearLayout.LayoutParams(dp(30f), dp(30f)))
+        topBar.addView(closeBtn, LinearLayout.LayoutParams(dp(36f), dp(36f)))
         controlsOverlay.addView(topBar, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -461,6 +491,15 @@ private class FloatingWindowController(
             }
         }
         centerRow.addView(forwardButton, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginStart = dp(12f) })
+        nextButton = GlassCircleIconButton(context, Theme.IconPaths.Next, filled = true, iconSizeDp = 14f).apply {
+            contentDescription = "下一集"
+            setOnClickListener {
+                advanceToNextEpisode()
+                scheduleAutoHide()
+            }
+            visibility = View.GONE
+        }
+        centerRow.addView(nextButton, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginStart = dp(10f) })
         controlsOverlay.addView(centerRow, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -515,6 +554,7 @@ private class FloatingWindowController(
         ))
         bottomArea.addView(sliderColumn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
             bottomMargin = dp(2f)
+            marginEnd = dp(6f)
         })
 
         val resizeHandle = ResizeGripView(context)
@@ -740,10 +780,6 @@ private class FloatingWindowController(
         return (overshoot * dimension * constant) / (dimension + constant * abs(overshoot))
     }
 
-    /** 苹果指数衰减动量投射：由松手瞬时速度预测惯性落点，轻甩即可跨屏贴边。 */
-    private fun projectMomentum(velocityPxPerSec: Float, decelerationRate: Float = 0.996f): Float =
-        (velocityPxPerSec / 1000f) * decelerationRate / (1f - decelerationRate)
-
     private fun applyRubberBandedDrag(targetX: Float, targetY: Float) {
         if (!attached) return
         val bounds = screenBounds()
@@ -781,8 +817,25 @@ private class FloatingWindowController(
         params.height = clampedH
         params.x = targetX.coerceIn(bounds.left, maxX)
         params.y = targetY.coerceIn(bounds.top, maxY)
+        updateTextureAspectLayout(clampedW, clampedH)
         runCatching { windowManager.updateViewLayout(root, params) }
         updateResponsiveControls(clampedW)
+    }
+
+    /** 保持视频画布真实宽高比（2.35:1 电影在最小高度下优雅加黑边而非纵向拉长变形）。 */
+    private fun updateTextureAspectLayout(containerW: Int, containerH: Int) {
+        if (!::textureView.isInitialized || containerW <= 0 || containerH <= 0) return
+        val aspect = videoAspect.coerceIn(0.55f, 2.35f)
+        val fitW = minOf(containerW.toFloat(), containerH.toFloat() * aspect).roundToInt().coerceAtLeast(1)
+        val fitH = (fitW / aspect).roundToInt().coerceIn(1, containerH)
+        val lp = (textureView.layoutParams as? FrameLayout.LayoutParams)
+            ?: FrameLayout.LayoutParams(fitW, fitH, Gravity.CENTER)
+        if (lp.width != fitW || lp.height != fitH) {
+            lp.width = fitW
+            lp.height = fitH
+            lp.gravity = Gravity.CENTER
+            textureView.layoutParams = lp
+        }
     }
 
     /** 依据松手速度投射落点，并以独立 X/Y 临界阻尼弹簧承接真实初速度（飞行中途随时可一把抓停打断）。 */
@@ -791,9 +844,9 @@ private class FloatingWindowController(
         val bounds = screenBounds()
         val maxX = (bounds.right - params.width).coerceAtLeast(bounds.left)
         val maxY = (bounds.bottom - params.height).coerceAtLeast(bounds.top)
-        val projectedCenterX = params.x + params.width * 0.5f + projectMomentum(vx)
+        val projectedCenterX = params.x + params.width * 0.5f + AppleMotion.projectMomentum(vx, 0.996f)
         val targetX = if (projectedCenterX < (bounds.left + bounds.right) * 0.5f) bounds.left else maxX
-        val targetY = (params.y + projectMomentum(vy)).roundToInt().coerceIn(bounds.top, maxY)
+        val targetY = (params.y + AppleMotion.projectMomentum(vy, 0.996f)).roundToInt().coerceIn(bounds.top, maxY)
 
         val d0x = (params.x - targetX).toFloat()
         val d0y = (params.y - targetY).toFloat()
@@ -836,12 +889,45 @@ private class FloatingWindowController(
         choreographer.postFrameCallback(callback)
     }
 
+    private fun findNextPlayableEpisode(): Pair<String, Episode>? {
+        val current = session.selection ?: return null
+        val routes = repository.getPlaybackRoutes(current.movieId)
+        val route = routes.firstOrNull { it.id == current.routeId } ?: routes.firstOrNull() ?: return null
+        val idx = route.episodes.indexOfFirst { it.number == current.episode }
+        val next = route.episodes.drop((idx + 1).coerceAtLeast(0))
+            .firstOrNull { it.url.isNotBlank() && it.resolver == null } ?: return null
+        return route.id to next
+    }
+
+    private fun advanceToNextEpisode(): Boolean {
+        val current = session.selection ?: return false
+        val (targetRouteId, next) = findNextPlayableEpisode() ?: return false
+        session.saveProgress(repository)
+        val movieDuration = repository.getMovie(current.movieId)?.durationMillis ?: 0L
+        session.ensurePlayback(
+            RetainedPlayback(
+                movieId = current.movieId,
+                routeId = targetRouteId,
+                episode = next.number,
+                url = next.url,
+                headers = next.headers,
+                originalEpisode = next,
+            ),
+            durationMillis = movieDuration,
+            startMillis = Playback.Start,
+        )
+        titleView.text = listOf(title.substringBefore(" · "), next.name).filter { it.isNotBlank() }.joinToString(" · ")
+        syncPlaybackState()
+        return true
+    }
+
     private fun updateResponsiveControls(widthPx: Int) {
         val widthDp = widthPx / density
         titleView.visibility = if (widthDp >= 198f) View.VISIBLE else View.INVISIBLE
         val showStepButtons = widthDp >= 216f
         rewindButton.visibility = if (showStepButtons) View.VISIBLE else View.GONE
         forwardButton.visibility = if (showStepButtons) View.VISIBLE else View.GONE
+        nextButton.visibility = if (widthDp >= 256f && findNextPlayableEpisode() != null) View.VISIBLE else View.GONE
     }
 
     private fun showSizeBadge(widthPx: Int) {
@@ -930,6 +1016,28 @@ private class FloatingWindowController(
             val bufferedFraction = if (duration > 0L) (buffered.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
             seekSlider.setProgress(fraction, bufferedFraction)
             timeView.text = "${formatTime(position)} / ${formatTime(duration)}"
+        }
+
+        val cue = controller.activeEmbeddedCueText?.trim().orEmpty()
+        if (cue.isNotEmpty()) {
+            if (subtitleView.text != cue) subtitleView.text = cue
+            if (subtitleView.visibility != View.VISIBLE) subtitleView.visibility = View.VISIBLE
+            val lp = subtitleView.layoutParams as? FrameLayout.LayoutParams
+            val targetBottom = if (controlsVisible) dp(42f) else dp(8f)
+            if (lp != null && lp.bottomMargin != targetBottom) {
+                lp.bottomMargin = targetBottom
+                subtitleView.layoutParams = lp
+            }
+        } else if (subtitleView.visibility != View.GONE) {
+            subtitleView.visibility = View.GONE
+        }
+
+        val currentKey = session.selection?.key
+        if (controller.isCompleted && currentKey != null && lastAutoNextKey != currentKey &&
+            PlaybackNetworkPreferences.readAutoPlayNext(context)
+        ) {
+            lastAutoNextKey = currentKey
+            advanceToNextEpisode()
         }
 
         val now = SystemClock.elapsedRealtime()

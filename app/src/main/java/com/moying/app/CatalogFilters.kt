@@ -1,5 +1,10 @@
 package com.moying.app
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -38,11 +43,13 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
     val facets = state.catalog.facets(state.category, state.filters)
     val subtype = facets.firstOrNull { it.key == CatalogSubtype }
     val refinements = facets.filterNot { it.key == CatalogSubtype }
-    val applied = refinements.mapNotNull { facet ->
+    val appliedPairs = refinements.mapNotNull { facet ->
         val value = state.filters[facet.key] ?: return@mapNotNull null
-        facet.options.firstOrNull { it.value == value }?.label
+        val label = facet.options.firstOrNull { it.value == value }?.label ?: return@mapNotNull null
+        facet to label
     }
     val showFilters = expanded && refinements.isNotEmpty()
+    val reducedMotion = LocalReducedMotion.current
 
     Column(modifier.fillMaxWidth()) {
         Row(
@@ -70,7 +77,7 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
                 }
             }
             if (refinements.isNotEmpty()) {
-                val active = showFilters || applied.isNotEmpty()
+                val active = showFilters || appliedPairs.isNotEmpty()
                 AmbientGlassSurface(
                     shape = RoundedCornerShape(Theme.Radius.Pill),
                     tint = if (active) Theme.Colors.AccentSurface else Theme.Glass.Fill,
@@ -88,10 +95,18 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
                     ) {
                         val color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary
                         AppText("筛选", style = Theme.Type.Label, color = color)
-                        if (applied.isNotEmpty()) AppText(applied.size.toString(), style = Theme.Type.Micro, color = color)
+                        if (appliedPairs.isNotEmpty()) {
+                            Box(
+                                Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                                    .background(Theme.Colors.Accent.copy(alpha = 0.18f))
+                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                            ) {
+                                AppText(appliedPairs.size.toString(), style = Theme.Type.Micro, color = Theme.Colors.Accent)
+                            }
+                        }
                         AppIcon(
-                            Theme.IconPaths.Chevron,
-                            Modifier.size(16.dp).rotate(if (showFilters) -90f else 90f),
+                            Theme.IconPaths.ChevronDown,
+                            Modifier.size(14.dp).rotate(if (showFilters) 180f else 0f),
                             tint = color,
                         )
                     }
@@ -100,7 +115,11 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
         }
 
         key(state.sourceId, state.category) {
-            if (showFilters) {
+            AnimatedVisibility(
+                visible = showFilters,
+                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) + expandVertically(AppleMotion.smooth()),
+                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) + shrinkVertically(AppleMotion.smooth()),
+            ) {
                 AmbientGlassSurface(
                     Modifier.fillMaxWidth().padding(top = Theme.Space.Small),
                     shape = RoundedCornerShape(24.dp),
@@ -119,26 +138,40 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
                         }
                     }
                 }
-            } else if (applied.isNotEmpty()) {
+            }
+            if (!showFilters && appliedPairs.isNotEmpty()) {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = Theme.Space.XSmall),
+                    Modifier.fillMaxWidth().padding(top = Theme.Space.Small),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                 ) {
-                    AppText(
-                        applied.joinToString(" · "),
-                        Modifier.weight(1f).hapticClickable { expanded = true },
-                        style = Theme.Type.Caption,
-                        color = Theme.Colors.Accent,
-                        maxLines = 1,
-                    )
-                    CatalogTextAction("重置筛选", state::resetFilters)
+                    Row(
+                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        appliedPairs.forEach { (facet, label) ->
+                            Row(
+                                Modifier.heightIn(min = 34.dp)
+                                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                    .background(Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.72f else 0.88f))
+                                    .hapticClickable { state.setFilter(facet.key, facet.defaultValue) }
+                                    .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                AppText(label, style = Theme.Type.Micro, color = Theme.Colors.Accent, maxLines = 1)
+                                AppIcon(Theme.IconPaths.Close, Modifier.size(11.dp), tint = Theme.Colors.Accent)
+                            }
+                        }
+                    }
+                    CatalogTextAction("重置", state::resetFilters)
                 }
             }
         }
 
         when {
-            state.catalogLoading -> AppText(
+            state.catalogLoading -> WallpaperText(
                 "正在读取片源分类…",
                 Modifier.padding(top = Theme.Space.Small),
                 style = Theme.Type.Caption,
@@ -149,7 +182,7 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
             ) {
-                AppText(
+                WallpaperText(
                     state.catalogError.orEmpty(),
                     Modifier.weight(1f),
                     style = Theme.Type.Caption,
@@ -234,7 +267,7 @@ internal fun CatalogEmptyState(state: HomeState, onSearchOtherSources: (() -> Un
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
     ) {
-        AppText(
+        WallpaperText(
             when {
                 state.query.isNotBlank() -> "当前片源未找到《${state.query.trim()}》"
                 state.filters.isNotEmpty() -> "没有符合筛选条件的影片"
@@ -265,21 +298,34 @@ internal fun CrossSourceResult(group: HomeState.SearchGroup, onOpen: (Movie) -> 
         else -> "$count 条线路 · 选择片源"
     }
     Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
-        SearchCandidateRow(movie.title, listOf(movie.year, detail).filter { it.isNotBlank() }.joinToString(" · ")) {
+        SearchCandidateRow(
+            title = movie.title,
+            sourceName = listOf(movie.year, detail).filter { it.isNotBlank() }.joinToString(" · "),
+            poster = movie.poster,
+            trailingChevron = count > 1,
+        ) {
             if (count == 1) onOpen(movie) else expanded = !expanded
         }
         if (expanded && count > 1) {
-            Column(Modifier.padding(start = Theme.Space.Medium)) {
-                group.matches.forEach { match ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
-                            .hapticClickable { onOpen(match.movie) }.padding(horizontal = Theme.Space.Small),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                    ) {
-                        WallpaperText(match.source.name, Modifier.weight(1f), style = Theme.Type.Label, maxLines = 1)
-                        WallpaperText(match.movie.status.ifBlank { "播放" }, style = Theme.Type.Caption,
-                            color = Theme.Colors.Accent, maxLines = 1, modifier = Modifier.widthIn(max = 112.dp))
+            AmbientGlassSurface(
+                Modifier.fillMaxWidth().padding(start = Theme.Space.Medium),
+                shape = RoundedCornerShape(16.dp),
+                lightResponse = false,
+                style = CatalogGlassStyle.SCROLL,
+            ) {
+                Column(Modifier.padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall)) {
+                    group.matches.forEach { match ->
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
+                                .clip(RoundedCornerShape(12.dp))
+                                .hapticClickable { onOpen(match.movie) }.padding(horizontal = Theme.Space.Small),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                        ) {
+                            AppText(match.source.name, Modifier.weight(1f), style = Theme.Type.Label, maxLines = 1)
+                            AppText(PosterBadgePolicy.displayPosterStatus(match.movie.status).ifBlank { "播放" }, style = Theme.Type.Caption,
+                                color = Theme.Colors.Accent, maxLines = 1, modifier = Modifier.widthIn(max = 112.dp))
+                        }
                     }
                 }
             }
@@ -306,9 +352,9 @@ internal fun CrossSourceSearchStatus(state: HomeState, onRetry: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
     ) {
         Column(Modifier.weight(1f)) {
-            AppText(message, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+            WallpaperText(message, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
             if (failed > 0) {
-                AppText("$failed 个片源搜索失败", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                WallpaperText("$failed 个片源搜索失败", style = Theme.Type.Caption, color = Theme.Colors.Muted)
             }
         }
         when {

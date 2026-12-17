@@ -3,6 +3,7 @@ package com.moying.app
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -54,12 +55,15 @@ internal fun IntroSkipSettings(
     onDetect: () -> Unit,
     onSetEnd: () -> Unit,
     onSetOutro: () -> Unit,
+    onSetOutroMillis: ((Long) -> Unit)? = null,
     onClearOutro: () -> Unit,
     onAutoSkipChange: (Boolean) -> Unit,
     onAutoDetectNextChange: (Boolean) -> Unit,
     onClear: () -> Unit,
 ) {
     val hasIntro = manualEndMillis != null || detected != null
+    val onMedia = LocalVideoBackdrop.current != null
+    val secondaryText = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
@@ -73,7 +77,7 @@ internal fun IntroSkipSettings(
                 else -> "当前线路没有可比对的相邻集，可以手动设置片头结束点。"
             },
             style = Theme.Type.Caption,
-            color = Theme.Colors.Secondary,
+            color = secondaryText,
         )
         if (canDetect || detecting) {
             ActionButton(
@@ -139,10 +143,26 @@ internal fun IntroSkipSettings(
             if (outroSkipMillis > 0L) "当前线路将在片尾剩余 ${formatTime(outroSkipMillis)} 时自动切下一集"
             else "可设定片尾跳过时长，播到片尾自动倒计时连播下一集。",
             style = Theme.Type.Caption,
-            color = Theme.Colors.Secondary,
+            color = secondaryText,
         )
+        if (onSetOutroMillis != null) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+            ) {
+                listOf(30_000L to "30s", 60_000L to "1分", 90_000L to "1.5分", 120_000L to "2分").forEach { (ms, tag) ->
+                    PlayerChip(
+                        text = tag,
+                        selected = outroSkipMillis == ms,
+                        onClick = { onSetOutroMillis(ms) },
+                        enabled = !detecting,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
         ActionButton(
-            if (canSetOutro) "将剩余 ${formatTime(remainingMillis)} 设为片尾跳过" else "播放到片尾附近可设跳过点",
+            if (canSetOutro) "将当前剩余 ${formatTime(remainingMillis)} 设为片尾跳过" else "播放到片尾附近可按当前进度设点",
             onSetOutro,
             modifier = Modifier.fillMaxWidth(),
             primary = false,

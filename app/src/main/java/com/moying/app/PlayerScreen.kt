@@ -801,6 +801,23 @@ fun PlayerScreen(
             scanDlnaDevices()
         }
     }
+    // 投屏期间切换剧集或线路：一旦新集地址就绪，自动推送到已连接的电视端无缝连播。
+    var lastCastPushedKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(castDevice, playbackKey, castMediaUrl, active) {
+        val activeTv = castDevice ?: run {
+            lastCastPushedKey = null
+            return@LaunchedEffect
+        }
+        if (!active || castMediaUrl.isNullOrBlank()) return@LaunchedEffect
+        if (lastCastPushedKey == null) {
+            lastCastPushedKey = playbackKey
+            return@LaunchedEffect
+        }
+        if (lastCastPushedKey != playbackKey) {
+            lastCastPushedKey = playbackKey
+            startCastTo(activeTv)
+        }
+    }
     // 投屏连接期间实时轮询电视端播放进度与状态（打开投屏面板时 2s 轮询，平时 5s 低频刷新）。
     LaunchedEffect(castDevice, panel, active) {
         val activeTv = castDevice ?: return@LaunchedEffect
@@ -827,6 +844,8 @@ fun PlayerScreen(
         } else {
             locked = false
             lockButtonVisible = false
+            panel = null
+            showSpeed = false
         }
     }
     // 锁屏提示按钮 3 秒自动淡隐。
@@ -1205,16 +1224,391 @@ fun PlayerScreen(
     val topInset = maxOf(statusBarTop, cutoutTop)
     val windowLayout = LocalWindowLayout.current
     val splitLayout = !fullscreen && windowLayout.isLargeScreen && windowLayout.isLandscape
+    val portraitBelowVideoDrawer = !fullscreen && !splitLayout
     val widePlayer = windowLayout.isWide
+    val drawerPanelWidth = if (widePlayer) Theme.Layout.PlayerPanelWidthWide else Theme.Size.PlayerPanelWidth
+    val drawerPanelMaxHeight = if (widePlayer) Theme.Layout.PlayerPanelMaxHeightWide else Theme.Size.PlayerPanelMaxHeight
+    val drawerPanelColumns = if (widePlayer) Theme.Layout.PlayerEpisodeColumnsWide else Theme.Size.PlayerEpisodeColumns
+    val activePanelName = panel ?: displayedPanel
+    val drawerContent: @Composable ColumnScope.(Boolean) -> Unit = { compactPanel ->
+        when (activePanelName) {
+            ConfirmSwitchPanel -> ConfirmEpisodeSwitchPanelContent(
+                request = pendingSwitch,
+                positionMillis = position,
+                inheritPosition = pendingSwitchInheritPos,
+                panelColumns = drawerPanelColumns,
+                onToggleInheritPosition = { pendingSwitchInheritPos = !pendingSwitchInheritPos },
+            )
+            SleepTimerPanel -> SleepTimerPanelContent(
+                selectedMinutes = sleepTimerMinutes,
+                activeLabel = sleepTimerLabel,
+                onSelect = { minutes ->
+                    onSelectSleepTimer?.invoke(minutes)
+                    panel = null
+                    controlsVisible = true
+                },
+            )
+            SubtitlePanel -> SubtitleAndTracksPanelContent(
+                externalTrack = externalSubtitle,
+                secondaryTrack = secondarySubtitle,
+                externalNotice = subtitleNotice,
+                audioTracks = controller.audioTracks,
+                embeddedSubtitles = controller.embeddedSubtitleTracks,
+                style = subtitleStyle,
+                onImportExternal = { subtitlePicker.launch(arrayOf("*/*")) },
+                onClearExternal = {
+                    externalSubtitle = null
+                    subtitleNotice = null
+                },
+                onImportSecondary = { secondarySubtitlePicker.launch(arrayOf("*/*")) },
+                onClearSecondary = {
+                    secondarySubtitle = null
+                    subtitleNotice = null
+                },
+                onSeekToCue = { targetMs ->
+                    seekTo(targetMs)
+                    panel = null
+                    feedback = GestureFeedback("台词定位 · ${formatTime(targetMs)}")
+                },
+                onSelectAudio = { option ->
+                    controller.selectAudioTrack(option)
+                    feedback = GestureFeedback("音轨：${option.label}")
+                },
+                onSelectEmbeddedSubtitle = { option ->
+                    controller.selectEmbeddedSubtitleTrack(option)
+                    feedback = GestureFeedback(if (option == null) "已关闭内嵌字幕" else "字幕：${option.label}")
+                },
+                onStyleChange = { updated ->
+                    subtitleStyle = updated
+                    SubtitleStylePreferences.write(context, updated)
+                },
+            )
+            DanmakuPanel -> DanmakuPanelContent(
+                movieTitle = displayMovie.title,
+                track = danmakuTrack,
+                notice = danmakuLookup.notice,
+                config = danmakuConfig,
+                searching = danmakuLookup.searching,
+                candidates = danmakuLookup.candidates,
+                onConfigChange = { updated ->
+                    danmakuConfig = updated
+                    DanmakuPreferences.write(context, updated)
+                },
+                onImportLocal = { danmakuPicker.launch(arrayOf("*/*")) },
+                onClearTrack = {
+                    danmakuTrack = null
+                    danmakuLookup.reset()
+                },
+                onResetSearch = danmakuLookup::reset,
+                onSearch = { preset, servers, keyword, auto ->
+                    val target = DanmakuMatching.target(
+                        keyword, episode, currentEpisode?.name.orEmpty(), displayMovie.year, knownDuration,
+                    )
+                    danmakuLookup.search(preset, servers, target, danmakuConfig.includeCustomInAuto, auto, ::showDanmaku)
+                },
+                onLoadDirectUrl = { url ->
+                    danmakuLookup.select(::showDanmaku) { DanmakuSourceClient.fetchDirectUrl(url) }
+                },
+                onLoadPlatformPage = { servers, page ->
+                    danmakuLookup.select(::showDanmaku) { DanmakuSourceClient.fetchPlatformPage(servers, page) }
+                },
+                onSelectCandidate = { candidate ->
+                    danmakuLookup.select(::showDanmaku) { DanmakuSourceClient.fetchEpisodeComments(candidate) }
+                },
+            )
+            MomentBookmarkPanel -> MomentBookmarksPanelContent(
+                movieId = movie.id,
+                currentEpisode = episode,
+                currentPositionMillis = position,
+                allBookmarks = bookmarkStore.bookmarks,
+                capturing = capturingMoment,
+                onCaptureMoment = { note ->
+                    if (!capturingMoment) {
+                        capturingMoment = true
+                        refreshProgress()
+                        val snapPos = position.coerceAtLeast(Playback.Start)
+                        val snapDur = knownDuration
+                        val snapEp = episode
+                        val snapEpName = currentEpisode?.name.orEmpty()
+                        val snapRouteId = routeId
+                        val snapKey = playbackKey
+                        val snapUrl = castMediaUrl
+                        val snapHeaders = castMediaHeaders
+                        scope.launch {
+                            try {
+                                val frame = frameCapturer.captureFrame()
+                                    ?: snapUrl?.let { extractPreview(context.applicationContext, snapKey, it, snapHeaders, snapPos) }
+                                val saved = withContext(Dispatchers.IO) {
+                                    bookmarkStore.saveMoment(
+                                        movie = displayMovie,
+                                        routeId = snapRouteId,
+                                        episode = snapEp,
+                                        episodeName = snapEpName,
+                                        positionMillis = snapPos,
+                                        durationMillis = snapDur,
+                                        note = note,
+                                        frameBitmap = frame,
+                                    )
+                                }
+                                frame?.recycle()
+                                feedback = GestureFeedback("已收藏瞬间 · ${formatTime(saved.positionMillis)}")
+                            } finally {
+                                capturingMoment = false
+                            }
+                        }
+                    }
+                },
+                onJumpToMoment = { item ->
+                    panel = null
+                    if (item.movieId == movie.id) {
+                        if (item.episode == episode && (item.routeId == null || item.routeId == routeId)) {
+                            seekTo(item.positionMillis)
+                        } else {
+                            saveProgress()
+                            loadedPlaybackKey = null
+                            if (item.routeId != null && routes.any { it.id == item.routeId }) {
+                                routeId = item.routeId
+                            }
+                            episode = item.episode
+                            position = item.positionMillis
+                        }
+                        feedback = GestureFeedback("已跳转 · ${formatTime(item.positionMillis)}")
+                    } else if (onSwitchMovie != null) {
+                        val targetMovie = repository.getMovie(item.movieId)
+                        if (targetMovie != null) {
+                            saveProgress()
+                            onSwitchMovie(
+                                targetMovie,
+                                WatchHistory(
+                                    targetMovie.id,
+                                    item.episode,
+                                    item.positionMillis,
+                                    item.durationMillis,
+                                    System.currentTimeMillis(),
+                                    routeId = item.routeId,
+                                ),
+                            )
+                        } else {
+                            feedback = GestureFeedback("该影片已不在本地记录中")
+                        }
+                    }
+                },
+                onDeleteMoment = { item ->
+                    bookmarkStore.deleteBookmark(item.id)
+                    feedback = GestureFeedback("已删除精彩书签")
+                },
+            )
+            CastPanel -> DlnaCastPanelContent(
+                devices = dlnaDevices,
+                scanning = dlnaScanning,
+                connectedDevice = castDevice,
+                playbackInfo = castPlaybackInfo,
+                castModeLabel = castModeLabel,
+                tvVolume = castVolume,
+                tvMuted = castMuted,
+                statusMessage = castStatus,
+                canCastCurrent = !castMediaUrl.isNullOrBlank(),
+                onRescan = ::scanDlnaDevices,
+                onSelectDevice = ::startCastTo,
+                onPlay = { runCastCommand("已发送电视播放指令", DlnaCastClient::play) },
+                onPause = { runCastCommand("已发送电视暂停指令", DlnaCastClient::pause) },
+                onSeekTo = { target ->
+                    val safeTarget = target.coerceAtLeast(Playback.Start)
+                    castPositionMillis = safeTarget
+                    castPlaybackInfo = castPlaybackInfo?.copy(positionMillis = safeTarget)
+                    runCastCommand("已定位至 ${formatTime(safeTarget)}") { tv ->
+                        DlnaCastClient.seek(tv, safeTarget)
+                    }
+                },
+                onSeekDelta = { delta ->
+                    val maxDur = castPlaybackInfo?.durationMillis?.takeIf { it > Playback.Start }
+                        ?: knownDuration.takeIf { it > Playback.Start } ?: Long.MAX_VALUE
+                    val base = castPlaybackInfo?.positionMillis?.takeIf { it > 0L } ?: castPositionMillis
+                    val target = (base + delta).coerceIn(Playback.Start, maxDur)
+                    castPositionMillis = target
+                    castPlaybackInfo = castPlaybackInfo?.copy(positionMillis = target)
+                    runCastCommand("已定位至 ${formatTime(target)}") { tv ->
+                        DlnaCastClient.seek(tv, target)
+                    }
+                },
+                onSyncPosition = {
+                    refreshProgress()
+                    val target = position.coerceAtLeast(Playback.Start)
+                    castPositionMillis = target
+                    castPlaybackInfo = castPlaybackInfo?.copy(positionMillis = target)
+                    runCastCommand("已同步本地进度 ${formatTime(target)}") { tv ->
+                        DlnaCastClient.seek(tv, target)
+                    }
+                },
+                onVolumeDelta = { delta ->
+                    val tv = castDevice ?: return@DlnaCastPanelContent
+                    scope.launch {
+                        try {
+                            val updated = withContext(Dispatchers.IO) {
+                                val current = castVolume ?: DlnaCastClient.getVolume(tv) ?: 50
+                                val target = (current + delta).coerceIn(0, 100)
+                                DlnaCastClient.setVolume(tv, target)
+                                target
+                            }
+                            castVolume = updated
+                            if (updated > 0 && castMuted) castMuted = false
+                            castStatus = "电视音量：$updated%"
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            castStatus = error.message ?: "调节电视音量失败"
+                        }
+                    }
+                },
+                onToggleMute = {
+                    val tv = castDevice ?: return@DlnaCastPanelContent
+                    val nextMuted = !castMuted
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { DlnaCastClient.setMute(tv, nextMuted) }
+                            castMuted = nextMuted
+                            castStatus = if (nextMuted) "电视已静音" else "已取消电视静音"
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            castStatus = error.message ?: "切换电视静音失败"
+                        }
+                    }
+                },
+                onDisconnect = {
+                    val activeTv = castDevice
+                    castDevice = null
+                    castPlaybackInfo = null
+                    castModeLabel = null
+                    castVolume = null
+                    castMuted = false
+                    castStatus = "已退出投屏"
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            if (activeTv != null) runCatching { DlnaCastClient.stop(activeTv) }
+                            DlnaLocalMediaServer.stop()
+                        }
+                    }
+                    feedback = GestureFeedback("已断开电视投屏")
+                },
+            )
+            IntroSettingsPanel -> {
+                val remainingMillis = (knownDuration - position).coerceAtLeast(0L)
+                IntroSkipSettings(
+                    manualEndMillis = introRule.endMillis.takeIf { it > 0L },
+                    outroSkipMillis = introRule.outroSkipMillis,
+                    detected = detectedIntro,
+                    autoSkip = introRule.automatic,
+                    autoDetectNext = introRule.autoDetectNext,
+                    canAutoDetectNext = episodes.size > 1,
+                    currentMillis = position,
+                    remainingMillis = remainingMillis,
+                    canSetEnd = currentMediaReady && position in MinimumIntroEndMillis until knownDuration,
+                    canSetOutro = currentMediaReady && remainingMillis in MinimumOutroMillis..MaximumOutroMillis && knownDuration > remainingMillis + 10_000L,
+                    canDetect = currentUrl.isNotBlank() && introReference != null,
+                    detecting = request != null,
+                    playing = controller.isPlaying,
+                    detectionMessage = detectionMessage,
+                    nextDetectionMessage = when {
+                        !introRule.autoDetectNext -> null
+                        nextIntroRunning -> "正在识别下一集片头…"
+                        else -> nextIntroMessage
+                    },
+                    onDetect = {
+                        if (detectionRequest != null) {
+                            detectionRequest = null
+                            detectionMessage = "已停止识别"
+                        } else if (currentUrl.isNotBlank() && introReference != null) {
+                            if (controller.isPlaying || controller.isBuffering) controller.pause()
+                            detectionMessage = null
+                            detectionRequest = Any()
+                        }
+                    },
+                    onSetEnd = {
+                        refreshProgress()
+                        if (loadedPlaybackKey == latestPlaybackKey &&
+                            loadedPlaybackKey == playbackSession.selection?.key &&
+                            !controller.isBuffering && controller.errorMessage == null &&
+                            position in MinimumIntroEndMillis until controller.getDuration()) {
+                            updateIntroRule(introRule.copy(endMillis = position))
+                        }
+                    },
+                    onSetOutro = {
+                        refreshProgress()
+                        val duration = controller.getDuration()
+                        val remain = (duration - position).coerceAtLeast(0L)
+                        if (loadedPlaybackKey == latestPlaybackKey &&
+                            loadedPlaybackKey == playbackSession.selection?.key &&
+                            !controller.isBuffering && controller.errorMessage == null &&
+                            remain in MinimumOutroMillis..MaximumOutroMillis && duration > remain + 10_000L) {
+                            updateIntroRule(introRule.copy(outroSkipMillis = remain))
+                        }
+                    },
+                    onSetOutroMillis = { targetOutro ->
+                        updateIntroRule(introRule.copy(outroSkipMillis = targetOutro.coerceIn(MinimumOutroMillis, MaximumOutroMillis)))
+                    },
+                    onClearOutro = { updateIntroRule(introRule.copy(outroSkipMillis = 0L)) },
+                    onAutoSkipChange = { updateIntroRule(introRule.copy(automatic = it)) },
+                    onAutoDetectNextChange = { updateIntroRule(introRule.copy(autoDetectNext = it)) },
+                    onClear = {
+                        if (introRule.endMillis > 0L) {
+                            updateIntroRule(introRule.copy(endMillis = 0L, automatic = detectedIntro != null && introRule.automatic))
+                        } else {
+                            currentEpisode?.let(introPreferences::clearDetection)
+                            detectedIntro = null
+                            detectionMessage = null
+                        }
+                    },
+                )
+            }
+            "选集" -> EpisodeDrawerPanelContent(
+                switchNotice = switchNotice,
+                episodeRanges = episodeRanges,
+                selectedRangeIndex = selectedRangeIndex,
+                visibleEpisodes = visibleEpisodes,
+                currentEpisodeNumber = episode,
+                panelColumns = drawerPanelColumns,
+                compactPanel = compactPanel,
+                recordFor = ::recordFor,
+                progressFor = ::progressFor,
+                onSelectRange = { selectedRangeIndex = it },
+                onSelectEpisode = ::selectEpisode,
+                onToggleEpisodeDownload = ::toggleEpisodeDownload,
+            )
+            else -> RouteAndSourceDrawerPanelContent(
+                currentEpisode = currentEpisode,
+                routes = routes,
+                currentRouteId = route.id,
+                alternatives = alternatives,
+                repository = repository,
+                switchNotice = switchNotice,
+                canSwitchMovie = onSwitchMovie != null,
+                findingSources = findingSources,
+                searchedSources = searchedSources,
+                sourceError = sourceError,
+                onSelectRoute = ::selectRoute,
+                onFindAlternatives = {
+                    if (!findingSources) {
+                        alternatives = emptyList()
+                        sourceError = null
+                        searchedSources = false
+                        findingSources = true
+                    }
+                },
+                onSelectSource = ::selectSource,
+            )
+        }
+    }
     Column(Modifier.fillMaxSize()
         .background(if (fullscreen) Theme.Colors.Black else Theme.Colors.Transparent)
         .drawBehind {
-            if (!fullscreen) {
+            if (!fullscreen && !splitLayout) {
                 // 克制的银幕边界环境光：上缘承接状态栏，下缘自视频底边收窄 48dp 渐隐，保持下方简介纯净阅读底色。
                 val topAlpha = if (Theme.isDark) 0.18f else 0.09f
                 val bottomAlpha = if (Theme.isDark) 0.16f else 0.08f
-                val videoBottomY = (topInset.toPx() + size.width / videoAspect.coerceAtLeast(Theme.Size.MinPortraitVideoAspect))
-                    .coerceIn(0f, size.height)
+                val rawVideoH = size.width / videoAspect.coerceAtLeast(Theme.Size.MinPortraitVideoAspect)
+                val boundedVideoH = if (windowLayout.isLargeScreen) minOf(rawVideoH, 380.dp.toPx()) else rawVideoH
+                val videoBottomY = (topInset.toPx() + boundedVideoH).coerceIn(0f, size.height)
                 drawRect(
                     Brush.verticalGradient(
                         0f to animatedTopGlow.copy(alpha = topAlpha),
@@ -1244,7 +1638,11 @@ fun PlayerScreen(
         } finally { controlsTouched = false }
     }) {
         if (!fullscreen) {
-            Spacer(Modifier.fillMaxWidth().height(topInset))
+            Spacer(
+                Modifier.fillMaxWidth()
+                    .height(topInset)
+                    .then(if (portraitBelowVideoDrawer) Modifier.background(Theme.Colors.Black) else Modifier),
+            )
         }
         val videoStage: @Composable (Modifier) -> Unit = { stageModifier ->
         BoxWithConstraints(
@@ -1262,9 +1660,6 @@ fun PlayerScreen(
                 LocalVideoBackdrop provides backdrop,
                 LocalVideoStageFallbackBackdrop provides stageFallback,
             ) {
-                val panelWidth = if (widePlayer) Theme.Layout.PlayerPanelWidthWide else Theme.Size.PlayerPanelWidth
-                val panelMaxHeight = if (widePlayer) Theme.Layout.PlayerPanelMaxHeightWide else Theme.Size.PlayerPanelMaxHeight
-                val panelColumns = if (widePlayer) Theme.Layout.PlayerEpisodeColumnsWide else Theme.Size.PlayerEpisodeColumns
                 val activeScale = if (fullscreen) scaleMode else VideoScaleMode.FIT
                 val (videoWidth, videoHeight) = when (activeScale) {
                     VideoScaleMode.FIT -> {
@@ -1349,16 +1744,6 @@ fun PlayerScreen(
                     }
                 } else null,
             )
-            if (!heroOpeningActive && !pipMode) {
-                DanmakuOverlay(
-                    track = danmakuTrack,
-                    config = danmakuConfig,
-                    positionMillis = position,
-                    isPlaying = controller.isPlaying && !controller.isBuffering,
-                    active = active,
-                    modifier = Modifier.matchParentSize(),
-                )
-            }
             val (activePrimarySubtitle, activeSecondarySubtitle) = resolveDualSubtitleTexts(
                 primaryExternal = externalSubtitle,
                 secondaryExternal = secondarySubtitle,
@@ -1367,11 +1752,23 @@ fun PlayerScreen(
                 style = subtitleStyle,
             )
             if (!heroOpeningActive && !pipMode) {
+                DanmakuOverlay(
+                    track = danmakuTrack,
+                    config = danmakuConfig,
+                    positionMillis = position,
+                    isPlaying = controller.isPlaying && !controller.isBuffering,
+                    active = active,
+                    modifier = Modifier.matchParentSize(),
+                    playbackSpeed = controller.speed,
+                    hasSubtitle = !activePrimarySubtitle.isNullOrBlank() || !activeSecondarySubtitle.isNullOrBlank(),
+                )
+            }
+            if (!heroOpeningActive && !pipMode) {
                 SubtitleOverlay(
                     text = activePrimarySubtitle,
                     secondaryText = activeSecondarySubtitle,
                     style = subtitleStyle,
-                    controlsVisible = playbackControlsVisible,
+                    controlsVisible = fullscreen && playbackControlsVisible,
                     fullscreen = fullscreen,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
@@ -1547,390 +1944,30 @@ fun PlayerScreen(
                 reducedMotion = reducedMotion,
             )
             if (active && !pipMode && !locked && panel == null) {
-                SeekPreview(previewTime, playbackKey, castMediaUrl, castMediaHeaders, knownDuration,
-                    Modifier.align(Alignment.Center))
+                SeekPreview(
+                    previewTime, playbackKey, castMediaUrl, castMediaHeaders, knownDuration,
+                    Modifier.align(Alignment.Center),
+                    currentPositionMillis = position,
+                )
             }
-            val activePanelName = panel ?: displayedPanel
-            PlayerDrawerOverlay(
-                visible = active && !locked && panel != null,
-                activePanelName = activePanelName,
-                fullscreen = fullscreen,
-                stageMaxWidth = maxWidth,
-                stageMaxHeight = maxHeight,
-                cutoutTop = cutoutTop,
-                panelWidth = panelWidth,
-                panelMaxHeight = panelMaxHeight,
-                canToggleEpisodeOrder = episodes.size > 1,
-                reverseEpisodes = reverseEpisodes,
-                reducedMotion = reducedMotion,
-                dismissInteractionSource = panelDismissInteractionSource,
-                onToggleReverseEpisodes = { reverseEpisodes = !reverseEpisodes },
-                onDismiss = { panel = null; controlsVisible = true },
-            ) { compactPanel ->
-                when (activePanelName) {
-                    ConfirmSwitchPanel -> ConfirmEpisodeSwitchPanelContent(
-                        request = pendingSwitch,
-                        positionMillis = position,
-                        inheritPosition = pendingSwitchInheritPos,
-                        panelColumns = panelColumns,
-                        onToggleInheritPosition = { pendingSwitchInheritPos = !pendingSwitchInheritPos },
-                    )
-                    SleepTimerPanel -> SleepTimerPanelContent(
-                        selectedMinutes = sleepTimerMinutes,
-                        activeLabel = sleepTimerLabel,
-                        onSelect = { minutes ->
-                            onSelectSleepTimer?.invoke(minutes)
-                            panel = null
-                            controlsVisible = true
-                        },
-                    )
-                    SubtitlePanel -> SubtitleAndTracksPanelContent(
-                        externalTrack = externalSubtitle,
-                        secondaryTrack = secondarySubtitle,
-                        externalNotice = subtitleNotice,
-                        audioTracks = controller.audioTracks,
-                        embeddedSubtitles = controller.embeddedSubtitleTracks,
-                        style = subtitleStyle,
-                        onImportExternal = { subtitlePicker.launch(arrayOf("*/*")) },
-                        onClearExternal = {
-                            externalSubtitle = null
-                            subtitleNotice = null
-                        },
-                        onImportSecondary = { secondarySubtitlePicker.launch(arrayOf("*/*")) },
-                        onClearSecondary = {
-                            secondarySubtitle = null
-                            subtitleNotice = null
-                        },
-                        onSeekToCue = { targetMs ->
-                            seekTo(targetMs)
-                            panel = null
-                            feedback = GestureFeedback("台词定位 · ${formatTime(targetMs)}")
-                        },
-                        onSelectAudio = { option ->
-                            controller.selectAudioTrack(option)
-                            feedback = GestureFeedback("音轨：${option.label}")
-                        },
-                        onSelectEmbeddedSubtitle = { option ->
-                            controller.selectEmbeddedSubtitleTrack(option)
-                            feedback = GestureFeedback(if (option == null) "已关闭内嵌字幕" else "字幕：${option.label}")
-                        },
-                        onStyleChange = { updated ->
-                            subtitleStyle = updated
-                            SubtitleStylePreferences.write(context, updated)
-                        },
-                    )
-                    DanmakuPanel -> DanmakuPanelContent(
-                        movieTitle = displayMovie.title,
-                        track = danmakuTrack,
-                        notice = danmakuLookup.notice,
-                        config = danmakuConfig,
-                        searching = danmakuLookup.searching,
-                        candidates = danmakuLookup.candidates,
-                        onConfigChange = { updated ->
-                            danmakuConfig = updated
-                            DanmakuPreferences.write(context, updated)
-                        },
-                        onImportLocal = { danmakuPicker.launch(arrayOf("*/*")) },
-                        onClearTrack = {
-                            danmakuTrack = null
-                            danmakuLookup.reset()
-                        },
-                        onResetSearch = danmakuLookup::reset,
-                        onSearch = { preset, servers, keyword, auto ->
-                            val target = DanmakuMatching.target(
-                                keyword, episode, currentEpisode?.name.orEmpty(), displayMovie.year, knownDuration,
-                            )
-                            danmakuLookup.search(preset, servers, target, danmakuConfig.includeCustomInAuto, auto, ::showDanmaku)
-                        },
-                        onLoadDirectUrl = { url ->
-                            danmakuLookup.select(::showDanmaku) { DanmakuSourceClient.fetchDirectUrl(url) }
-                        },
-                        onLoadPlatformPage = { servers, page ->
-                            danmakuLookup.select(::showDanmaku) { DanmakuSourceClient.fetchPlatformPage(servers, page) }
-                        },
-                        onSelectCandidate = { candidate ->
-                            danmakuLookup.select(::showDanmaku) { DanmakuSourceClient.fetchEpisodeComments(candidate) }
-                        },
-                    )
-                    MomentBookmarkPanel -> MomentBookmarksPanelContent(
-                        movieId = movie.id,
-                        currentEpisode = episode,
-                        currentPositionMillis = position,
-                        allBookmarks = bookmarkStore.bookmarks,
-                        capturing = capturingMoment,
-                        onCaptureMoment = { note ->
-                            if (!capturingMoment) {
-                                capturingMoment = true
-                                refreshProgress()
-                                val snapPos = position.coerceAtLeast(Playback.Start)
-                                val snapDur = knownDuration
-                                val snapEp = episode
-                                val snapEpName = currentEpisode?.name.orEmpty()
-                                val snapRouteId = routeId
-                                val snapKey = playbackKey
-                                val snapUrl = castMediaUrl
-                                val snapHeaders = castMediaHeaders
-                                scope.launch {
-                                    try {
-                                        val frame = frameCapturer.captureFrame()
-                                            ?: snapUrl?.let { extractPreview(context.applicationContext, snapKey, it, snapHeaders, snapPos) }
-                                        val saved = withContext(Dispatchers.IO) {
-                                            bookmarkStore.saveMoment(
-                                                movie = displayMovie,
-                                                routeId = snapRouteId,
-                                                episode = snapEp,
-                                                episodeName = snapEpName,
-                                                positionMillis = snapPos,
-                                                durationMillis = snapDur,
-                                                note = note,
-                                                frameBitmap = frame,
-                                            )
-                                        }
-                                        frame?.recycle()
-                                        feedback = GestureFeedback("已收藏瞬间 · ${formatTime(saved.positionMillis)}")
-                                    } finally {
-                                        capturingMoment = false
-                                    }
-                                }
-                            }
-                        },
-                        onJumpToMoment = { item ->
-                            panel = null
-                            if (item.movieId == movie.id) {
-                                if (item.episode == episode && (item.routeId == null || item.routeId == routeId)) {
-                                    seekTo(item.positionMillis)
-                                } else {
-                                    saveProgress()
-                                    loadedPlaybackKey = null
-                                    if (item.routeId != null && routes.any { it.id == item.routeId }) {
-                                        routeId = item.routeId
-                                    }
-                                    episode = item.episode
-                                    position = item.positionMillis
-                                }
-                                feedback = GestureFeedback("已跳转 · ${formatTime(item.positionMillis)}")
-                            } else if (onSwitchMovie != null) {
-                                val targetMovie = repository.getMovie(item.movieId)
-                                if (targetMovie != null) {
-                                    saveProgress()
-                                    onSwitchMovie(
-                                        targetMovie,
-                                        WatchHistory(
-                                            targetMovie.id,
-                                            item.episode,
-                                            item.positionMillis,
-                                            item.durationMillis,
-                                            System.currentTimeMillis(),
-                                            routeId = item.routeId,
-                                        ),
-                                    )
-                                } else {
-                                    feedback = GestureFeedback("该影片已不在本地记录中")
-                                }
-                            }
-                        },
-                        onDeleteMoment = { item ->
-                            bookmarkStore.deleteBookmark(item.id)
-                            feedback = GestureFeedback("已删除精彩书签")
-                        },
-                    )
-                    CastPanel -> DlnaCastPanelContent(
-                        devices = dlnaDevices,
-                        scanning = dlnaScanning,
-                        connectedDevice = castDevice,
-                        playbackInfo = castPlaybackInfo,
-                        castModeLabel = castModeLabel,
-                        tvVolume = castVolume,
-                        tvMuted = castMuted,
-                        statusMessage = castStatus,
-                        canCastCurrent = !castMediaUrl.isNullOrBlank(),
-                        onRescan = ::scanDlnaDevices,
-                        onSelectDevice = ::startCastTo,
-                        onPlay = { runCastCommand("已发送电视播放指令", DlnaCastClient::play) },
-                        onPause = { runCastCommand("已发送电视暂停指令", DlnaCastClient::pause) },
-                        onSeekTo = { target ->
-                            val safeTarget = target.coerceAtLeast(Playback.Start)
-                            castPositionMillis = safeTarget
-                            castPlaybackInfo = castPlaybackInfo?.copy(positionMillis = safeTarget)
-                            runCastCommand("已定位至 ${formatTime(safeTarget)}") { tv ->
-                                DlnaCastClient.seek(tv, safeTarget)
-                            }
-                        },
-                        onSeekDelta = { delta ->
-                            val maxDur = castPlaybackInfo?.durationMillis?.takeIf { it > Playback.Start }
-                                ?: knownDuration.takeIf { it > Playback.Start } ?: Long.MAX_VALUE
-                            val base = castPlaybackInfo?.positionMillis?.takeIf { it > 0L } ?: castPositionMillis
-                            val target = (base + delta).coerceIn(Playback.Start, maxDur)
-                            castPositionMillis = target
-                            castPlaybackInfo = castPlaybackInfo?.copy(positionMillis = target)
-                            runCastCommand("已定位至 ${formatTime(target)}") { tv ->
-                                DlnaCastClient.seek(tv, target)
-                            }
-                        },
-                        onSyncPosition = {
-                            refreshProgress()
-                            val target = position.coerceAtLeast(Playback.Start)
-                            castPositionMillis = target
-                            castPlaybackInfo = castPlaybackInfo?.copy(positionMillis = target)
-                            runCastCommand("已同步本地进度 ${formatTime(target)}") { tv ->
-                                DlnaCastClient.seek(tv, target)
-                            }
-                        },
-                        onVolumeDelta = { delta ->
-                            val tv = castDevice ?: return@DlnaCastPanelContent
-                            scope.launch {
-                                try {
-                                    val updated = withContext(Dispatchers.IO) {
-                                        val current = castVolume ?: DlnaCastClient.getVolume(tv) ?: 50
-                                        val target = (current + delta).coerceIn(0, 100)
-                                        DlnaCastClient.setVolume(tv, target)
-                                        target
-                                    }
-                                    castVolume = updated
-                                    if (updated > 0 && castMuted) castMuted = false
-                                    castStatus = "电视音量：$updated%"
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (error: Exception) {
-                                    castStatus = error.message ?: "调节电视音量失败"
-                                }
-                            }
-                        },
-                        onToggleMute = {
-                            val tv = castDevice ?: return@DlnaCastPanelContent
-                            val nextMuted = !castMuted
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) { DlnaCastClient.setMute(tv, nextMuted) }
-                                    castMuted = nextMuted
-                                    castStatus = if (nextMuted) "电视已静音" else "已取消电视静音"
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (error: Exception) {
-                                    castStatus = error.message ?: "切换电视静音失败"
-                                }
-                            }
-                        },
-                        onDisconnect = {
-                            val activeTv = castDevice
-                            castDevice = null
-                            castPlaybackInfo = null
-                            castModeLabel = null
-                            castVolume = null
-                            castMuted = false
-                            castStatus = "已退出投屏"
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    if (activeTv != null) runCatching { DlnaCastClient.stop(activeTv) }
-                                    DlnaLocalMediaServer.stop()
-                                }
-                            }
-                            feedback = GestureFeedback("已断开电视投屏")
-                        },
-                    )
-                    IntroSettingsPanel -> {
-                        val remainingMillis = (knownDuration - position).coerceAtLeast(0L)
-                        IntroSkipSettings(
-                            manualEndMillis = introRule.endMillis.takeIf { it > 0L },
-                            outroSkipMillis = introRule.outroSkipMillis,
-                            detected = detectedIntro,
-                            autoSkip = introRule.automatic,
-                            autoDetectNext = introRule.autoDetectNext,
-                            canAutoDetectNext = episodes.size > 1,
-                            currentMillis = position,
-                            remainingMillis = remainingMillis,
-                            canSetEnd = currentMediaReady && position in MinimumIntroEndMillis until knownDuration,
-                            canSetOutro = currentMediaReady && remainingMillis in MinimumOutroMillis..MaximumOutroMillis && knownDuration > remainingMillis + 10_000L,
-                            canDetect = currentUrl.isNotBlank() && introReference != null,
-                            detecting = request != null,
-                            playing = controller.isPlaying,
-                            detectionMessage = detectionMessage,
-                            nextDetectionMessage = when {
-                                !introRule.autoDetectNext -> null
-                                nextIntroRunning -> "正在识别下一集片头…"
-                                else -> nextIntroMessage
-                            },
-                            onDetect = {
-                                if (detectionRequest != null) {
-                                    detectionRequest = null
-                                    detectionMessage = "已停止识别"
-                                } else if (currentUrl.isNotBlank() && introReference != null) {
-                                    if (controller.isPlaying || controller.isBuffering) controller.pause()
-                                    detectionMessage = null
-                                    detectionRequest = Any()
-                                }
-                            },
-                            onSetEnd = {
-                                refreshProgress()
-                                if (loadedPlaybackKey == latestPlaybackKey &&
-                                    loadedPlaybackKey == playbackSession.selection?.key &&
-                                    !controller.isBuffering && controller.errorMessage == null &&
-                                    position in MinimumIntroEndMillis until controller.getDuration()) {
-                                    updateIntroRule(introRule.copy(endMillis = position))
-                                }
-                            },
-                            onSetOutro = {
-                                refreshProgress()
-                                val duration = controller.getDuration()
-                                val remain = (duration - position).coerceAtLeast(0L)
-                                if (loadedPlaybackKey == latestPlaybackKey &&
-                                    loadedPlaybackKey == playbackSession.selection?.key &&
-                                    !controller.isBuffering && controller.errorMessage == null &&
-                                    remain in MinimumOutroMillis..MaximumOutroMillis && duration > remain + 10_000L) {
-                                    updateIntroRule(introRule.copy(outroSkipMillis = remain))
-                                }
-                            },
-                            onClearOutro = { updateIntroRule(introRule.copy(outroSkipMillis = 0L)) },
-                            onAutoSkipChange = { updateIntroRule(introRule.copy(automatic = it)) },
-                            onAutoDetectNextChange = { updateIntroRule(introRule.copy(autoDetectNext = it)) },
-                            onClear = {
-                                if (introRule.endMillis > 0L) {
-                                    updateIntroRule(introRule.copy(endMillis = 0L, automatic = detectedIntro != null && introRule.automatic))
-                                } else {
-                                    currentEpisode?.let(introPreferences::clearDetection)
-                                    detectedIntro = null
-                                    detectionMessage = null
-                                }
-                            },
-                        )
-                    }
-                    "选集" -> EpisodeDrawerPanelContent(
-                        switchNotice = switchNotice,
-                        episodeRanges = episodeRanges,
-                        selectedRangeIndex = selectedRangeIndex,
-                        visibleEpisodes = visibleEpisodes,
-                        currentEpisodeNumber = episode,
-                        panelColumns = panelColumns,
-                        compactPanel = compactPanel,
-                        recordFor = ::recordFor,
-                        progressFor = ::progressFor,
-                        onSelectRange = { selectedRangeIndex = it },
-                        onSelectEpisode = ::selectEpisode,
-                        onToggleEpisodeDownload = ::toggleEpisodeDownload,
-                    )
-                    else -> RouteAndSourceDrawerPanelContent(
-                        currentEpisode = currentEpisode,
-                        routes = routes,
-                        currentRouteId = route.id,
-                        alternatives = alternatives,
-                        repository = repository,
-                        switchNotice = switchNotice,
-                        canSwitchMovie = onSwitchMovie != null,
-                        findingSources = findingSources,
-                        searchedSources = searchedSources,
-                        sourceError = sourceError,
-                        onSelectRoute = ::selectRoute,
-                        onFindAlternatives = {
-                            if (!findingSources) {
-                                alternatives = emptyList()
-                                sourceError = null
-                                searchedSources = false
-                                findingSources = true
-                            }
-                        },
-                        onSelectSource = ::selectSource,
-                    )
-                }
+            if (!portraitBelowVideoDrawer) {
+                PlayerDrawerOverlay(
+                    visible = active && !locked && panel != null,
+                    activePanelName = activePanelName,
+                    fullscreen = fullscreen,
+                    stageMaxWidth = maxWidth,
+                    stageMaxHeight = maxHeight,
+                    cutoutTop = cutoutTop,
+                    panelWidth = drawerPanelWidth,
+                    panelMaxHeight = drawerPanelMaxHeight,
+                    canToggleEpisodeOrder = episodes.size > 1,
+                    reverseEpisodes = reverseEpisodes,
+                    reducedMotion = reducedMotion,
+                    dismissInteractionSource = panelDismissInteractionSource,
+                    onToggleReverseEpisodes = { reverseEpisodes = !reverseEpisodes },
+                    onDismiss = { panel = null; controlsVisible = true },
+                    content = drawerContent,
+                )
             }
         }
         }
@@ -1960,7 +1997,7 @@ fun PlayerScreen(
                     onSeek = ::seekTo,
                     onPlayPause = { if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry() },
                     onNext = { nextEpisode?.let { selectEpisode(it.number) } },
-                    onSpeed = { controlsVisible = true; showSpeed = !showSpeed },
+                    onSpeed = { panel = null; controlsVisible = true; showSpeed = !showSpeed },
                     onCycleScale = null,
                     onSleepTimer = if (onSelectSleepTimer != null) { { togglePanel(SleepTimerPanel) } } else null,
                     onEnterPip = onEnterPip,
@@ -2053,7 +2090,23 @@ fun PlayerScreen(
             }
             videoStage(portraitStageModifier)
             if (!fullscreen) controlsBar()
-            if (!fullscreen) details(Modifier.fillMaxWidth().weight(Theme.Size.Weight))
+            if (!fullscreen) {
+                Box(Modifier.fillMaxWidth().weight(Theme.Size.Weight)) {
+                    details(Modifier.fillMaxSize())
+                    PlayerPortraitDrawerHost(
+                        visible = active && !locked && panel != null,
+                        activePanelName = activePanelName,
+                        canToggleEpisodeOrder = episodes.size > 1,
+                        reverseEpisodes = reverseEpisodes,
+                        bottomPadding = bottomPadding,
+                        reducedMotion = reducedMotion,
+                        onToggleReverseEpisodes = { reverseEpisodes = !reverseEpisodes },
+                        onDismiss = { panel = null; controlsVisible = true },
+                    ) {
+                        drawerContent(false)
+                    }
+                }
+            }
         }
     }
 }

@@ -1,12 +1,14 @@
 package com.moying.app
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -15,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.ContentScale
@@ -55,6 +58,10 @@ internal class HeroTransitionState {
         if (!rect.isEmpty && rect.width > 0f && rect.height > 0f) {
             anchors[movieId] = rect
         }
+    }
+
+    fun clearAnchor(movieId: String) {
+        anchors.remove(movieId)
     }
 
     fun anchorFor(movieId: String): Rect? = anchors[movieId]
@@ -123,8 +130,13 @@ internal class HeroTransitionState {
 internal fun rememberHeroTransitionState(): HeroTransitionState = remember { HeroTransitionState() }
 
 internal fun Modifier.heroPosterAnchor(state: HeroTransitionState?, movieId: String): Modifier =
-    if (state == null) this else onGloballyPositioned { coordinates ->
-        state.recordAnchor(movieId, coordinates.boundsInRoot())
+    if (state == null) this else composed {
+        DisposableEffect(state, movieId) {
+            onDispose { state.clearAnchor(movieId) }
+        }
+        onGloballyPositioned { coordinates ->
+            state.recordAnchor(movieId, coordinates.boundsInRoot())
+        }
     }
 
 @Composable
@@ -132,6 +144,8 @@ internal fun HeroPosterOverlay(state: HeroTransitionState, modifier: Modifier = 
     val flight = state.activeFlight ?: return
     val progress = remember(flight.id) { Animatable(0f) }
     val density = LocalDensity.current
+    // 飞跃期间锁定源图已解码的缓存位图，避免逐帧尺寸缩放跨过 64px 桶反复触发解码卡顿。
+    val frozenBitmap = remember(flight.id, flight.poster) { PosterLoader.peek(flight.poster) }
     LaunchedEffect(flight.id) {
         progress.animateTo(1f, AppleMotion.smooth())
         state.finish(flight.id)
@@ -157,12 +171,21 @@ internal fun HeroPosterOverlay(state: HeroTransitionState, modifier: Modifier = 
                 .then(if (shadowElevation > 0.5.dp) Modifier.appleFloatingShadow(shape, elevation = shadowElevation) else Modifier)
                 .clip(shape),
         ) {
-            AssetImage(
-                asset = flight.poster,
-                description = "",
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
+            if (frozenBitmap != null) {
+                Image(
+                    bitmap = frozenBitmap,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                AssetImage(
+                    asset = flight.poster,
+                    description = "",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
         }
     }
 }

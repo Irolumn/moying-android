@@ -78,6 +78,54 @@ fun PlayerStatusBar(
     }
 }
 
+/** 紧凑型时间与电量簇：嵌入 Flex 顶栏右侧，彻底杜绝横屏快捷按钮与居中时钟碰撞重叠。 */
+@Composable
+internal fun PlayerStatusCompactCluster(modifier: Modifier = Modifier) {
+    val context = LocalContext.current.applicationContext
+    var time by remember { mutableStateOf(currentClockText()) }
+    var battery by remember { mutableStateOf(BatteryReading()) }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val received = intent ?: return
+                when (received.action) {
+                    Intent.ACTION_TIME_TICK, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> time = currentClockText()
+                    Intent.ACTION_BATTERY_CHANGED -> battery = readBattery(received)
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+        }
+        val sticky = ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        sticky?.takeIf { it.action == Intent.ACTION_BATTERY_CHANGED }?.let { battery = readBattery(it) }
+        time = currentClockText()
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+
+    val percentage = battery.percent?.let { "$it%" } ?: "--%"
+    val description = "时间 $time，电量 $percentage${if (battery.charging) "，正在充电" else ""}"
+    Row(
+        modifier.padding(start = Theme.Space.XSmall)
+            .clearAndSetSemantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+    ) {
+        AppText(time, style = Theme.Type.PlayerStatus, color = Theme.Colors.OnMedia, maxLines = Theme.Size.SingleLine)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.StatusGap),
+        ) {
+            StatusBatteryIcon(battery)
+            AppText(percentage, style = Theme.Type.PlayerStatus, color = Theme.Colors.OnMedia, maxLines = Theme.Size.SingleLine)
+        }
+    }
+}
+
 private data class BatteryReading(val percent: Int? = null, val charging: Boolean = false)
 
 private fun readBattery(intent: Intent): BatteryReading {

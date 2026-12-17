@@ -112,7 +112,6 @@ private fun HeaderAction(action: HomePanel, panels: CapsulePanelState, sourceNam
     when (action) {
         HomePanel.SOURCES -> SourceCapsuleLabel(sourceName, onClick = open)
         HomePanel.SEARCH -> IconAction("搜索影片", Theme.IconPaths.Search, open, jelly = false)
-        HomePanel.APPEARANCE -> IconAction("外观与设置", Theme.IconPaths.Appearance, open, jelly = false)
-        else -> error("Unexpected header action: $action")
+        HomePanel.APPEARANCE -> IconAction("设置", Theme.IconPaths.Settings, open, jelly = false)
     }
 }

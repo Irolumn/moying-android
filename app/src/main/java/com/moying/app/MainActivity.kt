@@ -1,20 +1,28 @@
 package com.moying.app
 
 import android.Manifest
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Rational
 import android.view.KeyEvent
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -70,6 +78,8 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private const val ExtraReturnFromFloating = "com.moying.app.RETURN_FROM_FLOATING"
+private const val ActionPipTogglePlay = "com.moying.app.PIP_TOGGLE_PLAY"
+private const val ActionPipNext = "com.moying.app.PIP_NEXT"
 
 class MainActivity : ComponentActivity() {
     private val playbackSession by lazy { PlaybackSession.get(applicationContext) }
@@ -91,8 +101,36 @@ class MainActivity : ComponentActivity() {
     private var floatingAccentColor = 0xFF7EAEFF.toInt()
     private var openPlayerOnResume by mutableStateOf(false)
     private var pendingOpenMovieId by mutableStateOf<String?>(null)
+    private var pendingExternalMediaUri by mutableStateOf<Pair<String, String>?>(null)
+    private var pipNextSignal by mutableIntStateOf(0)
     private var returningFromFloating by mutableStateOf(false)
     private var hardwareKeyPlaybackActive = false
+    private var pipReceiverRegistered = false
+
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ActionPipTogglePlay -> {
+                    if (controller.playbackRequested) {
+                        controller.pause()
+                        playbackSession.saveProgress(repository)
+                    } else {
+                        controller.play()
+                    }
+                    refreshPipActionParams()
+                }
+                ActionPipNext -> {
+                    pipNextSignal++
+                }
+            }
+        }
+    }
+
+    private fun refreshPipActionParams() {
+        if (!canUsePip()) return
+        val systemAutoEnter = autoPipEnabled && pipEligible && !FloatingPlayerWindow.canDraw(this)
+        runCatching { setPictureInPictureParams(buildPipParams(pipAspectRatio, autoEnter = systemAutoEnter)) }
+    }
 
     private fun updateWindowBackground(backgroundColor: Int) {
         if (windowBackgroundColor != backgroundColor) {
@@ -104,7 +142,34 @@ class MainActivity : ComponentActivity() {
     private fun buildPipParams(aspect: Float, autoEnter: Boolean): PictureInPictureParams {
         val safeAspect = aspect.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.45f, 2.35f) ?: Theme.Size.VideoAspect
         val numerator = (safeAspect * 1000f).roundToInt().coerceAtLeast(450)
-        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(numerator, 1000))
+        val playing = controller.playbackRequested
+        val playPauseIntent = PendingIntent.getBroadcast(
+            this,
+            101,
+            Intent(ActionPipTogglePlay).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val nextIntent = PendingIntent.getBroadcast(
+            this,
+            102,
+            Intent(ActionPipNext).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val playPauseAction = RemoteAction(
+            Icon.createWithResource(this, if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play),
+            if (playing) "暂停" else "播放",
+            if (playing) "暂停播放" else "继续播放",
+            playPauseIntent,
+        )
+        val nextAction = RemoteAction(
+            Icon.createWithResource(this, android.R.drawable.ic_media_next),
+            "下一集",
+            "播放下一集",
+            nextIntent,
+        )
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(numerator, 1000))
+            .setActions(listOf(playPauseAction, nextAction))
         videoStageRect?.takeIf { !it.isEmpty }?.let { rect ->
             builder.setSourceRectHint(
                 android.graphics.Rect(
@@ -164,8 +229,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!pipReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(ActionPipTogglePlay)
+                addAction(ActionPipNext)
+            }
+            ContextCompat.registerReceiver(this, pipActionReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            pipReceiverRegistered = true
+        }
         handleExternalOpenIntent(intent)
-        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.Transparent.toArgb()), navigationBarStyle = SystemBarStyle.dark(Theme.Colors.Surface.toArgb()))
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.Transparent.toArgb()), navigationBarStyle = SystemBarStyle.dark(Color.Transparent.toArgb()))
         setContent { MoyingApp() }
     }
 
@@ -179,8 +252,33 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleExternalOpenIntent(intent: Intent?) {
-        val targetId = intent?.getStringExtra(ExtraOpenMovieId)?.takeIf { it.isNotBlank() } ?: return
-        pendingOpenMovieId = targetId
+        val targetId = intent?.getStringExtra(ExtraOpenMovieId)?.takeIf { it.isNotBlank() }
+        if (targetId != null) {
+            pendingOpenMovieId = targetId
+            return
+        }
+        if (intent?.action == Intent.ACTION_VIEW) {
+            val uri = intent.data ?: return
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            if (scheme !in setOf("content", "file", "http", "https")) return
+            val displayName = resolveExternalUriTitle(uri)
+            pendingExternalMediaUri = displayName to uri.toString()
+        }
+    }
+
+    private fun resolveExternalUriTitle(uri: Uri): String {
+        if (uri.scheme.equals("content", ignoreCase = true)) {
+            runCatching {
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val name = cursor.getString(0)?.trim().orEmpty()
+                        if (name.isNotBlank()) return name.substringBeforeLast('.')
+                    }
+                }
+            }
+        }
+        val seg = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')?.trim().orEmpty()
+        return seg.ifBlank { "外部视频" }
     }
 
     override fun onUserLeaveHint() {
@@ -273,6 +371,10 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         hostStarted = false
         updateScreenAwake()
+        if (pipReceiverRegistered) {
+            runCatching { unregisterReceiver(pipActionReceiver) }
+            pipReceiverRegistered = false
+        }
         playbackSession.detachHost(playbackOwner)
         super.onDestroy()
     }
@@ -286,6 +388,7 @@ class MainActivity : ComponentActivity() {
         super.onTrimMemory(level)
         catalogTrimRequested = true
         trimBackgroundMemory()
+        PosterColorExtractor.trimMemory()
         PosterLoader.trimMemory(level)
         playbackSession.trimMemory(level)
     }
@@ -294,6 +397,7 @@ class MainActivity : ComponentActivity() {
         super.onLowMemory()
         catalogTrimRequested = true
         trimBackgroundMemory()
+        PosterColorExtractor.trimMemory()
         PosterLoader.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
         playbackSession.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
     }
@@ -369,6 +473,7 @@ class MainActivity : ComponentActivity() {
         var quickActionMovie by remember { mutableStateOf<Movie?>(null) }
         var details by remember { mutableStateOf<Movie?>(null) }
         var collectionPickerMovie by remember { mutableStateOf<Movie?>(null) }
+        var collectionEditorState by remember { mutableStateOf<Pair<CustomCollection?, (String) -> Unit>?>(null) }
         var watchReportVisible by remember { mutableStateOf(false) }
         var lastBackPressAt by remember { mutableLongStateOf(0L) }
         val sleepTimer = rememberSaveable(saver = SleepTimerState.Saver) { SleepTimerState() }
@@ -774,6 +879,35 @@ class MainActivity : ComponentActivity() {
                 openMovie(targetMovie, rec)
             }
         }
+        LaunchedEffect(pendingExternalMediaUri) {
+            val (extTitle, extUri) = pendingExternalMediaUri ?: return@LaunchedEffect
+            pendingExternalMediaUri = null
+            val added = repository.addExternalMediaUri(extTitle, extUri)
+            if (added != null) {
+                openMovie(added, repository.history.firstOrNull { it.movieId == added.id })
+                toastHost.show("已打开「${added.title}」")
+            } else {
+                toastHost.show("暂不支持打开该视频地址")
+            }
+        }
+        LaunchedEffect(inPipMode, controller.playbackRequested) {
+            if (inPipMode) refreshPipActionParams()
+        }
+        LaunchedEffect(pipNextSignal) {
+            if (pipNextSignal <= 0) return@LaunchedEffect
+            val sel = playbackSession.selection ?: return@LaunchedEffect
+            val routes = repository.getPlaybackRoutes(sel.movieId)
+            val currentRoute = routes.firstOrNull { it.id == sel.routeId } ?: routes.firstOrNull() ?: return@LaunchedEffect
+            val idx = currentRoute.episodes.indexOfFirst { it.number == sel.episode }
+            val next = currentRoute.episodes.drop((idx + 1).coerceAtLeast(0))
+                .firstOrNull { it.url.isNotBlank() && it.resolver == null } ?: return@LaunchedEffect
+            playbackSession.saveProgress(repository)
+            val targetMovie = repository.getMovie(sel.movieId) ?: return@LaunchedEffect
+            openMovie(
+                targetMovie,
+                WatchHistory(targetMovie.id, next.number, Playback.Start, targetMovie.durationMillis, System.currentTimeMillis(), routeId = currentRoute.id),
+            )
+        }
         LaunchedEffect(returningFromFloating, controller.mainSurfaceAttached, controller.hasRenderedVideoFrame, controller.errorMessage) {
             if (!returningFromFloating) return@LaunchedEffect
             if (controller.mainSurfaceAttached && (controller.hasRenderedVideoFrame || controller.errorMessage != null)) {
@@ -790,9 +924,9 @@ class MainActivity : ComponentActivity() {
 
         SideEffect {
             updateWindowBackground(windowColor.toArgb())
-            window.navigationBarColor = windowColor.toArgb()
+            val portraitBlackStageTop = playerActive && !fullscreen && !(windowLayout.isLargeScreen && windowLayout.isLandscape)
             val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-            insetsController.isAppearanceLightStatusBars = !dark && !fullscreen && !inPipMode
+            insetsController.isAppearanceLightStatusBars = !dark && !fullscreen && !inPipMode && !portraitBlackStageTop
             insetsController.isAppearanceLightNavigationBars = !dark && !fullscreen && !inPipMode
             insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             if (fullscreen || inPipMode) insetsController.hide(WindowInsetsCompat.Type.systemBars()) else insetsController.show(WindowInsetsCompat.Type.systemBars())
@@ -840,6 +974,8 @@ class MainActivity : ComponentActivity() {
         Box(Modifier.fillMaxSize().background(windowColor)) {
             PageBackdropHost(pageBackdrop, Modifier.fillMaxSize().nestedScroll(scrollNavigation.connection)
                 .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier)) {
+                val modalOccludingBackground = panels.active != null || details != null || watchReportVisible ||
+                    collectionPickerMovie != null || collectionEditorState != null
                 AmbientBackdropHost(ambientBackdrop, Modifier.fillMaxSize()) {
                     AppBackground(
                         style = background,
@@ -850,12 +986,16 @@ class MainActivity : ComponentActivity() {
                         cinemaGlow = cinemaTheme,
                         wallpaperSoftness = appearance.wallpaperSoftness,
                         ambientMotif = stylePack.ambientMotif,
-                        animateAmbient = !fullscreen && !inPipMode && pageNavigation.activePage != Theme.PagerMotion.PlayerPage,
+                        animateAmbient = !fullscreen && !inPipMode && !modalOccludingBackground &&
+                            pageNavigation.activePage != Theme.PagerMotion.PlayerPage,
                     )
                 }
                 val railContentInset = if (showTabletRail) {
                     Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.End))
                         .padding(start = 96.dp)
+                } else Modifier
+                val landscapeSideInset = if (!showTabletRail && !fullscreen && !inPipMode && windowLayout.isLandscape) {
+                    Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                 } else Modifier
                 HorizontalPager(
                     state = pager,
@@ -867,10 +1007,10 @@ class MainActivity : ComponentActivity() {
                     key = { Theme.PagerMotion.PageNames[it] },
                 ) { index ->
                     when (index) {
-                        Theme.PagerMotion.HomePage -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                        Theme.PagerMotion.HomePage -> Box(Modifier.fillMaxSize().statusBarsPadding().then(landscapeSideInset)) {
                             CompositionLocalProvider(
                                 LocalGlassTuning provides appearance.glassTuningState(GlassArea.CONTINUE),
-                                LocalPageActive provides (pageNavigation.activePage == index && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && !watchReportVisible),
+                                LocalPageActive provides (pageNavigation.activePage == index && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && collectionEditorState == null && !watchReportVisible),
                             ) {
                                 HomeScreen(repository, homeState, ::openMovie, panels,
                                     cinemaHome = appearance.cinemaHome,
@@ -883,7 +1023,7 @@ class MainActivity : ComponentActivity() {
                                     onQuickActionMovie = { quickActionMovie = it })
                             }
                         }
-                        Theme.PagerMotion.HistoryPage -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                        Theme.PagerMotion.HistoryPage -> Box(Modifier.fillMaxSize().statusBarsPadding().then(landscapeSideInset)) {
                             CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.HISTORY)) {
                                 HistoryScreen(
                                     repository = repository,
@@ -905,7 +1045,10 @@ class MainActivity : ComponentActivity() {
                                     watchReport = watchReport,
                                     onOpenWatchReport = { watchReportVisible = true },
                                     onManageMovieCollections = { collectionPickerMovie = it },
+                                    onEditCollection = { editing, onCreated -> collectionEditorState = editing to onCreated },
+                                    onOpenSettings = { panels.open(HomePanel.APPEARANCE) },
                                     onNotice = toastHost::show,
+                                    onUndoNotice = toastHost::showUndo,
                                 )
                             }
                         }
@@ -958,12 +1101,12 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                if (!fullscreen && !inPipMode && !showTabletRail) {
+                    BottomNavigationScrim(dark, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+                }
             }
             if (!fullscreen && !inPipMode) {
                 HeroPosterOverlay(heroTransition, Modifier.matchParentSize())
-            }
-            if (!fullscreen && !inPipMode && !showTabletRail) {
-                BottomNavigationScrim(dark, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
             }
             if (showTabletRail) {
                 Box(
@@ -1079,6 +1222,8 @@ class MainActivity : ComponentActivity() {
                                 appearance.setSliderSkin(SliderSkin.FOLLOW_THEME)
                                 appearance.setIconPack(IconPack.FOLLOW_THEME)
                                 appearance.setNavigationGlassEnabled(true)
+                                appearance.chooseGlassQuality(GlassQuality.ULTRA)
+                                appearance.saveCustomGlass(GlassFeatures())
                                 appearance.setWallpaperSoftness(0f)
                                 appearance.resetAllGlassTuning()
                                 appearance.clearCustomImage()
@@ -1086,21 +1231,6 @@ class MainActivity : ComponentActivity() {
                                 appearanceMessage = "已恢复默认外观设置"
                             },
                         )
-                        HomePanel.FAVORITES -> FavoritesPanel(
-                            movies = repository.favorites,
-                            onOpenMovie = { favorite -> openMovie(favorite, repository.history.find { it.movieId == favorite.id }) },
-                            onRemoveMovie = { repository.setFavorite(it, false) },
-                            onDismiss = dismissPanel,
-                        )
-                        HomePanel.CACHE -> CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.CACHE)) {
-                            OfflineCachePanel(
-                                cache = offlineCache,
-                                onOpenEpisode = { targetMovieId, targetRouteId, targetEpisode ->
-                                    openOfflineEpisode(targetMovieId, targetRouteId, targetEpisode)
-                                },
-                                onDismiss = dismissPanel,
-                            )
-                        }
                     }
                   }
                 }
@@ -1151,12 +1281,35 @@ class MainActivity : ComponentActivity() {
                 onNotice = toastHost::show,
                 modifier = Modifier.matchParentSize(),
             )
+            CollectionEditorOverlay(
+                visible = collectionEditorState != null && !fullscreen && !inPipMode,
+                editingCollection = collectionEditorState?.first,
+                store = collectionsStore,
+                appearance = appearance,
+                reducedMotion = reducedMotion,
+                onDismiss = { collectionEditorState = null },
+                onSaved = { createdId ->
+                    val onCreated = collectionEditorState?.second
+                    collectionEditorState = null
+                    if (createdId != null) onCreated?.invoke(createdId)
+                },
+                onNotice = toastHost::show,
+                modifier = Modifier.matchParentSize(),
+            )
             watchReport?.let { report -> WatchReportOverlay(
                 visible = watchReportVisible && !fullscreen && !inPipMode,
                 report = report,
                 appearance = appearance,
                 reducedMotion = reducedMotion,
                 onDismiss = { watchReportVisible = false },
+                onOpenMovieId = { targetId ->
+                    watchReportVisible = false
+                    pendingOpenMovieId = targetId
+                },
+                onClearStats = {
+                    watchStatsStore.clearAll()
+                    toastHost.show("已清空观影统计")
+                },
                 modifier = Modifier.matchParentSize(),
             ) }
             LiquidConfirmDialogOverlay(

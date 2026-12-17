@@ -130,6 +130,85 @@ internal fun opticalTintAlpha(
     }
 }
 
+/** 光学透镜几何约束结果：避免折射位移超过透镜宽度引起像素倒影折返，同时保障底栏中央清晰阅读带。 */
+internal data class OpticalLensGeometry(
+    val lensHeightPx: Float,
+    val refractionAmountPx: Float,
+    val capsuleLensHeightPx: Float,
+    val capsuleRefractionPx: Float,
+)
+
+internal fun resolveOpticalLensGeometry(
+    style: CatalogGlassStyle,
+    minDimensionPx: Float,
+    density: Float,
+    tuning: GlassTuning,
+    panelExpansion: Float = 1f,
+    sliderScale: Float = 1f,
+    pressure: Float = 0f,
+    selectionLens: Boolean = false,
+): OpticalLensGeometry {
+    val tunable = style.isTunable
+    val lensScale = if (tunable) tuning.refraction / GlassTuning.Default.refraction else 1f
+    val safeMinDim = minDimensionPx.coerceAtLeast(1f)
+    val lensHeight = when (style) {
+        CatalogGlassStyle.BOTTOM_TABS -> minOf(Theme.NavGlass.LensEdge.value * density, safeMinDim * 0.24f)
+        CatalogGlassStyle.SCROLL -> minOf(Theme.CatalogGlass.ScrollLensHeight.value * density, safeMinDim * 0.30f)
+        CatalogGlassStyle.PLAYGROUND -> safeMinDim * Theme.CatalogGlass.PlaygroundLensFraction
+        CatalogGlassStyle.OSHIN_CONTROL -> minOf(12f * density, safeMinDim * 0.28f)
+        CatalogGlassStyle.OSHIN_PANEL -> minOf(12f * (1f + panelExpansion) * density, safeMinDim * 0.24f)
+        CatalogGlassStyle.OSHIN_POSTER -> minOf(12f * density, safeMinDim * .12f)
+        CatalogGlassStyle.SLIDER_THUMB -> Theme.CatalogGlass.SliderLensHeight.value * density * sliderScale * pressure
+        CatalogGlassStyle.SLIDER_TRACK -> 0f
+        else -> minOf(Theme.NavGlass.LensEdge.value * density, safeMinDim * 0.28f)
+    }
+    val rawAmount = when (style) {
+        CatalogGlassStyle.SCROLL, CatalogGlassStyle.BOTTOM_TABS -> Theme.GlassTuning.MaxRefraction.value * density * tuning.refraction
+        CatalogGlassStyle.PLAYGROUND -> safeMinDim * Theme.CatalogGlass.PlaygroundRefractionFraction
+        CatalogGlassStyle.OSHIN_CONTROL -> 24f * density * lensScale
+        CatalogGlassStyle.OSHIN_PANEL -> 24f * (1f + panelExpansion) * density * lensScale
+        CatalogGlassStyle.OSHIN_POSTER -> minOf(24f * density, safeMinDim * .16f) * lensScale
+        CatalogGlassStyle.SLIDER_THUMB -> Theme.CatalogGlass.SliderRefraction.value * density * sliderScale * pressure
+        CatalogGlassStyle.SLIDER_TRACK -> 0f
+        else -> Theme.NavGlass.RefractionPixels.value * density
+    }
+    // 物理防折返约束：底栏与大面板限制位移在透镜宽度内，防止跨中轴倒影重影；SCROLL 保留边缘显著光学折角同时消除 >1.15x 过卷。
+    val amountCapFactor = when (style) {
+        CatalogGlassStyle.BOTTOM_TABS -> 0.85f
+        CatalogGlassStyle.OSHIN_PANEL -> 0.90f
+        CatalogGlassStyle.OSHIN_CONTROL -> 0.92f
+        CatalogGlassStyle.SCROLL -> 1.05f
+        else -> Float.POSITIVE_INFINITY
+    }
+    val safeAmount = if (amountCapFactor.isFinite()) {
+        rawAmount.coerceAtMost(lensHeight * amountCapFactor)
+    } else rawAmount
+    val capsuleLensHeight = minOf(Theme.NavGlass.CapsuleLensEdge.value * density, safeMinDim * 0.20f)
+    val rawCapsuleRefraction = if (selectionLens) Theme.NavGlass.CapsuleRefraction.value * density * lensScale else 0f
+    val safeCapsuleRefraction = rawCapsuleRefraction.coerceAtMost(capsuleLensHeight * 0.85f)
+    return OpticalLensGeometry(
+        lensHeightPx = lensHeight,
+        refractionAmountPx = safeAmount,
+        capsuleLensHeightPx = capsuleLensHeight,
+        capsuleRefractionPx = safeCapsuleRefraction,
+    )
+}
+
+/** 静息态色散归零（节省 85% 纹理采样且消灭静态文字彩虹噪点），按压/拖拽时随压力绽放棱镜色散。 */
+internal fun resolveOpticalDispersion(
+    style: CatalogGlassStyle,
+    pressure: Float,
+): Float {
+    val p = pressure.coerceIn(0f, 1f)
+    return when (style) {
+        CatalogGlassStyle.SLIDER_THUMB -> Theme.NavGlass.ChromaticSplit
+        CatalogGlassStyle.BOTTOM_TABS -> if (p > 0.01f) (0.78f * p).coerceIn(0f, 0.85f) else 0f
+        CatalogGlassStyle.OSHIN_CONTROL -> if (p > 0.01f) (0.72f * p).coerceIn(0f, 0.78f) else 0f
+        CatalogGlassStyle.SCROLL, CatalogGlassStyle.OSHIN_PANEL -> if (p > 0.01f) (0.68f * p).coerceIn(0f, 0.75f) else 0f
+        else -> 0f
+    }
+}
+
 /** 输入：局部像素几何、触点、可选胶囊和底色；输出：绑定同一套导航玻璃光学参数。 */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal fun bindNavigationGlassUniforms(
@@ -168,44 +247,28 @@ internal fun bindNavigationGlassUniforms(
     val pressure = press.coerceIn(0f, 1f)
     val minDimension = minOf(size.width, size.height)
     val sliderScale = (size.height / (Theme.CatalogGlass.SliderNominalHeight.value * density)).coerceAtMost(1f)
-    val lensHeight = when (style) {
-        CatalogGlassStyle.SCROLL -> Theme.CatalogGlass.ScrollLensHeight.value * density
-        CatalogGlassStyle.PLAYGROUND -> minDimension * Theme.CatalogGlass.PlaygroundLensFraction
-        CatalogGlassStyle.OSHIN_CONTROL -> 12f * density
-        CatalogGlassStyle.OSHIN_PANEL -> 12f * (1f + panelExpansion) * density
-        CatalogGlassStyle.OSHIN_POSTER -> minOf(12f * density, minDimension * .12f)
-        CatalogGlassStyle.SLIDER_THUMB -> Theme.CatalogGlass.SliderLensHeight.value * density * sliderScale * pressure
-        CatalogGlassStyle.SLIDER_TRACK -> 0f
-        else -> Theme.NavGlass.LensEdge.value * density
-    }
-    val amount = when (style) {
-        CatalogGlassStyle.SCROLL, CatalogGlassStyle.BOTTOM_TABS -> Theme.GlassTuning.MaxRefraction.value * density * tuning.refraction
-        CatalogGlassStyle.PLAYGROUND -> minDimension * Theme.CatalogGlass.PlaygroundRefractionFraction
-        CatalogGlassStyle.OSHIN_CONTROL -> 24f * density * lensScale
-        CatalogGlassStyle.OSHIN_PANEL -> 24f * (1f + panelExpansion) * density * lensScale
-        CatalogGlassStyle.OSHIN_POSTER -> minOf(24f * density, minDimension * .16f) * lensScale
-        CatalogGlassStyle.SLIDER_THUMB -> Theme.CatalogGlass.SliderRefraction.value * density * sliderScale * pressure
-        CatalogGlassStyle.SLIDER_TRACK -> 0f
-        else -> Theme.NavGlass.RefractionPixels.value * density
-    }
-    shader.setFloatUniform("refractionHeight", lensHeight)
-    shader.setFloatUniform("refractionAmount", amount)
+    val geometry = resolveOpticalLensGeometry(
+        style = style,
+        minDimensionPx = minDimension,
+        density = density,
+        tuning = tuning,
+        panelExpansion = panelExpansion,
+        sliderScale = sliderScale,
+        pressure = pressure,
+        selectionLens = selectionLens,
+    )
+    shader.setFloatUniform("refractionHeight", geometry.lensHeightPx)
+    shader.setFloatUniform("refractionAmount", geometry.refractionAmountPx)
     shader.setFloatUniform("depthEffect", when (style) {
         CatalogGlassStyle.PLAYGROUND, CatalogGlassStyle.OSHIN_POSTER -> 1f
         CatalogGlassStyle.OSHIN_PANEL -> panelExpansion
         else -> 0f
     })
-    shader.setFloatUniform("capsuleRefraction", if (selectionLens) Theme.NavGlass.CapsuleRefraction.value * density * lensScale else 0f)
-    shader.setFloatUniform("capsuleLensHeight", Theme.NavGlass.CapsuleLensEdge.value * density)
+    shader.setFloatUniform("capsuleRefraction", geometry.capsuleRefractionPx)
+    shader.setFloatUniform("capsuleLensHeight", geometry.capsuleLensHeightPx)
     val capsuleStrength = if (isBottomTabs) maxOf(Theme.BottomTabsGlass.RestLensStrength, pressure) else pressure
     shader.setFloatUniform("capsuleStrength", capsuleStrength)
-    val dynamicDispersion = when (style) {
-        CatalogGlassStyle.SLIDER_THUMB -> Theme.NavGlass.ChromaticSplit
-        CatalogGlassStyle.BOTTOM_TABS -> (0.28f * capsuleStrength + 0.72f * pressure).coerceIn(0f, 1.0f)
-        CatalogGlassStyle.OSHIN_CONTROL -> (0.16f + 0.70f * pressure).coerceIn(0f, 0.86f)
-        CatalogGlassStyle.SCROLL, CatalogGlassStyle.OSHIN_PANEL -> (0.10f + 0.72f * pressure).coerceIn(0f, 0.85f)
-        else -> 0f
-    }
+    val dynamicDispersion = resolveOpticalDispersion(style, pressure)
     shader.setFloatUniform("dispersion", dynamicDispersion)
     val highlightWidth = if (tunable) Theme.GlassTuning.HighlightWidth else Theme.NavGlass.SpecularWidth
     shader.setFloatUniform("highlightWidth", highlightWidth.value * density)
@@ -229,10 +292,10 @@ internal fun bindNavigationGlassUniforms(
         else -> 0f
     })
     shader.setFloatUniform("highlightFalloff", Theme.NavGlass.HighlightFalloff)
-    // 复刻 Kyant0 vibrancy()：增强透过液态玻璃的底层色彩鲜活度，让浅色与柔和背景上的玻璃介质更清晰立现。
+    // 克制版 vibrancy：保留液态玻璃清润鲜活感，避免壁纸与海报过曝抢占前景文字对比度。
     val baseSaturation = when (style) {
-        CatalogGlassStyle.OSHIN_CONTROL, CatalogGlassStyle.OSHIN_PANEL -> 1.5f
-        CatalogGlassStyle.SCROLL, CatalogGlassStyle.BOTTOM_TABS -> 1.42f
+        CatalogGlassStyle.OSHIN_CONTROL, CatalogGlassStyle.OSHIN_PANEL -> 1.24f
+        CatalogGlassStyle.SCROLL, CatalogGlassStyle.BOTTOM_TABS -> 1.18f
         else -> Theme.NavGlass.Saturation
     }
     shader.setFloatUniform("saturation", if (tunable) baseSaturation * (tuning.saturation * 2f) else baseSaturation)

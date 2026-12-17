@@ -143,8 +143,8 @@ internal fun AmbientGlassSurface(
             defaultLiquidGlassInnerShadow(style, isDark, lowPower = false)?.let { resolved -> { resolved } }
         }
     }
-    // 流畅模式下跳过独立离屏 HighlightLayer，无缝回退至主着色器单 Pass 高光，少一层离屏渲染目标切换。
-    val useExternalHighlight = !lowPower && (
+    // 仅 API 33+ 启用独立 AGSL 高光层；流畅模式或旧系统无缝交由单 Pass 着色器/渐变描边承接，避免 API 26-32 画出整圈纯白实边。
+    val useExternalHighlight = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !lowPower && (
         highlight != null || (
             !posterStyle &&
                 style != CatalogGlassStyle.PLAYGROUND &&
@@ -236,8 +236,8 @@ internal fun AmbientGlassSurface(
                     material.update(sampleSize, samplePadding, Rect.Zero, contact * sampleScale, progress, cornerRadii = sampleRadii,
                         selectionLens = false, surfaceTint = surfaceTint, releaseProgress = touchInteraction.releaseProgress,
                         tuning = tuning,
-                        // 独立高光层已跟踪倾斜，折射层的 highlight 为零，不再随传感器重建滤镜。
-                        lightDirection = if (!useExternalHighlight && tunable && tuning.highlight > 0f) light.value
+                        // 流畅模式锁定固定主光、独立高光层已接管倾斜，彻底避免传感器微抖每帧击穿 RenderEffect 缓存。
+                        lightDirection = if (!lowPower && !useExternalHighlight && tunable && tuning.highlight > 0f) quantizeGlassLight(light.value)
                             else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY),
                         panelExpansion = panelExpansionProvider?.invoke() ?: 1f,
                         externalHighlight = useExternalHighlight)

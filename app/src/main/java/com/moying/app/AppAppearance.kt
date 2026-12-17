@@ -22,7 +22,7 @@ private const val GlassQualityKey = "glass-quality"
 private const val GlassTextLensKey = "glass-text-lens"
 private const val GlassJoinKey = "glass-join-buttons"
 private const val GlassSpreadKey = "glass-spreading-light"
-private const val DefaultGlassLightAngle = 45f
+private const val DefaultGlassLightAngle = 235f
 internal const val MaxGlassLightAngle = 359L
 
 /** 临时缓存总上限预算拆解（在线播放缓存 + 海报缩略图缓存之和不超过用户所选上限）。 */

@@ -114,6 +114,21 @@ class SourceMovieRepository(context: Context) : MovieRepository {
         return library[row.getString("id")]
     }
 
+    /** 接收系统「用墨映打开」传入的本地或网络视频 URI（content://、file://、http(s)://）。 */
+    @Synchronized
+    fun addExternalMediaUri(title: String, uri: String): Movie? {
+        val address = uri.trim()
+        val allowed = SourceImport.validUrl(address) ||
+            address.startsWith("content://", ignoreCase = true) ||
+            address.startsWith("file://", ignoreCase = true)
+        if (!allowed) return null
+        val existing = routes.entries.firstOrNull { (_, groups) -> groups.any { route -> route.episodes.any { it.url == address } } }?.key
+        if (existing != null) return library[existing]
+        val row = SourceImport.directMovie(title.trim().ifBlank { "本地视频" }, address)
+        importMovies(listOf(row))
+        return library[row.getString("id")]
+    }
+
     @Synchronized
     override fun saveHistory(record: WatchHistory) {
         Snapshot.withMutableSnapshot {

@@ -72,6 +72,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -119,15 +120,22 @@ internal fun WallpaperText(
         AppText(text, modifier, style, color, maxLines, minLines)
         return
     }
-    // The shadow follows only the glyphs, leaving the wallpaper and glass sampling untouched.
+    // 保留主/次/辅助/强调色彩层级，同时叠加 2dp 柔化描影，防止壁纸上副标题与片名融成同一强度。
     val dark = Theme.isDark
     val shadowRadius = with(LocalDensity.current) { 2.dp.toPx() }
-    val shadowColor = if (dark) Color.Black else Color.White
+    val shadowColor = if (dark) Color.Black.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.90f)
+    val baseInk = if (dark) Theme.Colors.OnMedia else Theme.Colors.Text
+    val resolvedColor = when (color) {
+        Theme.Colors.Secondary -> baseInk.copy(alpha = if (dark) 0.84f else 0.80f)
+        Theme.Colors.Muted -> baseInk.copy(alpha = if (dark) 0.72f else 0.68f)
+        Theme.Colors.Accent, Theme.Colors.Danger, Theme.Colors.Success, Theme.Colors.Warning -> color
+        else -> baseInk
+    }
     val contrastStyle = style.copy(
-        fontWeight = style.fontWeight ?: FontWeight.Medium,
+        fontWeight = style.fontWeight ?: if (color == Theme.Colors.Muted) FontWeight.Normal else FontWeight.Medium,
         shadow = Shadow(shadowColor, blurRadius = shadowRadius),
     )
-    AppText(text, modifier, contrastStyle, if (dark) Theme.Colors.OnMedia else Theme.Colors.Text, maxLines, minLines)
+    AppText(text, modifier, contrastStyle, resolvedColor, maxLines, minLines)
 }
 
 @Composable
@@ -162,8 +170,13 @@ fun IconAction(
     } else {
         base.clip(pill).hapticClickable(enabled = enabled, pressScale = false, onClick = onClick)
     }
-    Box(interactive.semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        AppIcon(path, modifier = Modifier.offset(x = iconOffsetX), tint = tint, filled = path == Theme.IconPaths.Play || path == Theme.IconPaths.Next)
+    Box(interactive.semantics {
+        contentDescription = label
+        role = Role.Button
+    }, contentAlignment = Alignment.Center) {
+        val shouldFill = path == Theme.IconPaths.Play || path == Theme.IconPaths.Next ||
+            (Theme.isAnimeIcons && path == Theme.IconPaths.Pause)
+        AppIcon(path, modifier = Modifier.offset(x = iconOffsetX), tint = tint, filled = shouldFill)
     }
 }
 
@@ -181,15 +194,14 @@ fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifi
             !primary -> Color.White.copy(alpha = 0.30f)
             else -> Color.Transparent
         }
-        val primaryTintAlpha = if (isDark) 0.72f else 0.78f
+        val primaryTintAlpha = if (isDark) 0.84f else 0.94f
         val textColor = when {
             primary -> Theme.Colors.OnAccent
             media -> Theme.Colors.OnMedia
             else -> Theme.Colors.Text
         }
         GlassSurface(
-            modifier = modifier.alpha(if (enabled) 1f else .45f)
-                .hapticClickable(enabled = enabled, pressScale = false, onClick = onClick),
+            modifier = modifier.alpha(if (enabled) 1f else .45f),
             shape = pill,
             tint = if (media) Theme.Glass.VideoGlassTint else Theme.Colors.Surface,
             lightResponse = enabled,
@@ -217,7 +229,7 @@ fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifi
                 } else null
             },
             surfaceOverlay = { outline ->
-                // 复刻 Kyant0 LiquidButton：主按钮叠加 BlendMode.Hue 色相染色层与半透主色，次按钮铺轻盈透明光面。
+                // 复刻 Kyant0 LiquidButton：主按钮叠加 BlendMode.Hue 色相染色层与高对比主色，次按钮铺轻盈透明光面。
                 if (primary) {
                     drawOutline(outline, accent, blendMode = BlendMode.Hue)
                     drawOutline(outline, accent.copy(alpha = primaryTintAlpha))
@@ -228,11 +240,14 @@ fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifi
             contentAlignment = Alignment.Center,
         ) {
             Box(
-                Modifier.heightIn(min = Theme.Size.Touch)
+                Modifier.fillMaxWidth()
+                    .heightIn(min = Theme.Size.Touch)
+                    .hapticClickable(enabled = enabled, pressScale = false, onClick = onClick)
+                    .semantics { role = Role.Button }
                     .padding(horizontal = Theme.Space.XLarge, vertical = Theme.Space.Medium),
                 contentAlignment = Alignment.Center,
             ) {
-                AppText(label, style = Theme.Type.Label, color = textColor)
+                AppText(label, style = Theme.Type.Label, color = textColor, maxLines = 1)
             }
         }
         return
@@ -248,10 +263,11 @@ fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifi
             .clip(pill)
             .background(if (primary) Theme.Colors.Accent else Theme.Colors.Elevated)
             .hapticClickableWithTouch(enabled = enabled, touchOwner = interaction, onClick = onClick)
+            .semantics { role = Role.Button }
             .padding(horizontal = Theme.Space.XLarge, vertical = Theme.Space.Medium),
         contentAlignment = Alignment.Center,
     ) {
-        AppText(label, style = Theme.Type.Label, color = if (primary) Theme.Colors.OnAccent else Theme.Colors.Text)
+        AppText(label, style = Theme.Type.Label, color = if (primary) Theme.Colors.OnAccent else Theme.Colors.Text, maxLines = 1)
     }
 }
 
@@ -302,7 +318,7 @@ fun AssetImage(asset: String, description: String, modifier: Modifier = Modifier
                 contentAlignment = Alignment.Center,
             ) {
                 if (!showLoadingShimmer) {
-                    AppIcon(Theme.IconPaths.Play, modifier = Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Muted.copy(alpha = .28f), filled = true)
+                    AppIcon(Theme.IconPaths.MediaPlaceholder, modifier = Modifier.size(22.dp), tint = Theme.Colors.Muted.copy(alpha = .32f), filled = false)
                 }
             }
         }
@@ -362,15 +378,19 @@ fun BottomNavigation(
         onPagerDragCancel = onPagerDragCancel,
         glassEnabled = glassEnabled,
     ) { selectionPosition ->
+      val navShadowRadius = with(LocalDensity.current) { 2.5.dp.toPx() }
+      val navShadowColor = if (Theme.isDark) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.92f)
       Row(Modifier.fillMaxSize().padding(Theme.NavGlass.CapsuleInset)) {
         destinations.forEachIndexed { index, (label, path) ->
-            // 连续滑动位置仅在 graphicsLayer 绘制阶段读取，120Hz 拖动胶囊时零标签重组。
+            // 连续滑动位置仅在 graphicsLayer 绘制阶段读取，120Hz 拖动胶囊时零标签重组；柔光描影保障浅/深壁纸与深色海报下均清晰可读。
             val labelStyle = Theme.Type.Caption.copy(
                 fontSize = Theme.BottomTabsGlass.LabelSize,
                 lineHeight = Theme.BottomTabsGlass.LabelLineHeight,
+                fontWeight = FontWeight.Medium,
+                shadow = Shadow(navShadowColor, blurRadius = navShadowRadius),
             )
             Column(Modifier.weight(Theme.Size.Weight).fillMaxHeight().clip(RoundedCornerShape(Theme.Radius.Pill))
-                .hapticClickable { onNavigate(label) }.semantics {
+                .hapticClickable(pressScale = false) { onNavigate(label) }.clearAndSetSemantics {
                     contentDescription = label
                     role = Role.Tab
                     this.selected = selectedIndex == index
@@ -604,7 +624,7 @@ internal fun TabletNavigationRail(
                                         ) { dragOvershoot = value }
                                     }
                                     scope.launch {
-                                        travelPulse.animateTo(0f, spring(dampingRatio = 0.46f, stiffness = 260f))
+                                        travelPulse.animateTo(0f, spring(dampingRatio = 0.68f, stiffness = 300f))
                                     }
                                     if (target != startIndex) feedback.confirm()
                                     latestOnDragEnd(target, velocity)
@@ -682,11 +702,11 @@ internal fun TabletNavigationRail(
                                 .fillMaxWidth()
                                 .height(itemHeight)
                                 .clip(itemShape)
-                                .hapticClickable {
+                                .hapticClickable(pressScale = false) {
                                     if (latestSelected != index) feedback.detent()
                                     onNavigate(label)
                                 }
-                                .semantics {
+                                .clearAndSetSemantics {
                                     contentDescription = label
                                     role = Role.Tab
                                     this.selected = selectedIndex == index
@@ -766,20 +786,29 @@ fun SeekBar(
     detentFractions: List<Float> = emptyList(),
     markerFractions: List<Float> = emptyList(),
     onPreview: ((Long?) -> Unit)? = null,
+    animateFlow: Boolean = false,
 ) {
     LiquidSlider(position, duration, { target ->
         onPreview?.invoke(null)
         onSeek(target)
     }, modifier, bufferedPosition, trackOffset,
         onPreviewChange = onPreview,
-        detentFractions = detentFractions, markerFractions = markerFractions, showTimeBubble = onPreview == null)
+        detentFractions = detentFractions, markerFractions = markerFractions, showTimeBubble = onPreview == null,
+        animateFlow = animateFlow)
 }
 
 @Composable
 fun ThinProgress(position: Long, duration: Long, modifier: Modifier = Modifier) {
     val fraction = if (duration > Playback.Start) (position.toFloat() / duration).coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction) else Theme.Size.EmptyFraction
-    Box(modifier.fillMaxWidth().height(Theme.Size.ProgressHeight).background(Theme.Colors.Border)) {
-        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Theme.Colors.Accent))
+    ThinProgressFraction(fraction = fraction, modifier = modifier)
+}
+
+@Composable
+internal fun ThinProgressFraction(fraction: Float, modifier: Modifier = Modifier) {
+    val clamped = fraction.coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
+    val shape = RoundedCornerShape(Theme.Radius.Pill)
+    Box(modifier.fillMaxWidth().height(Theme.Size.ProgressHeight).clip(shape).background(Theme.Colors.Border.copy(alpha = 0.65f))) {
+        Box(Modifier.fillMaxWidth(clamped).fillMaxHeight().clip(shape).background(Theme.Colors.Accent))
     }
 }
 
@@ -819,7 +848,7 @@ internal fun MoyingSwitch(
                 indication = null,
                 role = Role.Switch,
                 onValueChange = {
-                    feedback.tap()
+                    feedback.confirm()
                     onCheckedChange(it)
                 },
             )
@@ -855,16 +884,22 @@ internal fun GlassConfirmDialog(
     val host = LocalConfirmDialogHost.current
     if (host != null) {
         val token = remember { Any() }
-        val request = ConfirmDialogRequest(
-            title = title,
-            body = body,
-            confirmLabel = confirmLabel,
-            onDismiss = onDismiss,
-            onConfirm = onConfirm,
-            secondaryNote = secondaryNote,
-            confirmEnabled = confirmEnabled,
-        )
-        SideEffect { host.show(token, request) }
+        val latestDismiss by rememberUpdatedState(onDismiss)
+        val latestConfirm by rememberUpdatedState(onConfirm)
+        LaunchedEffect(host, token, title, body, confirmLabel, secondaryNote, confirmEnabled) {
+            host.show(
+                token,
+                ConfirmDialogRequest(
+                    title = title,
+                    body = body,
+                    confirmLabel = confirmLabel,
+                    onDismiss = { latestDismiss() },
+                    onConfirm = { latestConfirm() },
+                    secondaryNote = secondaryNote,
+                    confirmEnabled = confirmEnabled,
+                ),
+            )
+        }
         DisposableEffect(host, token) {
             onDispose { host.dismiss(token) }
         }

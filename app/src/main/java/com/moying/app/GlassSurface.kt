@@ -117,12 +117,14 @@ fun GlassSurface(
 
     val reducedMotion = LocalReducedMotion.current
     val response = if (lightResponse) Modifier.observeGlassTouch(touchInteraction) else Modifier
+    val videoSwell = if (pressTier == JellyPressTier.FULL) 1.06f else 1.0f
     val deformation = if (pressDeformation) {
-        Modifier.liquidGlassJelly(touchInteraction, tier = pressTier, swellScale = 1.08f, reducedMotion = reducedMotion)
+        Modifier.liquidGlassJelly(touchInteraction, tier = pressTier, swellScale = videoSwell, reducedMotion = reducedMotion)
     } else Modifier
     val shadowModifier = if (resolvedVideoShadow != null) Modifier.liquidGlassShadow({ shape }, resolvedVideoShadow) else Modifier
     val innerShadowModifier = if (resolvedVideoInnerShadow != null) Modifier.liquidGlassInnerShadow({ shape }, resolvedVideoInnerShadow) else Modifier
-    val highlightModifier = if (!lowPower && highlight != null) Modifier.liquidGlassHighlight({ shape }, highlight) else Modifier
+    val useVideoExternalHighlight = !lowPower && highlight != null
+    val highlightModifier = if (useVideoExternalHighlight) Modifier.liquidGlassHighlight({ shape }, highlight!!) else Modifier
     Box(modifier.then(response).then(deformation).then(shadowModifier).onGloballyPositioned {
         coordinates = it
         surfaceBounds = Rect(it.localToRoot(Offset.Zero), Size(it.size.width.toFloat(), it.size.height.toFloat()))
@@ -145,7 +147,7 @@ fun GlassSurface(
         )
         onDrawWithContent {
             val tuning = if (style.isTunable) glassTuning.value else GlassTuning.Default
-            val lightDirection = if (style.isTunable && tuning.highlight > 0f) glassLight.value
+            val lightDirection = if (!lowPower && style.isTunable && tuning.highlight > 0f) quantizeGlassLight(glassLight.value)
                 else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY)
             // 在 draw 阶段观察帧状态，只重绘玻璃，不随视频帧重组前景控件。
             val frame = backdrop?.frame
@@ -162,7 +164,7 @@ fun GlassSurface(
                 drewRefraction = refraction.draw(canvas.nativeCanvas, frame, liveBounds, size, cornerRadii, tint = videoTint,
                     touch = touchInteraction.touch ?: Offset(size.width / 2f, size.height / 2f),
                     press = touchProgress, releaseProgress = touchInteraction.releaseProgress, tuning = tuning,
-                    lightDirection = lightDirection)
+                    lightDirection = lightDirection, externalHighlight = useVideoExternalHighlight)
             }
             if (!drewRefraction) {
                 // 首帧采样尚未到达或旧系统降级时使用与折射着色器一致的轻盈半透磨砂底，绝不涂黑遮挡底层实时视频画面。

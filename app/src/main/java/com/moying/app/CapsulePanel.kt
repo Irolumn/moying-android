@@ -52,7 +52,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal enum class HomePanel(val title: String) {
-    SOURCES("片源与导入"), SEARCH("搜索影片"), APPEARANCE("设置"), CACHE("离线缓存"), FAVORITES("我的收藏"),
+    SOURCES("片源与导入"), SEARCH("搜索影片"), APPEARANCE("设置"),
 }
 
 /** 底部设置面板顶部标题栏专用的下拉收起修饰符，避免正文滚动/滑块拖动误触关闭。 */
@@ -267,7 +267,7 @@ internal fun CapsulePanelHost(
                 )
                 if (isActive) savedPanels.SaveableStateProvider(panel.name) {
                     val scroll = when (panel) {
-                        HomePanel.APPEARANCE, HomePanel.FAVORITES, HomePanel.SEARCH -> Modifier
+                        HomePanel.APPEARANCE, HomePanel.SEARCH -> Modifier
                         else -> Modifier.verticalScroll(rememberScrollState())
                     }
                     Column(
@@ -313,9 +313,7 @@ internal fun CapsulePanelHost(
                     when (panel) {
                         HomePanel.SOURCES -> SourceCapsuleLabel(sourceLabel)
                         HomePanel.SEARCH -> AppIcon(Theme.IconPaths.Search)
-                        HomePanel.APPEARANCE -> AppIcon(Theme.IconPaths.Appearance)
-                        HomePanel.CACHE -> AppIcon(Theme.IconPaths.Download)
-                        HomePanel.FAVORITES -> AppIcon(Theme.IconPaths.Bookmark)
+                        HomePanel.APPEARANCE -> AppIcon(Theme.IconPaths.Settings)
                     }
                 }
             },
@@ -339,7 +337,7 @@ internal fun CapsulePanelHost(
             val barY = (anchor.center.y - barHeight / 2f).coerceIn(0f, height - barHeight)
             val gap = Theme.Space.Small.toPx()
             val below = anchor.bottom + 18.dp.toPx()
-            val centered = widePanel || panel == HomePanel.FAVORITES
+            val centered = widePanel
             val maxPanel = (if (widePanel) Theme.Layout.PanelMaxHeightWide else Theme.Appearance.PanelMaxHeight).roundToPx()
             val limit = when {
                 search -> (height - barY).roundToInt()

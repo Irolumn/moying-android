@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -399,6 +400,16 @@ internal class WatchStatsStore private constructor(context: Context) {
         reloadFromPreferences()
     }
 
+    fun clearAll() = synchronized(writeLock) {
+        synchronized(this) {
+            buckets = emptyMap()
+            titles.clear()
+            pendingSeconds = 0L
+            revision++
+        }
+        prefs.edit().remove(KeyPayload).apply()
+    }
+
     @Synchronized
     fun viewingDays(): List<DailyWatchBucket> = buckets.values.toList()
 
@@ -439,7 +450,7 @@ internal fun WatchStatsSummaryCard(
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 WallpaperText(
-                    "本周观影 · ${WatchStatsEngine.formatDurationZh(report.weeklySeconds)}",
+                    "近 7 天观影 · ${WatchStatsEngine.formatDurationZh(report.weeklySeconds)}",
                     style = Theme.Type.NumericLabel,
                     color = Theme.Colors.Text,
                     maxLines = 1,
@@ -466,9 +477,12 @@ internal fun WatchReportOverlay(
     appearance: AppAppearanceState,
     reducedMotion: Boolean,
     onDismiss: () -> Unit,
+    onOpenMovieId: ((String) -> Unit)? = null,
+    onClearStats: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(enabled = visible, onBack = onDismiss)
+    var confirmClear by remember { mutableStateOf(false) }
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
@@ -480,10 +494,12 @@ internal fun WatchReportOverlay(
         val shape = RoundedCornerShape(Theme.Appearance.PanelRadius)
         val accent = Theme.Colors.Accent
         val track = Theme.Colors.Border.copy(alpha = if (Theme.isDark) 0.42f else 0.55f)
+        val wash = if (Theme.isDark) Color(0xFF141822).copy(alpha = 0.36f) else Color(0xFFFAFAFA).copy(alpha = 0.52f)
         Box(
             Modifier.fillMaxSize()
                 .background(Theme.Appearance.PanelScrim)
                 .clickable(interactionSource = scrimInteraction, indication = null, onClick = onDismiss)
+                .safeDrawingPadding()
                 .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.XLarge),
             contentAlignment = Alignment.Center,
         ) {
@@ -494,6 +510,7 @@ internal fun WatchReportOverlay(
                     shape = shape,
                     lightResponse = false,
                     style = CatalogGlassStyle.OSHIN_PANEL,
+                    surfaceOverlay = { outline -> drawOutline(outline, wash) },
                 ) {
                     Column(
                         Modifier.fillMaxWidth()
@@ -512,8 +529,8 @@ internal fun WatchReportOverlay(
                         AppText(report.personaSubtitle, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
 
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                            StatMetricCard("本周时长", WatchStatsEngine.formatDurationZh(report.weeklySeconds), Modifier.weight(1f))
-                            StatMetricCard("本周天数", "${report.weeklyActiveDays} 天", Modifier.weight(1f))
+                            StatMetricCard("近 7 天时长", WatchStatsEngine.formatDurationZh(report.weeklySeconds), Modifier.weight(1f))
+                            StatMetricCard("近 7 天活跃", "${report.weeklyActiveDays} 天", Modifier.weight(1f))
                             StatMetricCard("连续观影", "${report.currentStreakDays} 天", Modifier.weight(1f))
                         }
 
@@ -573,7 +590,7 @@ internal fun WatchReportOverlay(
 
                         if (report.favoriteGenres.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                                AppText("最喜欢的类型", style = Theme.Type.Label)
+                                AppText("近 90 天偏爱类型", style = Theme.Type.Label)
                                 report.favoriteGenres.forEach { item ->
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -603,12 +620,18 @@ internal fun WatchReportOverlay(
 
                         if (report.topMovies.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                                AppText("最常观看", style = Theme.Type.Label)
+                                AppText("近 90 天最常观看", style = Theme.Type.Label)
                                 report.topMovies.forEachIndexed { idx, item ->
                                     Row(
                                         Modifier.fillMaxWidth()
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.30f else 0.44f))
+                                            .then(
+                                                if (onOpenMovieId != null) Modifier.hapticClickable {
+                                                    onDismiss()
+                                                    onOpenMovieId(item.movieId)
+                                                } else Modifier,
+                                            )
                                             .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
@@ -620,10 +643,26 @@ internal fun WatchReportOverlay(
                                 }
                             }
                         }
+                        if (onClearStats != null && report.totalSeconds > 0L) {
+                            ActionButton("清空观影统计", { confirmClear = true }, Modifier.fillMaxWidth(), primary = false)
+                        }
                     }
                 }
             }
         }
+    }
+    if (confirmClear && onClearStats != null) {
+        GlassConfirmDialog(
+            title = "清空观影统计？",
+            body = "将清空本地累计观看时长、趋势图与偏爱类型数据，不影响观看历史与收藏。",
+            confirmLabel = "确认清空",
+            onDismiss = { confirmClear = false },
+            onConfirm = {
+                confirmClear = false
+                onClearStats()
+                onDismiss()
+            },
+        )
     }
 }
 
@@ -637,7 +676,7 @@ private fun StatMetricCard(label: String, value: String, modifier: Modifier = Mo
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        AppText(value, style = Theme.Type.NumericLabel, color = Theme.Colors.Accent, maxLines = 1)
+        AppText(value, style = Theme.Type.NumericCaption, color = Theme.Colors.Accent, maxLines = 2)
         AppText(label, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1)
     }
 }

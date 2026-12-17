@@ -22,11 +22,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -96,6 +100,9 @@ internal fun EpisodeRangeTabs(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val onMedia = LocalVideoBackdrop.current != null
+    val inactiveBg = if (onMedia) VideoOverlayTokens.CardSurface else Theme.Glass.FieldFill.copy(alpha = .55f)
+    val inactiveText = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
     Row(
         modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
@@ -108,12 +115,12 @@ internal fun EpisodeRangeTabs(
             Box(
                 Modifier.heightIn(min = 34.dp)
                     .clip(RoundedCornerShape(Theme.Radius.Pill))
-                    .background(if (active) Theme.Colors.AccentSurface else Theme.Glass.FieldFill.copy(alpha = .55f))
+                    .background(if (active) Theme.Colors.AccentSurface else inactiveBg)
                     .hapticClickable { onSelect(index) }
                     .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
                 contentAlignment = Alignment.Center,
             ) {
-                AppText(label, style = Theme.Type.Caption, color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary)
+                AppText(label, style = Theme.Type.Caption, color = if (active) Theme.Colors.Accent else inactiveText)
             }
         }
     }
@@ -132,6 +139,8 @@ internal fun SleepTimerPanelContent(
         30 to "30 分钟后暂停",
         60 to "60 分钟后暂停",
     )
+    val onMedia = LocalVideoBackdrop.current != null
+    val secondaryColor = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Small),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
@@ -139,7 +148,7 @@ internal fun SleepTimerPanelContent(
         if (!activeLabel.isNullOrBlank()) {
             AppText("当前定时：$activeLabel", style = Theme.Type.Caption, color = Theme.Colors.Accent)
         } else {
-            AppText("到点后将自动暂停播放并保存当前进度。", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+            AppText("到点后将自动暂停播放并保存当前进度。", style = Theme.Type.Caption, color = secondaryColor)
         }
         options.forEach { (minutes, title) ->
             val active = selectedMinutes == minutes
@@ -147,6 +156,7 @@ internal fun SleepTimerPanelContent(
                 text = title,
                 onClick = { onSelect(minutes) },
                 selected = active,
+                glass = !onMedia,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -203,6 +213,7 @@ internal fun PlaybackControls(
                     trackOffset = Theme.Size.PlayerSeekLowerOffset,
                     detentFractions = detentFractions,
                     markerFractions = markerFractions,
+                    animateFlow = playing,
                 )
             }
             Row(Modifier.fillMaxWidth().height(Theme.Size.PlayerControlsRow), verticalAlignment = Alignment.CenterVertically) {
@@ -267,34 +278,45 @@ internal fun PlaybackControls(
                 }
                 if (fullscreen || wideSingleRow) {
                     val useGlassPills = !fullscreen && wideSingleRow
-                    PlayerChip("${speed}×", onSpeed, selected = abs(speed - 1f) > 0.01f, glass = useGlassPills)
-                    onSubtitle?.let { PlayerChip("字幕", it, selected = subtitleActive, glass = useGlassPills) }
-                    onDanmaku?.let { PlayerChip("弹幕", it, selected = danmakuActive, glass = useGlassPills) }
-                    onBookmarks?.let {
-                        PlayerChip(if (bookmarkCount > 0) "书签 $bookmarkCount" else "书签", it, selected = bookmarkCount > 0, glass = useGlassPills)
-                    }
-                    onCast?.let { PlayerChip("投屏", it, selected = castActive, glass = useGlassPills) }
-                    onIntroSettings?.let { PlayerChip("片头", it, glass = useGlassPills) }
-                    if (fullscreen) {
-                        scaleModeLabel?.let { label -> onCycleScale?.let { PlayerChip(label, it) } }
-                        onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null) }
-                        PlayerChip("选集", { onPanel("选集") })
-                        PlayerChip("换源", { onPanel("换源") })
-                    } else {
-                        onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null, glass = useGlassPills) }
+                    Row(
+                        Modifier.weight(Theme.Size.Weight, fill = false).horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        PlayerChip("${speed}×", onSpeed, selected = abs(speed - 1f) > 0.01f, glass = useGlassPills)
+                        onSubtitle?.let { PlayerChip("字幕", it, selected = subtitleActive, glass = useGlassPills) }
+                        onDanmaku?.let { PlayerChip("弹幕", it, selected = danmakuActive, glass = useGlassPills) }
+                        onBookmarks?.let {
+                            PlayerChip(if (bookmarkCount > 0) "书签 $bookmarkCount" else "书签", it, selected = bookmarkCount > 0, glass = useGlassPills)
+                        }
+                        onCast?.let { PlayerChip("投屏", it, selected = castActive, glass = useGlassPills) }
+                        onIntroSettings?.let { PlayerChip("片头", it, glass = useGlassPills) }
+                        if (fullscreen) {
+                            scaleModeLabel?.let { label -> onCycleScale?.let { PlayerChip(label, it) } }
+                            onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null) }
+                            PlayerChip("选集", { onPanel("选集") })
+                            PlayerChip("换源", { onPanel("换源") })
+                        } else {
+                            onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null, glass = useGlassPills) }
+                        }
                     }
                     onEnterPip?.let {
                         Spacer(Modifier.width(Theme.Space.XSmall))
-                        IconAction("小窗播放", Theme.IconPaths.Pip, it, tint = Theme.Colors.Secondary, cancelOnDrag = false)
-                        Spacer(Modifier.width(Theme.Space.Medium))
+                        IconAction("小窗播放", Theme.IconPaths.Pip, it, tint = if (fullscreen) Theme.Colors.OnMedia else Theme.Colors.Secondary, cancelOnDrag = false)
+                        Spacer(Modifier.width(Theme.Space.Small))
                         Box(
                             Modifier.width(Theme.Space.Hairline)
                                 .height(18.dp)
                                 .background(Theme.Colors.Border.copy(alpha = 0.65f)),
                         )
-                        Spacer(Modifier.width(Theme.Space.Medium))
+                        Spacer(Modifier.width(Theme.Space.Small))
                     }
-                    IconAction(if (fullscreen) "退出全屏" else "全屏播放", Theme.IconPaths.Fullscreen, onToggleFullscreen, cancelOnDrag = false)
+                    IconAction(
+                        label = if (fullscreen) "退出全屏" else "全屏播放",
+                        path = if (fullscreen) Theme.IconPaths.ExitFullscreen else Theme.IconPaths.Fullscreen,
+                        onClick = onToggleFullscreen,
+                        cancelOnDrag = false,
+                    )
                 } else {
                     // 竖屏主行右侧将小窗与全屏归组同侧，复用 Kyant0 中空投影 + 柔化定向边光 + 内壁微影，纯色亮底也能自然立起边界。
                     val roundPill = RoundedCornerShape(Theme.Radius.Pill)
@@ -373,8 +395,28 @@ internal fun PlaybackControls(
                         .background(Theme.Colors.Border.copy(alpha = 0.45f)),
                 )
                 val portraitPillGap = if (controlsWidth >= 380.dp) Theme.Space.Small else 6.dp
+                val pillScroll = rememberScrollState()
+                val needsRightFade = pillScroll.canScrollForward
+                val pillRowModifier = if (needsRightFade) {
+                    Modifier.fillMaxWidth().height(36.dp)
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0f to Color.Black,
+                                    0.88f to Color.Black,
+                                    1f to Color.Transparent,
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        }
+                        .horizontalScroll(pillScroll)
+                } else {
+                    Modifier.fillMaxWidth().height(36.dp).horizontalScroll(pillScroll)
+                }
                 Row(
-                    Modifier.fillMaxWidth().height(36.dp).horizontalScroll(rememberScrollState()),
+                    pillRowModifier,
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(portraitPillGap),
                 ) {
@@ -382,56 +424,63 @@ internal fun PlaybackControls(
                     val speedLabel = if (speedSelected) "${speed}×" else "倍速"
                     PortraitControlPill(
                         text = speedLabel,
+                        iconPath = Theme.IconPaths.Speed,
                         selected = speedSelected,
                         onClick = onSpeed,
-                        modifier = Modifier.widthIn(min = 58.dp),
+                        modifier = Modifier.widthIn(min = 64.dp),
                     )
                     onSubtitle?.let { openSubtitle ->
                         PortraitControlPill(
                             text = "字幕",
+                            iconPath = Theme.IconPaths.Subtitle,
                             selected = subtitleActive,
                             onClick = openSubtitle,
-                            modifier = Modifier.widthIn(min = 56.dp),
+                            modifier = Modifier.widthIn(min = 62.dp),
                         )
                     }
                     onDanmaku?.let { openDanmaku ->
                         PortraitControlPill(
                             text = "弹幕",
+                            iconPath = Theme.IconPaths.Danmaku,
                             selected = danmakuActive,
                             onClick = openDanmaku,
-                            modifier = Modifier.widthIn(min = 56.dp),
+                            modifier = Modifier.widthIn(min = 62.dp),
                         )
                     }
                     onBookmarks?.let { openBookmarks ->
                         PortraitControlPill(
                             text = if (bookmarkCount > 0) "书签 $bookmarkCount" else "书签",
+                            iconPath = Theme.IconPaths.Bookmark,
                             selected = bookmarkCount > 0,
                             onClick = openBookmarks,
-                            modifier = Modifier.widthIn(min = 58.dp),
+                            modifier = Modifier.widthIn(min = 64.dp),
                         )
                     }
                     onCast?.let { openCast ->
                         PortraitControlPill(
                             text = "投屏",
+                            iconPath = Theme.IconPaths.Cast,
                             selected = castActive,
                             onClick = openCast,
-                            modifier = Modifier.widthIn(min = 56.dp),
+                            modifier = Modifier.widthIn(min = 62.dp),
                         )
                     }
                     onIntroSettings?.let { introSettings ->
                         PortraitControlPill(
                             text = "片头",
+                            iconPath = Theme.IconPaths.SkipIntro,
                             selected = false,
                             onClick = introSettings,
-                            modifier = Modifier.widthIn(min = 56.dp),
+                            modifier = Modifier.widthIn(min = 62.dp),
                         )
                     }
                     onSleepTimer?.let { sleepTimer ->
                         PortraitControlPill(
                             text = sleepTimerLabel ?: "定时",
+                            iconPath = Theme.IconPaths.History,
                             selected = sleepTimerLabel != null,
                             onClick = sleepTimer,
-                            modifier = Modifier.widthIn(min = 56.dp),
+                            modifier = Modifier.widthIn(min = 62.dp),
                         )
                     }
                 }
@@ -443,6 +492,7 @@ internal fun PlaybackControls(
 @Composable
 private fun PortraitControlPill(
     text: String,
+    iconPath: String,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -489,12 +539,18 @@ private fun PortraitControlPill(
             drawOutline(outline, surfaceWash)
         },
     ) {
-        Box(
+        Row(
             Modifier.fillMaxHeight()
                 .hapticClickable(pressScale = false, onClick = onClick)
-                .padding(horizontal = 12.dp),
-            contentAlignment = Alignment.Center,
+                .padding(horizontal = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
+            AppIcon(
+                iconPath,
+                Modifier.size(14.dp),
+                tint = if (selected) accent else Theme.Colors.Secondary,
+            )
             AppText(
                 text = text,
                 style = Theme.Type.Caption,
@@ -527,8 +583,7 @@ internal fun PlayerChip(
             else -> Color.White.copy(alpha = 0.22f)
         }
         GlassSurface(
-            modifier = modifier.heightIn(min = 36.dp)
-                .hapticClickable(enabled = enabled, pressScale = false, onClick = onClick),
+            modifier = modifier.heightIn(min = 36.dp),
             shape = pill,
             tint = glassTint,
             lightResponse = enabled,
@@ -563,6 +618,7 @@ internal fun PlayerChip(
         ) {
             Box(
                 Modifier.heightIn(min = 36.dp)
+                    .hapticClickable(enabled = enabled, pressScale = false, onClick = onClick)
                     .padding(horizontal = Theme.Space.Medium),
                 contentAlignment = Alignment.Center,
             ) {
@@ -654,9 +710,16 @@ internal fun PlayerSynopsis(movieId: String, synopsis: String) {
     if (synopsis.isBlank()) return
     var expanded by rememberSaveable(movieId, synopsis) { mutableStateOf(false) }
     var overflows by remember(synopsis) { mutableStateOf(false) }
+    val shadow = if (LocalPhotoWallpaper.current) {
+        androidx.compose.ui.graphics.Shadow(
+            color = if (Theme.isDark) Color(0xCC000000) else Color(0x88FFFFFF),
+            offset = androidx.compose.ui.geometry.Offset(0f, 1f),
+            blurRadius = 6f,
+        )
+    } else null
     BasicText(
         text = synopsis,
-        style = Theme.Type.Body.copy(color = Theme.Colors.Text.copy(alpha = .86f)),
+        style = Theme.Type.Body.copy(color = Theme.Colors.Text.copy(alpha = .88f), shadow = shadow),
         maxLines = if (expanded) Int.MAX_VALUE else 3,
         overflow = TextOverflow.Ellipsis,
         onTextLayout = { layout -> if (!expanded) overflows = layout.didOverflowHeight },
@@ -730,20 +793,26 @@ internal fun EpisodeCacheTile(
         OfflineStatus.COMPLETED -> "已缓存"
         OfflineStatus.FAILED -> "重试"
     }
+    val onMedia = LocalVideoBackdrop.current != null
+    val primaryText = if (onMedia) VideoOverlayTokens.TextPrimary else Theme.Colors.Text
+    val secondaryText = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
+    val mutedText = if (onMedia) VideoOverlayTokens.TextSecondary.copy(alpha = 0.72f) else Theme.Colors.Muted
     val statusColor = when {
         record?.status == OfflineStatus.COMPLETED || record?.status == OfflineStatus.DOWNLOADING -> Theme.Colors.Accent
-        record?.status == OfflineStatus.FAILED -> Theme.Colors.BatteryLow
-        else -> Theme.Colors.Muted
+        record?.status == OfflineStatus.FAILED -> if (onMedia) VideoOverlayTokens.Danger else Theme.Colors.Danger
+        else -> mutedText
     }
     val shape = RoundedCornerShape(16.dp)
     val tileBackground = when {
-        downloadMode && record?.status == OfflineStatus.COMPLETED -> Theme.Colors.AccentSurface.copy(alpha = .72f)
-        selected && !downloadMode -> Theme.Colors.AccentSurface.copy(alpha = .82f)
+        downloadMode && record?.status == OfflineStatus.COMPLETED -> Theme.Colors.AccentSurface.copy(alpha = if (onMedia) 0.42f else .72f)
+        selected && !downloadMode -> if (onMedia) Theme.Colors.Accent.copy(alpha = 0.24f) else Theme.Colors.AccentSurface.copy(alpha = .82f)
+        onMedia -> VideoOverlayTokens.CardSurface
         else -> Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .24f else .38f)
     }
     val tileBorder = when {
-        selected && !downloadMode -> Theme.Colors.Accent.copy(alpha = .65f)
+        selected && !downloadMode -> Theme.Colors.Accent.copy(alpha = .72f)
         downloadMode && record != null -> Theme.Colors.Accent.copy(alpha = .50f)
+        onMedia -> VideoOverlayTokens.FieldBorder
         else -> Theme.Glass.RimLight
     }
     val tileAction = if (downloadMode) onDownloadAction else onPlay
@@ -778,7 +847,7 @@ internal fun EpisodeCacheTile(
             AppText(
                 label,
                 style = Theme.Type.NumericCaption,
-                color = if (selected && !downloadMode) Theme.Colors.Accent else if (available) Theme.Colors.Text else Theme.Colors.Muted,
+                color = if (selected && !downloadMode) Theme.Colors.Accent else if (available) primaryText else mutedText,
                 maxLines = Playback.FirstEpisode,
                 modifier = Modifier.weight(Theme.Size.Weight),
             )
@@ -786,13 +855,13 @@ internal fun EpisodeCacheTile(
                 AppIcon(
                     badgeIcon,
                     Modifier.size(13.dp),
-                    tint = if (record?.status == OfflineStatus.COMPLETED || record?.status == OfflineStatus.DOWNLOADING) Theme.Colors.Accent else Theme.Colors.Secondary,
+                    tint = if (record?.status == OfflineStatus.COMPLETED || record?.status == OfflineStatus.DOWNLOADING) Theme.Colors.Accent else secondaryText,
                 )
             }
         }
         if (!downloadMode && available && progress != null && progress.fraction > 0f) {
             AppText(if (progress.watched) "已看完" else formatTime(progress.position),
-                style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1,
+                style = Theme.Type.Micro, color = secondaryText, maxLines = 1,
                 modifier = Modifier.fillMaxWidth())
             Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))
                 .background(Theme.Colors.Accent.copy(alpha = .16f))) {

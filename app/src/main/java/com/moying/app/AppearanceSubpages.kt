@@ -9,7 +9,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 
 private data class StylePackGroup(val title: String, val packs: List<AppStylePack>)
 
@@ -89,27 +88,5 @@ internal fun SkinSubpage(appearance: AppAppearanceState) {
         AppearanceSection("进度条与图标风格") {
             SliderAndIconSkinPanel(appearance)
         }
-    }
-}
-
-@Composable
-internal fun PlaybackEngineSubpage(appearance: AppAppearanceState) {
-    val appContext = LocalContext.current.applicationContext
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Large),
-        verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
-    ) {
-        AppearanceSection("解码内核") {
-            PlaybackEngineSelector(appearance.playbackEngine) { engine ->
-                appearance.setPlaybackEngine(engine)
-                PlaybackSession.get(appContext).controller.switchEngine(engine, persist = true)
-            }
-        }
-        AppText(
-            "切换后立即生效并保留当前集进度与画布；如个别旧片源出现音画不同步，可随时切回系统内核。",
-            Modifier.padding(horizontal = Theme.Space.Small),
-            style = Theme.Type.Caption,
-            color = Theme.Colors.Secondary,
-        )
     }
 }

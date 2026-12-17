@@ -46,68 +46,68 @@ internal fun CategoryTabs(
     textStyle: TextStyle = Theme.Type.Section,
 ) {
     val widths = remember(categories) { mutableStateMapOf<String, Int>() }
-    val underline = remember { Animatable(0f) }
-    var positioned by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val index = categories.indexOfFirst { it.id == selected }
     val ready = index >= 0 && categories.take(index + 1).all { (widths[it.id] ?: 0) > 0 }
-    val gap = with(density) { Theme.Space.Medium.toPx() }
-    val lineWidth = with(density) { Theme.Size.SmallIcon.toPx() }
-    val target = if (ready) categories.take(index).sumOf { widths[it.id] ?: 0 } + gap * index +
-        (widths[selected] ?: 0) / 2f - lineWidth / 2f else 0f
+    val gap = with(density) { Theme.Space.Small.toPx() }
     val reduced = LocalReducedMotion.current
-    LaunchedEffect(target, ready) {
-        if (ready) {
-            if (!positioned || reduced) { underline.snapTo(target); positioned = true }
-            else underline.animateTo(target, AppleMotion.snappy())
+    val scrollState = rememberScrollState()
+    var viewportWidth by remember { mutableIntStateOf(0) }
+    LaunchedEffect(index, ready, viewportWidth) {
+        if (ready && viewportWidth > 0 && scrollState.maxValue > 0) {
+            val tabStart = categories.take(index).sumOf { widths[it.id] ?: 0 } + gap * index
+            val tabCenter = tabStart + (widths[selected] ?: 0) / 2f
+            val desiredScroll = (tabCenter - viewportWidth / 2f).toInt().coerceIn(0, scrollState.maxValue)
+            if (reduced) scrollState.scrollTo(desiredScroll)
+            else scrollState.animateScrollTo(desiredScroll, AppleMotion.smooth())
         }
     }
-    val scrollState = rememberScrollState()
     val fadeWidthPx = with(density) { 20.dp.toPx() }
+    val needsEdgeFade = scrollState.canScrollBackward || scrollState.canScrollForward
     Row(
         modifier.fillMaxWidth()
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                val fade = fadeWidthPx.coerceAtMost(size.width * .18f)
-                if (fade > 0f) {
-                    if (scrollState.canScrollBackward) {
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                0f to Color.Transparent,
-                                1f to Color.Black,
-                                startX = 0f,
-                                endX = fade,
-                            ),
-                            topLeft = Offset.Zero,
-                            size = Size(fade, size.height),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    }
-                    if (scrollState.canScrollForward) {
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                0f to Color.Black,
-                                1f to Color.Transparent,
-                                startX = size.width - fade,
-                                endX = size.width,
-                            ),
-                            topLeft = Offset(size.width - fade, 0f),
-                            size = Size(fade, size.height),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    }
-                }
-            }
+            .onSizeChanged { viewportWidth = it.width }
+            .then(
+                if (needsEdgeFade) {
+                    Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            val fade = fadeWidthPx.coerceAtMost(size.width * .18f)
+                            if (fade > 0f) {
+                                if (scrollState.canScrollBackward) {
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            0f to Color.Transparent,
+                                            1f to Color.Black,
+                                            startX = 0f,
+                                            endX = fade,
+                                        ),
+                                        topLeft = Offset.Zero,
+                                        size = Size(fade, size.height),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                                if (scrollState.canScrollForward) {
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            0f to Color.Black,
+                                            1f to Color.Transparent,
+                                            startX = size.width - fade,
+                                            endX = size.width,
+                                        ),
+                                        topLeft = Offset(size.width - fade, 0f),
+                                        size = Size(fade, size.height),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                            }
+                        }
+                } else Modifier,
+            )
             .horizontalScroll(scrollState)
-            .padding(horizontal = Theme.Space.Small).selectableGroup().drawBehind {
-            if (ready) {
-                val height = Theme.Size.ProgressHeight.toPx()
-                val x = if (layoutDirection == LayoutDirection.Rtl) size.width - underline.value - lineWidth else underline.value
-                drawRoundRect(Theme.Colors.Accent, Offset(x, size.height - height), Size(lineWidth, height), CornerRadius(height / 2f))
-            }
-        },
-        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+            .padding(horizontal = Theme.Space.XSmall, vertical = 2.dp)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
     ) {
         categories.forEach { category ->
             val isSelected = category.id == selected
@@ -123,19 +123,19 @@ internal fun CategoryTabs(
                     .clip(pillShape)
                     .then(
                         if (isSelected) {
-                            Modifier.background(Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.36f else 0.45f))
-                                .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.32f), pillShape)
+                            Modifier.background(Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.56f else 0.72f))
+                                .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.42f), pillShape)
                         } else Modifier
                     )
                     .hapticClickable { onSelect(category.id) }
                     .semantics { role = Role.Tab; this.selected = isSelected }
-                    .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.Small),
+                    .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
                 contentAlignment = Alignment.Center,
             ) {
                 AppText(
                     category.label,
                     style = textStyle,
-                    color = lerp(Theme.Colors.Secondary, Theme.Colors.Text, emphasis.value),
+                    color = lerp(Theme.Colors.Secondary, if (isSelected) Theme.Colors.Accent else Theme.Colors.Text, emphasis.value),
                     maxLines = 1,
                 )
             }

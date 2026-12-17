@@ -199,6 +199,7 @@ fun PlayerGestures(
                 var holdConfirmed = false
                 var pinchStartSpan: Float? = null
                 var pinchTriggered = false
+                var boundaryHitEdge = 0 // -1 = min, +1 = max, 0 = inside
                 val longPressDeadline = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
                 latestActive(true)
                 try {
@@ -298,13 +299,29 @@ fun PlayerGestures(
                                 } else latestFeedback(GestureFeedback("直播暂不支持定位"))
                             }
                             "brightness" -> {
-                                val level = (startBrightness - delta.y / size.height.coerceAtLeast(1)).coerceIn(GestureTuning.MinimumBrightness, GestureTuning.FullRange)
+                                val rawLevel = startBrightness - delta.y / size.height.coerceAtLeast(1)
+                                val level = rawLevel.coerceIn(GestureTuning.MinimumBrightness, GestureTuning.FullRange)
+                                val edge = when {
+                                    rawLevel <= GestureTuning.MinimumBrightness -> -1
+                                    rawLevel >= GestureTuning.FullRange -> 1
+                                    else -> 0
+                                }
+                                if (edge != 0 && edge != boundaryHitEdge) haptics.boundary()
+                                boundaryHitEdge = edge
                                 window?.let { target -> target.attributes = target.attributes.apply { screenBrightness = level } }
                                 latestFeedback(GestureFeedback("亮度  ${(level * GestureTuning.Percent).roundToInt()}%", GestureFeedbackKind.BRIGHTNESS, progress = level))
                             }
                             "volume" -> {
-                                val level = (startVolume - delta.y / size.height.coerceAtLeast(1)).coerceIn(0f, GestureTuning.FullRange)
+                                val rawLevel = startVolume - delta.y / size.height.coerceAtLeast(1)
+                                val level = rawLevel.coerceIn(0f, GestureTuning.FullRange)
                                 val volume = (level * maxVolume).roundToInt().coerceIn(0, maxVolume)
+                                val edge = when {
+                                    volume <= 0 -> -1
+                                    volume >= maxVolume -> 1
+                                    else -> 0
+                                }
+                                if (edge != 0 && edge != boundaryHitEdge) haptics.boundary()
+                                boundaryHitEdge = edge
                                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
                                 val fraction = volume.toFloat() / maxVolume.toFloat()
                                 latestFeedback(GestureFeedback("音量  ${(fraction * GestureTuning.Percent).roundToInt()}%", GestureFeedbackKind.VOLUME, progress = fraction))

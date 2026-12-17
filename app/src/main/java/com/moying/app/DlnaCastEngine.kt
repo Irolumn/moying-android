@@ -2,18 +2,23 @@ package com.moying.app
 
 import android.content.Context
 import android.net.wifi.WifiManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -581,6 +586,11 @@ internal fun DlnaCastPanelContent(
     onToggleMute: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
+    val onMedia = LocalVideoBackdrop.current != null
+    val primaryText = if (onMedia) VideoOverlayTokens.TextPrimary else Theme.Colors.Text
+    val secondaryText = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
+    val cardBg = if (onMedia) VideoOverlayTokens.CardSurface else Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.34f else 0.48f)
+    val cardBorder = if (onMedia) VideoOverlayTokens.FieldBorder else Theme.Glass.RimLight
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Small),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
@@ -684,20 +694,38 @@ internal fun DlnaCastPanelContent(
             AppText(
                 "暂未发现支持 DLNA 的电视或电视盒子。请确认手机与电视连接在同一 Wi-Fi，且电视端已开启投屏接收。",
                 style = Theme.Type.Caption,
-                color = Theme.Colors.Secondary,
+                color = secondaryText,
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                 devices.forEach { device ->
                     val active = connectedDevice?.id == device.id
-                    val label = if (device.subtitle.isNotBlank()) "${device.name} · ${device.subtitle}" else device.name
-                    PlayerChip(
-                        text = label,
-                        onClick = { onSelectDevice(device) },
-                        selected = active,
-                        enabled = canCastCurrent,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    val shape = RoundedCornerShape(14.dp)
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(shape)
+                            .background(if (active) Theme.Colors.AccentSurface.copy(alpha = if (onMedia) 0.36f else 0.78f) else cardBg)
+                            .border(Theme.Space.Hairline, if (active) Theme.Colors.Accent else cardBorder, shape)
+                            .hapticClickable(enabled = canCastCurrent) { onSelectDevice(device) }
+                            .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        AppText(
+                            device.name,
+                            style = Theme.Type.Label,
+                            color = if (active) Theme.Colors.Accent else primaryText,
+                            maxLines = 2,
+                        )
+                        if (device.subtitle.isNotBlank()) {
+                            AppText(
+                                device.subtitle,
+                                style = Theme.Type.Micro,
+                                color = secondaryText,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
         }

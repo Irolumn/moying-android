@@ -14,8 +14,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -116,11 +119,13 @@ internal fun ScrollGlassContainer(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val cardShape = RoundedCornerShape(Theme.ScrollGlass.Radius)
+    val cardWash = if (Theme.isDark) Color(0xFF101520).copy(alpha = 0.20f) else Color(0xFFFFFFFF).copy(alpha = 0.28f)
     AmbientGlassSurface(
         modifier = modifier
             .graphicsLayer { translationY = motion?.edgePull ?: 0f },
         shape = cardShape,
         style = CatalogGlassStyle.SCROLL,
+        surfaceOverlay = { outline -> drawOutline(outline, cardWash) },
         content = content,
     )
 }
@@ -144,10 +149,12 @@ internal fun PlaybackHistoryGlassContainer(
     onOpen: () -> Unit,
     onDelete: (() -> Unit)? = null,
 ) {
-    val watched = isHistoryWatched(record)
+    val display = resolveHistoryDisplayState(record, movie.episodeCount)
+    val watched = display.episodeFinished
     val remainingMillis = (record.durationMillis - record.positionMillis).coerceAtLeast(0L)
     val progressText = when {
-        watched -> "${episodeLabel(movie, record.episode)} · 已看完"
+        display.seriesFinished -> "${episodeLabel(movie, record.episode)} · 已看完"
+        watched -> "${episodeLabel(movie, record.episode)} · 本集已看完"
         record.durationMillis > record.positionMillis && remainingMillis > 0L ->
             "${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)} · 剩 ${formatTime(remainingMillis)}"
         else -> "${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)}"
@@ -228,6 +235,7 @@ internal fun PlaybackHistoryGlassContainer(
             }
         } else Modifier
 
+        val cardWash = if (isDarkCard) Color(0xFF101520).copy(alpha = 0.22f) else Color(0xFFFFFFFF).copy(alpha = 0.30f)
         AmbientGlassSurface(
             modifier = Modifier.fillMaxWidth()
                 .graphicsLayer {
@@ -238,6 +246,7 @@ internal fun PlaybackHistoryGlassContainer(
             shape = cardShape,
             style = CatalogGlassStyle.SCROLL,
             disableDefaultShadow = true,
+            surfaceOverlay = { outline -> drawOutline(outline, cardWash) },
         ) {
             Row(
                 Modifier.fillMaxWidth()
@@ -272,13 +281,13 @@ internal fun PlaybackHistoryGlassContainer(
                             maxLines = 2,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (watched) {
+                        display.badgeText?.let { badge ->
                             Box(
                                 Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
                                     .background(Theme.Colors.AccentSurface)
                                     .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.Tiny),
                             ) {
-                                AppText("已看完", style = Theme.Type.Micro, color = Theme.Colors.Accent)
+                                AppText(badge, style = Theme.Type.Micro, color = Theme.Colors.Accent)
                             }
                         }
                     }
@@ -288,7 +297,9 @@ internal fun PlaybackHistoryGlassContainer(
                         color = Theme.Colors.Secondary,
                         maxLines = Playback.FirstEpisode,
                     )
-                    ThinProgress(record.positionMillis, record.durationMillis)
+                    if (record.durationMillis > 0L || display.episodeFinished) {
+                        ThinProgressFraction(display.visualProgress)
+                    }
                     val meta = listOf(movie.year, movie.genres).filter { it.isNotBlank() }.joinToString(" · ")
                     if (meta.isNotBlank()) {
                         WallpaperText(
@@ -300,9 +311,16 @@ internal fun PlaybackHistoryGlassContainer(
                     }
                 }
                 if (editing && onDelete != null) {
-                    IconAction("删除${movie.title}记录", Theme.IconPaths.Trash, onDelete, tint = Theme.Colors.BatteryLow)
+                    IconAction("删除${movie.title}记录", Theme.IconPaths.Trash, onDelete, tint = Theme.Colors.Danger)
                 } else if (!editing) {
-                    IconAction("继续观看${movie.title}", Theme.IconPaths.Play, onOpen)
+                    Box(
+                        Modifier.size(38.dp)
+                            .clip(RoundedCornerShape(Theme.Radius.Pill))
+                            .background(Theme.Colors.AccentSurface.copy(alpha = if (isDarkCard) 0.72f else 0.86f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        IconAction("继续观看${movie.title}", Theme.IconPaths.Play, onOpen, tint = Theme.Colors.Accent)
+                    }
                 }
             }
         }

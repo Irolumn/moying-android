@@ -273,39 +273,51 @@ internal fun LiquidToggle(
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
                     val startFraction = if (latestChecked) 1f else 0f
                     dragFraction = startFraction
                     dragging = true
                     var moved = false
+                    var cancelledByScroll = false
                     var lastHalf = toggleCommitChecked(startFraction)
                     motion.press(latestReduced)
-                    feedback.tap()
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val totalDelta = change.position - down.position
                             if (!change.pressed) {
-                                change.consume()
-                                val nextChecked = if (moved) toggleCommitChecked(dragFraction) else !latestChecked
-                                dragFraction = if (nextChecked) 1f else 0f
-                                dragging = false
-                                if (moved) {
-                                    motion.updateFraction(dragFraction, latestReduced)
-                                    motion.release(latestReduced)
-                                } else {
-                                    motion.animateToChecked(nextChecked, latestReduced)
-                                }
-                                if (nextChecked != latestChecked && latestEnabled) {
-                                    feedback.confirm()
-                                    latestOnCheckedChange(nextChecked)
+                                val withinSlop = abs(totalDelta.x) < viewConfiguration.touchSlop &&
+                                    abs(totalDelta.y) < viewConfiguration.touchSlop
+                                val validTap = !moved && !cancelledByScroll && !change.isConsumed && withinSlop
+                                if (moved || validTap) {
+                                    change.consume()
+                                    val nextChecked = if (moved) toggleCommitChecked(dragFraction) else !latestChecked
+                                    dragFraction = if (nextChecked) 1f else 0f
+                                    dragging = false
+                                    if (moved) {
+                                        motion.updateFraction(dragFraction, latestReduced)
+                                        motion.release(latestReduced)
+                                    } else {
+                                        motion.animateToChecked(nextChecked, latestReduced)
+                                    }
+                                    if (nextChecked != latestChecked && latestEnabled) {
+                                        feedback.confirm()
+                                        latestOnCheckedChange(nextChecked)
+                                    }
                                 }
                                 break
                             }
                             val delta = change.position - change.previousPosition
-                            val totalDelta = change.position - down.position
-                            if (!moved && abs(totalDelta.x) > viewConfiguration.touchSlop * 0.45f) {
-                                moved = true
+                            if (!moved) {
+                                // 若父级滚动容器已消费手势，或纵向位移先超触控阈值，则立即退出让位给垂直滚动，彻底杜绝滑屏误切开关。
+                                if (change.isConsumed || (abs(totalDelta.y) > viewConfiguration.touchSlop * 0.8f && abs(totalDelta.y) > abs(totalDelta.x))) {
+                                    cancelledByScroll = true
+                                    break
+                                }
+                                if (abs(totalDelta.x) > viewConfiguration.touchSlop * 0.45f && abs(totalDelta.x) >= abs(totalDelta.y)) {
+                                    moved = true
+                                    feedback.tap()
+                                }
                             }
                             if (moved) {
                                 change.consume()

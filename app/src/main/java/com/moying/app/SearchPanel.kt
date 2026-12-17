@@ -1,8 +1,7 @@
 package com.moying.app
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -18,8 +17,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -39,14 +36,6 @@ internal fun SearchPanelContent(
     val keyboard = LocalSoftwareKeyboardController.current
     var field by remember(state) { mutableStateOf(state.query.asSearchFieldValue()) }
     var submittedCandidate by remember(state) { mutableStateOf(false) }
-    val moveCursorToEnd = remember(state, focus, keyboard) {
-        {
-            field = field.copy(selection = TextRange(field.text.length))
-            focus.requestFocus()
-            keyboard?.show()
-            Unit
-        }
-    }
     fun commitAndDismiss(searchAll: Boolean = false) {
         val keyword = field.text.trim()
         if (keyword.isNotEmpty()) {
@@ -62,6 +51,7 @@ internal fun SearchPanelContent(
     }
     LaunchedEffect(ready) {
         if (ready) {
+            field = field.copy(selection = TextRange(field.text.length))
             focus.requestFocus()
             withFrameNanos { }
             keyboard?.show()
@@ -72,7 +62,6 @@ internal fun SearchPanelContent(
         Row(
             Modifier.fillMaxWidth().height(Theme.Size.Touch)
                 .padding(end = Theme.Size.Touch + Theme.Space.Small)
-                .onSearchFieldTap(moveCursorToEnd)
                 .padding(horizontal = Theme.Space.Large),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
@@ -138,7 +127,7 @@ internal fun SearchPanelContent(
                         ) {
                             state.searchHistory.forEach { term ->
                                 Row(
-                                    Modifier.heightIn(min = 40.dp)
+                                    Modifier.heightIn(min = 40.dp).widthIn(max = 180.dp)
                                         .clip(RoundedCornerShape(Theme.Radius.Pill))
                                         .background(Theme.Glass.FieldFill)
                                         .hapticClickable {
@@ -151,7 +140,7 @@ internal fun SearchPanelContent(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(Theme.Space.Tiny),
                                 ) {
-                                    AppText(term, style = Theme.Type.Caption, color = Theme.Colors.Text, maxLines = 1)
+                                    AppText(term, style = Theme.Type.Caption, color = Theme.Colors.Text, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
                                     Box(
                                         Modifier.size(32.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
                                             .hapticClickable { state.removeSearchHistory(term) }
@@ -172,7 +161,7 @@ internal fun SearchPanelContent(
                     ) {
                         AppText("当前片源匹配", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                         state.searchSuggestions.forEach { title ->
-                            SearchCandidateRow(title) {
+                            SearchCandidateRow(title, trailingChevron = true) {
                                 submittedCandidate = true
                                 state.recordSearchHistory(title)
                                 state.setQuery(title)
@@ -180,17 +169,23 @@ internal fun SearchPanelContent(
                             }
                         }
                     }
+                } else if (field.text.trim().isNotEmpty()) {
+                    AppText(
+                        if (state.loading) "正在匹配当前片源…" else "当前片源暂无匹配项，可尝试搜索其他片源",
+                        style = Theme.Type.Caption,
+                        color = Theme.Colors.Muted,
+                    )
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                    if (onSearchOtherSources != null && field.text.isNotBlank()) {
-                        ActionButton("搜其他源", { commitAndDismiss(searchAll = true) }, Modifier.weight(Theme.Size.Weight), primary = false)
+                    if (onSearchOtherSources != null) {
+                        ActionButton("搜其他源", { commitAndDismiss(searchAll = true) }, Modifier.weight(Theme.Size.Weight), primary = false, enabled = field.text.isNotBlank())
                     } else {
                         ActionButton("清空", {
                             field = "".asSearchFieldValue()
                             state.setQuery("")
                         }, Modifier.weight(Theme.Size.Weight), primary = false, enabled = field.text.isNotEmpty())
                     }
-                    ActionButton("查看结果", { commitAndDismiss() }, Modifier.weight(Theme.Size.Weight))
+                    ActionButton("查看结果", { commitAndDismiss() }, Modifier.weight(Theme.Size.Weight), enabled = field.text.isNotBlank() || state.query.isNotBlank())
                 }
             }
         }
@@ -198,45 +193,45 @@ internal fun SearchPanelContent(
 }
 
 @Composable
-internal fun SearchCandidateRow(title: String, sourceName: String? = null, onClick: () -> Unit) {
+internal fun SearchCandidateRow(
+    title: String,
+    sourceName: String? = null,
+    poster: String? = null,
+    trailingChevron: Boolean = false,
+    onClick: () -> Unit,
+) {
     val shape = RoundedCornerShape(18.dp)
     AmbientGlassSurface(
         Modifier.fillMaxWidth(), shape = shape,
         tint = Theme.Glass.FieldFill, style = CatalogGlassStyle.SCROLL,
     ) {
-        Box(
+        Row(
             modifier = Modifier.fillMaxWidth()
                 .clip(shape)
                 .hapticClickable(onClick = onClick)
                 .sizeIn(minHeight = 56.dp)
                 .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
-            contentAlignment = Alignment.CenterStart,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
         ) {
-            Column {
+            if (!poster.isNullOrBlank()) {
+                AssetImage(
+                    poster,
+                    title,
+                    Modifier.width(38.dp).aspectRatio(Theme.Size.CoverAspect).clip(RoundedCornerShape(Theme.Radius.Poster)),
+                )
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
                 AppText(title, maxLines = 1)
                 sourceName?.let {
                     AppText(it, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
                 }
+            }
+            if (trailingChevron) {
+                AppIcon(Theme.IconPaths.Chevron, Modifier.size(16.dp), tint = Theme.Colors.Muted)
             }
         }
     }
 }
 
 private fun String.asSearchFieldValue() = TextFieldValue(this, selection = TextRange(length))
-
-private fun Modifier.onSearchFieldTap(onTap: () -> Unit) = pointerInput(onTap) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
-        var change = down
-        do {
-            val event = awaitPointerEvent(PointerEventPass.Final)
-            change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
-            if (event.changes.size != 1 ||
-                (change.position - down.position).getDistance() > viewConfiguration.touchSlop
-            ) {
-                return@awaitEachGesture
-            }
-        } while (change.pressed)
-        if (change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) onTap()
-    }
-}

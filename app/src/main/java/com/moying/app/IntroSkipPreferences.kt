@@ -21,7 +21,8 @@ internal data class DetectedIntro(val startMillis: Long, val endMillis: Long) {
 
 /** Different playback routes can have different edits of the same series. */
 internal class IntroSkipPreferences(context: Context, movieId: String, routeId: String) {
-    private val preferences = context.getSharedPreferences("moying-intro-skip", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val preferences = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val key = "${movieId.length}:$movieId$routeId"
     private val endKey = "$key:end"
     private val autoKey = "$key:auto"
@@ -30,18 +31,50 @@ internal class IntroSkipPreferences(context: Context, movieId: String, routeId: 
 
     fun read(): IntroSkipRule = IntroSkipRule(
         endMillis = preferences.getLong(endKey, 0L),
-        automatic = preferences.getBoolean(autoKey, false),
-        autoDetectNext = preferences.getBoolean(autoDetectNextKey, false),
+        automatic = if (preferences.contains(autoKey)) {
+            preferences.getBoolean(autoKey, false)
+        } else {
+            readGlobalAutoSkip(appContext)
+        },
+        autoDetectNext = if (preferences.contains(autoDetectNextKey)) {
+            preferences.getBoolean(autoDetectNextKey, false)
+        } else {
+            readGlobalAutoDetectNext(appContext)
+        },
         outroSkipMillis = preferences.getLong(outroKey, 0L).coerceAtLeast(0L),
     )
 
     fun write(rule: IntroSkipRule) {
         val editor = preferences.edit()
         if (rule.endMillis > 0L) editor.putLong(endKey, rule.endMillis) else editor.remove(endKey)
-        if (rule.automatic) editor.putBoolean(autoKey, true) else editor.remove(autoKey)
-        if (rule.autoDetectNext) editor.putBoolean(autoDetectNextKey, true) else editor.remove(autoDetectNextKey)
+        editor.putBoolean(autoKey, rule.automatic)
+        editor.putBoolean(autoDetectNextKey, rule.autoDetectNext)
         if (rule.outroSkipMillis > 0L) editor.putLong(outroKey, rule.outroSkipMillis) else editor.remove(outroKey)
         editor.apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "moying-intro-skip"
+        private const val GLOBAL_AUTO_SKIP_KEY = "global:auto-skip"
+        private const val GLOBAL_AUTO_DETECT_NEXT_KEY = "global:auto-detect-next"
+
+        fun readGlobalAutoSkip(context: Context): Boolean =
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(GLOBAL_AUTO_SKIP_KEY, false)
+
+        fun writeGlobalAutoSkip(context: Context, enabled: Boolean) {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(GLOBAL_AUTO_SKIP_KEY, enabled).apply()
+        }
+
+        fun readGlobalAutoDetectNext(context: Context): Boolean =
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(GLOBAL_AUTO_DETECT_NEXT_KEY, false)
+
+        fun writeGlobalAutoDetectNext(context: Context, enabled: Boolean) {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(GLOBAL_AUTO_DETECT_NEXT_KEY, enabled).apply()
+        }
     }
 
     fun readDetection(episode: Episode): DetectedIntro? {

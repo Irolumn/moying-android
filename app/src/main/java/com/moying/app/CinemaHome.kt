@@ -44,7 +44,7 @@ internal fun CinemaSpotlight(films: List<Movie>, idle: Boolean, wide: Boolean, o
             delay(6500)
             if (!pager.isScrollInProgress) {
                 val next = (pager.currentPage + 1) % films.size
-                if (next == 0) pager.scrollToPage(0) else pager.animateScrollToPage(next)
+                pager.animateScrollToPage(next)
             }
         }
     }
@@ -65,21 +65,32 @@ internal fun CinemaSpotlight(films: List<Movie>, idle: Boolean, wide: Boolean, o
                     0f to shade, .43f to shade.copy(alpha = .96f), .74f to Color.Transparent)))
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                     .45f to Color.Transparent, 1f to Color(0xB300030B))))
-                Column(Modifier.fillMaxHeight().fillMaxWidth(.63f).padding(start = 19.dp, top = 17.dp, bottom = 16.dp),
+                Column(Modifier.fillMaxHeight().fillMaxWidth(.63f).padding(start = 19.dp, top = 17.dp, bottom = 30.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AppText(listOf(film.year, film.region, film.genres).filter(String::isNotBlank).joinToString("  ·  "),
-                        style = Theme.Type.Caption, color = Color.White.copy(alpha = .84f), maxLines = 1)
+                    val topMeta = listOf(film.year, film.region, film.genres).filter(String::isNotBlank).joinToString("  ·  ")
+                    if (topMeta.isNotBlank()) {
+                        AppText(topMeta, style = Theme.Type.Caption, color = Color.White.copy(alpha = .84f), maxLines = 1)
+                    }
                     Spacer(Modifier.weight(1f))
                     AppText(film.title, style = Theme.Type.PageTitle, color = Color.White, maxLines = 2)
-                    AppText(listOf(film.score.takeIf { it.isNotBlank() }?.let { "★ $it" }, film.status)
-                        .filterNotNull().joinToString("    "), style = Theme.Type.Caption, color = Color.White, maxLines = 1)
-                    Spacer(Modifier.height(7.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        films.indices.forEach { dot ->
-                            Box(Modifier.width(if (i == dot) 20.dp else 5.dp).height(4.dp)
-                                .clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = if (i == dot) .96f else .36f)))
-                        }
+                    val scoreText = PosterBadgePolicy.displayPosterScore(film.score).takeIf { it.isNotBlank() }?.let { "★ $it" }
+                    val statusText = PosterBadgePolicy.displayPosterStatus(film.status).takeIf { it.isNotBlank() }
+                    val bottomMeta = listOfNotNull(scoreText, statusText).joinToString("    ")
+                    if (bottomMeta.isNotBlank()) {
+                        AppText(bottomMeta, style = Theme.Type.Caption, color = Color.White, maxLines = 1)
                     }
+                }
+            }
+        }
+        if (films.size > 1) {
+            val activeIndex = pager.currentPage.coerceIn(films.indices)
+            Row(
+                Modifier.align(Alignment.BottomStart).padding(start = 19.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                films.indices.forEach { dot ->
+                    Box(Modifier.width(if (activeIndex == dot) 20.dp else 5.dp).height(4.dp)
+                        .clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = if (activeIndex == dot) .96f else .36f)))
                 }
             }
         }
@@ -89,7 +100,11 @@ internal fun CinemaSpotlight(films: List<Movie>, idle: Boolean, wide: Boolean, o
 @Composable
 internal fun CompactResume(movie: Movie, record: WatchHistory, open: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
-    AmbientGlassSurface(shape = shape, modifier = Modifier.fillMaxWidth().hapticClickable(onClick = open)) {
+    AmbientGlassSurface(
+        shape = shape,
+        style = CatalogGlassStyle.SCROLL,
+        modifier = Modifier.fillMaxWidth().hapticClickable(onClick = open),
+    ) {
         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             AssetImage(movie.poster, movie.title, Modifier.size(40.dp, 52.dp).clip(RoundedCornerShape(10.dp)))

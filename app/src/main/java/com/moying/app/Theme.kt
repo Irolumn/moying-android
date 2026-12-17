@@ -361,6 +361,9 @@ object Theme {
         val Transparent = Color.Transparent
         val BatteryCharging = Color(0xFF6DD49B)
         val BatteryLow get() = if (isDark) Color(0xFFFF7B84) else Color(0xFFC83A46)
+        val Danger get() = BatteryLow
+        val Success get() = if (isDark) Color(0xFF5CE09A) else Color(0xFF137A48)
+        val Warning get() = if (isDark) Color(0xFFFFC567) else Color(0xFFA85D00)
         val PosterFallback get() = when {
             !isOriginal -> palette.elevated
             isDark -> Color(0xFF252D39)
@@ -448,8 +451,9 @@ object Theme {
         val Highlight get() = if (isDark) .16f else .28f
         const val HighlightFalloff = 1.75f
         const val Saturation = 1.14f
-        const val LightX = .70710678f
-        const val LightY = .70710678f
+        // 默认主光源 235°（左上方 11 点钟方向）：与向下偏移投影/内阴影保持物理一致。
+        const val LightX = -0.57357645f
+        const val LightY = -0.81915206f
         const val MaxPress = 1.15f
         const val TouchBulge = .072f
         val ReleaseAmplitude = 2.6.dp
@@ -651,8 +655,8 @@ object Theme {
         val ResumeHeight = 82.dp
         val ProgressHeight = 3.dp
         val SeekHeight = 36.dp
-        val PlayerSeekHeight = 24.dp
-        val PlayerSeekLowerOffset = 3.dp
+        val PlayerSeekHeight = 34.dp
+        val PlayerSeekLowerOffset = 2.dp
         val PlayerControlsRow = 40.dp
         val PlayerControlsHeight = 72.dp
         val CenterPlayButton = 54.dp
@@ -734,7 +738,7 @@ object Theme {
         val PanelRadius = 28.dp
         val OptionHeight = 48.dp
         val BackgroundPreviewHeight = 72.dp
-        val PanelScrim get() = if (isDark) Color(0x42000000) else Color(0x22000000)
+        val PanelScrim get() = if (isDark) Color(0x7A000000) else Color(0x42000000)
         val PreviewSolidColor get() = Colors.Background
         val PreviewBlueColor get() = if (isDark) Color(0xFF304866) else Color(0xFFB5CBE4)
         val PreviewSandColor get() = if (isDark) Color(0xFF4C4135) else Color(0xFFE7D6BE)
@@ -749,9 +753,9 @@ object Theme {
         val ImageScrim get() = if (isDark) Color.Black else Color.White
         val ImageScrimTone get() = if (isDark) 0f else 1f
         val ImageTargetTone get() = if (isDark) .46f else .48f
-        const val ImageMaxScrimAlpha = .18f
+        const val ImageMaxScrimAlpha = .42f
         val ImageHeaderTargetTone get() = if (isDark) .19f else .58f
-        const val ImageHeaderMaxAlpha = .35f
+        const val ImageHeaderMaxAlpha = .48f
         const val ImageHeaderMidAlpha = .35f
         const val ImageHeaderFraction = .30f
         const val ImageBrightPercentile = .85f
@@ -784,6 +788,7 @@ object Theme {
         const val GestureFeedbackMillis = 1_000L
     }
     object IconPaths {
+        val Settings = "M4 6 L20 6 M4 12 L20 12 M4 18 L20 18 M9 4 L9 8 M15 10 L15 14 M11 16 L11 20"
         val Appearance get() = if (isAnimeIcons) {
             "M4 20 L13.5 10.5 M16 4 L17.3 7.7 L21 9 L17.3 10.3 L16 14 L14.7 10.3 L11 9 L14.7 7.7 Z M7 5 L7.6 6.6 L9.2 7.2 L7.6 7.8 L7 9.4 L6.4 7.8 L4.8 7.2 L6.4 6.6 Z"
         } else "M12 3 A9 9 0 1 0 12 21 A3 3 0 0 0 15 18 C15 16 13 17 13 15 C13 13 18 15 20 12 C23 7 17 3 12 3 Z M7 9 L7 9.1 M11 6 L11 6.1 M16 7 L16 7.1 M6 14 L6 14.1"
@@ -803,10 +808,20 @@ object Theme {
         val Play get() = if (isAnimeIcons) {
             "M8.5 5.4 C7.4 4.8 6.5 5.3 6.5 6.6 L6.5 17.4 C6.5 18.7 7.4 19.2 8.5 18.6 L18.2 13.2 C19.3 12.6 19.3 11.4 18.2 10.8 Z"
         } else "M8 5 L19 12 L8 19 Z"
-        val Next = "M4 5 L13 12 L4 19 Z M16 5 L18 5 L18 19 L16 19 Z M21 5 L23 5 L23 19 L21 19 Z"
+        val Next = "M5 5.5 L15 12 L5 18.5 Z M17.5 5.5 L19.5 5.5 L19.5 18.5 L17.5 18.5 Z"
         val Pause get() = if (isAnimeIcons) {
             "M8 6 A1.5 1.5 0 0 1 9.5 7.5 L9.5 16.5 A1.5 1.5 0 0 1 6.5 16.5 L6.5 7.5 A1.5 1.5 0 0 1 8 6 Z M16 6 A1.5 1.5 0 0 1 17.5 7.5 L17.5 16.5 A1.5 1.5 0 0 1 14.5 16.5 L14.5 7.5 A1.5 1.5 0 0 1 16 6 Z"
         } else "M8 5 L8 19 M16 5 L16 19"
+        val ExitFullscreen get() = if (isAnimeIcons) {
+            "M9 4 L9 7 A2 2 0 0 1 7 9 L4 9 M15 4 L15 7 A2 2 0 0 0 17 9 L20 9 M20 15 L17 15 A2 2 0 0 0 15 17 L15 20 M4 15 L7 15 A2 2 0 0 1 9 17 L9 20"
+        } else "M9 3 L9 9 L3 9 M15 3 L15 9 L21 9 M21 15 L15 15 L15 21 M3 15 L9 15 L9 21"
+        val MediaPlaceholder = "M4 6 A2 2 0 0 1 6 4 L18 4 A2 2 0 0 1 20 6 L20 18 A2 2 0 0 1 18 20 L6 20 A2 2 0 0 1 4 18 Z M4 15 L9 10.5 L13.5 15 L16.5 12.5 L20 16 M9 8.5 A1 1 0 1 0 9 8.51"
+        val Danmaku = "M4 7 L15 7 M9 12 L20 12 M5 17 L13 17 M18 7 L20 7"
+        val Subtitle = "M3 6 A2 2 0 0 1 5 4 L19 4 A2 2 0 0 1 21 6 L21 18 A2 2 0 0 1 19 20 L5 20 A2 2 0 0 1 3 18 Z M7 13 L12 13 M14 13 L17 13 M7 16.5 L10 16.5 M12 16.5 L17 16.5"
+        val Cast = "M3 7 A2 2 0 0 1 5 5 L19 5 A2 2 0 0 1 21 7 L21 17 A2 2 0 0 1 19 19 L14 19 M3 19 A1 1 0 0 1 4 19 M3 15 A4 4 0 0 1 7 19 M3 11 A8 8 0 0 1 11 19"
+        val Speed = "M12 5 A7 7 0 1 0 19 12 M12 12 L17 7 M15 4 L19 4 L19 8"
+        val SkipIntro = "M4 6 L11.5 12 L4 18 Z M12.5 6 L20 12 L12.5 18 Z"
+        val AudioTrack = "M9 18 A2 2 0 1 1 7 16 L9 16 L9 6 L19 4 L19 14 A2 2 0 1 1 17 12 L19 12"
         val ChargingBolt = "M13 2 L5 14 L11 14 L9 22 L19 9 L13 9 Z"
         val Search get() = if (isAnimeIcons) {
             "M10.5 3.5 A7 7 0 1 0 10.5 17.5 A7 7 0 0 0 10.5 3.5 M15.8 15.8 L21.2 21.2 M10.5 7.2 L11.4 9.6 L13.8 10.5 L11.4 11.4 L10.5 13.8 L9.6 11.4 L7.2 10.5 L9.6 9.6 Z"

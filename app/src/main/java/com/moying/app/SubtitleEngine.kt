@@ -160,7 +160,8 @@ internal data class SubtitleStyleConfig(
         val BackgroundOptions = listOf(0f to "无底", 0.45f to "柔和", 0.78f to "高对比")
         val MarginOptions = listOf(12f to "偏低", 24f to "适中", 44f to "偏高")
         const val OffsetStepMillis = 500L
-        const val MaxAbsOffsetMillis = 10_000L
+        const val FineOffsetStepMillis = 100L
+        const val MaxAbsOffsetMillis = 60_000L
     }
 }
 
@@ -446,8 +447,9 @@ internal fun SubtitleOverlay(
     modifier: Modifier = Modifier,
     secondaryText: String? = null,
 ) {
-    val liftDp = if (controlsVisible) {
-        if (fullscreen) Theme.Size.PlayerControlsHeight + 16.dp else 12.dp
+    // 竖屏下控制条位于视频外侧而非画布内，因此仅全屏显示底部玻璃控制坞时上抬字幕，杜绝竖屏单击造成字幕上下跳动。
+    val liftDp = if (fullscreen && controlsVisible) {
+        Theme.Size.PlayerControlsHeight + 16.dp
     } else 0.dp
     val hasPrimary = !text.isNullOrBlank()
     val hasSecondary = !secondaryText.isNullOrBlank()
@@ -544,6 +546,12 @@ internal fun SubtitleAndTracksPanelContent(
 ) {
     var activeTab by remember { mutableStateOf(SubtitlePanelTab.TRACKS) }
     var searchQuery by remember { mutableStateOf("") }
+    val onMedia = LocalVideoBackdrop.current != null
+    val secondaryColor = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
+    val fieldFill = if (onMedia) VideoOverlayTokens.FieldFill else Theme.Glass.FieldFill
+    val fieldBorder = if (onMedia) VideoOverlayTokens.FieldBorder else Theme.Colors.Border
+    val primaryText = if (onMedia) VideoOverlayTokens.TextPrimary else Theme.Colors.Text
+    val cardBg = if (onMedia) VideoOverlayTokens.CardSurface else Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.34f else 0.48f)
     Column(
         Modifier.fillMaxWidth().padding(Theme.Space.Small),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
@@ -568,6 +576,21 @@ internal fun SubtitleAndTracksPanelContent(
         ) {
             when (activeTab) {
                 SubtitlePanelTab.TRACKS -> {
+                    // 0. 多音轨置顶，切音轨不再深藏在「样式与音轨」里。
+                    if (audioTracks.size > 1) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+                            AppText("音轨切换", style = Theme.Type.Label)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                                verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                            ) {
+                                audioTracks.forEach { track ->
+                                    PlayerChip(track.label, { onSelectAudio(track) }, selected = track.selected)
+                                }
+                            }
+                        }
+                        SettingsDivider()
+                    }
                     // 1. 主外挂字幕与时间偏移
                     Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                         AppText("主字幕 (.srt / .ass / .vtt)", style = Theme.Type.Label)
@@ -673,19 +696,19 @@ internal fun SubtitleAndTracksPanelContent(
                             Modifier.fillMaxWidth()
                                 .heightIn(min = 42.dp)
                                 .clip(inputShape)
-                                .background(Theme.Glass.FieldFill)
-                                .border(Theme.Space.Hairline, Theme.Colors.Border, inputShape)
+                                .background(fieldFill)
+                                .border(Theme.Space.Hairline, fieldBorder, inputShape)
                                 .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             if (searchQuery.isEmpty()) {
-                                AppText("输入台词关键词（支持空格多词搜索）", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                                AppText("输入台词关键词（支持空格多词搜索）", style = Theme.Type.Caption, color = secondaryColor)
                             }
                             BasicTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
                                 singleLine = true,
-                                textStyle = Theme.Type.Body.copy(color = Theme.Colors.Text),
+                                textStyle = Theme.Type.Body.copy(color = primaryText),
                                 cursorBrush = SolidColor(Theme.Colors.Accent),
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -700,9 +723,9 @@ internal fun SubtitleAndTracksPanelContent(
                             )
                         }
                         if (searchQuery.isBlank()) {
-                            AppText("已索引 ${(externalTrack?.cues?.size ?: 0) + (secondaryTrack?.cues?.size ?: 0)} 条台词，输入关键字即可直达对应画面。", style = Theme.Type.Micro, color = Theme.Colors.Muted)
+                            AppText("已索引 ${(externalTrack?.cues?.size ?: 0) + (secondaryTrack?.cues?.size ?: 0)} 条台词，输入关键字即可直达对应画面。", style = Theme.Type.Micro, color = secondaryColor)
                         } else if (hits.isEmpty()) {
-                            AppText("未找到包含「$searchQuery」的台词。", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                            AppText("未找到包含「$searchQuery」的台词。", style = Theme.Type.Caption, color = secondaryColor)
                         } else {
                             AppText("找到 ${hits.size} 条匹配台词 · 点击立即跳转画面", style = Theme.Type.Micro, color = Theme.Colors.Accent)
                             Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
@@ -711,7 +734,7 @@ internal fun SubtitleAndTracksPanelContent(
                                     Row(
                                         Modifier.fillMaxWidth()
                                             .clip(hitShape)
-                                            .background(Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.34f else 0.48f))
+                                            .background(cardBg)
                                             .hapticClickable { onSeekToCue?.invoke(hit.startMillis) }
                                             .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.Small),
                                         verticalAlignment = Alignment.Top,
@@ -723,9 +746,9 @@ internal fun SubtitleAndTracksPanelContent(
                                             color = Theme.Colors.Accent,
                                         )
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            AppText(hit.text, style = Theme.Type.Caption, color = Theme.Colors.Text, maxLines = 3)
+                                            AppText(hit.text, style = Theme.Type.Caption, color = primaryText, maxLines = 3)
                                             if (secondaryTrack != null) {
-                                                AppText(hit.trackLabel, style = Theme.Type.Micro, color = Theme.Colors.Muted)
+                                                AppText(hit.trackLabel, style = Theme.Type.Micro, color = secondaryColor)
                                             }
                                         }
                                     }
@@ -809,22 +832,38 @@ private fun SubtitleOffsetRow(
     offsetMillis: Long,
     onChange: (Long) -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
-    ) {
-        AppText(label, style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f))
-        PlayerChip("-0.5s", {
-            onChange((offsetMillis - SubtitleStyleConfig.OffsetStepMillis).coerceAtLeast(-SubtitleStyleConfig.MaxAbsOffsetMillis))
-        })
-        PlayerChip(
-            String.format(Locale.ROOT, "%+.1fs", offsetMillis / 1000f),
-            { onChange(0L) },
-            selected = offsetMillis != 0L,
-        )
-        PlayerChip("+0.5s", {
-            onChange((offsetMillis + SubtitleStyleConfig.OffsetStepMillis).coerceAtMost(SubtitleStyleConfig.MaxAbsOffsetMillis))
-        })
+    val onMedia = LocalVideoBackdrop.current != null
+    val labelColor = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            AppText(label, style = Theme.Type.Caption, color = labelColor)
+            PlayerChip(
+                String.format(Locale.ROOT, "%+.1fs（点此归零）", offsetMillis / 1000f),
+                { onChange(0L) },
+                selected = offsetMillis != 0L,
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+        ) {
+            PlayerChip("-0.5s", {
+                onChange((offsetMillis - SubtitleStyleConfig.OffsetStepMillis).coerceAtLeast(-SubtitleStyleConfig.MaxAbsOffsetMillis))
+            }, modifier = Modifier.weight(1f))
+            PlayerChip("-0.1s", {
+                onChange((offsetMillis - SubtitleStyleConfig.FineOffsetStepMillis).coerceAtLeast(-SubtitleStyleConfig.MaxAbsOffsetMillis))
+            }, modifier = Modifier.weight(1f))
+            PlayerChip("+0.1s", {
+                onChange((offsetMillis + SubtitleStyleConfig.FineOffsetStepMillis).coerceAtMost(SubtitleStyleConfig.MaxAbsOffsetMillis))
+            }, modifier = Modifier.weight(1f))
+            PlayerChip("+0.5s", {
+                onChange((offsetMillis + SubtitleStyleConfig.OffsetStepMillis).coerceAtMost(SubtitleStyleConfig.MaxAbsOffsetMillis))
+            }, modifier = Modifier.weight(1f))
+        }
     }
 }

@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -14,12 +15,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -37,8 +40,11 @@ fun SourceImportPanel(repository: MovieRepository, state: HomeState, appearance:
     val importEnabled = !state.importBusy && !state.sourceCheckRunning
     val networkSourceCount = tvBox?.sources?.count { it.id != "local" } ?: 0
     var managingSources by rememberSaveable { mutableStateOf(false) }
+    var sourceFilter by rememberSaveable { mutableStateOf("") }
+    var directLinkError by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmClearSources by rememberSaveable { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
     val context = LocalContext.current.applicationContext
     val pickDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && tvBox != null) state.importSources {
@@ -62,9 +68,27 @@ fun SourceImportPanel(repository: MovieRepository, state: HomeState, appearance:
                 IconAction("收起片源面板", Theme.IconPaths.Close, onDismiss)
             }
             if (tvBox != null) {
+                if (tvBox.sources.size > 6) {
+                    ImportField(
+                        value = sourceFilter,
+                        onChange = { sourceFilter = it },
+                        label = "筛选已导入片源（共 ${tvBox.sources.size} 个）",
+                        enabled = true,
+                        placeholder = "输入关键字快速定位片源…",
+                    )
+                }
+                val displayedSources = remember(tvBox.sources, sourceFilter) {
+                    val needle = sourceFilter.trim()
+                    if (needle.isEmpty()) tvBox.sources
+                    else tvBox.sources.filter { it.name.contains(needle, ignoreCase = true) }
+                }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                    items(tvBox.sources, key = { it.id }) { source ->
-                        GlassSurface(shape = RoundedCornerShape(Theme.Radius.Control), tint = if (state.sourceId == source.id) Theme.Glass.SelectedFill else Theme.Glass.FieldFill) {
+                    items(displayedSources, key = { it.id }) { source ->
+                        GlassSurface(
+                            shape = RoundedCornerShape(Theme.Radius.Control),
+                            tint = if (state.sourceId == source.id) Theme.Glass.SelectedFill else Theme.Glass.FieldFill,
+                            style = CatalogGlassStyle.SCROLL,
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.heightIn(min = Theme.Size.Touch).hapticClickable(enabled = !state.importBusy) { tvBox.selectSource(source.id); state.selectSource(source.id) }.padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
                                     AppText(source.name, style = Theme.Type.Caption, color = if (state.sourceId == source.id) Theme.Colors.Accent else Theme.Colors.Secondary)
@@ -82,7 +106,7 @@ fun SourceImportPanel(repository: MovieRepository, state: HomeState, appearance:
                                         maxLines = Theme.Size.SingleLine)
                                 }
                                 if (managingSources && source.id != "local") {
-                                    IconAction("删除片源${source.name}", Theme.IconPaths.Trash, { pendingDeleteId = source.id }, tint = Theme.Colors.Accent, enabled = importEnabled)
+                                    IconAction("删除片源${source.name}", Theme.IconPaths.Trash, { pendingDeleteId = source.id }, tint = Theme.Colors.Danger, enabled = importEnabled)
                                 }
                             }
                         }
@@ -126,7 +150,17 @@ fun SourceImportPanel(repository: MovieRepository, state: HomeState, appearance:
                     AppText("检测接口与目录，不代表每部视频均可播放；导入新片源后可重新检测。", style = Theme.Type.Micro, color = Theme.Colors.Muted)
                 }
                 AppText("订阅链接 / 片源文本", style = Theme.Type.Label)
-                ImportField(state.importText, { state.importText = it }, "粘贴订阅 URL、JSON、M3U 或源文本", enabled = importEnabled, multiline = true)
+                ImportField(
+                    value = state.importText,
+                    onChange = { state.importText = it },
+                    label = "粘贴订阅 URL、JSON、M3U 或源文本",
+                    enabled = importEnabled,
+                    multiline = true,
+                    onPaste = {
+                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                        if (pasted.isNotEmpty()) state.importText = pasted
+                    },
+                )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                     ActionButton(if (state.importBusy) "正在导入…" else "导入文本", {
                         val text = state.importText.trim()
@@ -142,17 +176,37 @@ fun SourceImportPanel(repository: MovieRepository, state: HomeState, appearance:
             Box(Modifier.fillMaxWidth().height(Theme.Space.Hairline).background(Theme.Colors.Border))
             AppText("添加视频直链", style = Theme.Type.Label)
             ImportField(state.sourceTitle, { state.sourceTitle = it }, "片名", enabled = importEnabled)
-            ImportField(state.sourceUrl, { state.sourceUrl = it }, "视频地址（HTTP(S) · MP4 / M3U8）", enabled = importEnabled)
+            ImportField(
+                value = state.sourceUrl,
+                onChange = {
+                    state.sourceUrl = it
+                    directLinkError = null
+                },
+                label = "视频地址（HTTP(S) · MP4 / M3U8）",
+                enabled = importEnabled,
+                onPaste = {
+                    val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                    if (pasted.isNotEmpty()) {
+                        state.sourceUrl = pasted
+                        directLinkError = null
+                    }
+                },
+            )
+            directLinkError?.let { err ->
+                AppText(err, style = Theme.Type.Caption, color = Theme.Colors.Danger)
+            }
             ActionButton("添加并播放", {
                 val added = repository.addSource(state.sourceTitle, state.sourceUrl)
-                if (added == null) state.importMessage = "请输入有效的 HTTP(S) 视频地址"
-                else {
+                if (added == null) {
+                    directLinkError = "请输入有效的 HTTP(S) 视频地址"
+                } else {
+                    directLinkError = null
                     state.sourceTitle = ""
                     state.sourceUrl = ""
                     onOpenMovie(added, repository.history.find { it.movieId == added.id })
                 }
             }, Modifier.fillMaxWidth(), enabled = importEnabled && state.sourceUrl.isNotBlank())
-            AppText("预缓存与流量策略可在右上角「外观与设置 → 播放与习惯」中调节。", style = Theme.Type.Micro, color = Theme.Colors.Muted)
+            AppText("预缓存与流量策略可在「设置 → 网络与存储 → 在线播放」中调节。", style = Theme.Type.Micro, color = Theme.Colors.Muted)
         }
     val source = tvBox?.sources?.firstOrNull { it.id == pendingDeleteId && it.id != "local" }
     if (tvBox != null && (source != null || (confirmClearSources && networkSourceCount > 0))) {
@@ -192,11 +246,57 @@ private fun availabilityLabel(status: SourceAvailability): String = when (status
 }
 
 @Composable
-private fun ImportField(value: String, onChange: (String) -> Unit, label: String, enabled: Boolean, multiline: Boolean = false) {
+private fun ImportField(
+    value: String,
+    onChange: (String) -> Unit,
+    label: String,
+    enabled: Boolean,
+    multiline: Boolean = false,
+    placeholder: String? = null,
+    onPaste: (() -> Unit)? = null,
+) {
+    val fieldShape = RoundedCornerShape(16.dp)
     Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
-        AppText(label, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-        Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp)).background(Theme.Glass.FieldFill).padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium), contentAlignment = Alignment.CenterStart) {
-            BasicTextField(value, onChange, enabled = enabled, textStyle = Theme.Type.Body, cursorBrush = SolidColor(Theme.Colors.Accent), singleLine = !multiline, maxLines = if (multiline) Theme.Size.ImportTextLines else Theme.Size.SingleLine, modifier = Modifier.fillMaxWidth().semantics { contentDescription = label })
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            AppText(label, style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f))
+            if (onPaste != null && enabled) {
+                Box(
+                    Modifier.heightIn(min = 36.dp)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .hapticClickable(onClick = onPaste)
+                        .padding(horizontal = Theme.Space.Small),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText("粘贴", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                }
+            }
+        }
+        Box(
+            Modifier.fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .clip(fieldShape)
+                .background(Theme.Glass.FieldFill)
+                .border(Theme.Space.Hairline, Theme.Colors.Border, fieldShape)
+                .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+            contentAlignment = if (multiline) Alignment.TopStart else Alignment.CenterStart,
+        ) {
+            if (value.isEmpty() && !placeholder.isNullOrBlank()) {
+                AppText(placeholder, style = Theme.Type.Caption, color = Theme.Colors.Muted, maxLines = 1)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onChange,
+                enabled = enabled,
+                textStyle = Theme.Type.Body.copy(color = Theme.Colors.Text),
+                cursorBrush = SolidColor(Theme.Colors.Accent),
+                singleLine = !multiline,
+                maxLines = if (multiline) Theme.Size.ImportTextLines else Theme.Size.SingleLine,
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+            )
         }
     }
 }

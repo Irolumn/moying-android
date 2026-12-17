@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -1176,6 +1177,52 @@ internal object DanmakuSourceClient {
     }
 }
 
+/** 纯 Kotlin 弹幕播放时钟与稳定轨道分配器（100% JVM 可单测）：避免倍速抖动与飞行中途跳行。 */
+internal object DanmakuPlaybackClock {
+    fun advancePosition(anchorPosMillis: Long, elapsedWallMillis: Long, playbackSpeed: Float): Long {
+        val safeElapsed = elapsedWallMillis.coerceIn(0L, 1_200L)
+        val safeSpeed = playbackSpeed.takeIf { it.isFinite() }?.coerceIn(0.25f, 4f) ?: 1f
+        return anchorPosMillis + (safeElapsed * safeSpeed).toLong()
+    }
+}
+
+internal class DanmakuLaneState {
+    private val assignedLanes = LinkedHashMap<Long, Int>(64, 0.75f, true)
+
+    fun clear() = assignedLanes.clear()
+
+    fun assignScrollLane(
+        itemKey: Long,
+        preferredLane: Int,
+        laneCount: Int,
+        itemLeftX: Float,
+        laneRightEdges: FloatArray,
+    ): Int {
+        val safeCount = laneCount.coerceAtLeast(1)
+        val existing = assignedLanes[itemKey]
+        if (existing != null && existing in 0 until safeCount) {
+            return existing
+        }
+        val start = ((preferredLane % safeCount) + safeCount) % safeCount
+        var chosen = -1
+        for (offset in 0 until safeCount) {
+            val candidate = (start + offset) % safeCount
+            if (laneRightEdges[candidate] <= itemLeftX) {
+                chosen = candidate
+                break
+            }
+        }
+        if (chosen >= 0) {
+            assignedLanes[itemKey] = chosen
+            if (assignedLanes.size > 240) {
+                val oldest = assignedLanes.entries.iterator().next().key
+                assignedLanes.remove(oldest)
+            }
+        }
+        return chosen
+    }
+}
+
 /**
  * 纯 Jetpack Compose Canvas 弹幕叠加层（借鉴 open-ani/animeko 帧时钟机制）：
  * 仅在播放中且存在活跃弹幕时运行 60fps 帧同步，暂停/隐藏/减弱动画时自动释放 GPU 绘制。
@@ -1188,6 +1235,8 @@ internal fun DanmakuOverlay(
     isPlaying: Boolean,
     active: Boolean,
     modifier: Modifier = Modifier,
+    playbackSpeed: Float = 1f,
+    hasSubtitle: Boolean = false,
 ) {
     if (track == null || !config.enabled || track.items.isEmpty()) return
     val reducedMotion = LocalReducedMotion.current
@@ -1195,10 +1244,11 @@ internal fun DanmakuOverlay(
     val scrollDurationMs = (8_500L / config.speedMultiplier).toLong().coerceIn(3_500L, 14_000L)
     val blockWords = remember(config.blockKeywords) { config.parsedBlockWords }
 
-    // 在 500ms 播放器轮询之间用真实帧时钟平滑插值毫秒时间，让滚动弹幕丝滑无阶梯抖动。
+    // 在 500ms 播放器轮询之间按实际倍速平滑插值毫秒时间，杜绝倍速播放时的弹幕折返抖动。
     var anchorPos by remember(track) { mutableLongStateOf(positionMillis) }
     var anchorFrameNs by remember(track) { mutableLongStateOf(System.nanoTime()) }
     var renderTimeMillis by remember(track) { mutableLongStateOf(positionMillis) }
+    val latestSpeed by rememberUpdatedState(playbackSpeed)
 
     LaunchedEffect(positionMillis, isPlaying) {
         anchorPos = positionMillis
@@ -1213,8 +1263,8 @@ internal fun DanmakuOverlay(
         }
         while (true) {
             withFrameNanos { frameNs ->
-                val elapsedMs = ((frameNs - anchorFrameNs) / 1_000_000L).coerceIn(0L, 1_200L)
-                renderTimeMillis = anchorPos + elapsedMs
+                val elapsedMs = (frameNs - anchorFrameNs) / 1_000_000L
+                renderTimeMillis = DanmakuPlaybackClock.advancePosition(anchorPos, elapsedMs, latestSpeed)
             }
         }
     }
@@ -1233,10 +1283,11 @@ internal fun DanmakuOverlay(
         }
     }
 
-    val textSizePx = with(density) { config.fontSizeSp.dp.toPx() }
+    val textSizePx = with(density) { config.fontSizeSp.sp.toPx() }
     val strokePx = with(density) { 2.2.dp.toPx() }
     val rowPaddingPx = with(density) { 6.dp.toPx() }
     val topMarginPx = with(density) { 10.dp.toPx() }
+    val subtitleReservePx = with(density) { if (hasSubtitle) 64.dp.toPx() else 12.dp.toPx() }
 
     val layout = remember(track, scrollDurationMs, config.showTopBottom, blockWords, config.maxVisible, textSizePx) {
         DanmakuLayout(track.items, scrollDurationMs, config.showTopBottom, blockWords, config.maxVisible) { item ->
@@ -1257,7 +1308,7 @@ internal fun DanmakuOverlay(
             val native = canvas.nativeCanvas
             layout.forEachVisible(renderTimeMillis, size.width, laneCount) { item, lane, x ->
                 val baselineY = if (item.mode == DanmakuMode.BOTTOM) {
-                    val bottom = size.height - topMarginPx - lane * lineHeight - rowPaddingPx
+                    val bottom = size.height - subtitleReservePx - lane * lineHeight - rowPaddingPx
                     if (bottom < lineHeight) return@forEachVisible
                     bottom
                 } else {
@@ -1432,11 +1483,15 @@ internal fun DanmakuPanelContent(
                     }
 
                     if (candidates.isNotEmpty()) {
+                        val onMedia = LocalVideoBackdrop.current != null
+                        val cardFill = if (onMedia) VideoOverlayTokens.CardSurface else Theme.Glass.FieldFill
+                        val titleColor = if (onMedia) VideoOverlayTokens.TextPrimary else Theme.Colors.Text
+                        val subColor = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
                         var page by remember(candidates) { mutableIntStateOf(0) }
                         val pages = (candidates.size + 11) / 12
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             AppText("${candidates.size} 个结果 · ${page + 1}/$pages", style = Theme.Type.Micro,
-                                modifier = Modifier.weight(1f), color = Theme.Colors.Secondary)
+                                modifier = Modifier.weight(1f), color = subColor)
                             if (pages > 1) {
                                 PlayerChip("上一页", { page-- }, enabled = page > 0)
                                 PlayerChip("下一页", { page++ }, enabled = page + 1 < pages)
@@ -1445,14 +1500,14 @@ internal fun DanmakuPanelContent(
                         candidates.drop(page * 12).take(12).forEach { cand ->
                             Column(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(Theme.Radius.Control))
-                                    .background(Theme.Glass.FieldFill)
+                                    .background(cardFill)
                                     .hapticClickable(enabled = !searching) { onSelectCandidate(cand) }
                                     .padding(Theme.Space.Small),
                             ) {
                                 AppText(cand.episodeTitle, style = Theme.Type.Label, maxLines = 2,
-                                    color = if (track?.title == cand.displayLabel) Theme.Colors.Accent else Theme.Colors.Text)
+                                    color = if (track?.title == cand.displayLabel) Theme.Colors.Accent else titleColor)
                                 AppText("${cand.sourceBadge} · ${cand.animeTitle}", style = Theme.Type.Micro,
-                                    color = Theme.Colors.Secondary, maxLines = 2)
+                                    color = subColor, maxLines = 2)
                             }
                         }
                     }
@@ -1523,25 +1578,30 @@ private fun DanmakuTextField(
     lines: Int = 1,
     onValueChange: (String) -> Unit,
 ) {
+    val onMedia = LocalVideoBackdrop.current != null
     val inputShape = RoundedCornerShape(Theme.Radius.Control)
+    val fill = if (onMedia) VideoOverlayTokens.FieldFill else Theme.Glass.FieldFill
+    val borderColor = if (onMedia) VideoOverlayTokens.FieldBorder else Theme.Colors.Border
+    val textColor = if (onMedia) VideoOverlayTokens.TextPrimary else Theme.Colors.Text
+    val placeholderColor = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Muted
     Box(
         Modifier.fillMaxWidth()
             .heightIn(min = 40.dp)
             .clip(inputShape)
-            .background(Theme.Glass.FieldFill)
-            .border(Theme.Space.Hairline, Theme.Colors.Border, inputShape)
+            .background(fill)
+            .border(Theme.Space.Hairline, borderColor, inputShape)
             .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
         contentAlignment = Alignment.CenterStart,
     ) {
         if (value.isEmpty()) {
-            AppText(placeholder, style = Theme.Type.Caption, color = Theme.Colors.Muted, maxLines = 1)
+            AppText(placeholder, style = Theme.Type.Caption, color = placeholderColor, maxLines = 1)
         }
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
             singleLine = lines == 1,
             maxLines = lines,
-            textStyle = Theme.Type.Caption.copy(color = Theme.Colors.Text),
+            textStyle = Theme.Type.Caption.copy(color = textColor),
             cursorBrush = SolidColor(Theme.Colors.Accent),
             modifier = Modifier.fillMaxWidth(),
         )

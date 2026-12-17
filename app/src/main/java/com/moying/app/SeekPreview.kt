@@ -124,6 +124,7 @@ internal suspend fun extractPreview(
 internal fun SeekPreview(
     target: State<Long?>, key: String, url: String?, headers: Map<String, String>,
     duration: Long, modifier: Modifier,
+    currentPositionMillis: Long? = null,
 ) {
     val frames = remember(key, url) { android.util.LruCache<Long, Bitmap>(10) }
     val at = previewTime(target.value ?: return, duration)
@@ -139,6 +140,13 @@ internal fun SeekPreview(
             bitmap = it
         }
     }
+    val deltaLabel = currentPositionMillis?.let { cur ->
+        val delta = at - cur
+        if (kotlin.math.abs(delta) >= 1_000L) {
+            val sign = if (delta >= 0L) "+" else "−"
+            "  ($sign${formatTime(kotlin.math.abs(delta))})"
+        } else ""
+    }.orEmpty()
     val shape = RoundedCornerShape(14.dp)
     Column(modifier.clip(shape).background(Color(0xEB0A0D15))
         .border(1.dp, Color.White.copy(alpha = .28f), shape).padding(4.dp),
@@ -147,7 +155,7 @@ internal fun SeekPreview(
             Image(it.asImageBitmap(), null, Modifier.size(144.dp, 81.dp).clip(RoundedCornerShape(10.dp)),
                 contentScale = ContentScale.Fit)
         }
-        AppText(formatTime(at), Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+        AppText("${formatTime(at)}$deltaLabel", Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
             style = Theme.Type.NumericCaption, color = Color.White, maxLines = 1)
     }
 }

@@ -107,6 +107,7 @@ fun NavLiquidGlass(
         derivedStateOf { glassSampleScale(catalogBlurRadius(CatalogGlassStyle.BOTTOM_TABS, 0f, tuningState.value)) }
     }
     val light = LocalGlassLight.current
+    val lowPowerNav = LocalGlassPerformanceMode.current
     val backdrop = if (glassEnabled && usePageBackdrop) LocalPageBackdrop.current else null
     val ambient = if (glassEnabled) LocalAmbientBackdrop.current else null
     val feedback = LocalInteractionHaptics.current
@@ -361,10 +362,12 @@ fun NavLiquidGlass(
                 // The moving lens is part of the shell's coordinate mapping, so
                 // both read the page through a single blur and shader pass.
                 val sampleCapsule = Rect(capsule.topLeft * sampleRatio, capsule.bottomRight * sampleRatio)
+                val navLight = if (!lowPowerNav && tuning.highlight > 0f) quantizeGlassLight(light.value)
+                    else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY)
                 effect.update(size * sampleRatio, padding * sampleRatio, sampleCapsule, contact * sampleRatio, progress,
                     surfaceTint = Theme.NavGlass.Tint, releaseProgress = touchInteraction.releaseProgress,
                     tuning = tuning,
-                    lightDirection = if (tuning.highlight > 0f) light.value else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY))
+                    lightDirection = navLight)
                 val renderEffect = effect.effect
                 if (glassLayer.renderEffect !== renderEffect) glassLayer.renderEffect = renderEffect
                 val sampleOffset = Offset(padding + (inputBounds.left - origin.x) / sx,

@@ -72,17 +72,17 @@ internal fun FilmDetails(
         val record = repository.history.firstOrNull { it.movieId == movie.id }
         val reduced = LocalReducedMotion.current
         val entrance = remember { Animatable(if (reduced) 1f else 0f) }
-        LaunchedEffect(Unit) { entrance.animateTo(1f, tween(if (reduced) 0 else 230)) }
+        LaunchedEffect(Unit) { entrance.animateTo(1f, AppleMotion.floatSmooth(reduced)) }
         val tint = cinemaTint(movie.poster)
         val base = Theme.Colors.Background
         val shape = RoundedCornerShape(18.dp)
         Box(Modifier.fillMaxSize().background(base).pointerInput(Unit) {
             awaitPointerEventScope { while (true) awaitPointerEvent() }
-        }.safeDrawingPadding()) {
+        }) {
             Column(Modifier.fillMaxSize().graphicsLayer {
                 alpha = entrance.value
                 translationY = 16.dp.toPx() * (1f - entrance.value)
-            }.verticalScroll(rememberScrollState())) {
+            }.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
                 Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(tint, base)))) {
                     val artwork = movie.backdrop.ifBlank { movie.poster }
                     if (artwork.isNotBlank()) {
@@ -90,7 +90,7 @@ internal fun FilmDetails(
                         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                             0f to tint.copy(alpha = .55f), .45f to tint.copy(alpha = .22f), 1f to base)))
                     }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Spacer(Modifier.height(56.dp))
                         if (movie.poster.isNotBlank()) {
@@ -104,9 +104,16 @@ internal fun FilmDetails(
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(15.dp)) {
-                    AppText(listOf(movie.score.takeIf { it.isNotBlank() }?.let { "★ $it" }.orEmpty(),
-                        movie.year, movie.region, movie.genres, movie.status).filter { it.isNotBlank() }.joinToString("  ·  "),
-                        style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 2)
+                    val detailMeta = listOf(
+                        PosterBadgePolicy.displayPosterScore(movie.score).takeIf { it.isNotBlank() }?.let { "★ $it" }.orEmpty(),
+                        movie.year,
+                        movie.region,
+                        movie.genres,
+                        PosterBadgePolicy.displayPosterStatus(movie.status),
+                    ).filter { it.isNotBlank() }.joinToString("  ·  ")
+                    if (detailMeta.isNotBlank()) {
+                        AppText(detailMeta, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 2)
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val label = when {
                             failed -> "重新获取线路"
@@ -154,8 +161,15 @@ internal fun FilmDetails(
                     Spacer(Modifier.height(18.dp))
                 }
             }
-            Box(Modifier.padding(8.dp).clip(RoundedCornerShape(50)).background(Color(0x80070B10))) {
-                IconAction("返回", Theme.IconPaths.Back, goBack, tint = Color.White)
+            AmbientGlassSurface(
+                Modifier.statusBarsPadding().padding(12.dp),
+                shape = RoundedCornerShape(Theme.Radius.Pill),
+                tint = Color(0x66070B10),
+                style = CatalogGlassStyle.SCROLL,
+                pressDeformation = true,
+                pressTier = JellyPressTier.LIGHT,
+            ) {
+                IconAction("返回", Theme.IconPaths.Back, goBack, tint = Color.White, jelly = false)
             }
         }
     }

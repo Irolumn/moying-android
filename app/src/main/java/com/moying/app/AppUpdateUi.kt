@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -189,6 +192,8 @@ class AppUpdateController(
                 }
                 downloadedApk = apkFile
                 downloading = false
+                if (dialogRelease == null) dialogRelease = release
+                statusText = "v${release.versionName} 已校验就绪"
                 installReadyApk()
             } catch (cancelled: CancellationException) {
                 downloading = false
@@ -196,6 +201,7 @@ class AppUpdateController(
                 throw cancelled
             } catch (error: Exception) {
                 downloading = false
+                if (dialogRelease == null) dialogRelease = release
                 errorText = error.message ?: "下载失败，可尝试通过浏览器打开下载"
             }
         }
@@ -242,10 +248,14 @@ class AppUpdateController(
     }
 
     fun dismissDialog() {
-        if (downloading) return
+        val wasDownloading = downloading
         dialogRelease = null
-        errorText = null
-        needsInstallPermissionHint = false
+        if (wasDownloading) {
+            onToast("已转入后台下载，完成后自动提示安装")
+        } else {
+            errorText = null
+            needsInstallPermissionHint = false
+        }
     }
 }
 
@@ -301,11 +311,13 @@ internal fun AppUpdateSettingsSection(controller: AppUpdateController) {
                 color = Theme.Colors.Muted,
             )
             AppText("自定义加速前缀（可选）", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+            val mirrorShape = RoundedCornerShape(14.dp)
             Box(
                 Modifier.fillMaxWidth()
                     .heightIn(min = 44.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(mirrorShape)
                     .background(Theme.Glass.FieldFill)
+                    .border(Theme.Space.Hairline, Theme.Colors.Border, mirrorShape)
                     .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -355,7 +367,7 @@ internal fun AppUpdateDialogOverlay(
     modifier: Modifier = Modifier,
 ) {
     val release = controller.dialogRelease
-    BackHandler(enabled = release != null && !controller.downloading) { controller.dismissDialog() }
+    BackHandler(enabled = release != null) { controller.dismissDialog() }
     AnimatedVisibility(
         visible = release != null,
         modifier = modifier,
@@ -367,12 +379,14 @@ internal fun AppUpdateDialogOverlay(
         val info = release ?: return@AnimatedVisibility
         val scrimInteraction = remember { MutableInteractionSource() }
         val cardInteraction = remember { MutableInteractionSource() }
+        val dialogWash = Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.54f else 0.72f)
         Box(
             Modifier.fillMaxSize()
                 .background(Theme.Appearance.PanelScrim)
                 .clickable(interactionSource = scrimInteraction, indication = null) {
-                    if (!controller.downloading) controller.dismissDialog()
+                    controller.dismissDialog()
                 }
+                .safeDrawingPadding()
                 .padding(horizontal = Theme.Space.XLarge),
             contentAlignment = Alignment.Center,
         ) {
@@ -384,6 +398,7 @@ internal fun AppUpdateDialogOverlay(
                     shape = RoundedCornerShape(Theme.Appearance.PanelRadius),
                     lightResponse = false,
                     style = CatalogGlassStyle.OSHIN_PANEL,
+                    surfaceOverlay = { outline -> drawOutline(outline, dialogWash) },
                 ) {
                     Column(
                         Modifier.padding(Theme.Space.XLarge),
@@ -469,7 +484,10 @@ internal fun AppUpdateDialogOverlay(
 
                         when {
                             controller.downloading -> {
-                                ActionButton("取消下载", controller::cancelDownload, Modifier.fillMaxWidth(), primary = false)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                                    ActionButton("后台下载", controller::dismissDialog, Modifier.weight(1f), primary = false)
+                                    ActionButton("取消下载", controller::cancelDownload, Modifier.weight(1f), primary = false)
+                                }
                             }
                             controller.downloadedApk != null -> {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
@@ -487,10 +505,14 @@ internal fun AppUpdateDialogOverlay(
                                     controller::startDownload,
                                     Modifier.fillMaxWidth(),
                                 )
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                                    ActionButton("忽略此版", controller::ignoreCurrentRelease, Modifier.weight(1f), primary = false)
-                                    ActionButton("浏览器下载", controller::openReleaseInBrowser, Modifier.weight(1f), primary = false)
-                                    ActionButton("稍后", controller::dismissDialog, Modifier.weight(0.8f), primary = false)
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    UpdateSecondaryAction("忽略此版", controller::ignoreCurrentRelease)
+                                    UpdateSecondaryAction("浏览器下载", controller::openReleaseInBrowser)
+                                    UpdateSecondaryAction("稍后", controller::dismissDialog)
                                 }
                             }
                         }
@@ -498,5 +520,18 @@ internal fun AppUpdateDialogOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UpdateSecondaryAction(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 42.dp)
+            .clip(RoundedCornerShape(Theme.Radius.Pill))
+            .hapticClickable(onClick = onClick)
+            .padding(horizontal = Theme.Space.Medium),
+        contentAlignment = Alignment.Center,
+    ) {
+        AppText(label, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
     }
 }

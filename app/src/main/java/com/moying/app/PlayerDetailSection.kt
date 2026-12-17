@@ -68,11 +68,20 @@ internal fun PlayerDetailSection(
                             if (onManageCollections != null) PlayerChip("分组", onManageCollections, glass = true)
                             PlayerChip("换源", onOpenRoutes, glass = true)
                         }
-                        val metaLine = listOf(movie.year, movie.region, movie.genres).filter { it.isNotBlank() }.joinToString(" / ")
+                        val displayScore = PosterBadgePolicy.displayPosterScore(movie.score)?.let { "★ $it" }
+                        val displayStatus = PosterBadgePolicy.displayPosterStatus(movie.status)
+                        val metaLine = listOfNotNull(
+                            displayScore,
+                            displayStatus,
+                            movie.year.takeIf { it.isNotBlank() },
+                            movie.region.takeIf { it.isNotBlank() },
+                            movie.genres.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
                         if (metaLine.isNotBlank()) {
                             WallpaperText(metaLine, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                         }
-                        val routeLine = listOfNotNull(route.name, nextBufferLabel).joinToString(" · ")
+                        val cleanBuffer = nextBufferLabel?.takeUnless { it == "下一集等待预缓冲" }
+                        val routeLine = listOfNotNull(route.name.takeIf { it.isNotBlank() }, cleanBuffer).joinToString(" · ")
                         if (routeLine.isNotBlank()) {
                             WallpaperText(routeLine, style = Theme.Type.Caption, color = Theme.Colors.Muted)
                         }
@@ -144,8 +153,9 @@ internal fun PlayerDetailSection(
                     }
                 }
             }
-            if (movie.sourceCredit.isNotBlank()) item(key = "player-source-credit") {
-                PlayerDetailCaption(movie.sourceCredit, Modifier.padding(horizontal = Theme.Space.Small))
+            val cleanCredit = SourceCreditFormatter.formatForDisplay(movie.sourceCredit)
+            if (cleanCredit.isNotBlank()) item(key = "player-source-credit") {
+                PlayerDetailCaption(cleanCredit, Modifier.padding(horizontal = Theme.Space.Small))
             }
         }
     }

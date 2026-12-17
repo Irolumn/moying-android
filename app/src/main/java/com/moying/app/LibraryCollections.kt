@@ -18,7 +18,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -279,16 +281,20 @@ internal fun LibraryCollectionPickerOverlay(
     ) {
         val target = movie ?: displayed ?: return@AnimatedVisibility
         val snap = store.snapshot
+        val explicitStatus = store.explicitStatus(target.id)
         val currentStatus = store.effectiveStatus(target, history, repository.journal.highestEpisode(target.id))
         var newFolderName by remember(target.id) { mutableStateOf("") }
         val scrimInteraction = remember { MutableInteractionSource() }
         val cardInteraction = remember { MutableInteractionSource() }
         val shape = RoundedCornerShape(Theme.Appearance.PanelRadius)
+        val wash = if (Theme.isDark) Color(0xFF141822).copy(alpha = 0.34f) else Color(0xFFFAFAFA).copy(alpha = 0.50f)
         Box(
             Modifier.fillMaxSize()
                 .background(Theme.Appearance.PanelScrim)
                 .clickable(interactionSource = scrimInteraction, indication = null, onClick = onDismiss)
-                .padding(horizontal = Theme.Space.XLarge),
+                .safeDrawingPadding()
+                .imePadding()
+                .padding(horizontal = Theme.Space.XLarge, vertical = Theme.Space.Large),
             contentAlignment = Alignment.Center,
         ) {
             CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
@@ -298,6 +304,7 @@ internal fun LibraryCollectionPickerOverlay(
                     shape = shape,
                     lightResponse = false,
                     style = CatalogGlassStyle.OSHIN_PANEL,
+                    surfaceOverlay = { outline -> drawOutline(outline, wash) },
                 ) {
                     Column(
                         Modifier.fillMaxWidth()
@@ -313,7 +320,26 @@ internal fun LibraryCollectionPickerOverlay(
                             }
                             IconAction("关闭分组面板", Theme.IconPaths.Close, onDismiss)
                         }
-                        AppText("观影状态", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            AppText(
+                                if (explicitStatus != null) "观影状态（已手动指定）" else "观影状态（自动推断）",
+                                style = Theme.Type.Label,
+                                color = Theme.Colors.Secondary,
+                            )
+                            if (explicitStatus != null) {
+                                AppText(
+                                    "恢复自动",
+                                    style = Theme.Type.Caption,
+                                    color = Theme.Colors.Accent,
+                                    modifier = Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                                        .hapticClickable {
+                                            store.setWatchStatus(target.id, null)
+                                            onNotice("已恢复自动推断观影状态")
+                                        }
+                                        .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
+                                )
+                            }
+                        }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                             WatchStatusGroup.entries.forEach { group ->
                                 val active = currentStatus == group
@@ -346,7 +372,7 @@ internal fun LibraryCollectionPickerOverlay(
                                         text = if (included) "✓ ${col.name}" else col.name,
                                         selected = included,
                                         onClick = {
-                                            if (!repository.isFavorite(target.id)) {
+                                            if (!included && !repository.isFavorite(target.id)) {
                                                 repository.setFavorite(target, true)
                                             }
                                             val added = store.toggleMovieInCollection(col.id, target.id)
@@ -392,12 +418,111 @@ internal fun LibraryCollectionPickerOverlay(
                                         store.toggleMovieInCollection(created.id, target.id)
                                         newFolderName = ""
                                         onNotice("已创建并加入「${created.name}」")
+                                    } else if (snap.collections.size >= LibraryCollectionsLogic.MaxCustomCollections) {
+                                        onNotice("最多可创建 ${LibraryCollectionsLogic.MaxCustomCollections} 个自定义收藏夹")
                                     } else {
                                         onNotice("请输入不重复的收藏夹名称")
                                     }
                                 },
                                 enabled = newFolderName.isNotBlank(),
                             )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 根级悬浮液态玻璃收藏夹新建/重命名弹窗：位于底栏之上、完整覆盖状态栏、响应返回键并拦截空白点击穿透。 */
+@Composable
+internal fun CollectionEditorOverlay(
+    visible: Boolean,
+    editingCollection: CustomCollection?,
+    store: LibraryCollectionsStore,
+    appearance: AppAppearanceState,
+    reducedMotion: Boolean,
+    onDismiss: () -> Unit,
+    onSaved: (createdId: String?) -> Unit,
+    onNotice: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BackHandler(enabled = visible, onBack = onDismiss)
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
+        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+    ) {
+        var draft by remember(editingCollection?.id, visible) { mutableStateOf(editingCollection?.name.orEmpty()) }
+        val title = if (editingCollection != null) "重命名收藏夹" else "新建收藏夹"
+        val dialogShape = RoundedCornerShape(Theme.Appearance.PanelRadius)
+        val scrimInteraction = remember { MutableInteractionSource() }
+        val cardInteraction = remember { MutableInteractionSource() }
+        val wash = if (Theme.isDark) Color(0xFF141822).copy(alpha = 0.36f) else Color(0xFFFAFAFA).copy(alpha = 0.52f)
+        Box(
+            Modifier.fillMaxSize()
+                .background(Theme.Appearance.PanelScrim)
+                .clickable(interactionSource = scrimInteraction, indication = null, onClick = onDismiss)
+                .safeDrawingPadding()
+                .imePadding()
+                .padding(horizontal = Theme.Space.XXLarge),
+            contentAlignment = Alignment.Center,
+        ) {
+            CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
+                AmbientGlassSurface(
+                    Modifier.widthIn(max = 380.dp).fillMaxWidth()
+                        .clickable(interactionSource = cardInteraction, indication = null) {},
+                    shape = dialogShape,
+                    lightResponse = false,
+                    style = CatalogGlassStyle.OSHIN_PANEL,
+                    surfaceOverlay = { outline -> drawOutline(outline, wash) },
+                ) {
+                    Column(Modifier.padding(Theme.Space.XLarge), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
+                        AppText(title, style = Theme.Type.Section)
+                        val inputShape = RoundedCornerShape(Theme.Radius.Control)
+                        Box(
+                            Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                                .clip(inputShape)
+                                .background(Theme.Glass.FieldFill)
+                                .border(Theme.Space.Hairline, Theme.Colors.Border, inputShape)
+                                .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (draft.isEmpty()) {
+                                AppText("输入收藏夹名称（如：经典必看）", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                            }
+                            BasicTextField(
+                                value = draft,
+                                onValueChange = { draft = it.take(LibraryCollectionsLogic.MaxCollectionNameLength) },
+                                singleLine = true,
+                                textStyle = Theme.Type.Body.copy(color = Theme.Colors.Text),
+                                cursorBrush = SolidColor(Theme.Colors.Accent),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                            ActionButton("取消", onDismiss, Modifier.weight(1f), primary = false)
+                            ActionButton(if (editingCollection != null) "保存" else "创建", {
+                                if (editingCollection != null) {
+                                    if (store.renameCollection(editingCollection.id, draft)) {
+                                        onNotice("已重命名为「${draft.trim()}」")
+                                        onSaved(null)
+                                    } else {
+                                        onNotice("名称无效或已存在")
+                                    }
+                                } else {
+                                    val created = store.createCollection(draft)
+                                    if (created != null) {
+                                        onNotice("已创建收藏夹「${created.name}」")
+                                        onSaved(created.id)
+                                    } else if (store.snapshot.collections.size >= LibraryCollectionsLogic.MaxCustomCollections) {
+                                        onNotice("最多可创建 ${LibraryCollectionsLogic.MaxCustomCollections} 个自定义收藏夹")
+                                    } else {
+                                        onNotice("名称无效或已存在")
+                                    }
+                                }
+                            }, Modifier.weight(1f), enabled = draft.isNotBlank())
                         }
                     }
                 }

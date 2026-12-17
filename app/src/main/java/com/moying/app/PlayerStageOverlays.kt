@@ -11,6 +11,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -31,9 +34,12 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,12 +120,12 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
         if (active && autoSwitching && onCancelAutoSwitch != null) {
             ActionButton("取消自动换源", onCancelAutoSwitch, primary = false)
         }
-        if (active && error != null && !autoSwitching) {
+        if (active && (error != null || (currentUrl.isBlank() && !resolving)) && !autoSwitching) {
             Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                 ActionButton("重试", onRetry)
                 ActionButton("换源", onSwitchSource, primary = false)
             }
-            if (resolutionError == null && currentUrl.isNotBlank()) {
+            if (error != null && resolutionError == null && currentUrl.isNotBlank()) {
                 val fallbackEngine = if (currentEngine == PlaybackEngine.MEDIA3) {
                     PlaybackEngine.SYSTEM
                 } else PlaybackEngine.MEDIA3
@@ -159,9 +165,12 @@ internal fun BoxScope.PlayerTopStageBadges(
         EngineStatusCapsule(engineStatusLabel)
     }
     // 已连接电视投屏时在画面左上角显示常驻轻巧玻璃状态胶囊，点按可随时打开遥控面板。
+    val castBadgeInset = if (fullscreen) {
+        Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Start))
+    } else Modifier
     AnimatedVisibility(
         visible = active && !pipMode && !heroOpeningActive && castDevice != null && (!fullscreen || !playbackControlsVisible),
-        modifier = Modifier.align(Alignment.TopStart).padding(Theme.Space.Medium),
+        modifier = Modifier.align(Alignment.TopStart).then(castBadgeInset).padding(Theme.Space.Medium),
         enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
         exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
     ) {
@@ -296,47 +305,28 @@ internal fun BoxScope.PlayerFullscreenTopBar(
         exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
             slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { -it / 2 },
     ) {
-        val titleInsets = if (landscape) WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.End)
-            else WindowInsets.displayCutout
         val titleStart = if (landscape) fullscreenBackStartPadding(cutoutTop) else Theme.Space.XSmall
-        Box(
+        val topBarBlocker = remember { MutableInteractionSource() }
+        val safeInsets = if (landscape) WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.End)
+            else WindowInsets.displayCutout
+        Row(
             Modifier.fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.44f),
+                        0f to Color.Black.copy(alpha = 0.48f),
                         1f to Color.Transparent,
                     ),
                 )
-                .padding(top = Theme.Space.XSmall, bottom = Theme.Space.Small),
+                .clickable(interactionSource = topBarBlocker, indication = null, onClick = {})
+                .windowInsetsPadding(safeInsets)
+                .padding(start = titleStart, end = Theme.Space.Medium, top = Theme.Space.XSmall, bottom = Theme.Space.Small)
+                .height(Theme.Size.Touch),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
         ) {
-            PlayerStatusBar(
-                modifier = Modifier.windowInsetsPadding(WindowInsets.displayCutout)
-                    .height(Theme.Size.Touch).padding(horizontal = Theme.Space.Page),
-                trailingActions = if (landscape) {
-                    {
-                        if (onToggleFavorite != null) {
-                            FavoriteButton(isFavorite, onToggleFavorite, title = movieTitle)
-                        }
-                        if (onOpenBookmarks != null) {
-                            PlayerChip(if (bookmarkCount > 0) "书签 $bookmarkCount" else "书签", onOpenBookmarks, selected = bookmarkCount > 0)
-                        }
-                        PlayerChip("投屏", onOpenCast, selected = castActive)
-                        PlayerChip(scaleModeLabel, onCycleScale)
-                        if (onOpenSleepTimer != null) {
-                            PlayerChip(
-                                sleepTimerLabel ?: "定时",
-                                onOpenSleepTimer,
-                                selected = sleepTimerLabel != null,
-                            )
-                        }
-                    }
-                } else null,
-            )
+            // 左侧：返回 + 跑马灯标题 + 内核徽标（自适应占据剩余宽度，竖屏全屏不再死限 42% 截断标题）。
             Row(
-                Modifier.windowInsetsPadding(titleInsets)
-                    .padding(start = titleStart)
-                    .fillMaxWidth(Theme.Size.PlayerTitleFraction)
-                    .height(Theme.Size.Touch),
+                Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconAction(
@@ -356,6 +346,30 @@ internal fun BoxScope.PlayerFullscreenTopBar(
                 Spacer(Modifier.width(Theme.Space.XSmall))
                 EngineStatusCapsule(engineStatusLabel, glass = false)
             }
+            // 右侧：横屏快捷胶囊 + 紧凑系统时间与电量，绝不与标题或时钟发生重叠遮挡。
+            if (landscape) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (onToggleFavorite != null) {
+                        FavoriteButton(isFavorite, onToggleFavorite, title = movieTitle)
+                    }
+                    if (onOpenBookmarks != null) {
+                        PlayerChip(if (bookmarkCount > 0) "书签 $bookmarkCount" else "书签", onOpenBookmarks, selected = bookmarkCount > 0)
+                    }
+                    PlayerChip("投屏", onOpenCast, selected = castActive)
+                    PlayerChip(scaleModeLabel, onCycleScale)
+                    if (onOpenSleepTimer != null) {
+                        PlayerChip(
+                            sleepTimerLabel ?: "定时",
+                            onOpenSleepTimer,
+                            selected = sleepTimerLabel != null,
+                        )
+                    }
+                }
+            }
+            PlayerStatusCompactCluster()
         }
     }
 }
@@ -406,8 +420,10 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
             slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 },
     ) {
         val dockShape = RoundedCornerShape(26.dp)
+        val dockBlocker = remember { MutableInteractionSource() }
         GlassSurface(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth()
+                .clickable(interactionSource = dockBlocker, indication = null, onClick = {}),
             shape = dockShape,
             tint = Theme.Glass.VideoGlassTint,
             lightResponse = false,
@@ -584,17 +600,25 @@ internal fun BoxScope.PlayerSpeedPickerOverlay(
         exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
             scaleOut(targetScale = 0.94f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)),
     ) {
+        val pickerBlocker = remember { MutableInteractionSource() }
         GlassSurface(
+            Modifier.padding(start = Theme.Space.Small)
+                .widthIn(max = 360.dp)
+                .clickable(interactionSource = pickerBlocker, indication = null, onClick = {}),
             shape = RoundedCornerShape(Theme.Radius.Pill),
             tint = Theme.Glass.VideoGlassTint,
             style = CatalogGlassStyle.OSHIN_CONTROL,
         ) {
             Row(
-                Modifier.height(Theme.Size.PlayerControlsRow).padding(horizontal = Theme.Space.Small),
+                Modifier.height(Theme.Size.PlayerControlsRow)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = Theme.Space.Small),
                 horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Playback.Speeds.forEach { speed ->
-                    PlayerChip("${speed}×", { onSelectSpeed(speed) }, currentSpeed == speed)
+                    val label = if (speed % 1f == 0f) "${speed.toInt()}×" else "${speed}×"
+                    PlayerChip(label, { onSelectSpeed(speed) }, kotlin.math.abs(currentSpeed - speed) < 0.01f)
                 }
             }
         }

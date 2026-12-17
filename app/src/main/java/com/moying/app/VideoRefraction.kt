@@ -59,6 +59,7 @@ internal interface VideoRefractionRenderer {
         releaseProgress: Float = 0f,
         tuning: GlassTuning = GlassTuning.Default,
         lightDirection: Offset = Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY),
+        externalHighlight: Boolean = false,
     ): Boolean
 
     /** 输入：无；输出：释放显示列表及旧帧引用，不回收 PixelCopy 仍可能使用的位图。 */
@@ -93,6 +94,7 @@ private class Api33VideoRefractionRenderer(private val density: Float, private v
     private var previousTuning = GlassTuning.Default
     private var previousLight = Offset.Unspecified
     private var previousDark: Boolean? = null
+    private var previousExternalHighlight: Boolean? = null
     private var disposed = false
 
     override fun draw(
@@ -107,6 +109,7 @@ private class Api33VideoRefractionRenderer(private val density: Float, private v
         releaseProgress: Float,
         tuning: GlassTuning,
         lightDirection: Offset,
+        externalHighlight: Boolean,
     ): Boolean {
         if (disposed || !canvas.isHardwareAccelerated || size.width <= 0f || size.height <= 0f ||
             glassBounds.width <= 0f || glassBounds.height <= 0f
@@ -149,12 +152,13 @@ private class Api33VideoRefractionRenderer(private val density: Float, private v
             }
             val currentDark = Theme.isDark
             if (previousSize != size || previousTouch != touch || previousPress != press || previousRelease != releaseProgress || previousTint != tint ||
-                previousRadii?.contentEquals(cornerRadii) != true || previousTuning != tuning || previousLight != lightDirection || previousDark != currentDark
+                previousRadii?.contentEquals(cornerRadii) != true || previousTuning != tuning || previousLight != lightDirection ||
+                previousDark != currentDark || previousExternalHighlight != externalHighlight
             ) {
                 // 同一 binder、Shader 和模糊链；播放器没有导航选择胶囊，其余光学参数完全复用。
                 bindNavigationGlassUniforms(shader, density, size, padding, Rect.Zero, touch, press,
                     cornerRadii, selectionLens = false, surfaceTint = tint, releaseProgress = releaseProgress, style = style,
-                    tuning = tuning, lightDirection = lightDirection)
+                    tuning = tuning, lightDirection = lightDirection, externalHighlight = externalHighlight)
                 val blurRadius = catalogBlurRadius(style, press, tuning)
                 if (blurRadius != previousBlurRadius) {
                     blur = createNavigationGlassBlur(density, style, press, tuning)
@@ -169,6 +173,7 @@ private class Api33VideoRefractionRenderer(private val density: Float, private v
                 previousTuning = tuning
                 previousLight = lightDirection
                 previousDark = currentDark
+                previousExternalHighlight = externalHighlight
                 previousRadii = cornerRadii.copyOf()
             }
             val checkpoint = canvas.save()

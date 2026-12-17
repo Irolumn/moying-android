@@ -746,6 +746,10 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         synchronized(this) { Snapshot.withMutableSnapshot { revisionState.intValue++ } }
     }
 
+    fun addExternalMediaUri(title: String, uri: String): Movie? = local.addExternalMediaUri(title, uri)?.also {
+        synchronized(this) { Snapshot.withMutableSnapshot { revisionState.intValue++ } }
+    }
+
     /** 最多并发三个站点查询，同名且年份不冲突才视为候选，不更改当前片源。 */
     override suspend fun findAlternatives(movieId: String, onMatches: (List<Movie>) -> Unit): Unit = duringLookup {
         synchronized(this) { alternateIds.clear() }

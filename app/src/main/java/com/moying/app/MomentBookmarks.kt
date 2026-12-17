@@ -3,6 +3,7 @@ package com.moying.app
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -187,7 +189,10 @@ internal class MomentBookmarksStore private constructor(context: Context) {
     @Synchronized
     fun deleteBookmark(id: String) {
         val target = bookmarks.firstOrNull { it.id == id } ?: return
-        if (target.thumbnailPath.isNotBlank()) runCatching { File(target.thumbnailPath).delete() }
+        if (target.thumbnailPath.isNotBlank()) {
+            MomentThumbCache.evict(target.thumbnailPath)
+            runCatching { File(target.thumbnailPath).delete() }
+        }
         commit(bookmarks.filterNot { it.id == id })
     }
 
@@ -229,25 +234,30 @@ internal fun ColumnScope.MomentBookmarksPanelContent(
         }
     }
 
+    val onMedia = LocalVideoBackdrop.current != null
+    val fieldFill = if (onMedia) VideoOverlayTokens.FieldFill else Theme.Glass.FieldFill
+    val fieldBorder = if (onMedia) VideoOverlayTokens.FieldBorder else Theme.Colors.Border
+    val primaryText = if (onMedia) VideoOverlayTokens.TextPrimary else Theme.Colors.Text
+    val secondaryText = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
     Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
         val inputShape = RoundedCornerShape(Theme.Radius.Control)
         Box(
             Modifier.fillMaxWidth()
                 .heightIn(min = 40.dp)
                 .clip(inputShape)
-                .background(Theme.Glass.FieldFill)
-                .border(Theme.Space.Hairline, Theme.Colors.Border, inputShape)
+                .background(fieldFill)
+                .border(Theme.Space.Hairline, fieldBorder, inputShape)
                 .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
             contentAlignment = Alignment.CenterStart,
         ) {
             if (noteDraft.isEmpty()) {
-                AppText("给这个瞬间加个备注（可选，如：高能台词）", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                AppText("给这个瞬间加个备注（可选，如：高能台词）", style = Theme.Type.Caption, color = secondaryText)
             }
             BasicTextField(
                 value = noteDraft,
                 onValueChange = { noteDraft = it.take(MomentBookmarksLogic.MaxNoteLength) },
                 singleLine = true,
-                textStyle = Theme.Type.Caption.copy(color = Theme.Colors.Text),
+                textStyle = Theme.Type.Caption.copy(color = primaryText),
                 cursorBrush = SolidColor(Theme.Colors.Accent),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -292,6 +302,13 @@ internal fun ColumnScope.MomentBookmarksPanelContent(
     }
 }
 
+private object MomentThumbCache {
+    private val cache = LruCache<String, ImageBitmap>(32)
+    fun get(path: String): ImageBitmap? = cache.get(path)
+    fun put(path: String, bmp: ImageBitmap) { cache.put(path, bmp) }
+    fun evict(path: String) { cache.remove(path) }
+}
+
 @Composable
 private fun MomentBookmarkRow(
     item: MomentBookmark,
@@ -299,20 +316,32 @@ private fun MomentBookmarkRow(
     onJump: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val thumb by produceState<Bitmap?>(null, item.thumbnailPath) {
-        value = if (item.thumbnailPath.isNotBlank()) {
-            withContext(Dispatchers.IO) {
-                val f = File(item.thumbnailPath)
-                if (f.isFile && f.length() > 0L) runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull() else null
-            }
-        } else null
+    val thumb by produceState<ImageBitmap?>(
+        initialValue = item.thumbnailPath.takeIf { it.isNotBlank() }?.let(MomentThumbCache::get),
+        item.thumbnailPath,
+    ) {
+        if (value != null || item.thumbnailPath.isBlank()) return@produceState
+        val decoded = withContext(Dispatchers.IO) {
+            val f = File(item.thumbnailPath)
+            if (f.isFile && f.length() > 0L) runCatching { BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() }.getOrNull() else null
+        }
+        if (decoded != null) {
+            MomentThumbCache.put(item.thumbnailPath, decoded)
+            value = decoded
+        }
     }
+    val onMedia = LocalVideoBackdrop.current != null
+    val rowBg = if (onMedia) VideoOverlayTokens.CardSurface else Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.34f else 0.48f)
+    val rowBorder = if (onMedia) VideoOverlayTokens.FieldBorder else Theme.Glass.RimLight
+    val primaryText = if (onMedia) VideoOverlayTokens.TextPrimary else Theme.Colors.Text
+    val secondaryText = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
+    val dangerTint = if (onMedia) VideoOverlayTokens.Danger else Theme.Colors.Danger
     val rowShape = RoundedCornerShape(14.dp)
     Row(
         Modifier.fillMaxWidth()
             .clip(rowShape)
-            .background(Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.34f else 0.48f))
-            .border(Theme.Space.Hairline, Theme.Glass.RimLight, rowShape)
+            .background(rowBg)
+            .border(Theme.Space.Hairline, rowBorder, rowShape)
             .hapticClickable(onClick = onJump)
             .padding(Theme.Space.Small),
         verticalAlignment = Alignment.CenterVertically,
@@ -326,7 +355,7 @@ private fun MomentBookmarkRow(
         ) {
             if (thumb != null) {
                 Image(
-                    thumb!!.asImageBitmap(),
+                    thumb!!,
                     contentDescription = item.note.ifBlank { item.episodeName },
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
@@ -346,21 +375,21 @@ private fun MomentBookmarkRow(
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (showMovieTitle && item.movieTitle.isNotBlank()) {
-                AppText(item.movieTitle, style = Theme.Type.Caption, color = Theme.Colors.Text, maxLines = 1)
+                AppText(item.movieTitle, style = Theme.Type.Caption, color = primaryText, maxLines = 1)
             }
             AppText(
                 item.note.ifBlank { "${item.episodeName} · ${formatTime(item.positionMillis)}" },
                 style = Theme.Type.Label,
-                color = Theme.Colors.Text,
+                color = primaryText,
                 maxLines = 2,
             )
             AppText(
                 "${item.episodeName} · ${formatTime(item.positionMillis)}",
                 style = Theme.Type.NumericMicro,
-                color = Theme.Colors.Secondary,
+                color = secondaryText,
                 maxLines = 1,
             )
         }
-        IconAction("删除书签", Theme.IconPaths.Trash, onDelete, tint = Theme.Colors.Secondary)
+        IconAction("删除书签", Theme.IconPaths.Trash, onDelete, tint = dangerTint)
     }
 }

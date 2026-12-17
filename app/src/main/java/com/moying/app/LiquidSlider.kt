@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
@@ -96,6 +97,7 @@ fun LiquidSlider(
     markerFractions: List<Float> = emptyList(),
     showTimeBubble: Boolean = false,
     skin: SliderSkin = Theme.effectiveSliderSkin,
+    animateFlow: Boolean = false,
 ) {
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
@@ -162,6 +164,7 @@ fun LiquidSlider(
     val thumbSprite = if (useAnimatedSkin) rememberSliderThumbSprite(resolvedSkin) else null
     var flowSeconds by remember(resolvedSkin, enabled, reducedMotion) { mutableFloatStateOf(0f) }
     val runFlow = enabled && !reducedMotion && LocalPageActive.current &&
+        (animateFlow || tracking) &&
         androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(resolvedSkin, runFlow) {
         if (!runFlow) {
@@ -173,7 +176,7 @@ fun LiquidSlider(
         while (true) {
             val now = withFrameNanos { it }
             if (startNanos == 0L) startNanos = now
-            if (now - lastPublish >= 33_000_000L) {
+            if (now - lastPublish >= 50_000_000L) {
                 lastPublish = now
                 flowSeconds = (now - startNanos) / 1_000_000_000f
             }
@@ -203,6 +206,7 @@ fun LiquidSlider(
     BoxWithConstraints(
         contentAlignment = AbsoluteAlignment.TopLeft,
         modifier = modifier.fillMaxWidth().height(Theme.Size.SeekHeight)
+            .systemGestureExclusion()
             .semantics {
                 val value = (duration.coerceAtLeast(Playback.Start).toDouble() * targetFraction).roundToLong()
                 contentDescription = contentLabel

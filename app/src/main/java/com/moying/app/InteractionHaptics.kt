@@ -94,14 +94,12 @@ private fun Modifier.hapticClickableInternal(
         }
         if (pressed) {
             pressedAt = SystemClock.uptimeMillis()
-            launch { scaleXAnim.animateTo(Theme.Motion.ButtonPressedScaleX, spring(dampingRatio = 0.60f, stiffness = 920f)) }
-            launch { scaleYAnim.animateTo(Theme.Motion.ButtonPressedScaleY, spring(dampingRatio = 0.56f, stiffness = 920f)) }
+            // 统一克制等比微沉（0.975x），避免长条列表卡与按钮出现诡异的横向压扁形变。
+            launch { scaleXAnim.animateTo(0.975f, spring(dampingRatio = 0.78f, stiffness = 860f)) }
+            launch { scaleYAnim.animateTo(0.975f, spring(dampingRatio = 0.78f, stiffness = 860f)) }
         } else if (pressedAt != 0L) {
-            val quickTap = (SystemClock.uptimeMillis() - pressedAt) < 110L
-            val vx = if (quickTap) -0.68f else scaleXAnim.velocity
-            val vy = if (quickTap) 1.08f else scaleYAnim.velocity
-            launch { scaleXAnim.animateTo(1f, spring(dampingRatio = 0.54f, stiffness = 400f), initialVelocity = vx) }
-            launch { scaleYAnim.animateTo(1f, spring(dampingRatio = 0.60f, stiffness = 360f), initialVelocity = vy) }
+            launch { scaleXAnim.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 440f)) }
+            launch { scaleYAnim.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 440f)) }
         }
     }
     return clickModifier.graphicsLayer {
@@ -110,30 +108,42 @@ private fun Modifier.hapticClickableInternal(
     }
 }
 
+/** 独立分通道触觉节流器（纯函数逻辑，便于单测），避免前序 tap() 吞掉后续 detent()/confirm()。 */
+internal class HapticThrottleState {
+    private val lastByChannel = LongArray(5) { Long.MIN_VALUE }
+
+    fun tryAcquire(channel: Int, nowMillis: Long, minimumIntervalMillis: Long): Boolean {
+        val prev = lastByChannel[channel]
+        if (prev != Long.MIN_VALUE && nowMillis - prev < minimumIntervalMillis) return false
+        lastByChannel[channel] = nowMillis
+        return true
+    }
+}
+
 class InteractionHaptics internal constructor(private val view: View?) {
-    private var lastFeedbackAt = Long.MIN_VALUE
+    private val throttle = HapticThrottleState()
 
     /** 输入：一次有效按键；输出：短促点击触感，不强制打开已被用户关闭的系统触感。 */
-    fun tap() = pulse(HapticFeedbackConstantsCompat.VIRTUAL_KEY, InteractionHapticTiming.TapMillis)
+    fun tap() = pulse(0, HapticFeedbackConstantsCompat.VIRTUAL_KEY, InteractionHapticTiming.TapMillis)
 
     /** 输入：跨过一个离散选项；输出：轻刻度，兼容旧系统的 CLOCK_TICK。 */
-    fun detent() = pulse(HapticFeedbackConstantsCompat.SEGMENT_TICK, InteractionHapticTiming.DetentMillis)
+    fun detent() = pulse(1, HapticFeedbackConstantsCompat.SEGMENT_TICK, InteractionHapticTiming.DetentMillis)
 
-    /** 输入：松手吸附并确认新选项；输出：确认触感，距最后刻度太近则合并。 */
-    fun confirm() = pulse(HapticFeedbackConstantsCompat.CONFIRM, InteractionHapticTiming.ConfirmMillis)
+    /** 输入：松手吸附并确认新选项；输出：确认触感，独立通道不被 tap 吞掉。 */
+    fun confirm() = pulse(2, HapticFeedbackConstantsCompat.CONFIRM, InteractionHapticTiming.ConfirmMillis)
 
     /** 输入：一次手势首次到达阻尼边界；输出：轻触边界，不使用失败/长按重震。 */
-    fun boundary() = pulse(HapticFeedbackConstantsCompat.CLOCK_TICK, InteractionHapticTiming.BoundaryMillis)
+    fun boundary() = pulse(3, HapticFeedbackConstantsCompat.CLOCK_TICK, InteractionHapticTiming.BoundaryMillis)
 
     /** 输入：长按三倍速已生效；输出：一次长按确认触感，遵守系统触感设置。 */
-    fun hold() = pulse(HapticFeedbackConstantsCompat.LONG_PRESS, InteractionHapticTiming.HoldMillis)
+    fun hold() = pulse(4, HapticFeedbackConstantsCompat.LONG_PRESS, InteractionHapticTiming.HoldMillis)
 
-    private fun pulse(feedback: Int, minimumInterval: Long) {
+    private fun pulse(channel: Int, feedback: Int, minimumInterval: Long) {
         val target = view ?: return
         if (!target.isAttachedToWindow || !target.hasWindowFocus() || !target.isHapticFeedbackEnabled) return
         val now = SystemClock.uptimeMillis()
-        if (lastFeedbackAt != Long.MIN_VALUE && now - lastFeedbackAt < minimumInterval) return
-        if (runCatching { ViewCompat.performHapticFeedback(target, feedback) }.getOrDefault(false)) lastFeedbackAt = now
+        if (!throttle.tryAcquire(channel, now, minimumInterval)) return
+        runCatching { ViewCompat.performHapticFeedback(target, feedback) }
     }
 }
 

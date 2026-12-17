@@ -59,7 +59,10 @@ val prepareMihomoCore by tasks.registering {
     outputs.file(outFile)
     doLast {
         val target = outFile.get().asFile
-        val profileKey = overlays.joinToString("") { sha256Of(profile.file(it).asFile).take(12) }
+        val profileKey = overlays.joinToString("") { overlay ->
+            val normalized = profile.file(overlay).asFile.readText().replace("\r\n", "\n").toByteArray(Charsets.UTF_8)
+            MessageDigest.getInstance("SHA-256").digest(normalized).joinToString("") { "%02x".format(it) }.take(12)
+        }
         val cached = cache.resolve("arm64-v8a-$profileKey-$flClashElfSha256.so")
         if (testCore || !cached.isFile || sha256Of(cached) != flClashElfSha256) {
             val archive = cache.resolve("$flClashCommit.zip")
@@ -154,8 +157,8 @@ android {
         applicationId = "com.moying.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 168
-        versionName = "2.2.43"
+        versionCode = 169
+        versionName = "2.3.0"
         buildConfigField("String", "CLASH_CORE_VERSION", "\"$flClashVersion\"")
         testInstrumentationRunner = "com.moying.app.SourceDeletionInstrumentation"
     }

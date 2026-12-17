@@ -13,7 +13,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,16 +36,25 @@ internal class ToastHostState {
         private set
     var undo by mutableStateOf<(() -> Unit)?>(null)
         private set
+    var lastUndo by mutableStateOf<(() -> Unit)?>(null)
+        private set
+    var version by mutableIntStateOf(0)
+        private set
 
     fun show(text: String) {
         undo = null
+        lastUndo = null
         lastText = text
         message = text
+        version++
     }
 
     fun showUndo(text: String, action: () -> Unit) {
-        show(text)
+        lastText = text
+        message = text
         undo = action
+        lastUndo = action
+        version++
     }
 
     fun dismiss() {
@@ -62,15 +73,16 @@ internal fun AppToastOverlay(
 ) {
     val current = toastHost.message
     val undo = toastHost.undo
-    LaunchedEffect(current, undo) {
+    val token = toastHost.version
+    LaunchedEffect(token, current) {
         if (current != null) {
             delay(if (undo != null) 5_000L else 2_200L)
-            if (toastHost.message == current) toastHost.dismiss()
+            if (toastHost.version == token) toastHost.dismiss()
         }
     }
     AnimatedVisibility(
         visible = !hidden && current != null,
-        modifier = modifier.padding(bottom = bottomPadding),
+        modifier = modifier.imePadding().padding(horizontal = Theme.Space.Page).padding(bottom = bottomPadding),
         enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
             slideInVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 } +
             scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
@@ -79,7 +91,9 @@ internal fun AppToastOverlay(
             scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
     ) {
         val toastShape = RoundedCornerShape(Theme.Radius.Pill)
+        val activeUndo = undo ?: toastHost.lastUndo
         AmbientGlassSurface(
+            modifier = Modifier.widthIn(max = 420.dp),
             shape = toastShape,
             lightResponse = false,
             style = CatalogGlassStyle.SCROLL,
@@ -91,9 +105,9 @@ internal fun AppToastOverlay(
                     color = Theme.Colors.Text,
                     modifier = Modifier.weight(1f, fill = false).padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
                 )
-                if (undo != null) {
+                if (activeUndo != null) {
                     AppText("撤销", style = Theme.Type.Label, color = Theme.Colors.Accent,
-                        modifier = Modifier.hapticClickable { undo(); toastHost.dismiss() }
+                        modifier = Modifier.hapticClickable { activeUndo(); toastHost.dismiss() }
                             .padding(horizontal = 16.dp, vertical = 12.dp))
                 }
             }
@@ -194,18 +208,18 @@ internal fun PlaybackWindowBridge(
     }
 }
 
-/** 柔和底部渐变护底：托起悬浮玻璃底栏，保留彩色海报在玻璃中的鲜活折射。 */
+/** 柔和底部滚动边缘渐隐（Scroll Edge Effect）：位于 PageBackdropHost 内，使底栏液态玻璃采样到柔化后的内容，清晰可读又保留通透感。 */
 @Composable
 internal fun BottomNavigationScrim(dark: Boolean, modifier: Modifier = Modifier) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val tint = if (dark) Color.Black else Theme.Colors.Background
     Box(
-        modifier.height(navBottom + Theme.Size.NavHeight + 24.dp)
+        modifier.height(navBottom + Theme.Size.NavHeight + 36.dp)
             .background(
                 Brush.verticalGradient(
                     0f to Color.Transparent,
-                    .52f to tint.copy(alpha = if (dark) .20f else .16f),
-                    1f to tint.copy(alpha = if (dark) .40f else .32f),
+                    .42f to tint.copy(alpha = if (dark) .28f else .24f),
+                    1f to tint.copy(alpha = if (dark) .54f else .46f),
                 ),
             ),
     )
@@ -242,13 +256,15 @@ internal fun MovieQuickActionOverlay(
             Modifier.fillMaxSize()
                 .background(Theme.Appearance.PanelScrim)
                 .clickable(interactionSource = scrimInteraction, indication = null, onClick = onDismiss)
-                .padding(horizontal = Theme.Space.XLarge),
+                .safeDrawingPadding()
+                .padding(horizontal = Theme.Space.XLarge, vertical = Theme.Space.Large),
             contentAlignment = Alignment.Center,
         ) {
             displayedQuickMovie?.let { target ->
                 val fav = repository.isFavorite(target.id)
                 val shape = RoundedCornerShape(Theme.Appearance.PanelRadius)
                 val cardInteraction = remember { MutableInteractionSource() }
+                val cardWash = if (Theme.isDark) Color(0xFF141822).copy(alpha = 0.34f) else Color(0xFFFAFAFA).copy(alpha = 0.50f)
                 CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
                     AmbientGlassSurface(
                         Modifier.widthIn(max = 420.dp).fillMaxWidth()
@@ -256,8 +272,12 @@ internal fun MovieQuickActionOverlay(
                         shape = shape,
                         lightResponse = false,
                         style = CatalogGlassStyle.OSHIN_PANEL,
+                        surfaceOverlay = { outline -> drawOutline(outline, cardWash) },
                     ) {
-                        Column(Modifier.padding(Theme.Space.XLarge), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
+                        Column(
+                            Modifier.verticalScroll(rememberScrollState()).padding(Theme.Space.XLarge),
+                            verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                        ) {
                             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
                                 AssetImage(
                                     target.poster, target.title,
@@ -372,7 +392,8 @@ internal fun LiquidConfirmDialogOverlay(
                 .fillMaxSize()
                 .background(dimColor)
                 .clickable(interactionSource = scrimInteraction, indication = null, onClick = request.onDismiss)
-                .padding(horizontal = Theme.Space.XXLarge),
+                .safeDrawingPadding()
+                .padding(horizontal = Theme.Space.XXLarge, vertical = Theme.Space.Large),
             contentAlignment = Alignment.Center,
         ) {
             CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
@@ -403,7 +424,7 @@ internal fun LiquidConfirmDialogOverlay(
                     },
                 ) {
                     Column(
-                        Modifier.padding(Theme.Space.XLarge),
+                        Modifier.verticalScroll(rememberScrollState()).padding(Theme.Space.XLarge),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
                     ) {
                         AppText(request.title, style = Theme.Type.Section)

@@ -16,22 +16,6 @@ import kotlinx.coroutines.withContext
 
 /** 输入：主动缓存队列；输出：按影片分组的液态玻璃大卡列表，与历史记录同材质并支持独立高级调试。 */
 @Composable
-internal fun OfflineCachePanel(
-    cache: OfflineCacheManager,
-    modifier: Modifier = Modifier,
-    onOpenEpisode: (movieId: String, routeId: String, episode: Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Column(modifier.fillMaxWidth().padding(Theme.Space.Page), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            AppText("离线缓存", style = Theme.Type.Section, modifier = Modifier.weight(Theme.Size.Weight))
-            IconAction("收起离线缓存面板", Theme.IconPaths.Close, onDismiss)
-        }
-        OfflineCacheContent(cache, onOpenEpisode = onOpenEpisode)
-    }
-}
-
-@Composable
 internal fun OfflineCacheContent(
     cache: OfflineCacheManager,
     modifier: Modifier = Modifier,
@@ -42,6 +26,7 @@ internal fun OfflineCacheContent(
     LaunchedEffect(cache) { cache.refreshAvailableSpace() }
     var confirmClear by remember { mutableStateOf(false) }
     var confirmMovie by remember { mutableStateOf<OfflineRecordGroup?>(null) }
+    var confirmRecord by remember { mutableStateOf<OfflineRecord?>(null) }
     val groups = remember(state.records) { groupedRecords(state.records) }
     val nextKey = state.records.firstOrNull { it.pending }?.cacheKey
 
@@ -93,9 +78,8 @@ internal fun OfflineCacheContent(
                     tempUsage = withContext(Dispatchers.IO) { AppStorageCleaner.measure(appContext) }
                 }
                 val activeDownload = state.records.firstOrNull { it.status == OfflineStatus.DOWNLOADING }
-                val concurrencyLabel = remember(state.records) {
-                    PlaybackNetworkPreferences.readDownloadConcurrency(context).label
-                }
+                val concurrencyLabel = PlaybackNetworkPreferences.readDownloadConcurrency(context).label
+                val cacheLimitLabel = CacheLimitTuning.formatLimitLabel(PlaybackNetworkPreferences.readCacheLimitMb(context))
                 val storageHint = buildString {
                     append(state.availableBytes?.let { "手机可用空间 ${formatSize(it)}" } ?: "下载容量取决于手机可用空间")
                     append(" · 并行加速：")
@@ -137,7 +121,7 @@ internal fun OfflineCacheContent(
                             color = Theme.Colors.Text,
                         )
                         WallpaperText(
-                            tempNotice ?: "上限 256 MB，清理不影响已离线剧集",
+                            tempNotice ?: "上限 $cacheLimitLabel，清理不影响已离线剧集",
                             style = Theme.Type.Micro,
                             color = if (tempNotice != null) Theme.Colors.Accent else Theme.Colors.Muted,
                         )
@@ -221,6 +205,7 @@ internal fun OfflineCacheContent(
                                     cache = cache,
                                     motion = motion,
                                     onDeleteMovie = { confirmMovie = group },
+                                    onDeleteRecord = { confirmRecord = it },
                                     onOpenEpisode = onOpenEpisode,
                                     modifier = Modifier.weight(Theme.Size.Weight),
                                 )
@@ -238,6 +223,7 @@ internal fun OfflineCacheContent(
                             cache = cache,
                             motion = motion,
                             onDeleteMovie = { confirmMovie = group },
+                            onDeleteRecord = { confirmRecord = it },
                             onOpenEpisode = onOpenEpisode,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -271,6 +257,19 @@ internal fun OfflineCacheContent(
             },
         )
     }
+    confirmRecord?.let { target ->
+        val epTitle = target.episodeName.ifBlank { "第${target.episode}集" }
+        GlassConfirmDialog(
+            title = "删除单集缓存？",
+            body = "将移除「${target.movie.title} · $epTitle」并释放 ${formatSize(target.bytes)} 本地空间。",
+            confirmLabel = "确认删除",
+            onDismiss = { confirmRecord = null },
+            onConfirm = {
+                cache.cancel(target.cacheKey)
+                confirmRecord = null
+            },
+        )
+    }
 }
 
 @Composable
@@ -280,6 +279,7 @@ private fun OfflineGroupCard(
     cache: OfflineCacheManager,
     motion: ScrollGlassMotion?,
     onDeleteMovie: () -> Unit,
+    onDeleteRecord: (OfflineRecord) -> Unit,
     onOpenEpisode: (String, String, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -314,21 +314,21 @@ private fun OfflineGroupCard(
                 val delMovieTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
                 val reduced = LocalReducedMotion.current
                 Box(
-                    Modifier.heightIn(min = 38.dp)
+                    Modifier.heightIn(min = 42.dp)
                         .observeGlassTouch(delMovieTouch, cancelOnDrag = true)
                         .liquidGlassJelly(delMovieTouch, tier = JellyPressTier.LIGHT, reducedMotion = reduced)
                         .clip(RoundedCornerShape(Theme.Radius.Pill))
-                        .background(Theme.Colors.AccentSurface.copy(alpha = .76f))
+                        .background(Theme.Colors.Danger.copy(alpha = .16f))
                         .hapticClickableWithTouch(touchOwner = delMovieTouch, onClick = onDeleteMovie)
                         .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
                     contentAlignment = Alignment.Center,
                 ) {
-                    AppText("删整剧", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                    AppText("删整剧", style = Theme.Type.Caption, color = Theme.Colors.Danger)
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                 group.records.forEach { record ->
-                    OfflineRecordRow(record, cache, record.cacheKey == nextKey, onOpenEpisode)
+                    OfflineRecordRow(record, cache, record.cacheKey == nextKey, onDeleteRecord, onOpenEpisode)
                 }
             }
         }
@@ -340,85 +340,86 @@ private fun OfflineRecordRow(
     record: OfflineRecord,
     cache: OfflineCacheManager,
     next: Boolean,
+    onDeleteRecord: (OfflineRecord) -> Unit,
     onOpenEpisode: (String, String, Int) -> Unit,
 ) {
     val playable = record.status == OfflineStatus.COMPLETED
     val rowShape = RoundedCornerShape(16.dp)
-    val innerFill = Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .24f else .38f)
+    val innerFill = Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .26f else .44f)
     val innerBorder = if (playable) Theme.Colors.Accent.copy(alpha = .32f) else Theme.Glass.RimLight
-    Row(
+    Column(
         Modifier.fillMaxWidth()
-            .heightIn(min = 56.dp)
             .clip(rowShape)
             .background(innerFill)
             .border(Theme.Space.Hairline, innerBorder, rowShape)
             .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
     ) {
-        Column(
-            Modifier.weight(Theme.Size.Weight)
-                .hapticClickable(enabled = playable) { onOpenEpisode(record.movie.id, record.routeId, record.episode) },
-            verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall, Alignment.CenterVertically),
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
         ) {
-            WallpaperText(
-                "${record.episodeName.ifBlank { "第${record.episode}集" }} · ${record.routeName}",
-                style = Theme.Type.Label,
-                maxLines = Theme.Size.SingleLine,
-            )
-            WallpaperText(
-                if (next) {
-                    if (record.status == OfflineStatus.WAITING) "队首 · ${offlineStatusLine(record)}" else "下一个下载"
-                } else offlineStatusLine(record),
-                style = Theme.Type.NumericMicro,
-                color = when {
-                    playable -> Theme.Colors.Accent
-                    record.status == OfflineStatus.FAILED -> Theme.Colors.BatteryLow
-                    record.status == OfflineStatus.DOWNLOADING && record.bytesPerSecond > 0L -> Theme.Colors.Accent
-                    else -> Theme.Colors.Muted
-                },
-                maxLines = Theme.Size.SingleLine,
-            )
-            val progress = record.progress
-            if (record.status == OfflineStatus.DOWNLOADING && progress != null) {
-                Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(Theme.Radius.Pill)).background(Theme.Colors.Border)) {
-                    Box(
-                        Modifier.fillMaxWidth(progress.coerceIn(0f, 0.99f))
-                            .height(3.dp)
-                            .background(Theme.Colors.Accent),
-                    )
+            Column(
+                Modifier.weight(Theme.Size.Weight)
+                    .hapticClickable(enabled = playable) { onOpenEpisode(record.movie.id, record.routeId, record.episode) },
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                WallpaperText(
+                    "${record.episodeName.ifBlank { "第${record.episode}集" }} · ${record.routeName}",
+                    style = Theme.Type.Label,
+                    maxLines = Theme.Size.SingleLine,
+                )
+                WallpaperText(
+                    if (next) {
+                        if (record.status == OfflineStatus.WAITING) "队首 · ${offlineStatusLine(record)}" else "下一个下载"
+                    } else offlineStatusLine(record),
+                    style = Theme.Type.NumericMicro,
+                    color = when {
+                        playable -> Theme.Colors.Accent
+                        record.status == OfflineStatus.FAILED -> Theme.Colors.Danger
+                        record.status == OfflineStatus.DOWNLOADING && record.bytesPerSecond > 0L -> Theme.Colors.Accent
+                        else -> Theme.Colors.Muted
+                    },
+                    maxLines = 2,
+                )
+            }
+            if (record.pending && !next) {
+                Box(
+                    Modifier.heightIn(min = 40.dp)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .hapticClickable { cache.prioritize(record.cacheKey) }
+                        .padding(horizontal = Theme.Space.Small),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText("优先", style = Theme.Type.Caption, color = Theme.Colors.Accent)
                 }
             }
-        }
-        if (record.pending && !next) {
+            val actionTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
+            val reduced = LocalReducedMotion.current
             Box(
-                Modifier.sizeIn(minWidth = Theme.Size.Touch, minHeight = Theme.Size.Touch)
-                    .hapticClickable { cache.prioritize(record.cacheKey) },
+                Modifier.heightIn(min = 40.dp)
+                    .observeGlassTouch(actionTouch, cancelOnDrag = true)
+                    .liquidGlassJelly(actionTouch, tier = JellyPressTier.LIGHT, reducedMotion = reduced)
+                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                    .background(Theme.Colors.AccentSurface.copy(alpha = if (playable) .84f else .56f))
+                    .hapticClickableWithTouch(touchOwner = actionTouch) {
+                        when (record.status) {
+                            OfflineStatus.QUEUED, OfflineStatus.WAITING, OfflineStatus.DOWNLOADING -> cache.pause(record.cacheKey)
+                            OfflineStatus.PAUSED, OfflineStatus.FAILED -> cache.resume(record.cacheKey)
+                            OfflineStatus.COMPLETED -> onOpenEpisode(record.movie.id, record.routeId, record.episode)
+                        }
+                    }.padding(horizontal = Theme.Space.Medium),
                 contentAlignment = Alignment.Center,
             ) {
-                AppText("优先", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                AppText(recordActionLabel(record), style = Theme.Type.Caption, color = Theme.Colors.Accent)
             }
+            IconAction("删除${record.movie.title}第${record.episode}集缓存", Theme.IconPaths.Trash, { onDeleteRecord(record) }, tint = Theme.Colors.Danger)
         }
-        val actionTouch = rememberGlassTouchInteraction(enabled = true, tier = JellyPressTier.LIGHT)
-        val reduced = LocalReducedMotion.current
-        Box(
-            Modifier.heightIn(min = 36.dp)
-                .observeGlassTouch(actionTouch, cancelOnDrag = true)
-                .liquidGlassJelly(actionTouch, tier = JellyPressTier.LIGHT, reducedMotion = reduced)
-                .clip(RoundedCornerShape(Theme.Radius.Pill))
-                .background(Theme.Colors.AccentSurface.copy(alpha = if (playable) .84f else .56f))
-                .hapticClickableWithTouch(touchOwner = actionTouch) {
-                    when (record.status) {
-                        OfflineStatus.QUEUED, OfflineStatus.WAITING, OfflineStatus.DOWNLOADING -> cache.pause(record.cacheKey)
-                        OfflineStatus.PAUSED, OfflineStatus.FAILED -> cache.resume(record.cacheKey)
-                        OfflineStatus.COMPLETED -> onOpenEpisode(record.movie.id, record.routeId, record.episode)
-                    }
-                }.padding(horizontal = Theme.Space.Medium),
-            contentAlignment = Alignment.Center,
-        ) {
-            AppText(recordActionLabel(record), style = Theme.Type.Caption, color = Theme.Colors.Accent)
+        val progress = record.progress
+        if (record.status == OfflineStatus.DOWNLOADING && progress != null) {
+            ThinProgressFraction(progress.coerceIn(0f, 0.99f))
         }
-        IconAction("删除${record.movie.title}第${record.episode}集缓存", Theme.IconPaths.Trash, { cache.cancel(record.cacheKey) }, tint = Theme.Colors.Secondary)
     }
 }
 

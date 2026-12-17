@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.unit.Dp
 
 /** 视频舞台右侧液态玻璃抽屉框架（选集 / 换源 / 字幕 / 投屏 / 定时 / 片头 / 确认目标集数）。 */
@@ -69,7 +71,9 @@ internal fun BoxScope.PlayerDrawerOverlay(
     }
     AnimatedVisibility(
         visible = visible,
-        modifier = Modifier.align(Alignment.BottomEnd).padding(end = Theme.Space.Small, bottom = panelControlsClearance),
+        modifier = Modifier.align(Alignment.BottomEnd)
+            .imePadding()
+            .padding(end = Theme.Space.Small, bottom = panelControlsClearance),
         enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
             scaleIn(initialScale = 0.94f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)) +
             slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { 16 },
@@ -77,22 +81,32 @@ internal fun BoxScope.PlayerDrawerOverlay(
             scaleOut(targetScale = 0.95f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)),
     ) {
         val topClearance = if (fullscreen) cutoutTop + Theme.Size.PlayerStatusHeight + Theme.Space.Small
-            else Theme.Size.Touch + Theme.Space.Small
+            else Theme.Space.Small
         val panelHeight = minOf(panelMaxHeight, (stageMaxHeight - panelControlsClearance - topClearance).coerceAtLeast(Theme.Space.None))
         val compactPanel = panelHeight < Theme.Size.PlayerPanelHeaderHeight + Theme.Size.Touch + Theme.Space.Small + Theme.Space.Small
+        val drawerClickAbsorber = remember { MutableInteractionSource() }
+        val drawerScrim = VideoOverlayTokens.DrawerScrim
         GlassSurface(
-            Modifier.width(minOf(stageMaxWidth * Theme.Size.PlayerPanelFraction, panelWidth)).height(panelHeight),
+            Modifier.width(minOf(stageMaxWidth * Theme.Size.PlayerPanelFraction, panelWidth))
+                .height(panelHeight)
+                .clickable(interactionSource = drawerClickAbsorber, indication = null, onClick = {}),
             tint = Theme.Colors.PlayerControls,
             style = CatalogGlassStyle.OSHIN_PANEL,
+            surfaceOverlay = { outline -> drawOutline(outline, drawerScrim) },
         ) {
             Column(Modifier.fillMaxSize().padding(if (compactPanel) Theme.Space.Tiny else Theme.Space.Small)) {
                 if (!compactPanel) {
                     Row(Modifier.fillMaxWidth().height(Theme.Size.PlayerPanelHeaderHeight), verticalAlignment = Alignment.CenterVertically) {
-                        AppText(activePanelName.orEmpty(), style = Theme.Type.Section, modifier = Modifier.weight(Theme.Size.Weight))
+                        AppText(
+                            activePanelName.orEmpty(),
+                            style = Theme.Type.Section,
+                            color = VideoOverlayTokens.TextPrimary,
+                            modifier = Modifier.weight(Theme.Size.Weight),
+                        )
                         if (activePanelName == "选集" && canToggleEpisodeOrder) {
                             PlayerChip(if (reverseEpisodes) "倒序" else "正序", onToggleReverseEpisodes)
                         }
-                        IconAction("关闭面板", Theme.IconPaths.Close, onDismiss)
+                        IconAction("关闭面板", Theme.IconPaths.Close, onDismiss, tint = VideoOverlayTokens.TextPrimary)
                     }
                 }
                 content(compactPanel)
@@ -227,14 +241,16 @@ internal fun ColumnScope.RouteAndSourceDrawerPanelContent(
             } != null)
         }.sortedByDescending { it.second }
     }
+    val onMedia = LocalVideoBackdrop.current != null
+    val secondaryText = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
     switchNotice?.let {
-        AppText(it, style = Theme.Type.Caption, color = Theme.Colors.MediaSecondary)
+        AppText(it, style = Theme.Type.Caption, color = secondaryText)
     }
     LazyColumn(
         Modifier.weight(Theme.Size.Weight),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
     ) {
-        item { AppText("播放线路", style = Theme.Type.Caption, color = Theme.Colors.Secondary) }
+        item { AppText("播放线路", style = Theme.Type.Caption, color = secondaryText) }
         items(choices, key = { it.first.id }) { (item, matched) ->
             val selected = item.id == currentRouteId
             val hasPlayable = item.episodes.any { it.url.isNotBlank() }
@@ -243,6 +259,7 @@ internal fun ColumnScope.RouteAndSourceDrawerPanelContent(
                 { onSelectRoute(item) },
                 selected,
                 enabled = hasPlayable || selected,
+                glass = !onMedia,
             )
         }
         if (canSwitchMovie) {
@@ -254,17 +271,19 @@ internal fun ColumnScope.RouteAndSourceDrawerPanelContent(
                 )
             }
             items(otherSources, key = { it.first.id }) { (target, matched) ->
-                val name = target.sourceCredit.substringAfter("片源：").substringBefore('·').trim().ifBlank { target.title }
+                val cleanCredit = SourceCreditFormatter.formatForDisplay(target.sourceCredit)
+                val name = cleanCredit.substringAfter("片源：").substringBefore('·').trim().ifBlank { target.title }
                 val hasPlayable = repository.getPlaybackRoutes(target.id).any { r -> r.episodes.any { it.url.isNotBlank() } }
                 PlayerChip(
                     if (matched) name else "$name · 需选集",
                     { onSelectSource(target) },
                     enabled = hasPlayable,
+                    glass = !onMedia,
                 )
             }
             item {
                 val message = sourceError ?: if (searchedSources && alternatives.isEmpty() && !findingSources) "暂未找到同名可播放片源" else null
-                message?.let { AppText(it, style = Theme.Type.Micro, color = Theme.Colors.Secondary) }
+                message?.let { AppText(it, style = Theme.Type.Micro, color = secondaryText) }
             }
         }
     }

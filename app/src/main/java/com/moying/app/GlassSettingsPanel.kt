@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,7 +46,16 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToLong
 
 private const val Percent = 100L
-private val GlassAreaChoices = (listOf<GlassArea?>(null) + GlassArea.entries).chunked(4)
+private val GlassAreaChoices = (listOf<GlassArea?>(null) + GlassArea.entries).chunked(3)
+
+private data class GlassPresetOption(val label: String, val tuning: GlassTuning)
+
+private fun glassMatchesPreset(actual: GlassTuning, target: GlassTuning): Boolean =
+    kotlin.math.abs(actual.transparency - target.transparency) < 0.025f &&
+        kotlin.math.abs(actual.blur - target.blur) < 0.025f &&
+        kotlin.math.abs(actual.refraction - target.refraction) < 0.025f &&
+        kotlin.math.abs(actual.highlight - target.highlight) < 0.025f &&
+        kotlin.math.abs(actual.saturation - target.saturation) < 0.035f
 
 @Composable
 internal fun GlassSettingsContent(appearance: AppAppearanceState) {
@@ -98,30 +108,34 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
 
         GlassQualitySection(appearance)
 
-        // 前置直觉场景预设，标题实时标明作用范围，且不越权修改底栏玻璃折射开关。
+        // 前置直觉场景预设，标题实时标明作用范围，并高亮当前命中的预设档位。
+        val activeTuning = draft.value ?: saved.value
+        val presets = remember(current) {
+            listOf(
+                GlassPresetOption("清透", GlassTuning(transparency = .91f, blur = .08f, refraction = .76f, highlight = .36f)),
+                GlassPresetOption("均衡", current?.inheritedTuning(GlassTuning.Default) ?: GlassTuning.Default),
+                GlassPresetOption("护眼雾面", GlassTuning(transparency = .45f, blur = .65f, refraction = .34f, highlight = .28f, saturation = .40f)),
+                GlassPresetOption("高对比", GlassTuning(transparency = .24f, blur = .78f, refraction = .12f, highlight = .18f, saturation = .32f)),
+            )
+        }
+        val feedback = LocalInteractionHaptics.current
         AppearanceSection(if (current == null) "全局预设" else "${current.label}预设") {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SettingsTextButton("清透") {
-                    draft.value = null
-                    appearance.setGlassTuning(GlassTuning(transparency = .91f, blur = .08f, refraction = .76f, highlight = .36f), current)
-                }
-                SettingsTextButton("均衡") {
-                    draft.value = null
-                    appearance.setGlassTuning(current?.inheritedTuning(GlassTuning.Default) ?: GlassTuning.Default, current)
-                }
-                SettingsTextButton("护眼雾面") {
-                    draft.value = null
-                    appearance.setGlassTuning(GlassTuning(transparency = .45f, blur = .65f, refraction = .34f,
-                        highlight = .28f, saturation = .40f), current)
-                }
-                SettingsTextButton("高对比") {
-                    draft.value = null
-                    appearance.setGlassTuning(GlassTuning(transparency = .24f, blur = .78f, refraction = .12f,
-                        highlight = .18f, saturation = .32f), current)
+                presets.forEach { preset ->
+                    val matched = glassMatchesPreset(activeTuning, preset.tuning)
+                    SettingsTextButton(
+                        label = preset.label,
+                        selected = matched,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        feedback.detent()
+                        draft.value = null
+                        appearance.setGlassTuning(preset.tuning, current)
+                    }
                 }
             }
         }
@@ -153,12 +167,16 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
         if (showAdvanced) {
             AppearanceSection("调节范围") {
                 val pill = RoundedCornerShape(Theme.Radius.Pill)
-                Column(Modifier.fillMaxWidth().selectableGroup().padding(Theme.Space.XSmall)) {
+                Column(
+                    Modifier.fillMaxWidth().selectableGroup().padding(Theme.Space.XSmall),
+                    verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny),
+                ) {
                     for (options in GlassAreaChoices) {
-                        Row(Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
                             for (option in options) {
                                 val selected = option == area
-                                Box(
+                                val overridden = option != null && appearance.hasGlassOverride(option)
+                                Row(
                                     Modifier.weight(1f).heightIn(min = Theme.Size.Touch).clip(pill)
                                         .background(if (selected) Theme.Colors.AccentSurface else Color.Transparent)
                                         .selectable(
@@ -167,15 +185,30 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
                                             interactionSource = null,
                                             indication = null,
                                         ) {
+                                            if (!selected) feedback.detent()
                                             area = option
                                             compareOriginal = false
-                                        },
-                                    contentAlignment = Alignment.Center,
+                                        }
+                                        .padding(horizontal = Theme.Space.Small),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    AppText(option?.label ?: "全局", style = Theme.Type.Label, maxLines = 1,
-                                        color = if (selected) Theme.Colors.Accent else Theme.Colors.Text)
+                                    AppText(
+                                        option?.label ?: "全局",
+                                        style = Theme.Type.Caption,
+                                        maxLines = 1,
+                                        color = if (selected) Theme.Colors.Accent else Theme.Colors.Text,
+                                    )
+                                    if (overridden) {
+                                        Box(
+                                            Modifier.size(5.dp)
+                                                .clip(pill)
+                                                .background(Theme.Colors.Accent),
+                                        )
+                                    }
                                 }
                             }
+                            repeat(3 - options.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -296,19 +329,32 @@ private fun GlassTextButton(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SettingsTextButton(label: String, jelly: Boolean = true, onClick: () -> Unit) {
+private fun SettingsTextButton(
+    label: String,
+    jelly: Boolean = true,
+    selected: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     val pill = RoundedCornerShape(Theme.Radius.Pill)
-    val base = Modifier.heightIn(min = Theme.Size.Touch)
+    val base = modifier.heightIn(min = Theme.Size.Touch)
+        .clip(pill)
+        .background(if (selected) Theme.Colors.AccentSurface else Color.Transparent)
     val interactive = if (jelly) {
         base.dampedJellyClickable(tier = JellyPressTier.LIGHT, shape = pill, onClick = onClick)
     } else {
-        base.clip(pill).hapticClickable(pressScale = false, onClick = onClick)
+        base.hapticClickable(pressScale = false, onClick = onClick)
     }
     Box(
         interactive.padding(horizontal = Theme.Space.Small),
         contentAlignment = Alignment.Center,
     ) {
-        AppText(label, style = Theme.Type.Label, color = Theme.Colors.Accent)
+        AppText(
+            label,
+            style = if (selected) Theme.Type.Label else Theme.Type.Caption,
+            color = if (selected) Theme.Colors.Accent else Theme.Colors.Text,
+            maxLines = 1,
+        )
     }
 }
 

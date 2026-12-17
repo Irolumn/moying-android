@@ -51,6 +51,16 @@ internal fun glassLightDirection(angle: Float): Offset {
     return Offset(cos(radians).toFloat(), sin(radians).toFloat())
 }
 
+/** 将传感器连续光向量量化到离散步长，防止无外置高光层时每帧击穿 RenderEffect 缓存。 */
+internal fun quantizeGlassLight(raw: Offset, step: Float = 0.01f): Offset {
+    if (!raw.x.isFinite() || !raw.y.isFinite() || step <= 0f) return DefaultLightDirection
+    val inv = 1f / step
+    return Offset(
+        kotlin.math.round(raw.x * inv) / inv,
+        kotlin.math.round(raw.y * inv) / inv,
+    )
+}
+
 /**
  * 3D 虚拟光源向屏幕 XY 平面的连续投影：保留 Z 分量压制，
  * 手机跨过平放或与基准光反向时投影长度自然趋零再向另一侧平滑展开，彻底消除 180° 翻转奇点。

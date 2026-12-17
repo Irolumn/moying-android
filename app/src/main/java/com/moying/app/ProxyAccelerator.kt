@@ -1019,16 +1019,21 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         }
     }
 
-    fun testExternalConnectivity() {
-        val current = config
-        if (current.mode == ProxyMode.BUILTIN_CLASH || current.mode == ProxyMode.HOSTS_DOH || runtime.testingLatency) return
+    fun testExternalConnectivity(
+        mode: ProxyMode = config.mode,
+        host: String = config.externalHost,
+        port: Int = config.externalPort,
+    ) {
+        if (mode == ProxyMode.BUILTIN_CLASH || mode == ProxyMode.HOSTS_DOH || runtime.testingLatency) return
+        val probeHost = host.trim().ifBlank { "127.0.0.1" }
+        val probePort = port.coerceIn(1, 65535)
         scope.launch {
             withContext(Dispatchers.Main) {
                 runtime = runtime.copy(testingLatency = true, errorText = null, failureKind = null, statusText = "正在测试代理连通性…")
             }
-            val proxyType = if (current.mode == ProxyMode.EXTERNAL_SOCKS) Proxy.Type.SOCKS else Proxy.Type.HTTP
+            val proxyType = if (mode == ProxyMode.EXTERNAL_SOCKS) Proxy.Type.SOCKS else Proxy.Type.HTTP
             val testClient = OkHttpClient.Builder()
-                .proxy(Proxy(proxyType, InetSocketAddress(current.externalHost, current.externalPort)))
+                .proxy(Proxy(proxyType, InetSocketAddress(probeHost, probePort)))
                 .connectTimeout(6, TimeUnit.SECONDS)
                 .readTimeout(6, TimeUnit.SECONDS)
                 .callTimeout(8, TimeUnit.SECONDS)
@@ -1047,7 +1052,7 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
                         testingLatency = false,
                         errorText = null,
                         failureKind = null,
-                        statusText = "外部代理连通正常 · ${ms} ms（${current.externalHost}:${current.externalPort}）",
+                        statusText = "外部代理连通正常 · ${ms} ms（${probeHost}:${probePort}）",
                     )
                 }.onFailure { err ->
                     val classified = ClashConfigBuilder.classifyDownloadException(err)

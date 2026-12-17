@@ -77,18 +77,25 @@ internal object ResumeWidgetStateReader {
         if (title.isBlank()) return emptyState()
 
         val epLabel = if (episodeCount > 1) "第 $episode 集" else "正片"
-        val pct = if (duration > 0L) ((position * 100L) / duration).toInt().coerceIn(0, 100) else 0
+        val display = resolveHistoryDisplayState(
+            WatchHistory(movieId, episode, position, duration, watchedAt),
+            episodeCount,
+        )
+        val pct = (display.visualProgress * 100f).roundToInt().coerceIn(0, 100)
         val subtitle = buildString {
             append(epLabel)
-            if (position > 0L) {
-                append(" · 已看 ")
-                append(formatTime(position))
-                if (duration > position) {
-                    append(" / ")
-                    append(formatTime(duration))
+            when {
+                display.seriesFinished -> append(" · 已看完")
+                display.episodeFinished -> append(" · 本集已看完")
+                position > 0L -> {
+                    append(" · 已看 ")
+                    append(formatTime(position))
+                    if (duration > position) {
+                        append(" / ")
+                        append(formatTime(duration))
+                    }
                 }
-            } else {
-                append(" · 点击继续播放")
+                else -> append(" · 点击继续播放")
             }
         }
         return ResumeWidgetState(
@@ -149,6 +156,7 @@ internal object ResumeWidgetUpdater {
         views.setTextViewText(R.id.widget_badge, if (state.hasHistory) "墨映 · 继续观看" else "墨映")
         views.setProgressBar(R.id.widget_progress, 100, state.progressPercent, false)
         views.setViewVisibility(R.id.widget_progress, if (state.hasHistory) View.VISIBLE else View.GONE)
+        views.setViewVisibility(R.id.widget_play_badge, if (state.hasHistory) View.VISIBLE else View.GONE)
         if (posterBitmap != null) {
             views.setImageViewBitmap(R.id.widget_poster, posterBitmap)
             views.setViewVisibility(R.id.widget_poster, View.VISIBLE)

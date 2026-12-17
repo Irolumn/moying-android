@@ -231,7 +231,7 @@ internal fun DownloadConcurrencySelector(
                 val active = selected == mode
                 Box(
                     Modifier.weight(1f)
-                        .heightIn(min = 36.dp)
+                        .heightIn(min = 38.dp)
                         .clip(RoundedCornerShape(Theme.Radius.Pill))
                         .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
                         .hapticClickable(pressScale = false) {
@@ -260,40 +260,35 @@ internal fun PlaybackEngineSelector(selected: PlaybackEngine, onSelect: (Playbac
         Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
     ) {
+        AppText("播放内核（支持热切换并保留当前进度）", style = Theme.Type.Body)
+        AppText(selected.subtitle, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
         Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                .background(Theme.Colors.Elevated.copy(alpha = .7f))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Column(Modifier.weight(1f)) {
-                AppText("播放内核", style = Theme.Type.Body)
-                AppText(selected.subtitle, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-            }
-            Row(
-                Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
-                    .background(Theme.Colors.Elevated.copy(alpha = .7f))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                PlaybackEngine.entries.forEach { engine ->
-                    val active = selected == engine
-                    Box(
-                        Modifier.heightIn(min = 34.dp)
-                            .clip(RoundedCornerShape(Theme.Radius.Pill))
-                            .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
-                            .hapticClickable(pressScale = false) {
-                                if (!active) feedback.detent()
-                                onSelect(engine)
-                            }
-                            .padding(horizontal = Theme.Space.Medium),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AppText(
-                            engine.label,
-                            style = Theme.Type.Label,
-                            color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
-                        )
-                    }
+            PlaybackEngine.entries.forEach { engine ->
+                val active = selected == engine
+                Box(
+                    Modifier.weight(1f)
+                        .heightIn(min = 38.dp)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
+                        .hapticClickable(pressScale = false) {
+                            if (!active) feedback.detent()
+                            onSelect(engine)
+                        }
+                        .padding(horizontal = Theme.Space.Small),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText(
+                        engine.label,
+                        style = Theme.Type.Label,
+                        color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -303,17 +298,17 @@ internal fun PlaybackEngineSelector(selected: PlaybackEngine, onSelect: (Playbac
 @Composable
 internal fun HoldSpeedSelector(selected: Float, onSelect: (Float) -> Unit) {
     val feedback = LocalInteractionHaptics.current
-    Row(
+    Column(
         Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             AppText("长按画面临时倍速", style = Theme.Type.Body)
-            AppText("部分设备 2× 音频兼容性更稳", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+            AppText("按住播放区右侧或空白处临时加速，部分设备 2× 音频更稳", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
         }
         Row(
-            Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(Theme.Radius.Pill))
                 .background(Theme.Colors.Elevated.copy(alpha = .7f))
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -321,17 +316,23 @@ internal fun HoldSpeedSelector(selected: Float, onSelect: (Float) -> Unit) {
             Playback.HoldSpeedOptions.forEach { speed ->
                 val active = selected == speed
                 Box(
-                    Modifier.heightIn(min = 34.dp).widthIn(min = 48.dp)
+                    Modifier.weight(1f)
+                        .heightIn(min = 38.dp)
                         .clip(RoundedCornerShape(Theme.Radius.Pill))
                         .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
                         .hapticClickable(pressScale = false) {
                             if (!active) feedback.detent()
                             onSelect(speed)
                         }
-                        .padding(horizontal = Theme.Space.Medium),
+                        .padding(horizontal = Theme.Space.Small),
                     contentAlignment = Alignment.Center,
                 ) {
-                    AppText("${speed.toInt()}×", style = Theme.Type.Label, color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary)
+                    AppText(
+                        "${speed.toInt()}×",
+                        style = Theme.Type.Label,
+                        color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -441,7 +442,7 @@ private fun AppearancePreview(
                     while (true) {
                         val now = withFrameNanos { it }
                         if (start == 0L) start = now
-                        if (now - last >= 33_000_000L) {
+                        if (now - last >= 50_000_000L) {
                             last = now
                             previewSeconds = (now - start) / 1_000_000_000f
                         }

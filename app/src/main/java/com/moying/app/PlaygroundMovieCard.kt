@@ -58,6 +58,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
@@ -113,7 +114,7 @@ internal fun PlaygroundMovieCard(
             if (reducedMotion) {
                 entrance.snapTo(Theme.Size.FullFraction)
             } else {
-                val staggerMillis = minOf(staggerIndex.coerceAtLeast(0), 8) * 24L
+                val staggerMillis = (staggerIndex.coerceAtLeast(0) % 9) * 20L
                 if (staggerMillis > 0L) delay(staggerMillis)
                 entrance.animateTo(Theme.Size.FullFraction, AppleMotion.snappy())
             }
@@ -128,6 +129,9 @@ internal fun PlaygroundMovieCard(
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 onClick { latestOnClick(); true }
+                if (latestOnLongClick != null) {
+                    onLongClick(label = "快捷菜单") { latestOnLongClick?.invoke(); true }
+                }
             }
             .pointerInput(movie.id) {
                 coroutineScope {
@@ -155,8 +159,8 @@ internal fun PlaygroundMovieCard(
                                 val change = awaitPointerEvent().changes.singleOrNull() ?: break
                                 if (change.id != down.id || change.isConsumed) break
                                 val travel = (change.position - down.position).getDistance()
-                                // 用相对按下位置的总位移判断慢拖。父列表尚未消费移动时也能取消菜单。
-                                if (!moved && travel > slop * .65f) {
+                                // 用相对按下位置的总位移判断慢拖，同时保留足够容错，避免手指微颤误取消 500ms 长按。
+                                if (!moved && travel > slop * .90f) {
                                     moved = true
                                     hold?.cancel()
                                 }
@@ -237,9 +241,10 @@ internal fun PlaygroundMovieCard(
                         }
                     }
                 })
-                if (movie.score.isNotBlank()) {
+                val displayScore = PosterBadgePolicy.displayPosterScore(movie.score)
+                if (displayScore.isNotBlank()) {
                     AppText(
-                        movie.score,
+                        displayScore,
                         modifier = Modifier.align(Alignment.TopStart).padding(Theme.Space.Small)
                             .clip(RoundedCornerShape(Theme.Radius.Pill)).background(Theme.PlaygroundGlass.ScoreTint)
                             .padding(horizontal = Theme.PlaygroundGlass.ScoreHorizontal, vertical = Theme.PlaygroundGlass.ScoreVertical),
@@ -258,7 +263,8 @@ internal fun PlaygroundMovieCard(
                         AppIcon(Theme.IconPaths.Bookmark, Modifier.size(12.dp), tint = Theme.Colors.Accent, filled = true)
                     }
                 }
-                if (movie.status.isNotBlank()) {
+                val displayStatus = PosterBadgePolicy.displayPosterStatus(movie.status)
+                if (displayStatus.isNotBlank()) {
                     Box(
                         Modifier.align(Alignment.BottomStart).fillMaxWidth()
                             .background(PosterStatusGradient)
@@ -270,7 +276,7 @@ internal fun PlaygroundMovieCard(
                             ),
                     ) {
                         AppText(
-                            movie.status,
+                            displayStatus,
                             style = Theme.Type.Micro,
                             color = Theme.Colors.OnMedia,
                             maxLines = Theme.Size.SingleLine,
@@ -350,9 +356,14 @@ internal fun PlaygroundMovieCard(
             minLines = 2,
         )
         val subtitle = listOf(movie.year, recommendationReason ?: movie.genres).filter { it.isNotBlank() }.joinToString(" · ")
-        if (subtitle.isNotBlank()) {
-            WallpaperText(subtitle, style = Theme.Type.Micro, color = Theme.Colors.Muted, maxLines = Theme.Size.SingleLine)
-        }
+        // 统一预留一行副标题高度，避免同行三张卡片因个别缺年份/题材而底部高低错位。
+        WallpaperText(
+            subtitle.ifBlank { " " },
+            style = Theme.Type.Micro,
+            color = Theme.Colors.Muted,
+            maxLines = Theme.Size.SingleLine,
+            minLines = 1,
+        )
     }
 }
 

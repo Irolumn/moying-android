@@ -579,6 +579,8 @@ private class LiquidGlassHighlightNode(
 
     override fun ContentDrawScope.draw() {
         drawContent()
+        // 定向角光依赖 API 33+ RuntimeShader；旧系统直接跳过，由降级渐变描边渲染自然轮廓而非整圈实白边框。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val current = highlight() ?: return
         if (current.alpha <= 0.001f || current.width.value <= 0f || size.width <= 0f || size.height <= 0f) return
         val layer = ensureLayer()
