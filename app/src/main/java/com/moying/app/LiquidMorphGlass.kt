@@ -270,7 +270,9 @@ private class Api33LiquidMorphEffect(private val density: Float) : LiquidMorphEf
         }
         val basePanelTint = opticalTintAlpha(CatalogGlassStyle.OSHIN_PANEL, tuning, 1f)
         val resolvedPanelTint = if (samplingPage) {
-            (basePanelTint + if (Theme.isDark) 0.34f else 0.44f).coerceIn(basePanelTint, 0.78f)
+            // 内容区稳健磨砂着墨（68%–76%），根除底层海报干扰文字，同时让 24dp 外缘透镜保持晶莹立体折射。
+            if (Theme.isDark) (basePanelTint + 0.42f).coerceIn(0.68f, 0.76f)
+            else (basePanelTint + 0.48f).coerceIn(0.70f, 0.78f)
         } else basePanelTint
         shader.setFloatUniform("scrollTintAlpha", opticalTintAlpha(CatalogGlassStyle.SCROLL, tuning))
         shader.setFloatUniform("panelTintAlpha", resolvedPanelTint)
@@ -401,7 +403,7 @@ half4 main(float2 coord) {
     color = mix(half3(luma), color, half(sat));
     color += half3(half(panelBrightness * panelMix));
     // 面板曲边透镜带保持更晶莹通透，让外缘折射立体感更醒目，中央内容区保持温和护读底色。
-    float effectiveTint = mix(scrollTintAlpha, panelTintAlpha, panelMix) * (1.0 - 0.38 * rimCrystal);
+    float effectiveTint = mix(scrollTintAlpha, panelTintAlpha, panelMix) * (1.0 - 0.46 * rimCrystal);
     color = mix(color, tint.rgb, half(effectiveTint));
 
     // 与 NavigationGlassEffect 严格对齐：定向高次幂角光微闪 + 立体明暗双棱。

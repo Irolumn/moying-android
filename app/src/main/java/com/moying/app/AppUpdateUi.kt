@@ -96,6 +96,7 @@ class AppUpdateController(
         private set
 
     private var downloadJob: Job? = null
+    private var lastAutoCheckAtMillis: Long = 0L
 
     fun setAutoCheck(enabled: Boolean) {
         autoCheckEnabled = enabled
@@ -124,6 +125,16 @@ class AppUpdateController(
 
     fun checkOnStartup() {
         if (!autoCheckEnabled) return
+        lastAutoCheckAtMillis = android.os.SystemClock.elapsedRealtime()
+        checkNow(manual = false)
+    }
+
+    /** 应用从后台切回前台且距上次自动检测超过 10 分钟时静默复查一次，避免常驻后台漏掉新版本。 */
+    fun checkOnForegroundResume() {
+        if (!autoCheckEnabled || checking || downloading || dialogRelease != null) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastAutoCheckAtMillis > 0L && now - lastAutoCheckAtMillis < 10L * 60_000L) return
+        lastAutoCheckAtMillis = now
         checkNow(manual = false)
     }
 

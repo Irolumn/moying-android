@@ -423,4 +423,110 @@ class Moying3PolishTest {
         assertTrue(shallowSplit.useTabletSideRail)
         assertTrue(shallowSplit.useCompactRailSpacing)
     }
+
+    @Test
+    fun capsulePanelPresentationDetentsPopoverKeyboardSafetyAndDragArbitration() {
+        // 1. 呈现分级：手机区分 TOP_POPOVER（片源）与 BOTTOM_SHEET（设置）；平板统一 CENTERED_DIALOG；搜索独立 SEARCH_BAR
+        assertEquals(CapsulePresentationMode.TOP_POPOVER, resolveCapsulePresentationMode(HomePanel.SOURCES, widePanel = false))
+        assertEquals(CapsulePresentationMode.BOTTOM_SHEET, resolveCapsulePresentationMode(HomePanel.APPEARANCE, widePanel = false))
+        assertEquals(CapsulePresentationMode.CENTERED_DIALOG, resolveCapsulePresentationMode(HomePanel.SOURCES, widePanel = true))
+        assertEquals(CapsulePresentationMode.CENTERED_DIALOG, resolveCapsulePresentationMode(HomePanel.APPEARANCE, widePanel = true))
+        assertEquals(CapsulePresentationMode.SEARCH_BAR, resolveCapsulePresentationMode(HomePanel.SEARCH, widePanel = false))
+        assertEquals(CapsulePresentationMode.SEARCH_BAR, resolveCapsulePresentationMode(HomePanel.SEARCH, widePanel = true))
+
+        // 2. 顶部就近 Popover 排版：正常态紧贴锚点下方；键盘压缩高度时平滑上移但不越出容器顶部
+        val normalPopover = resolveTopPopoverLayout(
+            anchorBottomPx = 150f,
+            containerHeightPx = 2200f,
+            gapPx = 30f,
+            maxPanelPx = 1800f,
+            minReadablePx = 660f,
+        )
+        assertEquals(180f, normalPopover.topPx, 0.5f)
+        assertEquals(1800f, normalPopover.maxHeightPx, 0.5f)
+
+        val imeCrampedPopover = resolveTopPopoverLayout(
+            anchorBottomPx = 150f,
+            containerHeightPx = 720f,
+            gapPx = 30f,
+            maxPanelPx = 1800f,
+            minReadablePx = 660f,
+        )
+        assertEquals(60f, imeCrampedPopover.topPx, 0.5f)
+        assertEquals(660f, imeCrampedPopover.maxHeightPx, 0.5f)
+
+        val tinyLandscapePopover = resolveTopPopoverLayout(
+            anchorBottomPx = 150f,
+            containerHeightPx = 420f,
+            gapPx = 30f,
+            maxPanelPx = 1800f,
+            minReadablePx = 660f,
+        )
+        assertEquals(0f, tinyLandscapePopover.topPx, 0.5f)
+        assertEquals(420f, tinyLandscapePopover.maxHeightPx, 0.5f)
+
+        // 3. Bottom Sheet 两档高度（Medium 64% / Large 92%）与输入法弹起自动升档（>= 94%）
+        assertEquals(1280, resolveBottomSheetHeightPx(2000f, SheetDetent.MEDIUM.heightFraction, imeVisible = false))
+        assertEquals(1840, resolveBottomSheetHeightPx(2000f, SheetDetent.LARGE.heightFraction, imeVisible = false))
+        assertEquals(1880, resolveBottomSheetHeightPx(2000f, SheetDetent.MEDIUM.heightFraction, imeVisible = true))
+
+        // 4. Bottom Sheet 双向手势仲裁（Medium 上拉升 Large / 下滑关闭；Large 轻滑降 Medium / 快甩直关）
+        assertEquals(
+            SheetDragOutcome.SNAP_LARGE,
+            resolveBottomSheetDragOutcome(
+                currentDetent = SheetDetent.MEDIUM,
+                dragDeltaPx = -220f,
+                velocityY = -400f,
+                sheetHeightPx = 1280f,
+                dismissThresholdPx = 396f,
+                expandThresholdPx = 192f,
+                flickMinDistPx = 144f,
+                flickVelThresholdPx = 2640f,
+            ),
+        )
+        assertEquals(
+            SheetDragOutcome.DISMISS,
+            resolveBottomSheetDragOutcome(
+                currentDetent = SheetDetent.MEDIUM,
+                dragDeltaPx = 420f,
+                velocityY = 600f,
+                sheetHeightPx = 1280f,
+                dismissThresholdPx = 396f,
+                expandThresholdPx = 192f,
+                flickMinDistPx = 144f,
+                flickVelThresholdPx = 2640f,
+            ),
+        )
+        assertEquals(
+            SheetDragOutcome.SNAP_MEDIUM,
+            resolveBottomSheetDragOutcome(
+                currentDetent = SheetDetent.LARGE,
+                dragDeltaPx = 240f,
+                velocityY = 500f,
+                sheetHeightPx = 1840f,
+                dismissThresholdPx = 396f,
+                expandThresholdPx = 192f,
+                flickMinDistPx = 144f,
+                flickVelThresholdPx = 2640f,
+            ),
+        )
+        assertEquals(
+            SheetDragOutcome.DISMISS,
+            resolveBottomSheetDragOutcome(
+                currentDetent = SheetDetent.LARGE,
+                dragDeltaPx = 450f,
+                velocityY = 4200f,
+                sheetHeightPx = 1840f,
+                dismissThresholdPx = 396f,
+                expandThresholdPx = 192f,
+                flickMinDistPx = 144f,
+                flickVelThresholdPx = 2640f,
+            ),
+        )
+
+        // 5. 顶部 Popover 向上推回锚点收起，向下轻拉不误关
+        assertTrue(resolveTopPopoverDismiss(dragDeltaPx = -300f, velocityY = -200f, dismissThresholdPx = 264f, flickMinDistPx = 144f, flickVelThresholdPx = 2640f))
+        assertTrue(resolveTopPopoverDismiss(dragDeltaPx = -160f, velocityY = -3000f, dismissThresholdPx = 264f, flickMinDistPx = 144f, flickVelThresholdPx = 2640f))
+        assertFalse(resolveTopPopoverDismiss(dragDeltaPx = 320f, velocityY = 1200f, dismissThresholdPx = 264f, flickMinDistPx = 144f, flickVelThresholdPx = 2640f))
+    }
 }

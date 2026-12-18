@@ -52,9 +52,9 @@ internal data class UpdateRouteCandidate(
 /** 更新下载加速策略：默认「自动竞速」，也支持手动优先指定香港或国内备用节点（失败仍自动容灾）。 */
 enum class UpdateMirrorPreset(val key: String, val label: String, val prefix: String) {
     AUTO("auto", "自动竞速", ""),
-    HK("hk", "香港镜像", "https://hk.gh-proxy.com/"),
+    HK("hk", "香港镜像", "https://hk.gh-proxy.org/"),
     CN1("cn1", "国内节点 1", "https://gh-proxy.com/"),
-    CN2("cn2", "国内节点 2", "https://ghfast.top/"),
+    CN2("cn2", "国内节点 2", "https://gh-proxy.org/"),
     ;
 
     companion object {
@@ -245,12 +245,19 @@ internal object AppUpdateProtocol {
     const val GITHUB_RELEASES_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/latest"
     const val EXPECTED_SIGNING_CERT_SHA256 = "6d4af550622f76eca753da11f804b01ddc4dde125e3370b467d81773defc0107"
 
-    // 经实测国内可用且支持 Raw + Release APK 流式传输的公益加速前缀（按延迟从低到高排序）。
+    // 经实测国内可用且支持 Raw + Release APK 流式传输的公益加速前缀（直达可用域名，避免 302 跳转与 TLS 握手失败）。
     val DEFAULT_MIRRORS: List<Pair<String, String>> = listOf(
-        "香港加速镜像" to "https://hk.gh-proxy.com/",
+        "香港加速镜像" to "https://hk.gh-proxy.org/",
         "国内加速镜像 1" to "https://gh-proxy.com/",
-        "国内加速镜像 2" to "https://ghfast.top/",
+        "国内加速镜像 2" to "https://gh-proxy.org/",
     )
+
+    /** 为 update.json 附加分钟级防缓存参数，绕过 Fastly/Cloudflare 短期 CDN 缓存，发版后 1 分钟内即可秒刷到新版本。 */
+    fun cacheBustedUrl(url: String, nowMillis: Long = System.currentTimeMillis()): String {
+        val bucket = (nowMillis / 60_000L).coerceAtLeast(0L)
+        val sep = if ('?' in url) '&' else '?'
+        return "$url${sep}_=$bucket"
+    }
 
     private val VersionCodeNotesRegex = Regex("""(?:versionCode|版本编号)[`\s"']*[:：=]\s*[`"']*(\d+)""", RegexOption.IGNORE_CASE)
     private val Sha256HexRegex = Regex("""(?<![0-9a-fA-F])([0-9a-fA-F]{64})(?![0-9a-fA-F])""")
@@ -512,7 +519,7 @@ internal object AppUpdateManager {
         val customMirror = AppUpdatePreferences.readCustomMirror(appContext)
         val preset = AppUpdatePreferences.readMirrorPreset(appContext)
         val candidates = AppUpdateProtocol.buildCandidateRoutes(
-            targetUrl = AppUpdateProtocol.RAW_UPDATE_JSON_URL,
+            targetUrl = AppUpdateProtocol.cacheBustedUrl(AppUpdateProtocol.RAW_UPDATE_JSON_URL),
             customMirrorPrefix = customMirror,
             preferredMirrorPrefix = preset.prefix,
         )

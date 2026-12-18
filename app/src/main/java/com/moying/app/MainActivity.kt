@@ -783,6 +783,12 @@ class MainActivity : ComponentActivity() {
             delay(3_500L)
             updateController.checkOnStartup()
         }
+        LaunchedEffect(hostStarted) {
+            if (hostStarted) {
+                delay(2_000L)
+                updateController.checkOnForegroundResume()
+            }
+        }
         PlaybackWindowBridge(
             controller = controller,
             playerActive = playerActive,

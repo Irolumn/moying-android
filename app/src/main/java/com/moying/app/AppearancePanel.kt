@@ -121,6 +121,10 @@ fun AppearancePanelContent(
             }
         }
     }
+    val detentControl = LocalSheetDetentControl.current
+    LaunchedEffect(subpage) {
+        if (subpage != null) detentControl?.expandToLarge()
+    }
     BackHandler(enabled = ready && subpage != null) { subpage = null }
 
     Column(

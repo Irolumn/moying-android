@@ -111,38 +111,46 @@ class AppUpdateManagerTest {
     @Test
     fun mirrorRace_ranksFastestHealthyMirrorFirstAndKeepsFailedRoutesAsFallback() = runBlocking {
         val routes = listOf(
-            UpdateRouteCandidate("香港加速镜像", "https://hk.gh-proxy.com/", "https://hk.gh-proxy.com/a.apk"),
+            UpdateRouteCandidate("香港加速镜像", UpdateMirrorPreset.HK.prefix, "${UpdateMirrorPreset.HK.prefix}a.apk"),
             UpdateRouteCandidate("国内加速镜像 1", "https://gh-proxy.com/", "https://gh-proxy.com/a.apk"),
-            UpdateRouteCandidate("国内加速镜像 2", "https://ghfast.top/", "https://ghfast.top/a.apk"),
+            UpdateRouteCandidate("国内加速镜像 2", "https://gh-proxy.org/", "https://gh-proxy.org/a.apk"),
             UpdateRouteCandidate("GitHub 直连", "", "https://github.com/a.apk"),
         )
         // 香港节点拥堵（80 KB/s），国内节点 1 顺畅（2 MB/s），国内节点 2 失败
         val ranked = rankDownloadRoutesByRace(routes, raceTimeoutMillis = 1_500L, graceAfterFirstFastMillis = 120L) { route ->
             when (route.mirrorPrefix) {
-                "https://hk.gh-proxy.com/" -> MirrorProbeResult(route, bytesRead = 16_384, elapsedMillis = 200L) // ~80 KB/s
+                UpdateMirrorPreset.HK.prefix -> MirrorProbeResult(route, bytesRead = 16_384, elapsedMillis = 200L) // ~80 KB/s
                 "https://gh-proxy.com/" -> MirrorProbeResult(route, bytesRead = 65_536, elapsedMillis = 32L)     // ~2 MB/s
                 else -> null
             }
         }
         assertEquals("https://gh-proxy.com/", ranked[0].mirrorPrefix)
-        assertEquals("https://hk.gh-proxy.com/", ranked[1].mirrorPrefix)
+        assertEquals(UpdateMirrorPreset.HK.prefix, ranked[1].mirrorPrefix)
         assertEquals(4, ranked.size)
     }
 
     @Test
     fun mirrorRace_prefersHongKongWhenSpeedsAreCloseAndFast() = runBlocking {
         val routes = listOf(
-            UpdateRouteCandidate("香港加速镜像", "https://hk.gh-proxy.com/", "https://hk.gh-proxy.com/a.apk"),
+            UpdateRouteCandidate("香港加速镜像", UpdateMirrorPreset.HK.prefix, "${UpdateMirrorPreset.HK.prefix}a.apk"),
             UpdateRouteCandidate("国内加速镜像 1", "https://gh-proxy.com/", "https://gh-proxy.com/a.apk"),
         )
         val ranked = rankDownloadRoutesByRace(routes, raceTimeoutMillis = 1_500L, graceAfterFirstFastMillis = 150L) { route ->
             when (route.mirrorPrefix) {
-                "https://hk.gh-proxy.com/" -> MirrorProbeResult(route, bytesRead = 65_536, elapsedMillis = 65L) // ~1.0 MB/s
+                UpdateMirrorPreset.HK.prefix -> MirrorProbeResult(route, bytesRead = 65_536, elapsedMillis = 65L) // ~1.0 MB/s
                 "https://gh-proxy.com/" -> MirrorProbeResult(route, bytesRead = 65_536, elapsedMillis = 62L)    // ~1.05 MB/s
                 else -> null
             }
         }
-        assertEquals("https://hk.gh-proxy.com/", ranked[0].mirrorPrefix)
+        assertEquals(UpdateMirrorPreset.HK.prefix, ranked[0].mirrorPrefix)
+    }
+
+    @Test
+    fun cacheBustedUrl_appendsMinuteBucketQuerySafely() {
+        val plain = AppUpdateProtocol.cacheBustedUrl("https://raw.githubusercontent.com/Irolumn/moying-android/main/update.json", nowMillis = 120_000L)
+        assertEquals("https://raw.githubusercontent.com/Irolumn/moying-android/main/update.json?_=2", plain)
+        val withQuery = AppUpdateProtocol.cacheBustedUrl("https://example.com/update.json?v=1", nowMillis = 180_000L)
+        assertEquals("https://example.com/update.json?v=1&_=3", withQuery)
     }
 
     @Test

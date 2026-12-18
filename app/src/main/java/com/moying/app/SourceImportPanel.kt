@@ -5,6 +5,10 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -55,7 +59,13 @@ fun SourceImportPanel(repository: MovieRepository, state: HomeState, appearance:
             }
         }
     }
-        Column(modifier.fillMaxWidth().padding(Theme.Space.Page), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
+    val reducedMotion = LocalReducedMotion.current
+        Column(
+            modifier.fillMaxWidth()
+                .animateContentSize(animationSpec = if (reducedMotion) snap() else spring(Spring.DampingRatioNoBouncy, 440f))
+                .padding(Theme.Space.Page),
+            verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+        ) {
             Row(
                 Modifier.fillMaxWidth().then(LocalSheetHeaderDrag.current),
                 verticalAlignment = Alignment.CenterVertically,
