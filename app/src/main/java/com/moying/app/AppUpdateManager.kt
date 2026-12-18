@@ -169,12 +169,16 @@ internal class LowSpeedWatchdog(
 
 private class SlowRouteException(message: String) : IOException(message)
 
-/** 官方发布和首选镜像同时查。其余节点错峰启动，共用一个截止时间，不让旧镜像抢答。 */
+/**
+ * 官方发布和首选镜像同时并发起跑；其余节点紧凑错峰启动。
+ * 拿到首个有效版本后仅等待短暂防旧宽限窗（默认 650ms），避免在 GitHub 直连被限流或阻塞时白等 6 秒超时。
+ */
 internal suspend fun resolveUpdate(
     candidates: List<UpdateRouteCandidate>,
     customMirror: String,
     timeoutMillis: Long = 6_000L,
-    staggerMillis: Long = 450L,
+    staggerMillis: Long = 180L,
+    graceAfterValidMillis: Long = 650L,
     fetch: suspend (String) -> String?,
 ): Triple<AppReleaseInfo, String, String>? = coroutineScope {
     val official = UpdateRouteCandidate("GitHub API", customMirror, AppUpdateProtocol.GITHUB_LATEST_API_URL)
@@ -182,7 +186,8 @@ internal suspend fun resolveUpdate(
     val responses = Channel<Pair<UpdateRouteCandidate, AppReleaseInfo?>>(routes.size)
     val jobs = routes.mapIndexed { index, route ->
         launch {
-            if (index > 1) delay((index - 1) * staggerMillis)
+            // 官方 API 与前两个主镜像零延迟并发起跑，其余备用节点 180ms 紧凑错峰。
+            if (index > 2) delay((index - 2) * staggerMillis)
             val info = try {
                 fetch(route.url)?.let {
                     if (route === official) AppUpdateProtocol.parseGithubLatestReleaseJson(it)
@@ -199,8 +204,15 @@ internal suspend fun resolveUpdate(
     var best: Triple<AppReleaseInfo, String, String>? = null
     try {
         withTimeoutOrNull(timeoutMillis) {
+            var graceDeadlineMillis: Long? = null
             for (i in routes.indices) {
-                val (route, info) = responses.receive()
+                val waitMs = graceDeadlineMillis?.let { (it - System.currentTimeMillis()).coerceAtLeast(1L) }
+                val received = if (waitMs != null) {
+                    withTimeoutOrNull(waitMs) { responses.receive() } ?: break
+                } else {
+                    responses.receive()
+                }
+                val (route, info) = received
                 if (info == null) continue
                 val previous = best?.first
                 if (route === official || previous == null ||
@@ -208,6 +220,9 @@ internal suspend fun resolveUpdate(
                     best = Triple(info, route.mirrorPrefix, route.label)
                 }
                 if (route === official) break
+                if (graceDeadlineMillis == null) {
+                    graceDeadlineMillis = System.currentTimeMillis() + graceAfterValidMillis
+                }
             }
         }
     } finally {
@@ -241,15 +256,16 @@ internal object AppUpdateProtocol {
     const val REPO_OWNER = "Irolumn"
     const val REPO_NAME = "moying-android"
     const val RAW_UPDATE_JSON_URL = "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/update.json"
+    const val JSDELIVR_UPDATE_JSON_URL = "https://cdn.jsdelivr.net/gh/$REPO_OWNER/$REPO_NAME@main/update.json"
     const val GITHUB_LATEST_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
     const val GITHUB_RELEASES_URL = "https://github.com/$REPO_OWNER/$REPO_NAME/releases/latest"
     const val EXPECTED_SIGNING_CERT_SHA256 = "6d4af550622f76eca753da11f804b01ddc4dde125e3370b467d81773defc0107"
 
-    // 经实测国内可用且支持 Raw + Release APK 流式传输的公益加速前缀（直达可用域名，避免 302 跳转与 TLS 握手失败）。
+    // 经实测按稳定性与首包延迟排序的公益加速前缀：gh-proxy.com / gh-proxy.org 优先，hk.gh-proxy.org 作为备选。
     val DEFAULT_MIRRORS: List<Pair<String, String>> = listOf(
-        "香港加速镜像" to "https://hk.gh-proxy.org/",
         "国内加速镜像 1" to "https://gh-proxy.com/",
         "国内加速镜像 2" to "https://gh-proxy.org/",
+        "香港加速镜像" to "https://hk.gh-proxy.org/",
     )
 
     /** 为 update.json 附加分钟级防缓存参数，绕过 Fastly/Cloudflare 短期 CDN 缓存，发版后 1 分钟内即可秒刷到新版本。 */
@@ -475,8 +491,9 @@ internal object AppUpdateManager {
 
     private val checkHttp = OkHttpClient.Builder()
         .dns(MoyingHostsDns)
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(7, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -518,11 +535,17 @@ internal object AppUpdateManager {
         val (localName, localCode) = currentVersion(appContext)
         val customMirror = AppUpdatePreferences.readCustomMirror(appContext)
         val preset = AppUpdatePreferences.readMirrorPreset(appContext)
-        val candidates = AppUpdateProtocol.buildCandidateRoutes(
+        val baseCandidates = AppUpdateProtocol.buildCandidateRoutes(
             targetUrl = AppUpdateProtocol.cacheBustedUrl(AppUpdateProtocol.RAW_UPDATE_JSON_URL),
             customMirrorPrefix = customMirror,
             preferredMirrorPrefix = preset.prefix,
         )
+        val jsDelivrFallback = UpdateRouteCandidate(
+            label = "jsDelivr 加速",
+            mirrorPrefix = preset.prefix.ifBlank { customMirror },
+            url = AppUpdateProtocol.cacheBustedUrl(AppUpdateProtocol.JSDELIVR_UPDATE_JSON_URL),
+        )
+        val candidates = baseCandidates.dropLast(1) + jsDelivrFallback + baseCandidates.takeLast(1)
 
         val resolved = resolveUpdate(candidates, customMirror, fetch = ::fetchText)
 
@@ -818,7 +841,9 @@ internal object AppUpdateManager {
         val call = checkHttp.newCall(req)
         result.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) = result.resume(null)
+            override fun onFailure(call: Call, e: IOException) {
+                if (result.isActive) result.resume(null)
+            }
 
             override fun onResponse(call: Call, response: Response) {
                 val text = runCatching {
@@ -828,7 +853,7 @@ internal object AppUpdateManager {
                         body.string().takeIf { it.trimStart().startsWith("{") }
                     }
                 }.getOrNull()
-                result.resume(text)
+                if (result.isActive) result.resume(text)
             }
         })
     }

@@ -39,6 +39,31 @@ class AppUpdateManagerTest {
         assertTrue(cancelled)
     }
 
+    @Test fun fastMirrorReturnsPromptlyWithoutWaitingForStalledGithubApi() = runBlocking {
+        var stalledCancelled = false
+        val startedAt = System.currentTimeMillis()
+        val result = resolveUpdate(
+            candidates = listOf(
+                UpdateRouteCandidate("国内加速镜像 1", "https://gh-proxy.com/", "fast"),
+                UpdateRouteCandidate("GitHub 直连", "", "blocked"),
+            ),
+            customMirror = "",
+            timeoutMillis = 6_000L,
+            staggerMillis = 0L,
+            graceAfterValidMillis = 120L,
+        ) { url ->
+            when (url) {
+                "fast" -> """{"versionName":"2.4.3","versionCode":175,"apkUrl":"https://example.org/app.apk"}"""
+                else -> try { awaitCancellation() } finally { stalledCancelled = true }
+            }
+        }
+        val elapsed = System.currentTimeMillis() - startedAt
+        assertEquals("2.4.3", result?.first?.versionName)
+        assertEquals("https://gh-proxy.com/", result?.second)
+        assertTrue("Expected fast return well below 6s timeout, was ${elapsed}ms", elapsed < 1_500L)
+        assertTrue(stalledCancelled)
+    }
+
 
     @Test
     fun versionComparison_handlesSemanticVersionsAndVersionCodeTieBreak() {
