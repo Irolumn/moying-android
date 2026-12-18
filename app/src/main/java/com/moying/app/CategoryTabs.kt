@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
 internal data class SlidingPillItem(
     val id: String,
     val label: String,
+    val iconPath: String? = null,
 )
 
 /** 计算选中标签自动居中滚入视口时的目标像素偏移，保证边缘项轻点即可顺滑居中。 */
@@ -301,17 +302,26 @@ internal fun SlidingGlassPillRow(
                     .padding(horizontal = itemHorizontalPadding, vertical = Theme.Space.XSmall),
                 contentAlignment = Alignment.Center,
             ) {
-                AppText(
-                    item.label,
-                    style = textStyle,
-                    color = lerp(Theme.Colors.Secondary, accent, emphasis),
-                    maxLines = 1,
+                val itemColor = lerp(Theme.Colors.Secondary, accent, emphasis)
+                Row(
                     modifier = Modifier.graphicsLayer {
                         val s = 1f + emphasis * 0.02f
                         scaleX = s
                         scaleY = s
                     },
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (!item.iconPath.isNullOrBlank()) {
+                        AppIcon(item.iconPath, Modifier.size(14.dp), tint = itemColor)
+                    }
+                    AppText(
+                        item.label,
+                        style = textStyle,
+                        color = itemColor,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

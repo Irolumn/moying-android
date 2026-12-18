@@ -1,6 +1,8 @@
 package com.moying.app
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -12,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -19,7 +22,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -31,7 +33,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -237,7 +238,9 @@ internal fun HomeScreen(
                         pulling = true
                     }
                     if (change.pressed && delta.y > slop) change.consume()
-                    val distance = ((delta.y - slop) * .45f).coerceIn(0f, refreshMaxPx)
+                    val overshoot = (delta.y - slop).coerceAtLeast(0f)
+                    val distance = AppleMotion.rubberBand(overshoot, refreshMaxPx * 1.45f, constant = 0.58f)
+                        .coerceIn(0f, refreshMaxPx)
                     if (!pullArmed && distance >= refreshTriggerPx) feedback.detent()
                     pullDistance = distance
                     pullArmed = distance >= refreshTriggerPx
@@ -260,6 +263,16 @@ internal fun HomeScreen(
     val columns = windowLayout.posterColumnsFor(maxWidth.value)
     val horizontalPadding = if (wideContent) Theme.Space.XXLarge else Theme.Space.Page
     val gridGap = if (wideContent) Theme.Space.Large else Theme.Space.Medium
+    val batchTracker = remember(state.catalogKey) { intArrayOf(0, 0) }
+    val currentBatchStart = when {
+        displayedMovies.size > batchTracker[1] -> batchTracker[1]
+        displayedMovies.size < batchTracker[1] -> 0
+        else -> batchTracker[0]
+    }
+    SideEffect {
+        batchTracker[0] = currentBatchStart
+        batchTracker[1] = displayedMovies.size
+    }
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
@@ -292,10 +305,13 @@ internal fun HomeScreen(
                 if (state.importBusy || state.importMessage != null) {
                     WallpaperText(if (state.importBusy) "正在导入片源…" else state.importMessage.orEmpty(), style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.padding(top = Theme.Space.Small))
                 }
-                if (state.refreshRequested && state.movies.isNotEmpty()) {
-                    WallpaperText(if (state.loading) "正在刷新…" else state.loadError.orEmpty(),
-                        style = Theme.Type.Caption, color = Theme.Colors.Secondary,
-                        modifier = Modifier.padding(top = Theme.Space.Small))
+                if (state.refreshRequested && !state.loading && !state.loadError.isNullOrBlank() && state.movies.isNotEmpty()) {
+                    WallpaperText(
+                        state.loadError.orEmpty(),
+                        style = Theme.Type.Caption,
+                        color = Theme.Colors.Secondary,
+                        modifier = Modifier.padding(top = Theme.Space.Small),
+                    )
                 }
                 if (state.query.isNotBlank()) {
                     val queryHint = if (state.loading) "正在搜索 · ${state.query}" else "搜索 · ${state.query}"
@@ -588,51 +604,42 @@ internal fun HomeScreen(
                     }
                 }
                 if (showRecommendations && state.movies.isNotEmpty()) {
+                    val modeItems = remember {
+                        RecommendationMode.entries.map { mode ->
+                            val modeIcon = when (mode) {
+                                RecommendationMode.FOR_YOU -> Theme.IconPaths.Appearance
+                                RecommendationMode.TRENDING -> Theme.IconPaths.ChargingBolt
+                                RecommendationMode.HIDDEN_GEMS -> Theme.IconPaths.Bookmark
+                                RecommendationMode.SIMILAR -> Theme.IconPaths.Library
+                            }
+                            SlidingPillItem(mode.name, mode.label, iconPath = modeIcon)
+                        }
+                    }
                     CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .padding(top = Theme.Space.Small)
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RecommendationMode.entries.forEach { mode ->
-                                val modeIcon = when (mode) {
-                                    RecommendationMode.FOR_YOU -> Theme.IconPaths.Appearance
-                                    RecommendationMode.TRENDING -> Theme.IconPaths.ChargingBolt
-                                    RecommendationMode.HIDDEN_GEMS -> Theme.IconPaths.Bookmark
-                                    RecommendationMode.SIMILAR -> Theme.IconPaths.Library
-                                }
-                                val selected = recommendationMode == mode
-                                val chipShape = RoundedCornerShape(Theme.Radius.Pill)
-                                AmbientGlassSurface(
-                                    shape = chipShape,
-                                    tint = if (selected) Theme.Colors.AccentSurface else Theme.Glass.Fill,
-                                    style = CatalogGlassStyle.SCROLL,
-                                    pressDeformation = true,
-                                    pressTier = JellyPressTier.LIGHT,
-                                ) {
-                                    Row(
-                                        Modifier.heightIn(min = 42.dp)
-                                            .clip(chipShape)
-                                            .hapticClickable { recommendationMode = mode }
-                                            .padding(horizontal = Theme.Space.Medium),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        AppIcon(
-                                            modeIcon,
-                                            Modifier.size(14.dp),
-                                            tint = if (selected) Theme.Colors.Accent else Theme.Colors.Secondary,
-                                        )
-                                        AppText(
-                                            mode.label,
-                                            style = Theme.Type.Label,
-                                            color = if (selected) Theme.Colors.Accent else Theme.Colors.Text,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
+                        Box(Modifier.fillMaxWidth().padding(top = Theme.Space.Small), contentAlignment = Alignment.CenterStart) {
+                            AmbientGlassSurface(
+                                shape = RoundedCornerShape(Theme.Radius.Pill),
+                                lightResponse = false,
+                                style = CatalogGlassStyle.SCROLL,
+                            ) {
+                                SlidingGlassPillRow(
+                                    items = modeItems,
+                                    selectedId = recommendationMode.name,
+                                    onSelect = { selectedName ->
+                                        RecommendationMode.entries.firstOrNull { it.name == selectedName }?.let {
+                                            recommendationMode = it
+                                        }
+                                    },
+                                    textStyle = Theme.Type.Label,
+                                    compactWrap = true,
+                                    itemRole = Role.Tab,
+                                    minItemHeight = 44.dp,
+                                    itemHorizontalPadding = Theme.Space.Medium,
+                                    itemSpacing = Theme.Space.XSmall,
+                                    containerHorizontalPadding = Theme.Space.XSmall,
+                                    containerVerticalPadding = 3.dp,
+                                    pillVerticalInset = 1.dp,
+                                )
                             }
                         }
                     }
@@ -644,19 +651,28 @@ internal fun HomeScreen(
                         val modeHint = when (recommendationMode) {
                             RecommendationMode.SIMILAR -> when {
                                 similarAnchor == null -> recommendationMode.subtitle
-                                feed?.anchors.isNullOrEmpty() -> "与《${similarAnchor.title}》风格相近"
-                                feed?.favoriteAnchor == true -> "因为收藏了《${similarAnchor.title}》"
+                                effectiveFeed?.anchors.isNullOrEmpty() -> "与《${similarAnchor.title}》风格相近"
+                                effectiveFeed?.favoriteAnchor == true -> "因为收藏了《${similarAnchor.title}》"
                                 else -> "因为看过《${similarAnchor.title}》"
                             }
                             else -> recommendationMode.subtitle
                         }
-                        WallpaperText(
-                            if (multiSource && state.feed.waitingForUnmetered) "多源推荐仅在非计费网络下加载" else modeHint,
-                            style = Theme.Type.Caption,
-                            color = Theme.Colors.Secondary,
-                            maxLines = 1,
+                        AnimatedContent(
+                            targetState = modeHint,
                             modifier = Modifier.weight(1f),
-                        )
+                            transitionSpec = {
+                                fadeIn(tween(if (reducedMotion) 0 else 180)) togetherWith
+                                    fadeOut(tween(if (reducedMotion) 0 else 120))
+                            },
+                            label = "recommend-mode-hint",
+                        ) { hint ->
+                            WallpaperText(
+                                hint,
+                                style = Theme.Type.Caption,
+                                color = Theme.Colors.Secondary,
+                                maxLines = 1,
+                            )
+                        }
                         if (showMultiSource && recommendationFeedback != null) {
                             CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                                 PlayerChip(
@@ -667,7 +683,7 @@ internal fun HomeScreen(
                                 )
                             }
                         }
-                        if (recommendationMode == RecommendationMode.SIMILAR && (feed?.anchors?.size ?: 0) > 1) {
+                        if (recommendationMode == RecommendationMode.SIMILAR && (effectiveFeed?.anchors?.size ?: 0) > 1) {
                             Box(
                                 Modifier.heightIn(min = 44.dp)
                                     .clip(RoundedCornerShape(Theme.Radius.Pill))
@@ -741,6 +757,7 @@ internal fun HomeScreen(
             }
             itemsIndexed(displayedMovies, key = { _, movie -> movie.id }, contentType = { _, _ -> "movie" }) { index, movie ->
                 val enterOnce = remember(state.catalogKey, movie.id) { state.markRecommendationShown(movie.id) && !deferNewPosters }
+                val localBatchIndex = (index - currentBatchStart).coerceAtLeast(0)
                 val record = historyByMovieId[movie.id]
                 val watchProgress = record?.let { resolveHistoryDisplayState(it, movie.episodeCount).visualProgress }
                 CompositionLocalProvider(LocalGlassTuning provides posterGlass) {
@@ -748,7 +765,8 @@ internal fun HomeScreen(
                         movie = movie,
                         loadingDeferred = deferNewPosters,
                         animateEntrance = enterOnce,
-                        staggerIndex = index,
+                        staggerIndex = localBatchIndex,
+                        columns = columns,
                         heroState = heroState,
                         isFavorite = tvBox?.isFavorite(movie.id) == true,
                         watchProgress = watchProgress,
@@ -756,6 +774,11 @@ internal fun HomeScreen(
                             multiSource && displayed != null && !movie.id.startsWith("tvbox:${state.sourceId}:") && it.isNotBlank()
                         }?.removePrefix("片源：") ?: displayed?.getOrNull(index)?.reason,
                         onLongClick = onQuickActionMovie?.let { action -> { action(movie) } },
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = if (reducedMotion) null else tween(220),
+                            placementSpec = null,
+                            fadeOutSpec = if (reducedMotion) null else tween(160),
+                        ),
                     ) {
                         inspect(movie, record)
                     }
@@ -891,28 +914,58 @@ internal fun HomeScreen(
         }
     }
 
-    if (pullIndicatorOffset > 8f) {
+    val refreshingPill = state.refreshRequested && state.loading
+    val showPullPill = pullIndicatorOffset > 6f || refreshingPill
+    AnimatedVisibility(
+        visible = showPullPill,
+        modifier = Modifier.align(Alignment.TopCenter).padding(top = Theme.Space.Medium),
+        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)),
+        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+    ) {
+        val pullFraction = (pullIndicatorOffset / refreshTriggerPx).coerceIn(0f, 1f)
+        val spinAngleState: State<Float>? = if (refreshingPill && !reducedMotion) {
+            rememberInfiniteTransition(label = "pull-refresh-spin").animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 820, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "pull-refresh-angle",
+            )
+        } else null
         CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
             AmbientGlassSurface(
-                Modifier.align(Alignment.TopCenter)
-                    .padding(top = Theme.Space.Medium)
-                    .graphicsLayer {
-                        alpha = (pullIndicatorOffset / refreshTriggerPx).coerceIn(0f, 1f)
-                        translationY = (pullIndicatorOffset * .35f - 12f).coerceAtLeast(0f)
-                    },
+                Modifier.graphicsLayer {
+                    val activeOffset = if (refreshingPill) 28.dp.toPx() else (pullIndicatorOffset * 0.42f - 8f).coerceAtLeast(0f)
+                    alpha = if (refreshingPill) 1f else pullFraction.coerceIn(0.25f, 1f)
+                    translationY = activeOffset
+                },
                 shape = RoundedCornerShape(Theme.Radius.Pill),
+                lightResponse = false,
                 style = CatalogGlassStyle.SCROLL,
             ) {
+                val activeHighlight = pullArmed || refreshingPill
                 Row(
                     Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                 ) {
-                    AppIcon(Theme.IconPaths.Refresh, Modifier.size(Theme.Size.SmallIcon), tint = if (pullArmed) Theme.Colors.Accent else Theme.Colors.Secondary)
+                    AppIcon(
+                        Theme.IconPaths.Refresh,
+                        Modifier.size(Theme.Size.SmallIcon).graphicsLayer {
+                            rotationZ = spinAngleState?.value ?: (pullFraction * 180f)
+                        },
+                        tint = if (activeHighlight) Theme.Colors.Accent else Theme.Colors.Secondary,
+                    )
                     AppText(
-                        if (pullArmed) "松手刷新" else "下拉刷新",
+                        when {
+                            refreshingPill -> "正在刷新…"
+                            pullArmed -> "松手刷新"
+                            else -> "下拉刷新"
+                        },
                         style = Theme.Type.Caption,
-                        color = if (pullArmed) Theme.Colors.Accent else Theme.Colors.Secondary,
+                        color = if (activeHighlight) Theme.Colors.Accent else Theme.Colors.Secondary,
                     )
                 }
             }

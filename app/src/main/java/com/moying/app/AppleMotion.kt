@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -276,7 +277,7 @@ internal fun Modifier.posterShimmerBackground(
     }
 }
 
-/** 与三列海报等比例的低对比斜向光扫 Shimmer 骨架占位块（尊重减弱动画设置）。 */
+/** 与三列海报等比例、同高度（2行标题 + 1行副标题）的同频斜向光扫 Shimmer 骨架卡，加载完成无缝替换不跳动。 */
 @Composable
 internal fun PosterSkeletonCard(modifier: Modifier = Modifier) {
     val baseFill = Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.44f else 0.56f)
@@ -291,23 +292,29 @@ internal fun PosterSkeletonCard(modifier: Modifier = Modifier) {
                 .clip(RoundedCornerShape(Theme.PlaygroundGlass.PosterRadius))
                 .then(shimmerMod),
         )
+        Column(
+            Modifier.fillMaxWidth().height(34.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
+        ) {
+            Box(
+                Modifier.fillMaxWidth(.88f)
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(Theme.Radius.Tag))
+                    .then(shimmerMod),
+            )
+            Box(
+                Modifier.fillMaxWidth(.60f)
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(Theme.Radius.Tag))
+                    .then(shimmerMod),
+            )
+        }
         Box(
-            Modifier.fillMaxWidth(.86f)
-                .height(13.dp)
+            Modifier.fillMaxWidth(.46f)
+                .height(14.dp)
+                .padding(vertical = 2.dp)
                 .clip(RoundedCornerShape(Theme.Radius.Tag))
-                .then(shimmerMod),
-        )
-        Box(
-            Modifier.fillMaxWidth(.62f)
-                .height(13.dp)
-                .clip(RoundedCornerShape(Theme.Radius.Tag))
-                .background(baseFill.copy(alpha = baseFill.alpha * .85f)),
-        )
-        Box(
-            Modifier.fillMaxWidth(.48f)
-                .height(10.dp)
-                .clip(RoundedCornerShape(Theme.Radius.Tag))
-                .background(baseFill.copy(alpha = baseFill.alpha * .68f)),
+                .background(baseFill.copy(alpha = baseFill.alpha * .72f)),
         )
     }
 }

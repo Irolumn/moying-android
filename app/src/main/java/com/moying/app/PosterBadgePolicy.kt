@@ -4,30 +4,22 @@ package com.moying.app
  * 统一海报角标去噪与观看历史完播展示策略，避免满屏冗余占位角标与进度条语义冲突。
  */
 internal object PosterBadgePolicy {
-    private val boilerplateStatuses = setOf(
-        "可直接播放",
-        "直接播放",
-        "正片",
-        "完整版",
-        "高清",
-        "超清",
-        "免费",
-        "免费观看",
-        "hd",
-        "sd",
-        "tc",
-        "ts",
-        "bd",
-        "mp4",
-        "hls",
+    private val highValueSignals = Regex(
+        """(4k|2160p|hdr|dolby|杜比|imax|高码|蓝光原盘|更新|更至|连载|完结|全\s*\d+|第\s*\d+|\d+\s*[集期话])""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val boilerplateTokens = Regex(
+        """(可直接播放|直接播放|免费观看|免费|中英双字|双语字幕|中文字幕|抢先版|抢先|完整版|高清|超清|标清|正片|中字|无字|双字|双语|国语|粤语|英语|日语|韩语|普通话|蓝光|1080p|720p|480p|hd|sd|bd|tc|ts|cam|hc|mp4|hls|版|[\s·•/\-_|【】\[\]()（）]+)""",
+        RegexOption.IGNORE_CASE,
     )
 
-    /** 过滤无区分度的通用占位文案，只保留更新集数、完结状态、4K/HDR 等高价值信息。 */
+    /** 过滤无区分度的通用占位与常规清晰度/字幕噪声（如「可直接播放」「HD中字」「BD1080P」），保留集数、完结与 4K/HDR/IMAX 等高价值信息。 */
     fun displayPosterStatus(rawStatus: String): String {
         val cleaned = rawStatus.trim()
         if (cleaned.isEmpty()) return ""
-        val lower = cleaned.lowercase()
-        if (lower in boilerplateStatuses) return ""
+        if (highValueSignals.containsMatchIn(cleaned)) return cleaned
+        val residual = boilerplateTokens.replace(cleaned, "").trim()
+        if (residual.isEmpty()) return ""
         return cleaned
     }
 

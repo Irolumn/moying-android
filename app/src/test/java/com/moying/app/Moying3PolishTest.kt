@@ -876,4 +876,22 @@ class Moying3PolishTest {
         val dramaQuery = categoryQueries("src", dir, batch = 1, top = emptyList()).single()
         assertEquals("cn", dramaQuery.filters[CatalogSubtype])
     }
+
+    @Test
+    fun posterStatusDenoisingAndBatchLocalStaggerBounds() {
+        // 常见无差异分辨率/字幕组合噪声必须全部清除
+        listOf("HD中字", "HD国语中字", "BD1080P中英双字", "TC抢先版", "高清中字", "1080P", "中字", "国语版").forEach { raw ->
+            assertEquals("噪声标签未过滤: $raw", "", PosterBadgePolicy.displayPosterStatus(raw))
+        }
+        // 高价值剧集进度与顶级规格必须保留
+        listOf("更新至第09集", "全24集", "已完结", "4K HDR", "IMAX 2160P", "导演剪辑版").forEach { raw ->
+            assertEquals(raw, PosterBadgePolicy.displayPosterStatus(raw))
+        }
+        // 批内局部交错延迟受列数约束且上限不超过 126ms
+        assertEquals(0L, computePosterStaggerMillis(localIndex = 0, columns = 3))
+        assertEquals(90L, computePosterStaggerMillis(localIndex = 5, columns = 3))
+        assertEquals(0L, computePosterStaggerMillis(localIndex = 6, columns = 3))
+        assertEquals(126L, computePosterStaggerMillis(localIndex = 7, columns = 6))
+        assertEquals(0L, computePosterStaggerMillis(localIndex = 8, columns = 6))
+    }
 }

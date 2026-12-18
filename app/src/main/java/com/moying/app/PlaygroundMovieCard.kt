@@ -11,7 +11,11 @@
 package com.moying.app
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.withFrameNanos
@@ -73,9 +77,17 @@ private val PosterStatusGradient = Brush.verticalGradient(
     1f to Color(0xCC091018),
 )
 
+/** 按列数与批次内局部序号计算轻量交错延迟，确保续页卡片始终按行自左向右、自上而下渐入且不超 126ms。 */
+internal fun computePosterStaggerMillis(localIndex: Int, columns: Int): Long {
+    val safeCols = columns.coerceAtLeast(1)
+    val safeIndex = localIndex.coerceAtLeast(0)
+    val maxSlots = (safeCols * 2).coerceAtMost(8)
+    return (safeIndex % maxSlots) * 18L
+}
+
 /**
  * 纯净影院画框海报：画框内只留极简评分与状态，片名与年份类型置外减少遮挡；
- * 去掉右上角常驻收藏圈（已收藏仅留极克制强调色小角标），长按弹快捷菜单。
+ * 去掉右上角常驻收藏圈（已收藏仅留极克制强调色小角标），长按带蓄力上浮手感并弹 iOS 上下文菜单。
  */
 @Composable
 internal fun PlaygroundMovieCard(
@@ -83,11 +95,13 @@ internal fun PlaygroundMovieCard(
     loadingDeferred: Boolean,
     animateEntrance: Boolean,
     staggerIndex: Int = 0,
+    columns: Int = 3,
     heroState: HeroTransitionState? = null,
     isFavorite: Boolean = false,
     watchProgress: Float? = null,
     recommendationReason: String? = null,
     onLongClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val parentBackdrop = LocalAmbientBackdrop.current
@@ -110,6 +124,7 @@ internal fun PlaygroundMovieCard(
     val entrance = remember(movie.id) {
         Animatable(if (animateEntrance && !reducedMotion) Theme.Size.EmptyFraction else Theme.Size.FullFraction)
     }
+    val holdCharge = remember(movie.id) { Animatable(0f) }
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
 
     LaunchedEffect(movie.id, reducedMotion) {
@@ -117,7 +132,7 @@ internal fun PlaygroundMovieCard(
             if (reducedMotion) {
                 entrance.snapTo(Theme.Size.FullFraction)
             } else {
-                val staggerMillis = (staggerIndex.coerceAtLeast(0) % 9) * 20L
+                val staggerMillis = computePosterStaggerMillis(staggerIndex, columns)
                 if (staggerMillis > 0L) delay(staggerMillis)
                 entrance.animateTo(Theme.Size.FullFraction, AppleMotion.snappy())
             }
@@ -126,7 +141,7 @@ internal fun PlaygroundMovieCard(
     val hiddenByHero = heroState?.isHidingAnchor(movie.id, slot = "grid") == true
 
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .onSizeChanged { cardSize = it }
             .semantics(mergeDescendants = true) {
@@ -136,17 +151,26 @@ internal fun PlaygroundMovieCard(
                     onLongClick(label = "快捷菜单") { latestOnLongClick?.invoke(); true }
                 }
             }
-            .pointerInput(movie.id) {
+            .pointerInput(movie.id, reducedMotion) {
                 coroutineScope {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume()
                         interaction.contact(down.position)
                         val slop = viewConfiguration.touchSlop
+                        // 长按位移容错保底 10dp，避免高分屏拇指微颤误取消长按上下文菜单。
+                        val holdTolerance = maxOf(slop, 10.dp.toPx())
                         val holdMillis = viewConfiguration.longPressTimeoutMillis.coerceAtLeast(500L)
                         var held = false
                         var tapped = false
                         var moved = false
+                        val chargeJob = if (latestOnLongClick == null || reducedMotion) null else launch {
+                            delay(110L)
+                            holdCharge.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = (holdMillis - 120L).toInt().coerceAtLeast(220), easing = FastOutSlowInEasing),
+                            )
+                        }
                         val hold = if (latestOnLongClick == null) null else launch {
                             delay(holdMillis)
                             // 切页后首帧可能繁忙，先让本帧排队的移动事件有机会取消长按。
@@ -162,12 +186,13 @@ internal fun PlaygroundMovieCard(
                                 val change = awaitPointerEvent().changes.singleOrNull() ?: break
                                 if (change.id != down.id || change.isConsumed) break
                                 val travel = (change.position - down.position).getDistance()
-                                // 用相对按下位置的总位移判断慢拖，同时保留足够容错，避免手指微颤误取消 500ms 长按。
-                                if (!moved && travel > slop * .90f) {
+                                if (!moved && travel > holdTolerance) {
                                     moved = true
                                     hold?.cancel()
+                                    chargeJob?.cancel()
+                                    launch { holdCharge.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 560f)) }
                                 }
-                                if (travel > slop) break
+                                if (travel > maxOf(slop, holdTolerance)) break
                                 if (!change.pressed) {
                                     change.consume()
                                     if (!held && latestOnLongClick != null && change.uptimeMillis - down.uptimeMillis >= holdMillis) {
@@ -182,6 +207,10 @@ internal fun PlaygroundMovieCard(
                             }
                         } finally {
                             hold?.cancel()
+                            chargeJob?.cancel()
+                            if (holdCharge.value > 0f) {
+                                launch { holdCharge.animateTo(0f, spring(dampingRatio = 0.76f, stiffness = 520f)) }
+                            }
                             if (tapped) interaction.end(ripple = true) else interaction.reset()
                         }
                         if (tapped) {
@@ -206,11 +235,12 @@ internal fun PlaygroundMovieCard(
                 else Theme.Size.EmptyFraction
                 val entryScale = Theme.PlaygroundGlass.EnterScale +
                     (Theme.Size.FullFraction - Theme.PlaygroundGlass.EnterScale) * entry
-                // 海报卡片接入与玻璃按钮同源的 Q 弹双轴果冻形变（按下软陷、松手回弹过冲）
+                // 海报卡片接入与玻璃按钮同源的 Q 弹双轴果冻形变 + 长按蓄力轻浮缩放（Peek & Pop 预期反馈）
                 val jellyX = if (reducedMotion) 1f else (1f - (interaction.jellyScaleX - 1f) * 0.42f)
                 val jellyY = if (reducedMotion) 1f else (1f - (interaction.jellyScaleY - 1f) * 0.62f)
-                scaleX = (entryScale * jellyX).coerceIn(0.90f, 1.07f)
-                scaleY = (entryScale * jellyY).coerceIn(0.88f, 1.07f)
+                val chargeLift = if (reducedMotion) 0f else holdCharge.value * 0.045f
+                scaleX = (entryScale * jellyX + chargeLift).coerceIn(0.90f, 1.08f)
+                scaleY = (entryScale * jellyY + chargeLift).coerceIn(0.88f, 1.08f)
                 rotationX = -normalizedY * Theme.PlaygroundGlass.TiltDegrees * pressure
                 rotationY = normalizedX * Theme.PlaygroundGlass.TiltDegrees * pressure
                 translationY = (Theme.Size.FullFraction - entry) * Theme.PlaygroundGlass.EnterLift.toPx()
@@ -248,10 +278,18 @@ internal fun PlaygroundMovieCard(
                 val displayScore = PosterBadgePolicy.displayPosterScore(movie.score)
                 if (displayScore.isNotBlank()) {
                     val numericScore = displayScore.toFloatOrNull() ?: 0f
-                    val starColor = if (numericScore >= 7.5f) Color(0xFFFFD166) else Theme.Colors.OnMedia
+                    val highScore = numericScore >= 7.5f
+                    val starColor = if (highScore) Color(0xFFFFD166) else Theme.Colors.OnMedia
+                    val scoreShape = RoundedCornerShape(Theme.Radius.Pill)
                     Row(
                         modifier = Modifier.align(Alignment.TopStart).padding(Theme.Space.Small)
-                            .clip(RoundedCornerShape(Theme.Radius.Pill)).background(Theme.PlaygroundGlass.ScoreTint)
+                            .clip(scoreShape)
+                            .background(Theme.PlaygroundGlass.ScoreTint)
+                            .border(
+                                Theme.Space.Hairline,
+                                if (highScore) Color(0x66FFD166) else Color.White.copy(alpha = 0.22f),
+                                scoreShape,
+                            )
                             .padding(horizontal = Theme.PlaygroundGlass.ScoreHorizontal, vertical = Theme.PlaygroundGlass.ScoreVertical),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -323,6 +361,7 @@ internal fun PlaygroundMovieCard(
                     movie.poster,
                     movie.title,
                     Modifier.fillMaxSize(),
+                    alignment = HeroPosterAlignment,
                     loadingDeferred = loadingDeferred,
                 )
                 posterOverlay()
@@ -357,6 +396,7 @@ internal fun PlaygroundMovieCard(
                             movie.title,
                             Modifier.fillMaxSize().padding(Theme.PlaygroundGlass.MaskInset)
                                 .clip(RoundedCornerShape(Theme.PlaygroundGlass.PanelRadius)),
+                            alignment = HeroPosterAlignment,
                             loadingDeferred = loadingDeferred,
                         )
                     }
