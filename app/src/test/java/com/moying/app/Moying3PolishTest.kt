@@ -925,4 +925,19 @@ class Moying3PolishTest {
         assertEquals(listOf("m1", "m4", "m2", "m3"), currentHits.map { it.id })
         assertTrue(resolveCurrentSourceSearchHits(listOf(a), "   ").isEmpty())
     }
+
+    @Test
+    fun filmDetailsCreditParsingAndCollapseFractionClampCleanly() {
+        assertEquals(
+            listOf("花江夏树", "鬼头明里", "下野纮", "松冈祯丞"),
+            parseCreditNames("花江夏树, 鬼头明里、未知 / 下野纮，花江夏树 | 内详; 松冈祯丞"),
+        )
+        assertTrue(parseCreditNames("未知 / 不详 / 暂无").isEmpty())
+        assertEquals(2, parseCreditNames("A,B,C,D", limit = 2).size)
+
+        assertEquals(0f, computeDetailCollapseFraction(scrollPx = -10f, collapseRangePx = 220f), 0.001f)
+        assertEquals(0.5f, computeDetailCollapseFraction(scrollPx = 110f, collapseRangePx = 220f), 0.001f)
+        assertEquals(1f, computeDetailCollapseFraction(scrollPx = 500f, collapseRangePx = 220f), 0.001f)
+        assertEquals(0f, computeDetailCollapseFraction(scrollPx = 100f, collapseRangePx = 0f), 0.001f)
+    }
 }

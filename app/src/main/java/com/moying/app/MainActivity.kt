@@ -1037,7 +1037,7 @@ class MainActivity : ComponentActivity() {
             updateWindowBackground(windowColor.toArgb())
             val portraitBlackStageTop = playerActive && !fullscreen && !windowLayout.useSplitPlayerLayout
             val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-            insetsController.isAppearanceLightStatusBars = !dark && !fullscreen && !inPipMode && !portraitBlackStageTop
+            insetsController.isAppearanceLightStatusBars = !dark && !fullscreen && !inPipMode && !portraitBlackStageTop && details == null
             insetsController.isAppearanceLightNavigationBars = !dark && !fullscreen && !inPipMode
             insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             if (fullscreen || inPipMode) insetsController.hide(WindowInsetsCompat.Type.systemBars()) else insetsController.show(WindowInsetsCompat.Type.systemBars())
@@ -1128,7 +1128,7 @@ class MainActivity : ComponentActivity() {
                 .onSizeChanged { heroTransition.updateViewportSize(Size(it.width.toFloat(), it.height.toFloat())) },
         ) {
             PageBackdropHost(pageBackdrop, Modifier.fillMaxSize().then(depthBlurModifier).nestedScroll(scrollNavigation.connection)
-                .then(if (panels.active != null || playerOpen) Modifier.clearAndSetSemantics { } else Modifier)) {
+                .then(if (panels.active != null || playerOpen || details != null) Modifier.clearAndSetSemantics { } else Modifier)) {
                 val modalOccludingBackground = panels.active != null || details != null || watchReportVisible ||
                     collectionPickerMovie != null || collectionEditorState != null
                 AmbientBackdropHost(ambientBackdrop, Modifier.fillMaxSize()) {
@@ -1331,7 +1331,7 @@ class MainActivity : ComponentActivity() {
                         .then(depthBlurModifier)
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
                         .padding(start = Theme.Space.Medium)
-                        .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier),
+                        .then(if (panels.active != null || details != null) Modifier.clearAndSetSemantics { } else Modifier),
                 ) {
                     CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.NAVIGATION)) {
                         TabletNavigationRail(
@@ -1360,7 +1360,7 @@ class MainActivity : ComponentActivity() {
                         .then(depthBlurModifier)
                         .navigationBarsPadding()
                         .padding(start = (windowLayout.railOuterWidthDp + 16).dp, end = 24.dp, bottom = Theme.Space.Medium)
-                        .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier),
+                        .then(if (panels.active != null || details != null) Modifier.clearAndSetSemantics { } else Modifier),
                 ) {
                     CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.NAVIGATION)) {
                         LiquidMiniPlayerBar(
@@ -1389,7 +1389,7 @@ class MainActivity : ComponentActivity() {
                     Modifier.align(Alignment.BottomCenter)
                         .then(depthBlurModifier)
                         .then(phoneDockSideInset)
-                        .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier),
+                        .then(if (panels.active != null || details != null) Modifier.clearAndSetSemantics { } else Modifier),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.NAVIGATION)) {
@@ -1564,8 +1564,44 @@ class MainActivity : ComponentActivity() {
                         details = null
                         openMovie(film, repository.history.find { it.movieId == film.id })
                     },
+                    playEpisode = { film, episodeNumber, routeId ->
+                        details = null
+                        val existing = repository.history.find { it.movieId == film.id }
+                        val targetHistory = if (existing != null && existing.episode == episodeNumber &&
+                            (routeId == null || existing.routeId == routeId)
+                        ) {
+                            existing
+                        } else {
+                            WatchHistory(
+                                movieId = film.id,
+                                episode = episodeNumber,
+                                positionMillis = Playback.Start,
+                                durationMillis = film.durationMillis,
+                                watchedAt = System.currentTimeMillis(),
+                                routeId = routeId,
+                            )
+                        }
+                        openMovie(film, targetHistory)
+                    },
                     onManageCollections = { film -> collectionPickerMovie = film },
                     onNotInterested = ::dismissRecommendation,
+                    onSearchPerson = { personName ->
+                        details = null
+                        homeState.recordSearchHistory(personName)
+                        homeState.setQuery(personName)
+                        pageNavigation.showListPage(Theme.PagerMotion.HomePage)
+                    },
+                    onSearchOtherSources = if (repository.sources.any { it.id != homeState.sourceId }) {
+                        { film ->
+                            details = null
+                            homeState.recordSearchHistory(film.title)
+                            homeState.setQuery(film.title)
+                            pageNavigation.showListPage(Theme.PagerMotion.HomePage)
+                            homeState.searchOtherSources(repository)
+                        }
+                    } else null,
+                    offlineCache = offlineCache,
+                    onNotice = toastHost::show,
                     feedback = recommendationFeedback.snapshot,
                 )
             }
