@@ -292,6 +292,7 @@ internal fun LiquidMiniPlayerBar(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     bottomSpacing: Dp = 0.dp,
+    heroState: HeroTransitionState? = null,
 ) {
     AnimatedVisibility(
         visible = visible && movie != null,
@@ -348,7 +349,10 @@ internal fun LiquidMiniPlayerBar(
                 Modifier.fillMaxSize()
                     .clip(capsuleShape)
                     .background(readabilityVeil)
-                    .hapticClickable(onClick = onOpenPlayer)
+                    .hapticClickable {
+                        heroState?.selectNextSlot("mini-player")
+                        onOpenPlayer()
+                    }
                     .semantics {
                         contentDescription = "正在播放 ${currentMovie.title}，点击展开播放器"
                         role = Role.Button
@@ -362,6 +366,7 @@ internal fun LiquidMiniPlayerBar(
                     val thumbShape = RoundedCornerShape(12.dp)
                     Box(
                         Modifier.size(36.dp)
+                            .heroPosterAnchor(heroState, currentMovie.id, slot = "mini-player", artwork = currentMovie.poster, cornerRadius = 12.dp)
                             .clip(thumbShape)
                             .background(Theme.Colors.PosterFallback)
                             .border(Theme.Space.Hairline, Color.White.copy(alpha = 0.24f), thumbShape),

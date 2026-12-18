@@ -529,4 +529,64 @@ class Moying3PolishTest {
         assertTrue(resolveTopPopoverDismiss(dragDeltaPx = -160f, velocityY = -3000f, dismissThresholdPx = 264f, flickMinDistPx = 144f, flickVelThresholdPx = 2640f))
         assertFalse(resolveTopPopoverDismiss(dragDeltaPx = 320f, velocityY = 1200f, dismissThresholdPx = 264f, flickMinDistPx = 144f, flickVelThresholdPx = 2640f))
     }
+
+    @Test
+    fun heroFlightPoseBellShadowArcLiftCrossfadeAndMidFlightReversal() {
+        val from = Rect(720f, 1400f, 1020f, 1850f)
+        val to = Rect(0f, 96f, 1080f, 704f)
+
+        // 1. 钟形投影与呼吸遮罩：起飞(0)与落地(1)严格为 0，空中中点(0.5)达到峰值，且对角线飞行带克制微弧上提
+        val start = evaluateHeroFlightPose(from, to, fromRadiusDp = 18f, toRadiusDp = 0f, progress = 0f, opening = true, isDark = true)
+        val mid = evaluateHeroFlightPose(from, to, fromRadiusDp = 18f, toRadiusDp = 0f, progress = 0.5f, opening = true, isDark = true)
+        val end = evaluateHeroFlightPose(from, to, fromRadiusDp = 18f, toRadiusDp = 0f, progress = 1f, opening = true, isDark = true)
+        assertEquals(0f, start.shadowElevationDp, 0.01f)
+        assertEquals(0f, start.veilAlpha, 0.001f)
+        assertEquals(0f, start.closingFrameAlpha, 0.001f)
+        assertEquals(24f, mid.shadowElevationDp, 0.1f)
+        assertTrue("Mid-flight arc should lift slightly above straight line", mid.rect.center.y < (from.center.y + to.center.y) * 0.5f)
+        assertEquals(0f, end.shadowElevationDp, 0.01f)
+        assertEquals(0f, end.veilAlpha, 0.001f)
+
+        // 2. 退出回落时视频尾帧在前半程（0.06..0.50）丝滑交叉淡化为目标海报
+        val closeStart = evaluateHeroFlightPose(to, from, fromRadiusDp = 0f, toRadiusDp = 18f, progress = 0.02f, opening = false, isDark = true)
+        val closeQuarter = evaluateHeroFlightPose(to, from, fromRadiusDp = 0f, toRadiusDp = 18f, progress = 0.28f, opening = false, isDark = true)
+        val closeMid = evaluateHeroFlightPose(to, from, fromRadiusDp = 0f, toRadiusDp = 18f, progress = 0.55f, opening = false, isDark = true)
+        assertEquals(1f, closeStart.closingFrameAlpha, 0.01f)
+        assertTrue(closeQuarter.closingFrameAlpha in 0.40f..0.60f)
+        assertEquals(0f, closeMid.closingFrameAlpha, 0.01f)
+
+        // 3. 中途打断无缝折返：打开飞行进行到一半时立即按返回，应从当前空中位置而非顶部舞台起飞，并保留实际入场图源
+        val state = HeroTransitionState()
+        state.updateViewportSize(Size(1080f, 2400f))
+        val movie = Movie(
+            id = "m-reverse",
+            title = "中途折返测试",
+            category = "电影",
+            year = "2026",
+            region = "中国",
+            genres = "动作",
+            score = "8.6",
+            status = "HD",
+            poster = "https://img/poster.jpg",
+            backdrop = "https://img/backdrop.jpg",
+            synopsis = "",
+            episodeCount = 1,
+            durationMillis = 7_200_000L,
+        )
+        state.recordAnchor(movie.id, from, slot = "hero", artwork = movie.backdrop, cornerRadius = 24.dp)
+        state.updateVideoStageBounds(to)
+        state.selectNextSlot("hero")
+        assertTrue(state.launchOpen(movie, to, reducedMotion = false))
+        assertEquals(movie.backdrop, state.openedArtworkFor(movie.id))
+
+        val midAirRect = Rect(300f, 700f, 840f, 1180f)
+        state.currentFlightRect = midAirRect
+        state.currentFlightRadiusDp = 12f
+        assertTrue(state.launchClose(movie, reducedMotion = false))
+        val reverseFlight = requireNotNull(state.activeFlight)
+        assertFalse(reverseFlight.opening)
+        assertEquals(midAirRect, reverseFlight.from)
+        assertEquals(12.dp, reverseFlight.fromRadius)
+        assertEquals(from, reverseFlight.to)
+    }
 }

@@ -96,7 +96,7 @@ internal fun FilmDetails(
                         if (movie.poster.isNotBlank()) {
                             AssetImage(movie.poster, movie.title, Modifier.width(158.dp).aspectRatio(2f/3)
                                 .appleFloatingShadow(shape, elevation = 14.dp).clip(shape)
-                                .heroPosterAnchor(hero, movie.id, slot = "details", artwork = movie.poster, cornerRadius = 22.dp))
+                                .heroPosterAnchor(hero, movie.id, slot = "details", artwork = movie.poster, cornerRadius = 18.dp))
                         }
                         Spacer(Modifier.height(22.dp))
                         AppText(movie.title, style = Theme.Type.PageTitle, color = Theme.Colors.Text, maxLines = 3)
@@ -121,7 +121,13 @@ internal fun FilmDetails(
                             record != null -> "继续播放  ·  ${episodeLabel(movie, record.episode)}  ${formatTime(record.positionMillis)}"
                             else -> "立即播放"
                         }
-                        ActionButton(label, { if (failed) retry++ else play(movie) }, Modifier.weight(1f), enabled = ready || failed)
+                        ActionButton(label, {
+                            if (failed) retry++
+                            else {
+                                hero.selectNextSlot("details")
+                                play(movie)
+                            }
+                        }, Modifier.weight(1f), enabled = ready || failed)
                         if (ready) FavoriteButton(repository.isFavorite(movie.id),
                             { repository.setFavorite(movie, !repository.isFavorite(movie.id)) }, title = movie.title)
                     }

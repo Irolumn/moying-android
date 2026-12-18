@@ -20,6 +20,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -84,6 +86,12 @@ class VideoBackdrop internal constructor() {
     /** 视频上下缘实时环境光色对（top, bottom），约每 0.7s 低开销更新一次。 */
     var ambientColors: Pair<Color, Color>? by mutableStateOf(null)
         private set
+
+    /** 安全复制当前已采样的最新视频帧（脱离内部位图池，供退出共享元素转场无回收风险地交叉淡化）。 */
+    fun snapshotCopy(): ImageBitmap? {
+        val bmp = frame?.bitmap?.takeIf { !it.isRecycled && it.width >= 64 && it.height >= 36 } ?: return null
+        return runCatching { bmp.copy(Bitmap.Config.ARGB_8888, false)?.asImageBitmap() }.getOrNull()
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private var view: SurfaceView? = null

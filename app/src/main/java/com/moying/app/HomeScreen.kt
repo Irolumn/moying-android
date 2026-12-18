@@ -353,7 +353,6 @@ internal fun HomeScreen(
                                                         movie.title,
                                                         Modifier.width(36.dp).aspectRatio(Theme.Size.CoverAspect)
                                                             .heroPosterAnchor(heroState, movie.id, slot = "recent-list", artwork = movie.poster, cornerRadius = Theme.Radius.Poster)
-                                                            .graphicsLayer { alpha = if (heroState?.isHidingAnchor(movie.id, "recent-list") == true) 0f else 1f }
                                                             .clip(RoundedCornerShape(Theme.Radius.Poster)),
                                                         loadingDeferred = deferNewPosters,
                                                     )

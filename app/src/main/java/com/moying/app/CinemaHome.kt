@@ -70,7 +70,7 @@ internal fun CinemaSpotlight(
             val artwork = if (full) film.backdrop else film.poster
             Box(
                 Modifier.fillMaxSize()
-                    .heroPosterAnchor(heroState, film.id, slot = "spotlight", artwork = artwork, cornerRadius = 28.dp)
+                    .heroPosterAnchor(heroState, film.id, slot = "spotlight", artwork = artwork, cornerRadius = 28.dp, hideWhileFlying = false)
                     .hapticClickable {
                         heroState?.selectNextSlot("spotlight")
                         open(film)
@@ -143,7 +143,6 @@ internal fun CompactResume(
             Box(
                 Modifier.size(40.dp, 52.dp)
                     .heroPosterAnchor(heroState, movie.id, slot = "compact-resume", artwork = movie.poster, cornerRadius = 10.dp)
-                    .graphicsLayer { alpha = if (heroState?.isHidingAnchor(movie.id, "compact-resume") == true) 0f else 1f }
                     .clip(thumbShape),
             ) {
                 AssetImage(movie.poster, movie.title, Modifier.fillMaxSize())

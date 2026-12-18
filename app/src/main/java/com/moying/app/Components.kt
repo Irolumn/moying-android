@@ -272,7 +272,14 @@ fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifi
 }
 
 @Composable
-fun AssetImage(asset: String, description: String, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop, loadingDeferred: Boolean = false) {
+fun AssetImage(
+    asset: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    loadingDeferred: Boolean = false,
+    alignment: Alignment = Alignment.Center,
+) {
     val context = LocalContext.current.applicationContext
     var requestedSize by remember(asset) { mutableStateOf(IntSize.Zero) }
     var bitmap by remember(asset) { mutableStateOf(PosterLoader.peek(asset)) }
@@ -322,7 +329,13 @@ fun AssetImage(asset: String, description: String, modifier: Modifier = Modifier
                 }
             }
         }
-        if (shown != null) Image(shown, contentDescription = null, modifier = Modifier.matchParentSize().graphicsLayer { alpha = imageAlpha.value }, contentScale = contentScale)
+        if (shown != null) Image(
+            shown,
+            contentDescription = null,
+            modifier = Modifier.matchParentSize().graphicsLayer { alpha = imageAlpha.value },
+            contentScale = contentScale,
+            alignment = alignment,
+        )
     }
 }
 

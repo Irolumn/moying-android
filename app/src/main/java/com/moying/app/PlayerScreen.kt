@@ -123,6 +123,8 @@ fun PlayerScreen(
     onEpisodeCompletedForTimer: (() -> Unit)? = null,
     onVideoStageBounds: ((Rect) -> Unit)? = null,
     heroOpeningActive: Boolean = false,
+    heroStageArtwork: String? = null,
+    onRegisterClosingSnapshot: ((() -> androidx.compose.ui.graphics.ImageBitmap?)?) -> Unit = {},
     onBack: (() -> Unit)? = null,
 ) {
     var detailRoutes by remember(movie.id, routesOverride) { mutableStateOf<List<PlaybackRoute>?>(null) }
@@ -431,6 +433,10 @@ fun PlayerScreen(
         refreshToken = position,
         frameCommitVersion = controller.frameCommitVersion,
     )
+    DisposableEffect(backdrop, onRegisterClosingSnapshot) {
+        onRegisterClosingSnapshot { backdrop.snapshotCopy() }
+        onDispose { onRegisterClosingSnapshot(null) }
+    }
     var posterGlowSeed by remember(movie.poster) { mutableStateOf(PosterColorExtractor.peek(movie.poster)) }
     LaunchedEffect(movie.poster) {
         if (posterGlowSeed == null && movie.poster.isNotBlank()) {
@@ -1697,12 +1703,14 @@ fun PlayerScreen(
             ) {
                 // 将起播/切集/解析/缓冲期可见的封面图（或无海报时的影院径向光底）录进独立 GPU 层，让「正在缓冲…」等玻璃胶囊全程呈现真实液态玻璃折射。
                 AmbientBackdropHost(stagePosterBackdrop, Modifier.fillMaxSize()) {
-                    if (movie.poster.isNotBlank()) {
+                    val stageCoverAsset = heroStageArtwork?.takeIf { it.isNotBlank() } ?: movie.poster
+                    if (stageCoverAsset.isNotBlank()) {
                         AssetImage(
-                            asset = movie.poster,
+                            asset = stageCoverAsset,
                             description = movie.title,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
+                            alignment = HeroPosterAlignment,
                         )
                     } else {
                         Box(

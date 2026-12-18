@@ -421,6 +421,7 @@ class MainActivity : ComponentActivity() {
         val momentBookmarksStore = remember { MomentBookmarksStore.get(applicationContext) }
         val reducedMotion = rememberReducedMotion()
         val heroTransition = rememberHeroTransitionState()
+        var closingSnapshotProvider by remember { mutableStateOf<(() -> androidx.compose.ui.graphics.ImageBitmap?)?>(null) }
         val density = LocalDensity.current
         val stageTopPx = maxOf(
             WindowInsets.statusBars.getTop(density),
@@ -920,6 +921,17 @@ class MainActivity : ComponentActivity() {
             focusManager.clearFocus()
             keyboard?.hide()
             preparePlayerPage()
+            val targetMovie = (if (offlineMode) offlineCache.movieFor(movieId) else null) ?: repository.getMovie(movieId) ?: firstMovie
+            if (!playerOpen && targetMovie != null) {
+                val heroStageRadius = if (windowLayout.useSplitPlayerLayout) 20.dp else 0.dp
+                heroTransition.launchOpen(
+                    targetMovie,
+                    estimatedVideoStageRect,
+                    reducedMotion,
+                    targetCornerRadius = heroStageRadius,
+                    preferredSlot = "mini-player",
+                )
+            }
             hasEnteredPlayer = true
             miniPlayerDismissed = false
             playerOpen = true
@@ -1027,12 +1039,14 @@ class MainActivity : ComponentActivity() {
 
         fun leavePlayerPage() {
             playbackSession.saveProgress(repository)
+            val closingFrame = if (!fullscreen) closingSnapshotProvider?.invoke() else null
             if (fullscreen) exitPlayerFullscreen()
             movie?.let {
                 heroTransition.launchClose(
                     it,
                     reducedMotion,
                     sourceCornerRadius = if (windowLayout.useSplitPlayerLayout) 20.dp else 0.dp,
+                    closingFrame = closingFrame,
                 )
             }
             playerOpen = false
@@ -1254,6 +1268,8 @@ class MainActivity : ComponentActivity() {
                                         heroTransition.updateVideoStageBounds(bounds)
                                     },
                                     heroOpeningActive = heroTransition.isOpeningMovie(selected.id),
+                                    heroStageArtwork = heroTransition.openedArtworkFor(selected.id),
+                                    onRegisterClosingSnapshot = { closingSnapshotProvider = it },
                                     onBack = ::leavePlayerPage,
                                 )
                             }
@@ -1328,6 +1344,7 @@ class MainActivity : ComponentActivity() {
                             onOpenPlayer = ::openFromMiniPlayer,
                             onTogglePlayPause = onToggleMiniPlayPause,
                             onDismiss = onDismissMiniPlayer,
+                            heroState = heroTransition,
                         )
                     }
                 }
@@ -1358,6 +1375,7 @@ class MainActivity : ComponentActivity() {
                             onDismiss = onDismissMiniPlayer,
                             modifier = Modifier.padding(horizontal = 28.dp),
                             bottomSpacing = MiniPlayerDockGap / 2,
+                            heroState = heroTransition,
                         )
                         BottomNavigation(
                             selected = screen,
