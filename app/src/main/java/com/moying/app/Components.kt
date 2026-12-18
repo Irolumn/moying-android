@@ -17,6 +17,8 @@ import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -181,13 +183,20 @@ fun IconAction(
 }
 
 @Composable
-fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = true, enabled: Boolean = true) {
+fun ActionButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    primary: Boolean = true,
+    enabled: Boolean = true,
+    destructive: Boolean = false,
+) {
     val media = LocalVideoBackdrop.current != null
     val hasLiveBackdrop = media || LocalAmbientBackdrop.current != null
     val pill = RoundedCornerShape(Theme.Radius.Pill)
     if (hasLiveBackdrop) {
         val isDark = Theme.isDark
-        val accent = Theme.Colors.Accent
+        val accent = if (destructive) Theme.Colors.Danger else Theme.Colors.Accent
         val surfaceWash = when {
             media && !primary -> Color.Transparent
             !primary && isDark -> Theme.Colors.Elevated.copy(alpha = 0.24f)
@@ -196,6 +205,7 @@ fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifi
         }
         val primaryTintAlpha = if (isDark) 0.84f else 0.94f
         val textColor = when {
+            primary && destructive -> Color.White
             primary -> Theme.Colors.OnAccent
             media -> Theme.Colors.OnMedia
             else -> Theme.Colors.Text
@@ -261,13 +271,13 @@ fun ActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifi
             .then(if (enabled && !reducedMotion) Modifier.liquidGlassJelly(interaction, tier = JellyPressTier.LIGHT) else Modifier)
             .heightIn(min = Theme.Size.Touch)
             .clip(pill)
-            .background(if (primary) Theme.Colors.Accent else Theme.Colors.Elevated)
+            .background(if (primary) (if (destructive) Theme.Colors.Danger else Theme.Colors.Accent) else Theme.Colors.Elevated)
             .hapticClickableWithTouch(enabled = enabled, touchOwner = interaction, onClick = onClick)
             .semantics { role = Role.Button }
             .padding(horizontal = Theme.Space.XLarge, vertical = Theme.Space.Medium),
         contentAlignment = Alignment.Center,
     ) {
-        AppText(label, style = Theme.Type.Label, color = if (primary) Theme.Colors.OnAccent else Theme.Colors.Text, maxLines = 1)
+        AppText(label, style = Theme.Type.Label, color = if (primary) (if (destructive) Color.White else Theme.Colors.OnAccent) else Theme.Colors.Text, maxLines = 1)
     }
 }
 
@@ -995,13 +1005,14 @@ internal fun GlassConfirmDialog(
     onConfirm: () -> Unit,
     secondaryNote: String? = null,
     confirmEnabled: Boolean = true,
+    destructive: Boolean = isDestructiveConfirmLabel(confirmLabel),
 ) {
     val host = LocalConfirmDialogHost.current
     if (host != null) {
         val token = remember { Any() }
         val latestDismiss by rememberUpdatedState(onDismiss)
         val latestConfirm by rememberUpdatedState(onConfirm)
-        LaunchedEffect(host, token, title, body, confirmLabel, secondaryNote, confirmEnabled) {
+        LaunchedEffect(host, token, title, body, confirmLabel, secondaryNote, confirmEnabled, destructive) {
             host.show(
                 token,
                 ConfirmDialogRequest(
@@ -1012,6 +1023,7 @@ internal fun GlassConfirmDialog(
                     onConfirm = { latestConfirm() },
                     secondaryNote = secondaryNote,
                     confirmEnabled = confirmEnabled,
+                    destructive = destructive,
                 ),
             )
         }
@@ -1037,7 +1049,10 @@ internal fun GlassConfirmDialog(
                 )
                 .border(Theme.Space.Hairline, rim, shape),
         ) {
-            Column(Modifier.padding(Theme.Space.XLarge), verticalArrangement = Arrangement.spacedBy(Theme.Space.Large)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(Theme.Space.XLarge),
+                verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+            ) {
                 AppText(title, style = Theme.Type.Section)
                 AppText(body, style = Theme.Type.Body, color = Theme.Colors.Secondary)
                 if (!secondaryNote.isNullOrBlank()) {
@@ -1045,7 +1060,13 @@ internal fun GlassConfirmDialog(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                     ActionButton("取消", onDismiss, Modifier.weight(Theme.Size.Weight), primary = false)
-                    ActionButton(confirmLabel, onConfirm, Modifier.weight(Theme.Size.Weight), enabled = confirmEnabled)
+                    ActionButton(
+                        confirmLabel,
+                        onConfirm,
+                        Modifier.weight(Theme.Size.Weight),
+                        enabled = confirmEnabled,
+                        destructive = destructive,
+                    )
                 }
             }
         }

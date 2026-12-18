@@ -589,4 +589,74 @@ class Moying3PolishTest {
         assertEquals(12.dp, reverseFlight.fromRadius)
         assertEquals(from, reverseFlight.to)
     }
+
+    @Test
+    fun toastQueueDeduplicatesRefreshesPrioritizesUndoAndPreservesExitSnapshot() {
+        val host = ToastHostState(maxQueued = 2)
+        host.show("已加入收藏")
+        val firstId = host.version
+        assertEquals("已加入收藏", host.message)
+        assertEquals(0, host.pendingCount)
+
+        // 相同文案重复触发：刷新计时版本号，不堆叠冗余队列项
+        host.show("已加入收藏")
+        assertTrue(host.version > firstId)
+        assertEquals(0, host.pendingCount)
+
+        // 不同文案进入 FIFO 队列且受最大上限保护
+        host.show("提示 A")
+        host.show("提示 B")
+        host.show("提示 C")
+        assertEquals(2, host.pendingCount)
+
+        // 撤销类高优先级 Toast 立即插队呈现
+        var undone = false
+        host.showUndo("已减少此类推荐") { undone = true }
+        assertEquals("已减少此类推荐", host.message)
+        assertNotNull(host.current?.undo)
+        host.current?.undo?.invoke()
+        assertTrue(undone)
+
+        // 依次推进队列直至清空，并保留最后一次 displayed 快照供退出动画渲染，避免首帧闪失
+        host.dismiss()
+        assertEquals("提示 B", host.message)
+        host.dismiss()
+        assertEquals("提示 C", host.message)
+        host.dismiss()
+        assertNull(host.message)
+        assertEquals("提示 C", host.displayed?.text)
+    }
+
+    @Test
+    fun contextMenuArrangementAndConfirmDialogDestructiveSemantics() {
+        assertEquals(ContextMenuArrangement.STACKED_VERTICAL, resolveContextMenuArrangement(widthDp = 411, heightDp = 891))
+        assertEquals(ContextMenuArrangement.STACKED_VERTICAL, resolveContextMenuArrangement(widthDp = 1280, heightDp = 800))
+        assertEquals(ContextMenuArrangement.SIDE_BY_SIDE_HORIZONTAL, resolveContextMenuArrangement(widthDp = 891, heightDp = 411))
+        assertEquals(ContextMenuArrangement.SIDE_BY_SIDE_HORIZONTAL, resolveContextMenuArrangement(widthDp = 780, heightDp = 360))
+
+        assertTrue(isDestructiveConfirmLabel("确认删除"))
+        assertTrue(isDestructiveConfirmLabel("清空全部"))
+        assertTrue(isDestructiveConfirmLabel("恢复默认"))
+        assertTrue(isDestructiveConfirmLabel("移除记录"))
+        assertFalse(isDestructiveConfirmLabel("立即播放"))
+        assertFalse(isDestructiveConfirmLabel("保存设置"))
+
+        val dialogHost = ConfirmDialogHostState()
+        val tokenA = Any()
+        val tokenB = Any()
+        val req1 = ConfirmDialogRequest("标题", "内容", "删除", onDismiss = {}, onConfirm = {})
+        val req1Dup = ConfirmDialogRequest("标题", "内容", "删除", onDismiss = {}, onConfirm = {})
+        dialogHost.show(tokenA, req1)
+        val storedRef = dialogHost.active
+        assertNotNull(storedRef)
+        assertTrue(storedRef!!.destructive)
+        // 相同 token 与相同文案参数不触发冗余状态对象替换
+        dialogHost.show(tokenA, req1Dup)
+        assertTrue(dialogHost.active === storedRef)
+        // 不同 token 不能误关闭当前弹窗
+        dialogHost.dismiss(tokenB)
+        assertNotNull(dialogHost.active)
+        dialogHost.dismiss(tokenA)
+        assertNull(dialogHost.active)
+    }
 }

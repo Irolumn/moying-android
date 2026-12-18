@@ -33,6 +33,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -55,6 +59,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -768,7 +774,7 @@ class MainActivity : ComponentActivity() {
         // 播放页已独立为全屏沉浸舞台，观影期间无需录制首页/片库 PageBackdrop 节省 GPU 带宽；浏览态为底栏/搜钮/迷你播控/顶栏面板提供实时折射。
         val pageBackdrop = rememberPageBackdrop(
             enabled = !fullscreen && !inPipMode && !playerOpen &&
-                ((navigationGlassEnabled && !showTabletRail) || panels.presented != null || miniPlayerVisible),
+                ((navigationGlassEnabled && !showTabletRail) || panels.presented != null || miniPlayerVisible || toastHost.current != null),
             page = screen,
             shareRenderedPage = !playerOpen,
         )
@@ -1092,12 +1098,36 @@ class MainActivity : ComponentActivity() {
             LocalGlassFeatures provides appearance.glassFeatures,
             LocalGlassPerformanceMode provides appearance.glassFeatures.lowPower,
             LocalConfirmDialogHost provides confirmDialogHost) {
+        val confirmDepthBlurActive = !fullscreen && !inPipMode && !reducedMotion &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            confirmDialogHost.active != null
+        val contextDepthBlurActive = confirmDepthBlurActive || (
+            !fullscreen && !inPipMode && !reducedMotion &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                quickActionMovie != null
+            )
+        val contextBlurDp by animateDpAsState(
+            targetValue = if (contextDepthBlurActive) 12.dp else 0.dp,
+            animationSpec = if (reducedMotion) snap() else spring(Spring.DampingRatioNoBouncy, 420f),
+            label = "context-depth-blur",
+        )
+        val confirmBlurDp by animateDpAsState(
+            targetValue = if (confirmDepthBlurActive) 12.dp else 0.dp,
+            animationSpec = if (reducedMotion) snap() else spring(Spring.DampingRatioNoBouncy, 420f),
+            label = "confirm-depth-blur",
+        )
+        val depthBlurModifier = if (contextBlurDp > 0.2.dp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Modifier.blur(contextBlurDp, BlurredEdgeTreatment.Unbounded)
+        } else Modifier
+        val confirmBlurModifier = if (confirmBlurDp > 0.2.dp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Modifier.blur(confirmBlurDp, BlurredEdgeTreatment.Unbounded)
+        } else Modifier
         Box(
             Modifier.fillMaxSize()
                 .background(windowColor)
                 .onSizeChanged { heroTransition.updateViewportSize(Size(it.width.toFloat(), it.height.toFloat())) },
         ) {
-            PageBackdropHost(pageBackdrop, Modifier.fillMaxSize().nestedScroll(scrollNavigation.connection)
+            PageBackdropHost(pageBackdrop, Modifier.fillMaxSize().then(depthBlurModifier).nestedScroll(scrollNavigation.connection)
                 .then(if (panels.active != null || playerOpen) Modifier.clearAndSetSemantics { } else Modifier)) {
                 val modalOccludingBackground = panels.active != null || details != null || watchReportVisible ||
                     collectionPickerMovie != null || collectionEditorState != null
@@ -1298,6 +1328,7 @@ class MainActivity : ComponentActivity() {
             if (showTabletRail) {
                 Box(
                     Modifier.align(Alignment.CenterStart)
+                        .then(depthBlurModifier)
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
                         .padding(start = Theme.Space.Medium)
                         .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier),
@@ -1326,6 +1357,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Box(
                     Modifier.align(Alignment.BottomCenter)
+                        .then(depthBlurModifier)
                         .navigationBarsPadding()
                         .padding(start = (windowLayout.railOuterWidthDp + 16).dp, end = 24.dp, bottom = Theme.Space.Medium)
                         .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier),
@@ -1355,6 +1387,7 @@ class MainActivity : ComponentActivity() {
                 } else Modifier
                 Column(
                     Modifier.align(Alignment.BottomCenter)
+                        .then(depthBlurModifier)
                         .then(phoneDockSideInset)
                         .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1407,6 +1440,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            Box(Modifier.matchParentSize().then(confirmBlurModifier)) {
             if (!fullscreen && !inPipMode) {
                 val dismissPanel = {
                     val panel = panels.active
@@ -1573,6 +1607,7 @@ class MainActivity : ComponentActivity() {
                 },
                 modifier = Modifier.matchParentSize(),
             ) }
+            }
             LiquidConfirmDialogOverlay(
                 host = confirmDialogHost,
                 reducedMotion = reducedMotion,
@@ -1630,6 +1665,7 @@ class MainActivity : ComponentActivity() {
                 reducedMotion = reducedMotion,
                 bottomPadding = if (fullscreen || playerOpen) navBarBottom + Theme.Space.XXLarge else pageBottomPadding + Theme.Space.Medium,
                 modifier = Modifier.align(Alignment.BottomCenter),
+                glassEnabled = !fullscreen,
             )
         }
         }
