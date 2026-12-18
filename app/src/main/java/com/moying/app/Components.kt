@@ -1020,13 +1020,16 @@ internal fun GlassConfirmDialog(
     secondaryNote: String? = null,
     confirmEnabled: Boolean = true,
     destructive: Boolean = isDestructiveConfirmLabel(confirmLabel),
+    dismissLabel: String = "取消",
+    onDismissButton: (() -> Unit)? = null,
 ) {
     val host = LocalConfirmDialogHost.current
     if (host != null) {
         val token = remember { Any() }
         val latestDismiss by rememberUpdatedState(onDismiss)
         val latestConfirm by rememberUpdatedState(onConfirm)
-        LaunchedEffect(host, token, title, body, confirmLabel, secondaryNote, confirmEnabled, destructive) {
+        val latestDismissButton by rememberUpdatedState(onDismissButton)
+        LaunchedEffect(host, token, title, body, confirmLabel, secondaryNote, confirmEnabled, destructive, dismissLabel) {
             host.show(
                 token,
                 ConfirmDialogRequest(
@@ -1038,6 +1041,8 @@ internal fun GlassConfirmDialog(
                     secondaryNote = secondaryNote,
                     confirmEnabled = confirmEnabled,
                     destructive = destructive,
+                    dismissLabel = dismissLabel,
+                    onDismissButton = latestDismissButton?.let { { it() } },
                 ),
             )
         }
@@ -1073,7 +1078,7 @@ internal fun GlassConfirmDialog(
                     AppText(secondaryNote, style = Theme.Type.Caption, color = Theme.Colors.Muted)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                    ActionButton("取消", onDismiss, Modifier.weight(Theme.Size.Weight), primary = false)
+                    ActionButton(dismissLabel, onDismissButton ?: onDismiss, Modifier.weight(Theme.Size.Weight), primary = false)
                     ActionButton(
                         confirmLabel,
                         onConfirm,

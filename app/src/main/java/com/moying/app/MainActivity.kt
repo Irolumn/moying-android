@@ -68,6 +68,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -90,6 +91,7 @@ import kotlin.math.roundToInt
 
 private const val ExtraReturnFromFloating = "com.moying.app.RETURN_FROM_FLOATING"
 private const val ActionPipTogglePlay = "com.moying.app.PIP_TOGGLE_PLAY"
+private const val ActionPipForward10 = "com.moying.app.PIP_FORWARD_10"
 private const val ActionPipNext = "com.moying.app.PIP_NEXT"
 
 class MainActivity : ComponentActivity() {
@@ -117,6 +119,39 @@ class MainActivity : ComponentActivity() {
     private var returningFromFloating by mutableStateOf(false)
     private var hardwareKeyPlaybackActive = false
     private var pipReceiverRegistered = false
+    private var mediaSessionController: PlaybackMediaSessionController? = null
+
+    private fun seekByDeltaFromSystem(deltaMillis: Long) {
+        val duration = controller.getDuration()
+        if (duration <= Playback.Start) return
+        val target = (controller.getPosition() + deltaMillis).coerceIn(Playback.Start, duration)
+        playbackSession.recordSeekIntent(target)
+        playbackSession.saveProgress(repository)
+    }
+
+    private fun ensureMediaSession(): PlaybackMediaSessionController =
+        mediaSessionController ?: PlaybackMediaSessionController(
+            context = applicationContext,
+            onPlay = {
+                controller.play()
+                refreshPipActionParams()
+            },
+            onPause = {
+                controller.pause()
+                playbackSession.saveProgress(repository)
+                refreshPipActionParams()
+            },
+            onSeekTo = { position ->
+                val duration = controller.getDuration()
+                val target = if (duration > Playback.Start) position.coerceIn(Playback.Start, duration) else position.coerceAtLeast(Playback.Start)
+                playbackSession.recordSeekIntent(target)
+                playbackSession.saveProgress(repository)
+            },
+            onSeekBy = ::seekByDeltaFromSystem,
+            onSkipNext = {
+                pipNextSignal++
+            },
+        ).also { mediaSessionController = it }
 
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -129,6 +164,9 @@ class MainActivity : ComponentActivity() {
                         controller.play()
                     }
                     refreshPipActionParams()
+                }
+                ActionPipForward10 -> {
+                    seekByDeltaFromSystem(10_000L)
                 }
                 ActionPipNext -> {
                     pipNextSignal++
@@ -160,6 +198,12 @@ class MainActivity : ComponentActivity() {
             Intent(ActionPipTogglePlay).setPackage(packageName),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val forwardIntent = PendingIntent.getBroadcast(
+            this,
+            103,
+            Intent(ActionPipForward10).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val nextIntent = PendingIntent.getBroadcast(
             this,
             102,
@@ -172,6 +216,12 @@ class MainActivity : ComponentActivity() {
             if (playing) "暂停播放" else "继续播放",
             playPauseIntent,
         )
+        val forwardAction = RemoteAction(
+            Icon.createWithResource(this, android.R.drawable.ic_media_ff),
+            "快进10秒",
+            "快进 10 秒",
+            forwardIntent,
+        )
         val nextAction = RemoteAction(
             Icon.createWithResource(this, android.R.drawable.ic_media_next),
             "下一集",
@@ -180,7 +230,7 @@ class MainActivity : ComponentActivity() {
         )
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(numerator, 1000))
-            .setActions(listOf(playPauseAction, nextAction))
+            .setActions(listOf(playPauseAction, forwardAction, nextAction))
         videoStageRect?.takeIf { !it.isEmpty }?.let { rect ->
             builder.setSourceRectHint(
                 android.graphics.Rect(
@@ -243,6 +293,7 @@ class MainActivity : ComponentActivity() {
         if (!pipReceiverRegistered) {
             val filter = IntentFilter().apply {
                 addAction(ActionPipTogglePlay)
+                addAction(ActionPipForward10)
                 addAction(ActionPipNext)
             }
             ContextCompat.registerReceiver(this, pipActionReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -386,6 +437,8 @@ class MainActivity : ComponentActivity() {
             runCatching { unregisterReceiver(pipActionReceiver) }
             pipReceiverRegistered = false
         }
+        mediaSessionController?.release()
+        mediaSessionController = null
         playbackSession.detachHost(playbackOwner)
         super.onDestroy()
     }
@@ -616,6 +669,16 @@ class MainActivity : ComponentActivity() {
                 toastHost.show("未开启悬浮窗权限，无法打开小窗")
             }
         }
+        var showOverlayPermissionGuide by remember { mutableStateOf(false) }
+        fun requestOverlayPermissionFlow() {
+            suppressNextLeaveHint = true
+            val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+            runCatching { overlayPermissionLauncher.launch(intent) }.onFailure {
+                suppressNextLeaveHint = false
+                if (canUsePip()) enterPipNow()
+                else toastHost.show("无法打开悬浮窗权限页面")
+            }
+        }
         fun openSmallWindow() {
             if (FloatingPlayerWindow.canDraw(this@MainActivity)) {
                 exitPlayerFullscreen()
@@ -623,13 +686,7 @@ class MainActivity : ComponentActivity() {
                     enterPipNow()
                 }
             } else {
-                suppressNextLeaveHint = true
-                toastHost.show("请开启「显示在其他应用上层」以使用可调大小和滑块的小窗")
-                val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-                runCatching { overlayPermissionLauncher.launch(intent) }.onFailure {
-                    suppressNextLeaveHint = false
-                    if (canUsePip()) enterPipNow()
-                }
+                showOverlayPermissionGuide = true
             }
         }
         val fullscreen = playerActive && (immersive || inPipMode || (autoLandscapeFullscreen && !suppressAutoLandscape))
@@ -1001,6 +1058,80 @@ class MainActivity : ComponentActivity() {
                 toastHost.show("暂不支持打开该视频地址")
             }
         }
+        LaunchedEffect(
+            retainedSelection?.key,
+            movie?.id,
+            controller.isPlaying,
+            controller.isBuffering,
+            controller.errorMessage,
+            controller.speed,
+            playerActive,
+            floatingActive,
+            inPipMode,
+            miniPlayerVisible,
+        ) {
+            val sel = retainedSelection
+            val sessionMovie = sel?.let { s -> repository.getMovie(s.movieId) ?: offlineCache.movieFor(s.movieId) }
+                ?: movie?.takeIf { playerActive }
+            val sessionActive = sel != null && sessionMovie != null &&
+                (playerActive || floatingActive || inPipMode || controller.isPlaying || controller.isBuffering)
+            if (!sessionActive) {
+                mediaSessionController?.update(
+                    active = false,
+                    title = "",
+                    subtitle = "",
+                    artworkKey = "",
+                    artworkBitmap = null,
+                    durationMillis = 0L,
+                    positionMillis = 0L,
+                    bufferedPositionMillis = 0L,
+                    isPlaying = false,
+                    isBuffering = false,
+                    hasError = false,
+                    speed = 1f,
+                    canSkipNext = false,
+                    showNotification = false,
+                )
+                return@LaunchedEffect
+            }
+            val activeMovie = sessionMovie!!
+            val activeSel = sel!!
+            val routes = repository.getPlaybackRoutes(activeSel.movieId)
+            val route = routes.firstOrNull { it.id == activeSel.routeId } ?: routes.firstOrNull()
+            val currentIdx = route?.episodes?.indexOfFirst { it.number == activeSel.episode } ?: -1
+            val hasNextEpisode = route != null && currentIdx >= 0 &&
+                route.episodes.drop(currentIdx + 1).any { it.url.isNotBlank() && it.resolver == null }
+            val subtitle = buildString {
+                append(episodeLabel(activeMovie, activeSel.episode))
+                val routeName = route?.name?.takeIf { it.isNotBlank() }
+                if (routeName != null) append(" · ").append(routeName)
+            }
+            val artBitmap = runCatching { PosterLoader.peek(activeMovie.poster)?.asAndroidBitmap() }.getOrNull()
+            val mediaSession = ensureMediaSession()
+            fun pushMediaSessionState() {
+                mediaSession.update(
+                    active = true,
+                    title = activeMovie.title,
+                    subtitle = subtitle,
+                    artworkKey = activeMovie.poster,
+                    artworkBitmap = artBitmap,
+                    durationMillis = controller.getDuration(),
+                    positionMillis = controller.getPosition(),
+                    bufferedPositionMillis = controller.bufferedPosition,
+                    isPlaying = controller.isPlaying,
+                    isBuffering = controller.isBuffering,
+                    hasError = !controller.errorMessage.isNullOrBlank(),
+                    speed = controller.speed,
+                    canSkipNext = hasNextEpisode,
+                    showNotification = floatingActive || inPipMode || controller.isPlaying || controller.isBuffering,
+                )
+            }
+            pushMediaSessionState()
+            while (controller.isPlaying) {
+                delay(2_500L)
+                pushMediaSessionState()
+            }
+        }
         LaunchedEffect(inPipMode, controller.playbackRequested) {
             if (inPipMode) refreshPipActionParams()
         }
@@ -1301,6 +1432,7 @@ class MainActivity : ComponentActivity() {
                                     heroStageArtwork = heroTransition.openedArtworkFor(selected.id),
                                     onRegisterClosingSnapshot = { closingSnapshotProvider = it },
                                     onBack = ::leavePlayerPage,
+                                    onUndoNotice = toastHost::showUndo,
                                     onSearchPerson = { personName ->
                                         leavePlayerPage()
                                         homeState.searchPerson(personName, repository)
@@ -1664,6 +1796,25 @@ class MainActivity : ComponentActivity() {
                 appearance = appearance,
                 modifier = Modifier.matchParentSize(),
             )
+            if (showOverlayPermissionGuide) {
+                val pipSupported = canUsePip()
+                GlassConfirmDialog(
+                    title = "开启自由悬浮小窗",
+                    body = "授予「显示在其他应用上层」权限后，可使用可自由缩放、内嵌字幕、进度拖动与贴边听剧的液态玻璃悬浮小窗。",
+                    secondaryNote = if (pipSupported) "如暂不想授权，也可以直接改用系统画中画继续观看。" else null,
+                    confirmLabel = "去授权悬浮窗",
+                    dismissLabel = if (pipSupported) "改用系统画中画" else "暂不开启",
+                    onDismiss = { showOverlayPermissionGuide = false },
+                    onDismissButton = {
+                        showOverlayPermissionGuide = false
+                        if (pipSupported) enterPipNow()
+                    },
+                    onConfirm = {
+                        showOverlayPermissionGuide = false
+                        requestOverlayPermissionFlow()
+                    },
+                )
+            }
             pendingRestoreBackup?.let { snapshot ->
                 GlassConfirmDialog(
                     title = "恢复数据备份？",

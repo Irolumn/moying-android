@@ -53,6 +53,8 @@ private object FloatingWindowSpec {
     const val PrefFile = "moying-playback"
     const val WidthDpKey = "floating-window-width-dp"
     const val CornerRadiusDp = 18f
+    const val EarTabWidthDp = 36f
+    const val EarTabHeightDp = 72f
     const val MinWidthDp = 176f
     const val DefaultWidthFraction = 0.64f
     const val MaxWidthMarginDp = 20f
@@ -62,6 +64,40 @@ private object FloatingWindowSpec {
     const val ControlsAutoHideMillis = 3_500L
     const val HistorySaveIntervalMillis = 5_000L
     const val SeekDeltaMillis = 10_000L
+    val SpeedCycle = listOf(1.0f, 1.25f, 1.5f, 2.0f)
+}
+
+/** 判断悬浮小窗拖出屏幕左/右边缘是否达到贴边收起听剧阈值：-1=左耳标，+1=右耳标，0=常规吸附。 */
+internal fun shouldDockFloatingToEdge(
+    windowX: Int,
+    windowWidth: Int,
+    screenLeft: Int,
+    screenRight: Int,
+): Int {
+    if (windowWidth <= 0) return 0
+    val threshold = windowWidth * 0.42f
+    val hiddenLeft = screenLeft - windowX
+    val hiddenRight = (windowX + windowWidth) - screenRight
+    return when {
+        hiddenLeft >= threshold -> -1
+        hiddenRight >= threshold -> 1
+        else -> 0
+    }
+}
+
+/** 悬浮小窗内循环倍速档位：1× → 1.25× → 1.5× → 2× → 1×。 */
+internal fun nextFloatingSpeed(currentSpeed: Float): Float {
+    val cycle = FloatingWindowSpec.SpeedCycle
+    val idx = cycle.indexOfFirst { abs(it - currentSpeed) < 0.05f }
+    return if (idx < 0) cycle.first() else cycle[(idx + 1) % cycle.size]
+}
+
+internal fun formatFloatingSpeedLabel(speed: Float): String = when {
+    abs(speed - 1f) < 0.05f -> "1×"
+    abs(speed - 1.25f) < 0.05f -> "1.25×"
+    abs(speed - 1.5f) < 0.05f -> "1.5×"
+    abs(speed - 2f) < 0.05f -> "2×"
+    else -> "${String.format(java.util.Locale.US, "%.1f", speed).removeSuffix(".0")}×"
 }
 
 /**
@@ -157,17 +193,26 @@ private class FloatingWindowController(
     private var velocityTracker: VelocityTracker? = null
     private var lastSavedAt = SystemClock.elapsedRealtime()
     private var keepingScreenOn = false
+    private var dockedSide = 0 // -1=左贴边听剧耳标，+1=右贴边，0=常规视频小窗
+    private var undockedWidthPx = 0
+    private var undockedHeightPx = 0
 
     private lateinit var params: WindowManager.LayoutParams
     private lateinit var root: FloatingGlassFrame
     private lateinit var textureView: TextureView
     private lateinit var controlsOverlay: FrameLayout
+    private lateinit var centerRow: LinearLayout
     private lateinit var titleView: TextView
+    private lateinit var speedButton: GlassCircleTextButton
+    private lateinit var muteButton: GlassCircleIconButton
     private lateinit var playButton: GlassCircleIconButton
     private lateinit var rewindButton: GlassCircleTextButton
     private lateinit var forwardButton: GlassCircleTextButton
     private lateinit var nextButton: GlassCircleIconButton
     private lateinit var subtitleView: TextView
+    private lateinit var errorOverlay: LinearLayout
+    private lateinit var errorTextView: TextView
+    private lateinit var earTabView: FloatingEarTabView
     private lateinit var bufferingSpinner: ProgressBar
     private lateinit var seekSlider: FloatingSeekSlider
     private lateinit var timeView: TextView
@@ -309,7 +354,12 @@ private class FloatingWindowController(
     private fun buildViewHierarchy() {
         val cornerPx = dpF(FloatingWindowSpec.CornerRadiusDp)
         root = FloatingGlassFrame(context, cornerPx) {
-            if (attached) clampAndApplyLayout(params.width, params.height, params.x, params.y)
+            if (!attached) return@FloatingGlassFrame
+            if (dockedSide != 0) {
+                applyDockedEdgeLayout(dockedSide, params.y)
+            } else {
+                clampAndApplyLayout(params.width, params.height, params.x, params.y)
+            }
         }.apply {
             setBackgroundColor(Color.BLACK)
             elevation = dpF(14f)
@@ -427,6 +477,31 @@ private class FloatingWindowController(
         topBar.addView(titleView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
             marginEnd = dp(6f)
         })
+        speedButton = GlassCircleTextButton(context, formatFloatingSpeedLabel(session.controller.speed)).apply {
+            contentDescription = "切换播放倍速"
+            setOnClickListener {
+                val next = nextFloatingSpeed(session.controller.speed)
+                session.controller.setSpeed(next)
+                setLabel(formatFloatingSpeedLabel(next))
+                scheduleAutoHide()
+            }
+        }
+        topBar.addView(speedButton, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(6f) })
+        muteButton = GlassCircleIconButton(
+            context,
+            if (session.controller.isMuted) Theme.IconPaths.VolumeMute else Theme.IconPaths.Volume,
+            filled = false,
+            iconSizeDp = 15f,
+        ).apply {
+            contentDescription = if (session.controller.isMuted) "取消静音" else "静音"
+            setOnClickListener {
+                val nextMuted = !session.controller.isMuted
+                session.controller.setMuted(nextMuted)
+                syncPlaybackState()
+                scheduleAutoHide()
+            }
+        }
+        topBar.addView(muteButton, LinearLayout.LayoutParams(dp(36f), dp(36f)).apply { marginEnd = dp(6f) })
         val expandBtn = GlassCircleIconButton(context, Theme.IconPaths.Fullscreen, filled = false, iconSizeDp = 15f).apply {
             contentDescription = "返回播放页"
             setOnClickListener {
@@ -445,8 +520,8 @@ private class FloatingWindowController(
             Gravity.TOP,
         ))
 
-        // 中央液态玻璃控制组：-10s / 播放暂停 / +10s
-        val centerRow = LinearLayout(context).apply {
+        // 中央液态玻璃控制组：-10s / 播放暂停 / +10s / 下一集
+        centerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
@@ -554,7 +629,7 @@ private class FloatingWindowController(
         ))
         bottomArea.addView(sliderColumn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
             bottomMargin = dp(2f)
-            marginEnd = dp(6f)
+            marginEnd = dp(12f)
         })
 
         val resizeHandle = ResizeGripView(context)
@@ -571,7 +646,70 @@ private class FloatingWindowController(
             FrameLayout.LayoutParams.MATCH_PARENT,
         ))
 
-        // 缩放实时百分比胶囊提示
+        // 报错与一键重试浮层（仅在播放异常时呈现，替代中央播控避免遮挡）
+        errorOverlay = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+            background = GradientDrawable().apply {
+                cornerRadius = dpF(14f)
+                setColor(0xC8101622.toInt())
+                setStroke(dp(1f).coerceAtLeast(1), 0x45FFFFFF)
+            }
+            visibility = View.GONE
+        }
+        errorTextView = TextView(context).apply {
+            text = "播放连接中断"
+            setTextColor(0xFFF5F7FB.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            gravity = Gravity.CENTER
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        errorOverlay.addView(errorTextView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(6f) })
+        val retryBtn = TextView(context).apply {
+            text = "重试播放"
+            setTextColor(0xFFFFFFFF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(14f), dp(5f), dp(14f), dp(5f))
+            background = GradientDrawable().apply {
+                cornerRadius = dpF(16f)
+                setColor(accentColor)
+            }
+            setOnClickListener {
+                retryCurrentPlayback()
+            }
+        }
+        errorOverlay.addView(retryBtn, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ))
+        root.addView(errorOverlay, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER,
+        ).apply {
+            marginStart = dp(16f)
+            marginEnd = dp(16f)
+        })
+
+        // 贴边听剧“微耳标”视图（拖入屏幕左/右边缘后折叠呈现，点击或向内拖回恢复视频小窗）
+        earTabView = FloatingEarTabView(context, accentColor).apply {
+            visibility = View.GONE
+            contentDescription = "展开悬浮小窗"
+        }
+        attachEarTabTouch(earTabView)
+        root.addView(earTabView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+        ))
+
+        // 缩放实时百分比 / 贴边听剧提示胶囊
         sizeBadge = TextView(context).apply {
             setTextColor(0xFFF5F7FB.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
@@ -726,10 +864,20 @@ private class FloatingWindowController(
                         dragging = true
                     }
                     if (dragging) {
+                        val targetX = startX + dx
+                        val targetY = startY + dy
                         applyRubberBandedDrag(
-                            targetX = startX + dx,
-                            targetY = startY + dy,
+                            targetX = targetX,
+                            targetY = targetY,
                         )
+                        val bounds = screenBounds()
+                        val dockPreview = shouldDockFloatingToEdge(params.x, params.width, bounds.left, bounds.right)
+                        if (dockPreview != 0) {
+                            sizeBadge.text = "松手贴边听剧"
+                            sizeBadge.visibility = View.VISIBLE
+                        } else if (sizeBadge.visibility == View.VISIBLE) {
+                            sizeBadge.visibility = View.GONE
+                        }
                     }
                     true
                 }
@@ -737,7 +885,16 @@ private class FloatingWindowController(
                     addScreenEventToTracker(event)
                     val (vx, vy) = computeReleaseVelocity()
                     recycleVelocityTracker()
-                    if (dragging) launchMomentumSnap(vx, vy)
+                    sizeBadge.visibility = View.GONE
+                    if (dragging) {
+                        val bounds = screenBounds()
+                        val dockSide = shouldDockFloatingToEdge(params.x, params.width, bounds.left, bounds.right)
+                        if (dockSide != 0) {
+                            dockToEdge(dockSide)
+                        } else {
+                            launchMomentumSnap(vx, vy)
+                        }
+                    }
                     dragging = false
                     true
                 }
@@ -787,11 +944,133 @@ private class FloatingWindowController(
         val maxY = (bounds.bottom - params.height).coerceAtLeast(bounds.top)
         val clampedX = targetX.coerceIn(bounds.left.toFloat(), maxX.toFloat())
         val clampedY = targetY.coerceIn(bounds.top.toFloat(), maxY.toFloat())
-        val effectiveX = clampedX + rubberBand(targetX - clampedX, bounds.width * 0.22f)
+        val overflowX = targetX - clampedX
+        // 横向允许顺滑拖出边缘至半窗宽以上以触发贴边听剧，纵向保留柔和橡皮筋阻力。
+        val maxSideOverflow = params.width * 0.58f
+        val effectiveX = clampedX + (overflowX * 0.78f).coerceIn(-maxSideOverflow, maxSideOverflow)
         val effectiveY = clampedY + rubberBand(targetY - clampedY, bounds.height * 0.16f)
         params.x = effectiveX.roundToInt()
         params.y = effectiveY.roundToInt()
         runCatching { windowManager.updateViewLayout(root, params) }
+    }
+
+    private fun rawHorizontalEdges(): Pair<Int, Int> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            bounds.left to bounds.right
+        } else {
+            0 to context.resources.displayMetrics.widthPixels
+        }
+    }
+
+    private fun dockToEdge(side: Int) {
+        if (!attached || side == 0) return
+        cancelSpringMotion()
+        handler.removeCallbacks(autoHideTask)
+        undockedWidthPx = params.width
+        undockedHeightPx = params.height
+        dockedSide = side
+        textureView.alpha = 0f
+        controlsOverlay.visibility = View.GONE
+        subtitleView.visibility = View.GONE
+        errorOverlay.visibility = View.GONE
+        sizeBadge.visibility = View.GONE
+        earTabView.setDockSide(side)
+        earTabView.setAudioState(
+            playing = session.controller.isPlaying || session.controller.isBuffering,
+            muted = session.controller.isMuted,
+        )
+        earTabView.visibility = View.VISIBLE
+        val targetY = params.y + (undockedHeightPx - dp(FloatingWindowSpec.EarTabHeightDp)) / 2
+        applyDockedEdgeLayout(side, targetY)
+        syncPlaybackState()
+    }
+
+    private fun applyDockedEdgeLayout(side: Int, targetY: Int) {
+        if (!attached) return
+        val bounds = screenBounds()
+        val (rawLeft, rawRight) = rawHorizontalEdges()
+        val earW = dp(FloatingWindowSpec.EarTabWidthDp)
+        val earH = dp(FloatingWindowSpec.EarTabHeightDp)
+        params.width = earW
+        params.height = earH
+        params.x = if (side < 0) rawLeft else (rawRight - earW).coerceAtLeast(rawLeft)
+        params.y = targetY.coerceIn(bounds.top, (bounds.bottom - earH).coerceAtLeast(bounds.top))
+        runCatching { windowManager.updateViewLayout(root, params) }
+    }
+
+    private fun undockFromEdge() {
+        if (!attached || dockedSide == 0) return
+        val side = dockedSide
+        dockedSide = 0
+        earTabView.visibility = View.GONE
+        textureView.alpha = 1f
+        val bounds = screenBounds()
+        val restoreW = undockedWidthPx.takeIf { it > 0 } ?: readSavedWidthPx(bounds)
+        val restoreH = undockedHeightPx.takeIf { it > 0 } ?: (restoreW / videoAspect).roundToInt().coerceAtLeast(dp(96f))
+        val targetX = if (side < 0) bounds.left else (bounds.right - restoreW).coerceAtLeast(bounds.left)
+        val targetY = params.y - (restoreH - dp(FloatingWindowSpec.EarTabHeightDp)) / 2
+        clampAndApplyLayout(restoreW, restoreH, targetX, targetY)
+        setControlsVisible(true, animated = true)
+        syncPlaybackState()
+    }
+
+    private fun attachEarTabTouch(view: View) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var startY = 0
+        var movedVertically = false
+        view.setOnTouchListener { _, event ->
+            if (dockedSide == 0) return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startY = params.y
+                    movedVertically = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    val inwardDrag = if (dockedSide < 0) dx else -dx
+                    if (inwardDrag >= dp(26f) && abs(dx) > abs(dy)) {
+                        undockFromEdge()
+                        return@setOnTouchListener true
+                    }
+                    if (abs(dy) > touchSlop) {
+                        movedVertically = true
+                    }
+                    if (movedVertically) {
+                        applyDockedEdgeLayout(dockedSide, (startY + dy).roundToInt())
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!movedVertically) {
+                        undockFromEdge()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun retryCurrentPlayback() {
+        val current = session.selection
+        val controller = session.controller
+        if (current != null && current.url.isNotBlank()) {
+            val resumeAt = controller.getPosition().coerceAtLeast(session.confirmedPositionMillis)
+            val duration = controller.getDuration().coerceAtLeast(0L)
+            controller.setDataSource(current.url, resumeAt, current.key, current.headers)
+            controller.prepare(duration, resumeAt)
+            controller.play()
+        } else {
+            controller.play()
+        }
+        syncPlaybackState()
+        scheduleAutoHide()
     }
 
     private fun applyWidthKeepingAnchor(proposedWidth: Int, keepCenter: Boolean) {
@@ -925,6 +1204,8 @@ private class FloatingWindowController(
         val widthDp = widthPx / density
         titleView.visibility = if (widthDp >= 198f) View.VISIBLE else View.INVISIBLE
         val showStepButtons = widthDp >= 216f
+        muteButton.visibility = if (widthDp >= 212f) View.VISIBLE else View.GONE
+        speedButton.visibility = if (widthDp >= 252f) View.VISIBLE else View.GONE
         rewindButton.visibility = if (showStepButtons) View.VISIBLE else View.GONE
         forwardButton.visibility = if (showStepButtons) View.VISIBLE else View.GONE
         nextButton.visibility = if (widthDp >= 256f && findNextPlayableEpisode() != null) View.VISIBLE else View.GONE
@@ -983,53 +1264,79 @@ private class FloatingWindowController(
     private fun syncPlaybackState() {
         if (!attached) return
         val controller = session.controller
-        val liveAspect = controller.videoAspectRatio?.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.55f, 2.35f)
-        if (liveAspect != null && abs(liveAspect - videoAspect) > 0.04f) {
-            videoAspect = liveAspect
-            clampAndApplyLayout(params.width, (params.width / videoAspect).roundToInt(), params.x, params.y)
+        val isDocked = dockedSide != 0
+        if (!isDocked) {
+            val liveAspect = controller.videoAspectRatio?.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.55f, 2.35f)
+            if (liveAspect != null && abs(liveAspect - videoAspect) > 0.04f) {
+                videoAspect = liveAspect
+                clampAndApplyLayout(params.width, (params.width / videoAspect).roundToInt(), params.x, params.y)
+            }
         }
         val playing = controller.playbackRequested
         val buffering = controller.isBuffering
-        val shouldKeepAwake = controller.isPlaying || buffering
+        val error = controller.errorMessage?.takeIf { it.isNotBlank() }
+        // 贴边纯听剧态不强制亮屏，大幅省电。
+        val shouldKeepAwake = !isDocked && (controller.isPlaying || buffering)
         if (shouldKeepAwake != keepingScreenOn) {
             keepingScreenOn = shouldKeepAwake
             if (shouldKeepAwake) params.flags = params.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
             else params.flags = params.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
             runCatching { windowManager.updateViewLayout(root, params) }
         }
-        playButton.setIcon(
-            pathData = if (playing) Theme.IconPaths.Pause else Theme.IconPaths.Play,
-            filled = !playing,
-            offsetXDp = if (playing) 0f else 1.2f,
-        )
-        playButton.visibility = if (buffering) View.INVISIBLE else View.VISIBLE
-        bufferingSpinner.visibility = if (buffering) View.VISIBLE else View.GONE
-        if (!playing && !controlsVisible) {
-            setControlsVisible(true, animated = true)
+        if (isDocked) {
+            earTabView.setAudioState(playing = controller.isPlaying || buffering, muted = controller.isMuted)
+        } else {
+            muteButton.setIcon(
+                pathData = if (controller.isMuted) Theme.IconPaths.VolumeMute else Theme.IconPaths.Volume,
+                filled = false,
+            )
+            muteButton.contentDescription = if (controller.isMuted) "取消静音" else "静音"
+            speedButton.setLabel(formatFloatingSpeedLabel(controller.speed))
+            playButton.setIcon(
+                pathData = if (playing) Theme.IconPaths.Pause else Theme.IconPaths.Play,
+                filled = !playing,
+                offsetXDp = if (playing) 0f else 1.2f,
+            )
+            playButton.visibility = if (buffering) View.INVISIBLE else View.VISIBLE
+            bufferingSpinner.visibility = if (buffering) View.VISIBLE else View.GONE
+            if (error != null) {
+                errorTextView.text = error
+                errorOverlay.visibility = View.VISIBLE
+                centerRow.visibility = View.INVISIBLE
+                if (!controlsVisible) setControlsVisible(true, animated = false)
+            } else {
+                errorOverlay.visibility = View.GONE
+                centerRow.visibility = View.VISIBLE
+                if (!playing && !controlsVisible) {
+                    setControlsVisible(true, animated = true)
+                }
+            }
         }
 
         val duration = controller.getDuration().coerceAtLeast(0L)
         val position = controller.getPosition().coerceIn(0L, if (duration > 0L) duration else Long.MAX_VALUE)
         val buffered = controller.bufferedPosition.coerceIn(0L, if (duration > 0L) duration else Long.MAX_VALUE)
-        if (!seekSlider.isDragging) {
+        if (!seekSlider.isDragging && !isDocked) {
             val fraction = if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
             val bufferedFraction = if (duration > 0L) (buffered.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
             seekSlider.setProgress(fraction, bufferedFraction)
             timeView.text = "${formatTime(position)} / ${formatTime(duration)}"
         }
 
-        val cue = controller.activeEmbeddedCueText?.trim().orEmpty()
-        if (cue.isNotEmpty()) {
-            if (subtitleView.text != cue) subtitleView.text = cue
-            if (subtitleView.visibility != View.VISIBLE) subtitleView.visibility = View.VISIBLE
-            val lp = subtitleView.layoutParams as? FrameLayout.LayoutParams
-            val targetBottom = if (controlsVisible) dp(42f) else dp(8f)
-            if (lp != null && lp.bottomMargin != targetBottom) {
-                lp.bottomMargin = targetBottom
-                subtitleView.layoutParams = lp
+        if (!isDocked) {
+            val cue = controller.activeEmbeddedCueText?.trim().orEmpty()
+            if (cue.isNotEmpty()) {
+                if (subtitleView.text != cue) subtitleView.text = cue
+                if (subtitleView.visibility != View.VISIBLE) subtitleView.visibility = View.VISIBLE
+                val lp = subtitleView.layoutParams as? FrameLayout.LayoutParams
+                val targetBottom = if (controlsVisible) dp(42f) else dp(8f)
+                if (lp != null && lp.bottomMargin != targetBottom) {
+                    lp.bottomMargin = targetBottom
+                    subtitleView.layoutParams = lp
+                }
+            } else if (subtitleView.visibility != View.GONE) {
+                subtitleView.visibility = View.GONE
             }
-        } else if (subtitleView.visibility != View.GONE) {
-            subtitleView.visibility = View.GONE
         }
 
         val currentKey = session.selection?.key
@@ -1176,10 +1483,10 @@ private class GlassCircleIconButton(
     }
 }
 
-/** 悬浮小窗内液态玻璃圆形文字按钮（如 -10 / +10）。 */
+/** 悬浮小窗内液态玻璃圆形文字按钮（如 -10 / +10 / 倍速）。 */
 private class GlassCircleTextButton(
     context: Context,
-    private val label: String,
+    private var label: String,
 ) : View(context) {
     private val density = context.resources.displayMetrics.density
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x72222E40.toInt() }
@@ -1190,7 +1497,7 @@ private class GlassCircleTextButton(
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFF5F7FB.toInt()
         textAlign = Paint.Align.CENTER
-        textSize = 11f * density
+        textSize = 10.5f * density
         typeface = Typeface.DEFAULT_BOLD
     }
     private var shaderWidth = 0
@@ -1199,6 +1506,13 @@ private class GlassCircleTextButton(
     init {
         isClickable = true
         isFocusable = true
+    }
+
+    fun setLabel(newLabel: String) {
+        if (label == newLabel) return
+        label = newLabel
+        textPaint.textSize = (if (newLabel.length >= 4) 9.5f else 10.5f) * density
+        invalidate()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -1353,5 +1667,78 @@ private class ResizeGripView(context: Context) : View(context) {
         val bottom = height - margin
         arcRect.set(right - diameter, bottom - diameter, right, bottom)
         canvas.drawArc(arcRect, 8f, 74f, false, arcPaint)
+    }
+}
+
+/** 贴边听剧“微耳标”视图：极简半透明深色玻璃把手 + 向内展开箭头 + 播放态呼吸声波点。 */
+private class FloatingEarTabView(
+    context: Context,
+    private val accentColor: Int,
+) : View(context) {
+    private val density = context.resources.displayMetrics.density
+    private var dockSide = 1 // -1=左边缘，+1=右边缘
+    private var isPlayingAudio = true
+    private var isMutedAudio = false
+
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xCC141B29.toInt()
+    }
+    private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 2.2f * density
+        color = 0xFFF5F7FB.toInt()
+    }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val arrowPath = Path()
+
+    fun setDockSide(side: Int) {
+        if (dockSide == side) return
+        dockSide = side
+        invalidate()
+    }
+
+    fun setAudioState(playing: Boolean, muted: Boolean) {
+        if (isPlayingAudio == playing && isMutedAudio == muted) return
+        isPlayingAudio = playing
+        isMutedAudio = muted
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        canvas.drawRect(0f, 0f, w, h, bgPaint)
+
+        // 顶部状态指示点：播音中亮主题强调色，静音或暂停为柔灰
+        dotPaint.color = when {
+            isMutedAudio -> 0x80FF7878.toInt()
+            isPlayingAudio -> accentColor
+            else -> 0x70FFFFFF
+        }
+        val cx = w * 0.5f
+        canvas.drawCircle(cx, h * 0.30f, 3.6f * density, dotPaint)
+
+        // 下方指向屏幕内侧的展开箭头
+        val arrowY = h * 0.62f
+        val halfW = 3.8f * density
+        val halfH = 6.2f * density
+        arrowPath.reset()
+        if (dockSide < 0) {
+            // 停靠左侧 -> 箭头指向右
+            arrowPath.moveTo(cx - halfW * 0.6f, arrowY - halfH)
+            arrowPath.lineTo(cx + halfW, arrowY)
+            arrowPath.lineTo(cx - halfW * 0.6f, arrowY + halfH)
+        } else {
+            // 停靠右侧 -> 箭头指向左
+            arrowPath.moveTo(cx + halfW * 0.6f, arrowY - halfH)
+            arrowPath.lineTo(cx - halfW, arrowY)
+            arrowPath.lineTo(cx + halfW * 0.6f, arrowY + halfH)
+        }
+        canvas.drawPath(arrowPath, arrowPaint)
     }
 }

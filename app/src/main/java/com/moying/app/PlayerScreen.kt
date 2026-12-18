@@ -14,6 +14,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -128,6 +129,7 @@ fun PlayerScreen(
     onRegisterClosingSnapshot: ((() -> androidx.compose.ui.graphics.ImageBitmap?)?) -> Unit = {},
     onBack: (() -> Unit)? = null,
     onSearchPerson: ((String) -> Unit)? = null,
+    onUndoNotice: ((String, () -> Unit) -> Unit)? = null,
 ) {
     var detailRoutes by remember(movie.id, routesOverride) { mutableStateOf<List<PlaybackRoute>?>(null) }
     var displayMovie by remember(movie.id) { mutableStateOf(movie) }
@@ -182,6 +184,18 @@ fun PlayerScreen(
     var panel by remember { mutableStateOf<String?>(null) }
     var locked by remember { mutableStateOf(false) }
     var lockButtonVisible by remember { mutableStateOf(false) }
+    var lockButtonOnRight by remember { mutableStateOf(false) }
+    var nightDimAlpha by remember { mutableFloatStateOf(0f) }
+    var lockedHoldSpeed by remember(movie.id) { mutableStateOf<Float?>(null) }
+    var doubleTapRippleForward by remember { mutableStateOf(true) }
+    var doubleTapRippleSeconds by remember { mutableIntStateOf(0) }
+    var doubleTapRippleVersion by remember { mutableIntStateOf(0) }
+    LaunchedEffect(doubleTapRippleVersion) {
+        if (doubleTapRippleVersion > 0) {
+            delay(760L)
+            doubleTapRippleSeconds = 0
+        }
+    }
     val context = LocalContext.current
     val movieSettings = remember(context, movie.id) { MoviePlaybackSettings(context, movie.id) }
     var scaleMode by remember(movieSettings) { mutableStateOf(movieSettings.scale) }
@@ -287,15 +301,43 @@ fun PlayerScreen(
     }
     var danmakuConfig by remember(context) { mutableStateOf(DanmakuPreferences.read(context)) }
     var danmakuTrack by remember(playbackKey) { mutableStateOf<DanmakuTrack?>(null) }
+    var danmakuAutoRelayActive by rememberSaveable(movie.id) { mutableStateOf(false) }
+    var danmakuRelayKeyword by rememberSaveable(movie.id) { mutableStateOf("") }
     val danmakuScope = key(playbackKey) { rememberCoroutineScope() }
     val danmakuLookup = remember(playbackKey) { DanmakuLookup(danmakuScope) }
     fun showDanmaku(track: DanmakuTrack) {
         danmakuTrack = track
+        danmakuAutoRelayActive = true
         if (!danmakuConfig.enabled) {
             danmakuConfig = danmakuConfig.copy(enabled = true)
             DanmakuPreferences.write(context, danmakuConfig)
         }
         feedback = GestureFeedback("已加载 ${track.items.size} 条弹幕（${track.sourceLabel}）")
+    }
+    // 跨集弹幕自动接力：本片已开启过弹幕匹配时，切集后自动静默为新集拉取对应弹幕，无需每集重搜。
+    LaunchedEffect(playbackKey, danmakuAutoRelayActive, danmakuConfig.enabled, active) {
+        if (!active || !danmakuAutoRelayActive || !danmakuConfig.enabled || danmakuTrack != null) return@LaunchedEffect
+        val keyword = danmakuRelayKeyword.ifBlank { displayMovie.title }.trim()
+        if (keyword.isEmpty()) return@LaunchedEffect
+        val servers = danmakuConfig.serverUrl.trim()
+        if (danmakuConfig.sourcePreset == DanmakuSourcePreset.CUSTOM && servers.isEmpty()) return@LaunchedEffect
+        delay(450L)
+        if (danmakuTrack == null && danmakuConfig.enabled) {
+            val target = DanmakuMatching.target(
+                keyword, episode, currentEpisode?.name.orEmpty(), displayMovie.year, knownDuration,
+            )
+            danmakuLookup.search(
+                danmakuConfig.sourcePreset,
+                servers,
+                target,
+                danmakuConfig.includeCustomInAuto,
+                auto = true,
+                loaded = { track ->
+                    danmakuTrack = track
+                    feedback = GestureFeedback("已自动接力 ${track.items.size} 条弹幕")
+                },
+            )
+        }
     }
     val danmakuPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -395,7 +437,7 @@ fun PlayerScreen(
     val activeNow = rememberUpdatedState(active)
     val autoPlayNextEnabled = appearance?.autoPlayNext ?: true
     val holdSpeedPref = appearance?.holdSpeed ?: Playback.HoldSpeed
-    val doubleTapSeekEnabled = appearance?.doubleTapSeekEnabled ?: false
+    val doubleTapSeekEnabled = appearance?.doubleTapSeekEnabled ?: true
     val videoAspect = controller.videoAspectRatio?.takeIf { playbackSession.selection?.movieId == movie.id } ?: Theme.Size.VideoAspect
     val nextBufferLabel = when {
         nextEpisode == null -> null
@@ -405,21 +447,19 @@ fun PlayerScreen(
         controller.nextBufferedBytes > Playback.Start -> "下一集已缓存 ${formatCacheSize(controller.nextBufferedBytes)}"
         else -> controller.nextPreloadMessage ?: "下一集等待预缓冲"
     }
-    // 精准门控视频采样：仅当画面上方真实存在视频玻璃控件时才启用实时 PixelCopy；
-    // 浮层退出期间保留 420ms 实时采样宽限，且点击继续播放后立刻切入高帧采样，让按钮按压与淡出全程实时透出底层动态画面、绝不闪黑。
-    val hasVideoGlassConsumer = (fullscreen && controlsVisible) ||
+    // 精准分级门控视频采样：全屏完整 HUD/抽屉/缓冲期维持 30fps，仅存在「跳过片头」或投屏微胶囊时自动切 10fps / 320px 低功耗档，省电 75%+。
+    val hasHighRateGlassConsumer = (fullscreen && controlsVisible) ||
         panel != null ||
         feedback != null ||
         showSpeed ||
         autoNextCountdown != null ||
         lockButtonVisible ||
-        showIntroSkip ||
-        castDevice != null ||
         !controller.playbackRequested ||
         controller.isBuffering ||
         resolving ||
         effectiveResolutionError != null ||
         controller.errorMessage != null
+    val hasVideoGlassConsumer = hasHighRateGlassConsumer || showIntroSkip || castDevice != null
     var keepBackdropAlive by remember { mutableStateOf(hasVideoGlassConsumer) }
     LaunchedEffect(hasVideoGlassConsumer) {
         if (hasVideoGlassConsumer) {
@@ -435,6 +475,7 @@ fun PlayerScreen(
         livePlayback = controller.isPlaying || controller.isBuffering || controller.playbackRequested,
         refreshToken = position,
         frameCommitVersion = controller.frameCommitVersion,
+        lowPowerRate = !hasHighRateGlassConsumer && (showIntroSkip || castDevice != null),
     )
     DisposableEffect(backdrop, onRegisterClosingSnapshot) {
         onRegisterClosingSnapshot { backdrop.snapshotCopy() }
@@ -1350,6 +1391,11 @@ fun PlayerScreen(
                     subtitleStyle = updated
                     SubtitleStylePreferences.write(context, updated)
                 },
+                currentEngine = controller.engine,
+                onSwitchToMedia3 = {
+                    controller.switchEngine(PlaybackEngine.MEDIA3, persist = false)
+                    feedback = GestureFeedback("已切至 Media3 内核以支持多音轨")
+                },
             )
             DanmakuPanel -> DanmakuPanelContent(
                 movieTitle = displayMovie.title,
@@ -1365,10 +1411,12 @@ fun PlayerScreen(
                 onImportLocal = { danmakuPicker.launch(arrayOf("*/*")) },
                 onClearTrack = {
                     danmakuTrack = null
+                    danmakuAutoRelayActive = false
                     danmakuLookup.reset()
                 },
                 onResetSearch = danmakuLookup::reset,
                 onSearch = { preset, servers, keyword, auto ->
+                    danmakuRelayKeyword = keyword.trim()
                     val target = DanmakuMatching.target(
                         keyword, episode, currentEpisode?.name.orEmpty(), displayMovie.year, knownDuration,
                     )
@@ -1459,8 +1507,19 @@ fun PlayerScreen(
                     }
                 },
                 onDeleteMoment = { item ->
-                    bookmarkStore.deleteBookmark(item.id)
-                    feedback = GestureFeedback("已删除精彩书签")
+                    val hasUndo = onUndoNotice != null
+                    bookmarkStore.deleteBookmark(item.id, keepFile = hasUndo)
+                    if (onUndoNotice != null) {
+                        onUndoNotice("已删除精彩书签") {
+                            bookmarkStore.restoreBookmark(item)
+                        }
+                    } else {
+                        feedback = GestureFeedback("已删除精彩书签")
+                    }
+                },
+                onUpdateNote = { item, newNote ->
+                    bookmarkStore.updateNote(item.id, newNote)
+                    feedback = GestureFeedback("已更新书签备注")
                 },
             )
             CastPanel -> DlnaCastPanelContent(
@@ -1597,6 +1656,10 @@ fun PlayerScreen(
                             position in MinimumIntroEndMillis until controller.getDuration()) {
                             updateIntroRule(introRule.copy(endMillis = position))
                         }
+                    },
+                    onSetEndMillis = { targetEnd ->
+                        val maxEnd = knownDuration.takeIf { it > MinimumIntroEndMillis }?.minus(1_000L) ?: 600_000L
+                        updateIntroRule(introRule.copy(endMillis = targetEnd.coerceIn(MinimumIntroEndMillis, maxEnd.coerceAtLeast(MinimumIntroEndMillis))))
                     },
                     onSetOutro = {
                         refreshProgress()
@@ -1759,6 +1822,9 @@ fun PlayerScreen(
             if (surfaceVisible && (active || playbackSession.selection?.movieId == movie.id)) {
                 movableVideoSurface(Modifier.size(videoWidth, videoHeight).align(Alignment.Center), backdrop)
             }
+            if (nightDimAlpha > 0.01f) {
+                Box(Modifier.matchParentSize().background(Color(0xFF0A0602).copy(alpha = nightDimAlpha)))
+            }
             // 海报飞入前目标区域保持黑底，避免出现两张海报重叠；落地瞬间无缝切换为舞台海报并维持至视频首帧渲染完成。
             if (heroOpeningActive) {
                 Box(Modifier.matchParentSize().background(Theme.Colors.Black))
@@ -1800,16 +1866,38 @@ fun PlayerScreen(
                 onTap = {
                     if (locked) {
                         lockButtonVisible = !lockButtonVisible
+                    } else if (lockedHoldSpeed != null) {
+                        val restore = movieSettings.speed
+                        controller.setSpeed(restore)
+                        lockedHoldSpeed = null
+                        feedback = GestureFeedback("已恢复 ${restore}× 正常倍速")
                     } else if (showSpeed) {
                         showSpeed = false
                     } else if (panel == null) {
                         controlsVisible = !controlsVisible
                     }
                 },
+                onLockedTap = { tappedRight ->
+                    lockButtonOnRight = tappedRight
+                    lockButtonVisible = !lockButtonVisible
+                },
                 onSeek = ::seekTo,
                 onActive = { gestureActive = it },
                 onFeedback = { feedback = it },
                 onHoldSpeedChanged = { holdSpeedActive = it },
+                onLockHoldSpeed = { speed -> lockedHoldSpeed = speed },
+                onDoubleTapSeekVisual = { isForward, stepMs ->
+                    val stepSec = (stepMs / Playback.MillisPerSecond).toInt().coerceAtLeast(1)
+                    if (doubleTapRippleSeconds > 0 && doubleTapRippleForward == isForward) {
+                        doubleTapRippleSeconds += stepSec
+                    } else {
+                        doubleTapRippleForward = isForward
+                        doubleTapRippleSeconds = stepSec
+                    }
+                    doubleTapRippleVersion++
+                },
+                nightDimAlpha = nightDimAlpha,
+                onNightDimChange = { nightDimAlpha = it },
                 modifier = Modifier.matchParentSize(),
                 onDoubleTap = {
                     if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry()
@@ -1857,6 +1945,48 @@ fun PlayerScreen(
                 )
             }
             val error = effectiveResolutionError ?: controller.errorMessage.takeUnless { resolving }
+            val bottomRightSlot = resolveBottomRightOverlay(
+                hasError = error != null || (currentUrl.isBlank() && !resolving),
+                showAutoNext = active && !locked && autoNextCountdown != null && nextEpisode != null && panel == null,
+                showSpeed = playbackControlsVisible && showSpeed,
+                showIntroSkip = active && !locked && panel == null && feedback == null && showIntroSkip,
+            )
+            if (active && !pipMode && castDevice != null && panel == null) {
+                PlayerCastRemoteStage(
+                    device = castDevice,
+                    playbackInfo = castPlaybackInfo,
+                    statusMessage = castStatus,
+                    episodeName = currentEpisode?.name.orEmpty(),
+                    onPlay = { runCastCommand("已发送电视播放指令", DlnaCastClient::play) },
+                    onPause = { runCastCommand("已发送电视暂停指令", DlnaCastClient::pause) },
+                    onSeekDelta = { delta ->
+                        val maxDur = castPlaybackInfo?.durationMillis?.takeIf { it > Playback.Start }
+                            ?: knownDuration.takeIf { it > Playback.Start } ?: Long.MAX_VALUE
+                        val base = castPlaybackInfo?.positionMillis?.takeIf { it > 0L } ?: castPositionMillis
+                        val target = (base + delta).coerceIn(Playback.Start, maxDur)
+                        castPositionMillis = target
+                        castPlaybackInfo = castPlaybackInfo?.copy(positionMillis = target)
+                        runCastCommand("已定位至 ${formatTime(target)}") { tv -> DlnaCastClient.seek(tv, target) }
+                    },
+                    onOpenPanel = { togglePanel(CastPanel) },
+                    onDisconnect = {
+                        val activeTv = castDevice
+                        castDevice = null
+                        castPlaybackInfo = null
+                        castModeLabel = null
+                        castVolume = null
+                        castMuted = false
+                        castStatus = "已退出投屏"
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                if (activeTv != null) runCatching { DlnaCastClient.stop(activeTv) }
+                                DlnaLocalMediaServer.stop()
+                            }
+                        }
+                        feedback = GestureFeedback("已断开电视投屏")
+                    },
+                )
+            }
             PlayerCenterStatusOverlay(
                 heroOpeningActive = heroOpeningActive,
                 active = active,
@@ -1910,10 +2040,12 @@ fun PlayerScreen(
                 visible = showLockButton,
                 locked = locked,
                 reducedMotion = reducedMotion,
+                alignEnd = lockButtonOnRight,
                 onToggleLock = {
                     locked = !locked
                     lockButtonVisible = locked
                     if (locked) {
+                        lockButtonOnRight = false
                         controlsVisible = false
                         panel = null
                         showSpeed = false
@@ -1981,9 +2113,8 @@ fun PlayerScreen(
                 onOpenCast = { togglePanel(CastPanel) },
                 onOpenMoreSettings = { togglePanel(MoreSettingsPanel) },
             )
-            val showAutoNext = active && !locked && autoNextCountdown != null && nextEpisode != null && panel == null
             PlayerAutoNextCard(
-                visible = showAutoNext,
+                visible = bottomRightSlot == BottomRightOverlaySlot.AUTO_NEXT,
                 fullscreen = fullscreen,
                 playbackControlsVisible = playbackControlsVisible,
                 upcomingEpisode = nextEpisode,
@@ -2000,13 +2131,11 @@ fun PlayerScreen(
                 },
                 compactFullscreenDock = compactFullscreenDock,
             )
-            val showSkipRow = active && !locked && panel == null && !showSpeed && feedback == null && autoNextCountdown == null &&
-                (showIntroSkip || (fullscreen && playbackControlsVisible))
             val meaningfulNextBuffer = nextBufferLabel?.takeIf {
                 it.startsWith("下一集已缓冲") || it.startsWith("下一集已缓存")
             }
             PlayerIntroSkipAndNextBufferOverlays(
-                showSkipRow = showSkipRow,
+                showSkipRow = bottomRightSlot == BottomRightOverlaySlot.INTRO_SKIP,
                 showIntroSkip = showIntroSkip,
                 fullscreen = fullscreen,
                 playbackControlsVisible = playbackControlsVisible,
@@ -2018,11 +2147,12 @@ fun PlayerScreen(
                 compactFullscreenDock = compactFullscreenDock,
             )
             PlayerSpeedPickerOverlay(
-                visible = playbackControlsVisible && showSpeed,
+                visible = bottomRightSlot == BottomRightOverlaySlot.SPEED_PICKER,
                 fullscreen = fullscreen,
                 currentSpeed = controller.speed,
                 reducedMotion = reducedMotion,
                 onSelectSpeed = { speed ->
+                    lockedHoldSpeed = null
                     controller.setSpeed(speed)
                     // 只有手动确认的倍速才保存，长按临时加速不改写偏好。
                     if (controller.speed == speed) movieSettings.speed = speed
@@ -2030,6 +2160,40 @@ fun PlayerScreen(
                 },
                 compactFullscreenDock = compactFullscreenDock,
             )
+            DoubleTapSeekRippleOverlay(
+                visible = active && !locked && doubleTapRippleSeconds > 0,
+                isForward = doubleTapRippleForward,
+                accumulatedSeconds = doubleTapRippleSeconds,
+                reducedMotion = reducedMotion,
+            )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = active && !locked && lockedHoldSpeed != null && !holdSpeedActive && panel == null,
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .padding(top = if (fullscreen) cutoutTop + Theme.Size.PlayerStatusHeight + Theme.Space.Small else Theme.Space.Medium),
+                enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)),
+                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+            ) {
+                lockedHoldSpeed?.let { sp ->
+                    val spLabel = if (sp % 1f == 0f) "${sp.toInt()}×" else "${sp}×"
+                    GlassSurface(
+                        shape = RoundedCornerShape(Theme.Radius.Pill),
+                        tint = lerp(Theme.Glass.VideoGlassTint, Theme.Colors.Accent, 0.24f),
+                        lightResponse = false,
+                        style = CatalogGlassStyle.OSHIN_CONTROL,
+                    ) {
+                        Box(
+                            Modifier.hapticClickable {
+                                val restore = movieSettings.speed
+                                controller.setSpeed(restore)
+                                lockedHoldSpeed = null
+                                feedback = GestureFeedback("已恢复 ${restore}× 倍速")
+                            }.padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
+                        ) {
+                            AppText("已锁定 $spLabel · 点击恢复", style = Theme.Type.Micro, color = Theme.Colors.OnMedia, maxLines = 1)
+                        }
+                    }
+                }
+            }
             PlayerGestureFeedbackOverlay(
                 visible = active && feedback != null,
                 hud = displayedFeedback,

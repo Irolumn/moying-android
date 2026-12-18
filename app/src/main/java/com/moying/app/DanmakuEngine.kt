@@ -131,6 +131,7 @@ internal data class DanmakuConfig(
     val serverUrl: String = "",
     val includeCustomInAuto: Boolean = false,
     val blockKeywords: String = "",
+    val offsetMillis: Long = 0L,
 ) {
     val parsedBlockWords: List<String>
         get() = blockKeywords.split(',', '，', '\n', ' ')
@@ -138,6 +139,7 @@ internal data class DanmakuConfig(
             .filter { it.isNotEmpty() }
 
     companion object {
+        const val MaxAbsOffsetMillis = 30_000L
         val OpacityOptions = listOf(0.45f to "45%", 0.70f to "70%", 0.85f to "85%", 1f to "100%")
         val SizeOptions = listOf(14f to "小", 16f to "标准", 19f to "大")
         val SpeedOptions = listOf(0.75f to "慢", 1f to "标准", 1.35f to "快")
@@ -156,6 +158,7 @@ internal object DanmakuPreferences {
     private const val KeyServer = "server-url"
     private const val KeyJoinAuto = "join-auto"
     private const val KeyBlockWords = "block-words"
+    private const val KeyOffsetMillis = "offset-millis"
 
     fun read(context: Context): DanmakuConfig {
         val prefs = context.applicationContext.getSharedPreferences(DANMAKU_PREFS_STORE, Context.MODE_PRIVATE)
@@ -177,6 +180,8 @@ internal object DanmakuPreferences {
             serverUrl = serverUrl,
             includeCustomInAuto = prefs.getBoolean(KeyJoinAuto, false),
             blockKeywords = prefs.getString(KeyBlockWords, "").orEmpty(),
+            offsetMillis = prefs.getLong(KeyOffsetMillis, 0L)
+                .coerceIn(-DanmakuConfig.MaxAbsOffsetMillis, DanmakuConfig.MaxAbsOffsetMillis),
         )
     }
 
@@ -192,6 +197,10 @@ internal object DanmakuPreferences {
             .putString(KeyServer, config.serverUrl.trim())
             .putBoolean(KeyJoinAuto, config.includeCustomInAuto)
             .putString(KeyBlockWords, config.blockKeywords)
+            .putLong(
+                KeyOffsetMillis,
+                config.offsetMillis.coerceIn(-DanmakuConfig.MaxAbsOffsetMillis, DanmakuConfig.MaxAbsOffsetMillis),
+            )
             .apply()
     }
 }
@@ -1306,7 +1315,8 @@ internal fun DanmakuOverlay(
 
         drawIntoCanvas { canvas ->
             val native = canvas.nativeCanvas
-            layout.forEachVisible(renderTimeMillis, size.width, laneCount) { item, lane, x ->
+            val adjustedTime = (renderTimeMillis + config.offsetMillis).coerceAtLeast(0L)
+            layout.forEachVisible(adjustedTime, size.width, laneCount) { item, lane, x ->
                 val baselineY = if (item.mode == DanmakuMode.BOTTOM) {
                     val bottom = size.height - subtitleReservePx - lane * lineHeight - rowPaddingPx
                     if (bottom < lineHeight) return@forEachVisible
@@ -1544,6 +1554,36 @@ internal fun DanmakuPanelContent(
                         AppText("区域", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f))
                         DanmakuConfig.AreaOptions.forEach { (value, label) ->
                             PlayerChip(label, { onConfigChange(config.copy(displayAreaFraction = value)) }, selected = abs(config.displayAreaFraction - value) < 0.05f)
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            AppText("时间偏移（适配不同片头剪辑）", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                            PlayerChip(
+                                String.format(Locale.ROOT, "%+.1fs（归零）", config.offsetMillis / 1000f),
+                                { onConfigChange(config.copy(offsetMillis = 0L)) },
+                                selected = config.offsetMillis != 0L,
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                        ) {
+                            listOf(-2_000L to "-2s", -500L to "-0.5s", 500L to "+0.5s", 2_000L to "+2s").forEach { (delta, label) ->
+                                PlayerChip(
+                                    label,
+                                    {
+                                        val next = (config.offsetMillis + delta)
+                                            .coerceIn(-DanmakuConfig.MaxAbsOffsetMillis, DanmakuConfig.MaxAbsOffsetMillis)
+                                        onConfigChange(config.copy(offsetMillis = next))
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                     MoyingSwitch(

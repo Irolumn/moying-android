@@ -5,6 +5,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -34,6 +36,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import kotlin.math.roundToInt
@@ -54,6 +57,17 @@ private fun historyBucketFor(watchedAt: Long, todayStartMillis: Long, weekStartM
     watchedAt >= todayStartMillis -> HistoryDateBucket.TODAY
     watchedAt >= weekStartMillis -> HistoryDateBucket.THIS_WEEK
     else -> HistoryDateBucket.EARLIER
+}
+
+private fun currentCalendarDayStamp(): Int =
+    Calendar.getInstance().let { it.get(Calendar.YEAR) * 1000 + it.get(Calendar.DAY_OF_YEAR) }
+
+/** 格式化片库「缓存」Tab 徽标：有活跃下载时显示 `缓存 12 · ↓2`，无下载时仅展示总数。 */
+internal fun formatOfflineTabLabel(totalCount: Int, activeDownloads: Int): String = when {
+    activeDownloads > 0 && totalCount > 0 -> "缓存 $totalCount · ↓$activeDownloads"
+    activeDownloads > 0 -> "缓存 ↓$activeDownloads"
+    totalCount > 0 -> "缓存 $totalCount"
+    else -> "缓存"
 }
 
 /** 统一片库中心：顶部采用与底栏同源的液态玻璃导航滑块，并与三页 HorizontalPager 双向连续联动。 */
@@ -89,11 +103,16 @@ internal fun HistoryScreen(
     val section = LibrarySection.entries[sectionPager.currentPage.coerceIn(LibrarySection.entries.indices)]
     var editing by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    val selectedHistoryIds = remember { mutableStateListOf<String>() }
     LaunchedEffect(section) {
         if (section != LibrarySection.HISTORY) {
             editing = false
             confirmClear = false
+            selectedHistoryIds.clear()
         }
+    }
+    LaunchedEffect(editing) {
+        if (!editing) selectedHistoryIds.clear()
     }
 
     // repository.history 是可变的 SnapshotStateList，必须用 derivedStateOf 产出不可变快照，
@@ -108,10 +127,14 @@ internal fun HistoryScreen(
         }
     }
     val historyByMovieId = remember(history) { history.associateBy { it.movieId } }
-    LaunchedEffect(history.isEmpty()) {
+    LaunchedEffect(history) {
         if (history.isEmpty()) {
             editing = false
             confirmClear = false
+            selectedHistoryIds.clear()
+        } else if (selectedHistoryIds.isNotEmpty()) {
+            val validIds = history.mapTo(hashSetOf()) { it.movieId }
+            selectedHistoryIds.removeAll { it !in validIds }
         }
     }
     val favorites = tvBox?.favorites.orEmpty()
@@ -124,12 +147,26 @@ internal fun HistoryScreen(
             selectedFavFilter = "ALL"
         }
     }
-    val offlineCount = offlineCache?.state?.records?.size ?: 0
+    val offlineRecords = offlineCache?.state?.records.orEmpty()
+    val offlineCount = offlineRecords.size
+    val activeDownloads = remember(offlineRecords) {
+        offlineRecords.count {
+            it.status == OfflineStatus.DOWNLOADING || it.status == OfflineStatus.QUEUED || it.status == OfflineStatus.WAITING
+        }
+    }
     val scrollMotion = rememberScrollGlassMotion()
     val deferHistoryPosters by remember(listState) { derivedStateOf { listState.isScrollInProgress } }
     val deferFavoritePosters by remember(favoritesGridState) { derivedStateOf { favoritesGridState.isScrollInProgress } }
 
-    val dayStamp = Calendar.getInstance().let { it.get(Calendar.YEAR) * 1000 + it.get(Calendar.DAY_OF_YEAR) }
+    // 跨午夜自动刷新日期戳，确保「今天 / 本周 / 更早」分组永不过期。
+    var dayStamp by remember { mutableIntStateOf(currentCalendarDayStamp()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            val next = currentCalendarDayStamp()
+            if (next != dayStamp) dayStamp = next
+        }
+    }
     val (todayStartMillis, weekStartMillis) = remember(dayStamp) {
         val cal = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, 0)
@@ -170,7 +207,9 @@ internal fun HistoryScreen(
     val windowLayout = LocalWindowLayout.current
     val compactLandscapeHeader = windowLayout.useCompactLibraryHeader
     val horizontalInset = if (windowLayout.isWide) Theme.Space.XXLarge else Theme.ScrollGlass.PageInset
+    val showBatchDock = editing && section == LibrarySection.HISTORY && selectedHistoryIds.isNotEmpty()
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         val effectiveTuning = switcherGlassTuning ?: LocalGlassTuning.current
         if (compactLandscapeHeader) {
@@ -182,12 +221,13 @@ internal fun HistoryScreen(
             ) {
                 AppText("片库", style = Theme.Type.PageTitle, modifier = Modifier.align(Alignment.CenterStart))
                 CompositionLocalProvider(LocalGlassTuning provides effectiveTuning) {
-                    Box(Modifier.align(Alignment.Center).widthIn(max = 440.dp)) {
+                    Box(Modifier.align(Alignment.Center).widthIn(max = 460.dp)) {
                         LibrarySectionSwitcher(
                             selectedIndex = section.ordinal,
                             historyCount = history.size,
                             favoriteCount = favorites.size,
                             offlineCount = offlineCount,
+                            activeDownloads = activeDownloads,
                             linkedPosition = sectionNavigation.position,
                             onSelect = ::selectSection,
                             onPagerDragStart = sectionNavigation::beginDrag,
@@ -302,6 +342,7 @@ internal fun HistoryScreen(
                         historyCount = history.size,
                         favoriteCount = favorites.size,
                         offlineCount = offlineCount,
+                        activeDownloads = activeDownloads,
                         linkedPosition = sectionNavigation.position,
                         onSelect = ::selectSection,
                         onPagerDragStart = sectionNavigation::beginDrag,
@@ -336,7 +377,7 @@ internal fun HistoryScreen(
                             start = horizontalInset,
                             end = horizontalInset,
                             top = Theme.Space.Small,
-                            bottom = bottomPadding,
+                            bottom = bottomPadding + if (showBatchDock) 76.dp else 0.dp,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
@@ -348,25 +389,56 @@ internal fun HistoryScreen(
                         }
                         if (editing && history.isNotEmpty()) {
                             item(key = "history-management", contentType = "management", span = { GridItemSpan(maxLineSpan) }) {
+                                val allMovieIds = groupedHistory.flatMap { (_, items) -> items.map { it.second.movieId } }
+                                val allSelected = allMovieIds.isNotEmpty() && selectedHistoryIds.size >= allMovieIds.size
                                 ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
                                     Row(
-                                        Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(Theme.Space.Large),
+                                        Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                                     ) {
                                         Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
-                                            WallpaperText("管理观看记录", style = Theme.Type.Label, color = Theme.Colors.Text)
-                                            WallpaperText("点击右侧删除图标移除单条记录", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                                            WallpaperText(
+                                                if (selectedHistoryIds.isNotEmpty()) "已选 ${selectedHistoryIds.size} / ${allMovieIds.size} 部" else "批量管理历史",
+                                                style = Theme.Type.Label,
+                                                color = Theme.Colors.Text,
+                                            )
+                                            WallpaperText(
+                                                "点选影片即可批量删除或加入收藏",
+                                                style = Theme.Type.Caption,
+                                                color = Theme.Colors.Secondary,
+                                            )
+                                        }
+                                        Box(
+                                            Modifier.heightIn(min = 44.dp)
+                                                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                                .background(Theme.Colors.AccentSurface.copy(alpha = 0.72f))
+                                                .hapticClickable {
+                                                    if (allSelected) {
+                                                        selectedHistoryIds.clear()
+                                                    } else {
+                                                        selectedHistoryIds.clear()
+                                                        selectedHistoryIds.addAll(allMovieIds)
+                                                    }
+                                                }
+                                                .padding(horizontal = Theme.Space.Medium),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            AppText(
+                                                if (allSelected) "取消全选" else "全选",
+                                                style = Theme.Type.Label,
+                                                color = Theme.Colors.Accent,
+                                            )
                                         }
                                         Box(
                                             Modifier.heightIn(min = 44.dp)
                                                 .clip(RoundedCornerShape(Theme.Radius.Pill))
                                                 .background(Theme.Colors.Danger.copy(alpha = .16f))
                                                 .hapticClickable { confirmClear = true }
-                                                .padding(horizontal = Theme.Space.Large),
+                                                .padding(horizontal = Theme.Space.Medium),
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            AppText("清空全部", style = Theme.Type.Label, color = Theme.Colors.Danger)
+                                            AppText("清空", style = Theme.Type.Label, color = Theme.Colors.Danger)
                                         }
                                     }
                                 }
@@ -382,6 +454,7 @@ internal fun HistoryScreen(
                                 )
                             }
                             items(entries, key = { it.second.movieId }, contentType = { "watch-history" }) { (movie, record) ->
+                                val isSelected = record.movieId in selectedHistoryIds
                                 PlaybackHistoryGlassContainer(
                                     movie = movie,
                                     record = record,
@@ -389,12 +462,18 @@ internal fun HistoryScreen(
                                     loadingDeferred = deferHistoryPosters,
                                     compact = true,
                                     editing = editing,
+                                    selected = isSelected,
                                     heroState = heroState,
-                                    allowSwipeToDelete = false,
+                                    allowSwipeToDelete = true,
                                     onOpen = { onOpenMovie(movie, record) },
+                                    onToggleSelect = {
+                                        if (isSelected) selectedHistoryIds.remove(record.movieId)
+                                        else selectedHistoryIds.add(record.movieId)
+                                    },
                                     onDelete = {
                                         val removedMovie = movie
                                         val removedRecord = record
+                                        selectedHistoryIds.remove(removedMovie.id)
                                         onHistoryDeleted?.invoke(removedMovie.id)
                                         repository.deleteHistory(removedMovie.id)
                                         onUndoNotice?.invoke("已移除「${removedMovie.title}」记录") {
@@ -688,6 +767,91 @@ internal fun HistoryScreen(
         }
     }
 
+    // 多选模式底部浮动批量操作条：支持批量加入收藏与批量删除（5 秒一键撤销全部恢复）。
+    AnimatedVisibility(
+        visible = showBatchDock,
+        modifier = Modifier.align(Alignment.BottomCenter)
+            .padding(horizontal = horizontalInset)
+            .padding(bottom = bottomPadding + Theme.Space.Small),
+        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
+            slideInVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 },
+        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
+            slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 },
+    ) {
+        val count = selectedHistoryIds.size
+        val dockShape = RoundedCornerShape(Theme.Radius.Pill)
+        AmbientGlassSurface(
+            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+            shape = dockShape,
+            style = CatalogGlassStyle.BOTTOM_TABS,
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+            ) {
+                AppText(
+                    "已选 $count 项",
+                    style = Theme.Type.NumericLabel,
+                    color = Theme.Colors.Secondary,
+                    modifier = Modifier.weight(1f).padding(start = Theme.Space.Small),
+                    maxLines = 1,
+                )
+                if (tvBox != null) {
+                    Box(
+                        Modifier.heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(Theme.Radius.Pill))
+                            .background(Theme.Colors.AccentSurface)
+                            .hapticClickable {
+                                val targetIds = selectedHistoryIds.toList()
+                                var added = 0
+                                targetIds.forEach { id ->
+                                    val targetMovie = repository.getMovie(id)
+                                    if (targetMovie != null) {
+                                        tvBox.setFavorite(targetMovie, true)
+                                        added++
+                                    }
+                                }
+                                selectedHistoryIds.clear()
+                                editing = false
+                                if (added > 0) onNotice?.invoke("已将 $added 部影片加入收藏")
+                            }
+                            .padding(horizontal = Theme.Space.Large),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppText("批量收藏 ($count)", style = Theme.Type.Label, color = Theme.Colors.Accent, maxLines = 1)
+                    }
+                }
+                Box(
+                    Modifier.heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(Theme.Colors.Danger.copy(alpha = 0.88f))
+                        .hapticClickable {
+                            val targetIds = selectedHistoryIds.toList()
+                            val removedRecords = targetIds.mapNotNull { historyByMovieId[it] }
+                            removedRecords.forEach { rec ->
+                                onHistoryDeleted?.invoke(rec.movieId)
+                                repository.deleteHistory(rec.movieId)
+                            }
+                            selectedHistoryIds.clear()
+                            editing = false
+                            if (removedRecords.isNotEmpty()) {
+                                val removedCount = removedRecords.size
+                                onUndoNotice?.invoke("已移除 $removedCount 条观看记录") {
+                                    removedRecords.forEach { rec -> repository.saveHistory(rec) }
+                                }
+                            }
+                        }
+                        .padding(horizontal = Theme.Space.Large),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText("删除 ($count)", style = Theme.Type.Label, color = Theme.Colors.OnMedia, maxLines = 1)
+                }
+            }
+        }
+    }
+    }
+
     if (confirmClear) {
         GlassConfirmDialog(
             title = "清空全部观看历史？",
@@ -726,6 +890,7 @@ private fun LibrarySectionSwitcher(
     historyCount: Int,
     favoriteCount: Int,
     offlineCount: Int,
+    activeDownloads: Int,
     linkedPosition: State<Float>,
     onSelect: (Int) -> Unit,
     onPagerDragStart: () -> Unit,
@@ -741,7 +906,7 @@ private fun LibrarySectionSwitcher(
     NavLiquidGlass(
         selectedIndex = selectedIndex,
         itemCount = LibrarySection.entries.size,
-        modifier = barWidth.fillMaxWidth().height(52.dp)
+        modifier = barWidth.fillMaxWidth().height(54.dp)
             .liquidGlassShadow({ libraryNavShape }) { defaultLiquidGlassShadow(CatalogGlassStyle.BOTTOM_TABS, isDarkBar, lowPowerBar) },
         onSelected = onSelect,
         linkedPosition = linkedPosition,
@@ -759,12 +924,11 @@ private fun LibrarySectionSwitcher(
                     LibrarySection.FAVORITES -> Theme.IconPaths.Bookmark
                     LibrarySection.OFFLINE -> Theme.IconPaths.Download
                 }
-                val count = when (item) {
-                    LibrarySection.HISTORY -> historyCount
-                    LibrarySection.FAVORITES -> favoriteCount
-                    LibrarySection.OFFLINE -> offlineCount
+                val text = when (item) {
+                    LibrarySection.HISTORY -> if (historyCount > 0) "${item.shortLabel} $historyCount" else item.shortLabel
+                    LibrarySection.FAVORITES -> if (favoriteCount > 0) "${item.shortLabel} $favoriteCount" else item.shortLabel
+                    LibrarySection.OFFLINE -> formatOfflineTabLabel(offlineCount, activeDownloads)
                 }
-                val text = if (count > 0) "${item.shortLabel} $count" else item.shortLabel
                 Row(
                     Modifier.weight(Theme.Size.Weight).fillMaxHeight()
                         .clip(RoundedCornerShape(Theme.Radius.Pill))

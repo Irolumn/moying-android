@@ -54,6 +54,7 @@ internal fun IntroSkipSettings(
     nextDetectionMessage: String?,
     onDetect: () -> Unit,
     onSetEnd: () -> Unit,
+    onSetEndMillis: ((Long) -> Unit)? = null,
     onSetOutro: () -> Unit,
     onSetOutroMillis: ((Long) -> Unit)? = null,
     onClearOutro: () -> Unit,
@@ -97,6 +98,35 @@ internal fun IntroSkipSettings(
                 style = Theme.Type.Caption,
                 color = Theme.Colors.Secondary,
             )
+        }
+        if (onSetEndMillis != null) {
+            val baseIntro = manualEndMillis ?: detected?.endMillis ?: 0L
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+            ) {
+                listOf(60_000L to "1分", 90_000L to "1.5分", 120_000L to "2分").forEach { (ms, tag) ->
+                    PlayerChip(
+                        text = tag,
+                        selected = manualEndMillis == ms,
+                        onClick = { onSetEndMillis(ms) },
+                        enabled = !detecting,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                PlayerChip(
+                    text = "-5s",
+                    onClick = { onSetEndMillis((baseIntro - 5_000L).coerceAtLeast(MinimumIntroEndMillis)) },
+                    enabled = !detecting && baseIntro > MinimumIntroEndMillis,
+                    modifier = Modifier.weight(0.8f),
+                )
+                PlayerChip(
+                    text = "+5s",
+                    onClick = { onSetEndMillis((baseIntro + 5_000L).coerceAtMost(600_000L)) },
+                    enabled = !detecting,
+                    modifier = Modifier.weight(0.8f),
+                )
+            }
         }
         ActionButton(
             "将 ${formatTime(currentMillis)} 设为片头结束",
@@ -159,6 +189,23 @@ internal fun IntroSkipSettings(
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+            ) {
+                PlayerChip(
+                    text = "片尾 -5s",
+                    onClick = { onSetOutroMillis((outroSkipMillis - 5_000L).coerceAtLeast(MinimumOutroMillis)) },
+                    enabled = !detecting && outroSkipMillis > MinimumOutroMillis,
+                    modifier = Modifier.weight(1f),
+                )
+                PlayerChip(
+                    text = "片尾 +5s",
+                    onClick = { onSetOutroMillis((outroSkipMillis + 5_000L).coerceIn(MinimumOutroMillis, MaximumOutroMillis)) },
+                    enabled = !detecting,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
         ActionButton(

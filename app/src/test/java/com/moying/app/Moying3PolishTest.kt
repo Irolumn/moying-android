@@ -1075,4 +1075,105 @@ class Moying3PolishTest {
         mock.setMuted(false)
         assertFalse(mock.isMuted)
     }
+
+    @Test
+    fun playerGesturesHoldSpeedDragAndNightDimFilterWorkSmoothly() {
+        // 长按倍速按住后左右滑动在 2x / 3x / 4x 间切档
+        assertEquals(2f, resolveHoldSpeedFromDrag(baseSpeed = 2f, dragDxDp = 0f), 0.001f)
+        assertEquals(3f, resolveHoldSpeedFromDrag(baseSpeed = 2f, dragDxDp = 64f), 0.001f)
+        assertEquals(4f, resolveHoldSpeedFromDrag(baseSpeed = 2f, dragDxDp = 130f), 0.001f)
+        assertEquals(4f, resolveHoldSpeedFromDrag(baseSpeed = 2f, dragDxDp = 400f), 0.001f)
+        assertEquals(2f, resolveHoldSpeedFromDrag(baseSpeed = 3f, dragDxDp = -64f), 0.001f)
+        assertEquals(2f, resolveHoldSpeedFromDrag(baseSpeed = 3f, dragDxDp = -220f), 0.001f)
+
+        // 亮度下拉低于 2% 后无缝启用软件级暗夜护眼柔光遮罩
+        val (brightNormal, dimNormal) = resolveBrightnessAndNightDim(0.55f)
+        assertEquals(0.55f, brightNormal, 0.001f)
+        assertEquals(0f, dimNormal, 0.001f)
+
+        val (brightFloor, dimFloor) = resolveBrightnessAndNightDim(0.02f)
+        assertEquals(0.02f, brightFloor, 0.001f)
+        assertEquals(0f, dimFloor, 0.001f)
+
+        val (brightNight, dimNight) = resolveBrightnessAndNightDim(-0.28f)
+        assertEquals(0.02f, brightNight, 0.001f)
+        assertEquals(0.30f, dimNight, 0.001f)
+
+        val (_, dimMax) = resolveBrightnessAndNightDim(-1.5f)
+        assertEquals(0.62f, dimMax, 0.001f)
+    }
+
+    @Test
+    fun bottomRightOverlayPriorityQueuePreventsConcurrentCollisions() {
+        assertEquals(
+            BottomRightOverlaySlot.ERROR,
+            resolveBottomRightOverlay(hasError = true, showAutoNext = true, showSpeed = true, showIntroSkip = true),
+        )
+        assertEquals(
+            BottomRightOverlaySlot.AUTO_NEXT,
+            resolveBottomRightOverlay(hasError = false, showAutoNext = true, showSpeed = true, showIntroSkip = true),
+        )
+        assertEquals(
+            BottomRightOverlaySlot.SPEED_PICKER,
+            resolveBottomRightOverlay(hasError = false, showAutoNext = false, showSpeed = true, showIntroSkip = true),
+        )
+        assertEquals(
+            BottomRightOverlaySlot.INTRO_SKIP,
+            resolveBottomRightOverlay(hasError = false, showAutoNext = false, showSpeed = false, showIntroSkip = true),
+        )
+        assertEquals(
+            BottomRightOverlaySlot.NONE,
+            resolveBottomRightOverlay(hasError = false, showAutoNext = false, showSpeed = false, showIntroSkip = false),
+        )
+    }
+
+    @Test
+    fun floatingWindowEdgeDockSpeedCycleAndMediaSessionMappingWorkCleanly() {
+        // 贴边听剧判定：超过 42% 窗宽拖出左/右边界即贴边收起，否则常规吸附
+        assertEquals(-1, shouldDockFloatingToEdge(windowX = -100, windowWidth = 220, screenLeft = 0, screenRight = 1080))
+        assertEquals(1, shouldDockFloatingToEdge(windowX = 960, windowWidth = 220, screenLeft = 0, screenRight = 1080))
+        assertEquals(0, shouldDockFloatingToEdge(windowX = -40, windowWidth = 220, screenLeft = 0, screenRight = 1080))
+        assertEquals(0, shouldDockFloatingToEdge(windowX = 860, windowWidth = 220, screenLeft = 0, screenRight = 1080))
+
+        // 小窗倍速循环与标签格式化
+        assertEquals(1.25f, nextFloatingSpeed(1.0f), 0.001f)
+        assertEquals(1.5f, nextFloatingSpeed(1.25f), 0.001f)
+        assertEquals(2.0f, nextFloatingSpeed(1.5f), 0.001f)
+        assertEquals(1.0f, nextFloatingSpeed(2.0f), 0.001f)
+        assertEquals("1×", formatFloatingSpeedLabel(1.0f))
+        assertEquals("1.25×", formatFloatingSpeedLabel(1.25f))
+        assertEquals("1.5×", formatFloatingSpeedLabel(1.5f))
+        assertEquals("2×", formatFloatingSpeedLabel(2.0f))
+
+        // MediaSession 状态码与能力位掩码映射
+        assertEquals(android.media.session.PlaybackState.STATE_ERROR, resolveMediaSessionPlaybackStateCode(isPlaying = true, isBuffering = false, hasError = true))
+        assertEquals(android.media.session.PlaybackState.STATE_BUFFERING, resolveMediaSessionPlaybackStateCode(isPlaying = false, isBuffering = true, hasError = false))
+        assertEquals(android.media.session.PlaybackState.STATE_PLAYING, resolveMediaSessionPlaybackStateCode(isPlaying = true, isBuffering = false, hasError = false))
+        assertEquals(android.media.session.PlaybackState.STATE_PAUSED, resolveMediaSessionPlaybackStateCode(isPlaying = false, isBuffering = false, hasError = false))
+
+        val actionsWithNext = resolveMediaSessionActions(canSkipNext = true)
+        val actionsSingle = resolveMediaSessionActions(canSkipNext = false)
+        assertTrue((actionsWithNext and android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT) != 0L)
+        assertEquals(0L, actionsSingle and android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT)
+        assertTrue((actionsSingle and android.media.session.PlaybackState.ACTION_SEEK_TO) != 0L)
+    }
+
+    @Test
+    fun historySwipeSlopeLockAndOfflineTabBadgeFormatAccurately() {
+        // 左滑删除斜率锁：必须明确向左拖动且 |dx| >= 1.4*|dy|
+        assertTrue(isLeftSwipeDeleteIntent(dx = -48f, dy = 8f, touchSlop = 16f))
+        assertTrue(isLeftSwipeDeleteIntent(dx = -48f, dy = -20f, touchSlop = 16f))
+        // 向右滑动（应交还 HorizontalPager）绝不触发
+        assertFalse(isLeftSwipeDeleteIntent(dx = 48f, dy = 4f, touchSlop = 16f))
+        // 纵向滚动（应交还 LazyVerticalGrid）绝不触发
+        assertFalse(isLeftSwipeDeleteIntent(dx = -24f, dy = 32f, touchSlop = 16f))
+        // 低于 touchSlop 微抖不触发
+        assertFalse(isLeftSwipeDeleteIntent(dx = -10f, dy = 0f, touchSlop = 16f))
+
+        // 离线缓存 Tab 活跃下载动态徽标
+        assertEquals("缓存", formatOfflineTabLabel(totalCount = 0, activeDownloads = 0))
+        assertEquals("缓存 8", formatOfflineTabLabel(totalCount = 8, activeDownloads = 0))
+        assertEquals("缓存 12 · ↓2", formatOfflineTabLabel(totalCount = 12, activeDownloads = 2))
+        assertEquals("缓存 ↓1", formatOfflineTabLabel(totalCount = 0, activeDownloads = 1))
+    }
 }

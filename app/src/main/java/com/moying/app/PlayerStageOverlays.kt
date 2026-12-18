@@ -55,7 +55,29 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** 视频舞台中央状态浮层：解析中、缓冲速度液态玻璃胶囊及播放报错的重试/换源/切内核入口。 */
+/** 屏幕右下角浮层互斥优先级槽位：报错 > 自动连播卡 > 倍速条 > 跳过片头 > 空。 */
+internal enum class BottomRightOverlaySlot {
+    NONE,
+    ERROR,
+    AUTO_NEXT,
+    SPEED_PICKER,
+    INTRO_SKIP,
+}
+
+internal fun resolveBottomRightOverlay(
+    hasError: Boolean,
+    showAutoNext: Boolean,
+    showSpeed: Boolean,
+    showIntroSkip: Boolean,
+): BottomRightOverlaySlot = when {
+    hasError -> BottomRightOverlaySlot.ERROR
+    showAutoNext -> BottomRightOverlaySlot.AUTO_NEXT
+    showSpeed -> BottomRightOverlaySlot.SPEED_PICKER
+    showIntroSkip -> BottomRightOverlaySlot.INTRO_SKIP
+    else -> BottomRightOverlaySlot.NONE
+}
+
+/** 视频舞台中央状态浮层：解析中、缓冲速度液态玻璃胶囊及播放报错的重试/换源/切内核急救三件套。 */
 @Composable
 internal fun BoxScope.PlayerCenterStatusOverlay(
     heroOpeningActive: Boolean,
@@ -124,10 +146,10 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
         }
         if (active && (error != null || (currentUrl.isBlank() && !resolving)) && !autoSwitching) {
             Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                ActionButton("重试", onRetry)
-                ActionButton("换源", onSwitchSource, primary = false)
+                ActionButton("智能换源", onSwitchSource)
+                ActionButton("重试线路", onRetry, primary = false)
             }
-            if (error != null && resolutionError == null && currentUrl.isNotBlank()) {
+            if ((error != null && resolutionError == null && currentUrl.isNotBlank()) || (currentUrl.isBlank() && !resolving)) {
                 val fallbackEngine = if (currentEngine == PlaybackEngine.MEDIA3) {
                     PlaybackEngine.SYSTEM
                 } else PlaybackEngine.MEDIA3
@@ -280,42 +302,55 @@ internal fun BoxScope.PlayerCenterPausePlayButton(
     }
 }
 
-/** 全屏左侧防误触锁屏/解锁液态玻璃浮钮。 */
+/** 全屏防误触锁屏/解锁液态玻璃浮钮：解锁态贴左侧，锁定态跟随用户最近点击的一侧边缘弹出，方便左右手单手解锁。 */
 @Composable
 internal fun BoxScope.PlayerScreenLockButton(
     visible: Boolean,
     locked: Boolean,
     reducedMotion: Boolean,
     onToggleLock: () -> Unit,
+    alignEnd: Boolean = false,
 ) {
-    val leftCutoutInset = WindowInsets.displayCutout.asPaddingValues().calculateStartPadding(LocalLayoutDirection.current)
+    val direction = LocalLayoutDirection.current
+    val cutoutPadding = WindowInsets.displayCutout.asPaddingValues()
+    val startInset = maxOf(Theme.Space.Large, cutoutPadding.calculateStartPadding(direction))
+    val endInset = maxOf(Theme.Space.Large, cutoutPadding.calculateEndPadding(direction))
+    val onRight = locked && alignEnd
     AnimatedVisibility(
         visible = visible,
-        modifier = Modifier.align(Alignment.CenterStart).padding(start = maxOf(Theme.Space.Large, leftCutoutInset)),
+        modifier = Modifier.align(if (onRight) Alignment.CenterEnd else Alignment.CenterStart)
+            .padding(
+                start = if (onRight) Theme.Space.None else startInset,
+                end = if (onRight) endInset else Theme.Space.None,
+            ),
         enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-            slideInHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { -it / 3 } +
+            slideInHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { if (onRight) it / 3 else -it / 3 } +
             scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
         exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
-            slideOutHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { -it / 3 },
+            slideOutHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { if (onRight) it / 3 else -it / 3 },
     ) {
         GlassSurface(
-            Modifier.size(50.dp),
+            Modifier.then(if (locked) Modifier.height(50.dp) else Modifier.size(50.dp)),
             shape = RoundedCornerShape(Theme.Radius.Pill),
             tint = if (locked) lerp(Theme.Glass.VideoGlassTint, Theme.Colors.Accent, .30f) else Theme.Glass.VideoGlassTint,
             style = CatalogGlassStyle.SCROLL,
             pressDeformation = true,
         ) {
-            Box(
-                Modifier.fillMaxSize()
+            Row(
+                Modifier.then(if (locked) Modifier.fillMaxHeight().padding(horizontal = Theme.Space.Medium) else Modifier.fillMaxSize())
                     .clip(RoundedCornerShape(Theme.Radius.Pill))
                     .hapticClickable(onClick = onToggleLock)
                     .semantics { contentDescription = if (locked) "解锁屏幕" else "锁定屏幕" },
-                contentAlignment = Alignment.Center,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             ) {
                 AnimatedSymbolIcon(
                     pathData = if (locked) Theme.IconPaths.Lock else Theme.IconPaths.Unlock,
                     tint = if (locked) Theme.Colors.Accent else Theme.Colors.OnMedia,
                 )
+                if (locked) {
+                    AppText("解锁", style = Theme.Type.Caption, color = Theme.Colors.OnMedia, maxLines = 1)
+                }
             }
         }
     }
@@ -644,17 +679,8 @@ internal fun BoxScope.PlayerIntroSkipAndNextBufferOverlays(
         exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
             slideOutHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { it / 3 },
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-        ) {
-            if (showIntroSkip) IntroSkipButton(onClick = onSkipIntro)
-            if (fullscreen && playbackControlsVisible) GlassSurface(
-                shape = RoundedCornerShape(Theme.Radius.Pill),
-                tint = Theme.Glass.VideoGlassTint,
-                style = CatalogGlassStyle.OSHIN_CONTROL,
-                pressDeformation = true,
-            ) { PlayerChip(IntroSettingsPanel, onOpenIntroSettings, jelly = false) }
+        if (showIntroSkip) {
+            IntroSkipButton(onClick = onSkipIntro)
         }
     }
     AnimatedVisibility(
@@ -727,7 +753,7 @@ internal fun BoxScope.PlayerSpeedPickerOverlay(
     }
 }
 
-/** 手势与状态提示 HUD（长按倍速顶部胶囊 / 进度、亮度、音量居中反馈卡）。 */
+/** 手势与状态提示 HUD：亮度/音量/长按倍速采用不挡人脸的顶部灵动岛胶囊，横滑定位保持居中进度反馈卡。 */
 @Composable
 internal fun BoxScope.PlayerGestureFeedbackOverlay(
     visible: Boolean,
@@ -737,65 +763,216 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
     cutoutTop: Dp,
     reducedMotion: Boolean,
 ) {
-    val isHoldHud = hud != null && (holdSpeedActive || hud.kind == GestureFeedbackKind.HOLD_SPEED)
-    val feedbackPlacement = if (isHoldHud) Modifier
-        .padding(top = if (fullscreen) cutoutTop + Theme.Size.PlayerStatusHeight + Theme.Space.Small else Theme.Space.Small)
+    val isTopIsland = hud != null && (
+        holdSpeedActive ||
+            hud.kind == GestureFeedbackKind.HOLD_SPEED ||
+            hud.kind == GestureFeedbackKind.BRIGHTNESS ||
+            hud.kind == GestureFeedbackKind.VOLUME
+        )
+    val feedbackPlacement = if (isTopIsland) Modifier
+        .padding(top = if (fullscreen) cutoutTop + Theme.Size.PlayerStatusHeight + Theme.Space.Small else Theme.Space.Medium)
         else Modifier.padding(Theme.Space.Page)
     AnimatedVisibility(
         visible = visible && hud != null,
-        modifier = Modifier.align(if (isHoldHud) Alignment.TopCenter else Alignment.Center).then(feedbackPlacement),
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-            scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
-            scaleOut(targetScale = 0.95f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
+        modifier = Modifier.align(if (isTopIsland) Alignment.TopCenter else Alignment.Center).then(feedbackPlacement),
+        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
+            scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
+            scaleOut(targetScale = 0.95f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
     ) {
         hud?.let { activeHud ->
             GlassSurface(
-                shape = RoundedCornerShape(if (isHoldHud) Theme.Radius.Pill else Theme.Radius.Card),
+                shape = RoundedCornerShape(if (isTopIsland) Theme.Radius.Pill else Theme.Radius.Card),
                 tint = Theme.Glass.VideoGlassTint,
                 lightResponse = false,
                 style = CatalogGlassStyle.OSHIN_CONTROL,
             ) {
-                Column(
-                    Modifier.padding(
-                        horizontal = Theme.Space.Large,
-                        vertical = if (isHoldHud) Theme.Space.Small else Theme.Space.Medium,
-                    ),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                ) {
+                if (isTopIsland) {
+                    // 顶部灵动岛紧凑横向条：图标 + 丝滑细进度条 + 等宽数值，不遮挡中央画面。
                     Row(
+                        Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                     ) {
                         when (activeHud.kind) {
-                            GestureFeedbackKind.BRIGHTNESS -> AppIcon(Theme.IconPaths.Brightness, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.OnMedia)
-                            GestureFeedbackKind.VOLUME -> AppIcon(Theme.IconPaths.Volume, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.OnMedia)
+                            GestureFeedbackKind.BRIGHTNESS -> AppIcon(Theme.IconPaths.Brightness, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Accent)
+                            GestureFeedbackKind.VOLUME -> AppIcon(
+                                if ((activeHud.progress ?: 1f) <= 0.001f) Theme.IconPaths.VolumeMute else Theme.IconPaths.Volume,
+                                Modifier.size(Theme.Size.SmallIcon),
+                                tint = Theme.Colors.Accent,
+                            )
+                            GestureFeedbackKind.HOLD_SPEED -> AppIcon(Theme.IconPaths.Speed, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Accent)
                             else -> Unit
                         }
+                        activeHud.progress?.let { fraction ->
+                            Box(
+                                Modifier.width(88.dp).height(4.dp)
+                                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                    .background(Theme.Colors.OnMedia.copy(alpha = .24f)),
+                            ) {
+                                Box(
+                                    Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight()
+                                        .background(Theme.Colors.Accent),
+                                )
+                            }
+                        }
+                        AppText(
+                            activeHud.text,
+                            style = Theme.Type.NumericLabel,
+                            color = Theme.Colors.OnMedia,
+                            maxLines = 1,
+                        )
+                    }
+                } else {
+                    Column(
+                        Modifier.padding(
+                            horizontal = Theme.Space.Large,
+                            vertical = Theme.Space.Medium,
+                        ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                    ) {
                         AppText(
                             activeHud.text,
                             style = Theme.Type.NumericLabel,
                             color = if (activeHud.cancelled) Theme.Colors.BatteryLow else Theme.Colors.OnMedia,
                         )
-                    }
-                    activeHud.progress?.let { fraction ->
-                        val barColor = if (activeHud.cancelled) Theme.Colors.BatteryLow else Theme.Colors.Accent
-                        Box(
-                            Modifier.width(148.dp).height(4.dp)
-                                .clip(RoundedCornerShape(Theme.Radius.Pill))
-                                .background(Theme.Colors.OnMedia.copy(alpha = .24f)),
-                        ) {
+                        activeHud.progress?.let { fraction ->
+                            val barColor = if (activeHud.cancelled) Theme.Colors.BatteryLow else Theme.Colors.Accent
                             Box(
-                                Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight()
-                                    .background(barColor),
-                            )
-                        }
-                        if (activeHud.kind == GestureFeedbackKind.SEEK && !activeHud.cancelled) {
-                            AppText("上滑可取消定位", style = Theme.Type.Micro, color = Theme.Colors.MediaSecondary)
+                                Modifier.width(148.dp).height(4.dp)
+                                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                    .background(Theme.Colors.OnMedia.copy(alpha = .24f)),
+                            ) {
+                                Box(
+                                    Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight()
+                                        .background(barColor),
+                                )
+                            }
+                            if (activeHud.kind == GestureFeedbackKind.SEEK && !activeHud.cancelled) {
+                                AppText("上滑可取消定位", style = Theme.Type.Micro, color = Theme.Colors.MediaSecondary)
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 左右双击快退/快进侧边叠加涟漪（连点叠加 ±10s / ±20s / ±30s，不挡中央画面）。 */
+@Composable
+internal fun BoxScope.DoubleTapSeekRippleOverlay(
+    visible: Boolean,
+    isForward: Boolean,
+    accumulatedSeconds: Int,
+    reducedMotion: Boolean,
+) {
+    AnimatedVisibility(
+        visible = visible && accumulatedSeconds > 0,
+        modifier = Modifier.align(if (isForward) Alignment.CenterEnd else Alignment.CenterStart)
+            .fillMaxHeight()
+            .fillMaxWidth(0.36f),
+        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
+            scaleIn(initialScale = 0.86f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+    ) {
+        val curveShape = if (isForward) {
+            RoundedCornerShape(topStart = 120.dp, bottomStart = 120.dp)
+        } else {
+            RoundedCornerShape(topEnd = 120.dp, bottomEnd = 120.dp)
+        }
+        Box(
+            Modifier.fillMaxSize()
+                .clip(curveShape)
+                .background(
+                    Brush.horizontalGradient(
+                        if (isForward) listOf(Color.Transparent, Color.White.copy(alpha = 0.16f))
+                        else listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                AppText(
+                    if (isForward) "${accumulatedSeconds}s »" else "« ${accumulatedSeconds}s",
+                    style = Theme.Type.Title,
+                    color = Theme.Colors.OnMedia,
+                    maxLines = 1,
+                )
+                AppText(
+                    if (isForward) "快进" else "快退",
+                    style = Theme.Type.Micro,
+                    color = Theme.Colors.MediaSecondary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** DLNA 投屏专属影院遥控舞台：投屏生效时优雅接管视频画布，提供电视播放/暂停、±15s、遥控面板与退出投屏。 */
+@Composable
+internal fun BoxScope.PlayerCastRemoteStage(
+    device: DlnaDevice?,
+    playbackInfo: DlnaPlaybackInfo?,
+    statusMessage: String?,
+    episodeName: String,
+    onPlay: () -> Unit,
+    onPause: () -> Unit,
+    onSeekDelta: (Long) -> Unit,
+    onOpenPanel: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    val activeTv = device ?: return
+    val isPlayingTv = playbackInfo?.transportState?.equals("PLAYING", ignoreCase = true) == true
+    val tvPos = playbackInfo?.positionMillis ?: 0L
+    val tvDur = playbackInfo?.durationMillis ?: 0L
+    Box(
+        Modifier.matchParentSize()
+            .background(Color(0xD80A0E17))
+            .padding(Theme.Space.Large),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AppIcon(Theme.IconPaths.Cast, Modifier.size(18.dp), tint = Theme.Colors.Accent)
+                AppText(
+                    "正在「${activeTv.name}」投屏播放",
+                    style = Theme.Type.Label,
+                    color = Theme.Colors.OnMedia,
+                    maxLines = 1,
+                )
+            }
+            val subText = listOfNotNull(
+                episodeName.takeIf { it.isNotBlank() },
+                if (tvDur > 0L) "${formatTime(tvPos)} / ${formatTime(tvDur)}" else statusMessage?.takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+            if (subText.isNotBlank()) {
+                AppText(subText, style = Theme.Type.NumericCaption, color = Theme.Colors.MediaSecondary, maxLines = 1)
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlayerChip("-15s", { onSeekDelta(-15_000L) })
+                PlayerChip(
+                    if (isPlayingTv) "电视暂停" else "电视播放",
+                    if (isPlayingTv) onPause else onPlay,
+                    selected = true,
+                )
+                PlayerChip("+15s", { onSeekDelta(15_000L) })
+                PlayerChip("遥控面板", onOpenPanel)
+                PlayerChip("退出", onDisconnect)
             }
         }
     }

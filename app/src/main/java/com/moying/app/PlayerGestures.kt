@@ -41,9 +41,34 @@ private object GestureTuning {
     const val HalfWidth = .5f
     const val SideDoubleTapZone = .35f
     const val MinimumBrightness = .02f
+    const val MaxNightDimAlpha = .62f
+    const val HoldSpeedStepDp = 56f
+    const val HoldLockDragUpDp = 64f
     const val SystemBrightnessMaximum = 255f
     const val DefaultSystemBrightness = 128
     const val Percent = 100
+}
+
+/** 长按倍速状态下左右滑动切换 2× / 3× / 4× 挡位。 */
+internal fun resolveHoldSpeedFromDrag(baseSpeed: Float, dragDxDp: Float): Float {
+    val options = Playback.HoldSpeedOptions
+    val baseIdx = options.indexOfFirst { abs(it - baseSpeed) < 0.05f }.takeIf { it >= 0 } ?: 1
+    val stepDelta = (dragDxDp / GestureTuning.HoldSpeedStepDp).toInt()
+    val targetIdx = (baseIdx + stepDelta).coerceIn(0, options.lastIndex)
+    return options[targetIdx]
+}
+
+/**
+ * 亮度连续下拉至最低系统亮度（2%）后无缝进入「暗夜柔光护眼遮罩」：
+ * 返回 (screenBrightness [0.02..1.0], nightDimAlpha [0.0..0.62])。
+ */
+internal fun resolveBrightnessAndNightDim(rawLevel: Float): Pair<Float, Float> {
+    if (rawLevel >= GestureTuning.MinimumBrightness) {
+        return rawLevel.coerceIn(GestureTuning.MinimumBrightness, GestureTuning.FullRange) to 0f
+    }
+    val extraDrop = (GestureTuning.MinimumBrightness - rawLevel).coerceAtLeast(0f)
+    val dim = extraDrop.coerceIn(0f, GestureTuning.MaxNightDimAlpha)
+    return GestureTuning.MinimumBrightness to dim
 }
 
 enum class GestureFeedbackKind { TEXT, SEEK, BRIGHTNESS, VOLUME, HOLD_SPEED }
@@ -73,11 +98,16 @@ fun PlayerGestures(
     modifier: Modifier = Modifier,
     onDoubleTap: (() -> Unit)? = null,
     onDoubleTapSeek: ((Long) -> Unit)? = null,
-    doubleTapSeekEnabled: Boolean = false,
+    doubleTapSeekEnabled: Boolean = true,
     holdSpeed: Float = Playback.HoldSpeed,
     locked: Boolean = false,
     onPinchZoom: ((Boolean) -> Unit)? = null,
     onHoldSpeedChanged: (Boolean) -> Unit = {},
+    onLockedTap: ((tapOnRightSide: Boolean) -> Unit)? = null,
+    onDoubleTapSeekVisual: ((isForward: Boolean, stepMillis: Long) -> Unit)? = null,
+    onLockHoldSpeed: ((Float) -> Unit)? = null,
+    nightDimAlpha: Float = 0f,
+    onNightDimChange: ((Float) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val hostView = LocalView.current
@@ -103,6 +133,11 @@ fun PlayerGestures(
     val latestActive by rememberUpdatedState(onActive)
     val latestFeedback by rememberUpdatedState(onFeedback)
     val latestHoldSpeed by rememberUpdatedState(onHoldSpeedChanged)
+    val latestLockedTap by rememberUpdatedState(onLockedTap)
+    val latestDoubleTapSeekVisual by rememberUpdatedState(onDoubleTapSeekVisual)
+    val latestLockHoldSpeed by rememberUpdatedState(onLockHoldSpeed)
+    val latestNightDim by rememberUpdatedState(nightDimAlpha)
+    val latestNightDimChange by rememberUpdatedState(onNightDimChange)
     DisposableEffect(hostView, windowFocus) {
         val observer = hostView.viewTreeObserver
         val listener = ViewTreeObserver.OnWindowFocusChangeListener(windowFocus::update)
@@ -166,7 +201,7 @@ fun PlayerGestures(
                     isSystemGestureStart(hostView, layerBoundsInWindow, start)
                 ) return@awaitEachGesture
 
-                // 锁屏状态下只响应单击唤出解锁按钮，彻底屏蔽拖拽、双击与长按误触。
+                // 锁屏状态下只响应单击唤出解锁按钮（记忆左右点击侧方便单手解锁），彻底屏蔽拖拽、双击与长按误触。
                 if (latestLocked) {
                     previousTaps.clear()
                     while (true) {
@@ -174,7 +209,8 @@ fun PlayerGestures(
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
                             if ((change.position - start).getDistance() <= viewConfiguration.touchSlop) {
-                                latestTap()
+                                val tappedRight = size.width > 0 && start.x >= size.width * GestureTuning.HalfWidth
+                                latestLockedTap?.invoke(tappedRight) ?: latestTap()
                             }
                             break
                         }
@@ -186,8 +222,9 @@ fun PlayerGestures(
                 val duration = controller.getDuration()
                 val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                 val startVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
-                val startBrightness = window?.attributes?.screenBrightness?.takeIf { it >= 0f }
+                val rawStartBrightness = window?.attributes?.screenBrightness?.takeIf { it >= 0f }
                     ?: (Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, GestureTuning.DefaultSystemBrightness) / GestureTuning.SystemBrightnessMaximum)
+                val startBrightness = rawStartBrightness - latestNightDim
                 var direction: String? = null
                 var targetPosition = startPosition
                 var seekCancelled = false
@@ -196,7 +233,10 @@ fun PlayerGestures(
                 var upTime = down.uptimeMillis
                 var longPressLocked = false
                 var speedBeforeHold: Float? = null
+                var activeHoldSpeed = latestHoldSpeedValue.takeIf { it in Playback.HoldSpeedOptions } ?: Playback.HoldSpeed
                 var holdConfirmed = false
+                var holdLockArmed = false
+                var holdAnchor = start
                 var pinchStartSpan: Float? = null
                 var pinchTriggered = false
                 var boundaryHitEdge = 0 // -1 = min, +1 = max, 0 = inside
@@ -215,6 +255,9 @@ fun PlayerGestures(
                             previousTaps.clear()
                             if (controller.isPlaying) {
                                 val targetHold = latestHoldSpeedValue.takeIf { it in Playback.HoldSpeedOptions } ?: Playback.HoldSpeed
+                                activeHoldSpeed = targetHold
+                                holdAnchor = start
+                                holdLockArmed = false
                                 val label = formatSpeedLabel(targetHold)
                                 speedBeforeHold = controller.speed
                                 controller.setSpeed(targetHold)
@@ -223,7 +266,7 @@ fun PlayerGestures(
                                 if (holdConfirmed) haptics.hold()
                                 latestFeedback(
                                     GestureFeedback(
-                                        text = if (holdConfirmed) "${label}× 倍速播放中" else "当前片源暂不支持 ${label}× 倍速",
+                                        text = if (holdConfirmed) "${label}× 倍速中 · 左右滑调档 / 上滑锁定" else "当前片源暂不支持 ${label}× 倍速",
                                         kind = if (holdConfirmed) GestureFeedbackKind.HOLD_SPEED else GestureFeedbackKind.TEXT,
                                     ),
                                 )
@@ -273,6 +316,31 @@ fun PlayerGestures(
                                 cancelled = true
                                 break
                             }
+                            if (holdConfirmed) {
+                                val holdDxDp = with(density) { (change.position.x - holdAnchor.x).toDp().value }
+                                val holdDyDp = with(density) { (change.position.y - holdAnchor.y).toDp().value }
+                                val baseHold = latestHoldSpeedValue.takeIf { it in Playback.HoldSpeedOptions } ?: Playback.HoldSpeed
+                                val nextSpeed = resolveHoldSpeedFromDrag(baseHold, holdDxDp)
+                                val nextArmed = latestLockHoldSpeed != null && holdDyDp <= -GestureTuning.HoldLockDragUpDp
+                                if (abs(nextSpeed - activeHoldSpeed) > 0.05f) {
+                                    controller.setSpeed(nextSpeed)
+                                    if (abs(controller.speed - nextSpeed) < 0.05f) {
+                                        activeHoldSpeed = nextSpeed
+                                        haptics.detent()
+                                    }
+                                }
+                                if (nextArmed != holdLockArmed) {
+                                    holdLockArmed = nextArmed
+                                    if (nextArmed) haptics.confirm() else haptics.detent()
+                                }
+                                val speedLabel = formatSpeedLabel(activeHoldSpeed)
+                                latestFeedback(
+                                    GestureFeedback(
+                                        text = if (holdLockArmed) "松手锁定 ${speedLabel}× 倍速" else "${speedLabel}× 倍速中 · 左右滑调档 / 上滑锁定",
+                                        kind = GestureFeedbackKind.HOLD_SPEED,
+                                    ),
+                                )
+                            }
                             continue
                         }
                         val delta: Offset = change.position - start
@@ -300,16 +368,41 @@ fun PlayerGestures(
                             }
                             "brightness" -> {
                                 val rawLevel = startBrightness - delta.y / size.height.coerceAtLeast(1)
-                                val level = rawLevel.coerceIn(GestureTuning.MinimumBrightness, GestureTuning.FullRange)
+                                val (level, dim) = if (latestNightDimChange != null) {
+                                    resolveBrightnessAndNightDim(rawLevel)
+                                } else {
+                                    rawLevel.coerceIn(GestureTuning.MinimumBrightness, GestureTuning.FullRange) to 0f
+                                }
+                                val minAllowed = if (latestNightDimChange != null) {
+                                    GestureTuning.MinimumBrightness - GestureTuning.MaxNightDimAlpha
+                                } else GestureTuning.MinimumBrightness
                                 val edge = when {
-                                    rawLevel <= GestureTuning.MinimumBrightness -> -1
+                                    rawLevel <= minAllowed -> -1
                                     rawLevel >= GestureTuning.FullRange -> 1
                                     else -> 0
                                 }
                                 if (edge != 0 && edge != boundaryHitEdge) haptics.boundary()
                                 boundaryHitEdge = edge
                                 window?.let { target -> target.attributes = target.attributes.apply { screenBrightness = level } }
-                                latestFeedback(GestureFeedback("亮度  ${(level * GestureTuning.Percent).roundToInt()}%", GestureFeedbackKind.BRIGHTNESS, progress = level))
+                                latestNightDimChange?.invoke(dim)
+                                if (dim > 0.01f) {
+                                    val dimPct = (dim / GestureTuning.MaxNightDimAlpha * GestureTuning.Percent).roundToInt().coerceIn(1, 100)
+                                    latestFeedback(
+                                        GestureFeedback(
+                                            text = "暗夜柔光  $dimPct%",
+                                            kind = GestureFeedbackKind.BRIGHTNESS,
+                                            progress = (1f - dim / GestureTuning.MaxNightDimAlpha).coerceIn(0f, 1f),
+                                        ),
+                                    )
+                                } else {
+                                    latestFeedback(
+                                        GestureFeedback(
+                                            text = "亮度  ${(level * GestureTuning.Percent).roundToInt()}%",
+                                            kind = GestureFeedbackKind.BRIGHTNESS,
+                                            progress = level,
+                                        ),
+                                    )
+                                }
                             }
                             "volume" -> {
                                 val rawLevel = startVolume - delta.y / size.height.coerceAtLeast(1)
@@ -344,10 +437,12 @@ fun PlayerGestures(
                                         start.x < size.width * GestureTuning.SideDoubleTapZone -> {
                                             haptics.detent()
                                             seekHandler(-Playback.DoubleTapSeekMillis)
+                                            latestDoubleTapSeekVisual?.invoke(false, Playback.DoubleTapSeekMillis)
                                         }
                                         start.x > size.width * (1f - GestureTuning.SideDoubleTapZone) -> {
                                             haptics.detent()
                                             seekHandler(Playback.DoubleTapSeekMillis)
+                                            latestDoubleTapSeekVisual?.invoke(true, Playback.DoubleTapSeekMillis)
                                         }
                                         else -> doubleTap()
                                     }
@@ -360,12 +455,21 @@ fun PlayerGestures(
                         }
                     }
                 } finally {
+                    val lockedToKeepSpeed = released && !cancelled && longPressLocked && holdConfirmed && holdLockArmed && latestLockHoldSpeed != null
                     try {
-                        speedBeforeHold?.let(controller::setSpeed)
+                        if (lockedToKeepSpeed) {
+                            latestLockHoldSpeed?.invoke(activeHoldSpeed)
+                        } else {
+                            speedBeforeHold?.let(controller::setSpeed)
+                        }
                     } finally {
                         latestHoldSpeed(false)
-                        if (holdConfirmed) haptics.detent()
-                        if (longPressLocked || cancelled || seekCancelled || !windowFocus.hasFocus || !hostView.hasWindowFocus()) latestFeedback(null)
+                        if (holdConfirmed && !lockedToKeepSpeed) haptics.detent()
+                        if (lockedToKeepSpeed) {
+                            latestFeedback(GestureFeedback("已锁定 ${formatSpeedLabel(activeHoldSpeed)}× 倍速", kind = GestureFeedbackKind.HOLD_SPEED))
+                        } else if (longPressLocked || cancelled || seekCancelled || !windowFocus.hasFocus || !hostView.hasWindowFocus()) {
+                            latestFeedback(null)
+                        }
                         latestActive(false)
                     }
                 }

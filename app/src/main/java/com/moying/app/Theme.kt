@@ -542,12 +542,12 @@ object Theme {
     object ScrollGlass {
         val Radius = 32.dp
         val MinHeight = 160.dp
-        val CompactHistoryHeight = 104.dp
+        val CompactHistoryHeight = 88.dp
         val PageInset = 16.dp
         val ItemSpacing = 16.dp
         val ContentPadding = 16.dp
         val PosterWidth = 80.dp
-        val CompactPosterWidth = 58.dp
+        val CompactPosterWidth = 54.dp
         val MaxEdgePull = 8.dp
         const val EdgePullGain = .16f
         const val EdgeReturnDamping = .76f

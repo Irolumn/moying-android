@@ -523,9 +523,10 @@ internal fun SubtitleOverlay(
 }
 
 private enum class SubtitlePanelTab(val label: String) {
-    TRACKS("双语字幕"),
-    SEARCH("台词搜索"),
-    STYLE("样式与音轨"),
+    TRACKS("字幕"),
+    AUDIO("音轨"),
+    SEARCH("台词"),
+    STYLE("样式"),
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -545,6 +546,8 @@ internal fun SubtitleAndTracksPanelContent(
     onSelectAudio: (MediaTrackOption) -> Unit,
     onSelectEmbeddedSubtitle: (MediaTrackOption?) -> Unit,
     onStyleChange: (SubtitleStyleConfig) -> Unit,
+    currentEngine: PlaybackEngine = PlaybackEngine.MEDIA3,
+    onSwitchToMedia3: (() -> Unit)? = null,
 ) {
     var activeTab by remember { mutableStateOf(SubtitlePanelTab.TRACKS) }
     var searchQuery by remember { mutableStateOf("") }
@@ -578,21 +581,6 @@ internal fun SubtitleAndTracksPanelContent(
         ) {
             when (activeTab) {
                 SubtitlePanelTab.TRACKS -> {
-                    // 0. 多音轨置顶，切音轨不再深藏在「样式与音轨」里。
-                    if (audioTracks.size > 1) {
-                        Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
-                            AppText("音轨切换", style = Theme.Type.Label)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
-                                verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
-                            ) {
-                                audioTracks.forEach { track ->
-                                    PlayerChip(track.label, { onSelectAudio(track) }, selected = track.selected)
-                                }
-                            }
-                        }
-                        SettingsDivider()
-                    }
                     // 1. 主外挂字幕与时间偏移
                     Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                         AppText("主字幕 (.srt / .ass / .vtt)", style = Theme.Type.Label)
@@ -686,6 +674,31 @@ internal fun SubtitleAndTracksPanelContent(
                     }
                 }
 
+                SubtitlePanelTab.AUDIO -> {
+                    if (audioTracks.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                            AppText("当前片源音轨（${audioTracks.size}）", style = Theme.Type.Label)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                                verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                            ) {
+                                audioTracks.forEach { track ->
+                                    PlayerChip(track.label, { onSelectAudio(track) }, selected = track.selected)
+                                }
+                            }
+                        }
+                    } else if (currentEngine == PlaybackEngine.SYSTEM) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                            AppText("当前正在使用系统原生内核，不支持多音轨与内嵌字幕探测。", style = Theme.Type.Caption, color = secondaryColor)
+                            if (onSwitchToMedia3 != null) {
+                                ActionButton("切换至 Media3 解锁多音轨", onSwitchToMedia3, Modifier.fillMaxWidth())
+                            }
+                        }
+                    } else {
+                        AppText("当前视频仅包含单条默认音轨，暂无需切换。", style = Theme.Type.Caption, color = secondaryColor)
+                    }
+                }
+
                 SubtitlePanelTab.SEARCH -> {
                     if (externalTrack == null && secondaryTrack == null) {
                         Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
@@ -761,20 +774,6 @@ internal fun SubtitleAndTracksPanelContent(
                 }
 
                 SubtitlePanelTab.STYLE -> {
-                    if (audioTracks.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
-                            AppText("音轨切换", style = Theme.Type.Label)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
-                                verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
-                            ) {
-                                audioTracks.forEach { track ->
-                                    PlayerChip(track.label, { onSelectAudio(track) }, selected = track.selected)
-                                }
-                            }
-                        }
-                        SettingsDivider()
-                    }
                     Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                         AppText("字幕样式", style = Theme.Type.Label)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -123,6 +123,11 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     internal fun preferredSources(candidates: List<TvBoxSource>): List<TvBoxSource> =
         prioritizeSources(candidates, history.toList(), sourceResponses.toMap(), System.currentTimeMillis())
 
+    internal fun latencyForMovieId(movieId: String): Long? {
+        val ownerId = ownerSourceId(movieId) ?: return null
+        return sourceResponses[ownerId]?.takeIf { it.status == SourceAvailability.AVAILABLE }?.latencyMillis
+    }
+
     internal fun recommendationQueries(current: String, batch: Int): List<SupplementQuery> =
         companionQueries(current, sources, history.toList(), sourceResponses.toMap(), batch, System.currentTimeMillis())
 

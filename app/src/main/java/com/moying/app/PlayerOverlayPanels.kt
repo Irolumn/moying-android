@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,7 +33,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
@@ -186,15 +190,40 @@ internal fun ColumnScope.EpisodeDrawerPanelContent(
     switchNotice?.let {
         AppText(it, style = Theme.Type.Micro, color = Theme.Colors.Accent, modifier = Modifier.padding(bottom = Theme.Space.XSmall))
     }
-    if (episodeRanges.isNotEmpty()) {
-        EpisodeRangeTabs(
-            ranges = episodeRanges,
-            selectedIndex = selectedRangeIndex,
-            onSelect = onSelectRange,
-            modifier = Modifier.padding(bottom = Theme.Space.Small),
-        )
+    var cachedOnly by remember { mutableStateOf(false) }
+    val cachedCount = remember(visibleEpisodes, recordFor) {
+        visibleEpisodes.count { recordFor(it)?.status == OfflineStatus.COMPLETED }
     }
-    val visibleCurrentIndex = visibleEpisodes.indexOfFirst { it.number == currentEpisodeNumber }.coerceAtLeast(0)
+    val shownEpisodes = remember(visibleEpisodes, cachedOnly, cachedCount) {
+        if (cachedOnly && cachedCount > 0) visibleEpisodes.filter { recordFor(it)?.status == OfflineStatus.COMPLETED }
+        else visibleEpisodes
+    }
+    if (episodeRanges.isNotEmpty() || cachedCount > 0) {
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = Theme.Space.Small),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+        ) {
+            if (episodeRanges.isNotEmpty()) {
+                EpisodeRangeTabs(
+                    ranges = episodeRanges,
+                    selectedIndex = selectedRangeIndex,
+                    onSelect = onSelectRange,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (cachedCount > 0) {
+                PlayerChip(
+                    text = "已缓存 $cachedCount",
+                    onClick = { cachedOnly = !cachedOnly },
+                    selected = cachedOnly,
+                )
+            }
+        }
+    }
+    val visibleCurrentIndex = shownEpisodes.indexOfFirst { it.number == currentEpisodeNumber }.coerceAtLeast(0)
     val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = visibleCurrentIndex)
     LazyVerticalGrid(
         columns = GridCells.Fixed(panelColumns),
@@ -203,7 +232,7 @@ internal fun ColumnScope.EpisodeDrawerPanelContent(
         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
     ) {
-        items(visibleEpisodes, key = { it.number }) { track ->
+        items(shownEpisodes, key = { it.number }) { track ->
             EpisodeCacheTile(
                 label = track.name,
                 selected = track.number == currentEpisodeNumber,
@@ -241,12 +270,13 @@ internal fun ColumnScope.RouteAndSourceDrawerPanelContent(
         routes.map { target -> target to (currentEpisode?.let { matchRouteEpisode(it, listOf(target)) } != null) }
             .sortedByDescending { it.second }
     }
+    val tvBoxRepo = repository as? TvBoxMovieRepository
     val otherSources = remember(currentEpisode, alternatives, repository) {
         alternatives.map { target ->
-            target to (currentEpisode?.let {
-                matchRouteEpisode(it, repository.getPlaybackRoutes(target.id))
-            } != null)
-        }.sortedByDescending { it.second }
+            val matched = currentEpisode?.let { matchRouteEpisode(it, repository.getPlaybackRoutes(target.id)) } != null
+            val latencyMs = tvBoxRepo?.latencyForMovieId(target.id)
+            Triple(target, matched, latencyMs)
+        }.sortedWith(compareByDescending<Triple<Movie, Boolean, Long?>> { it.second }.thenBy { it.third ?: Long.MAX_VALUE })
     }
     val onMedia = LocalVideoBackdrop.current != null
     val secondaryText = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
@@ -277,12 +307,14 @@ internal fun ColumnScope.RouteAndSourceDrawerPanelContent(
                     primary = false,
                 )
             }
-            items(otherSources, key = { it.first.id }) { (target, matched) ->
+            items(otherSources, key = { it.first.id }) { (target, matched, latencyMs) ->
                 val cleanCredit = SourceCreditFormatter.formatForDisplay(target.sourceCredit)
                 val name = cleanCredit.substringAfter("片源：").substringBefore('·').trim().ifBlank { target.title }
                 val hasPlayable = repository.getPlaybackRoutes(target.id).any { r -> r.episodes.any { it.url.isNotBlank() } }
+                val latencyTag = latencyMs?.takeIf { it > 0L }?.let { " · ${it}ms" }.orEmpty()
+                val label = if (matched) "$name$latencyTag" else "$name · 需选集$latencyTag"
                 PlayerChip(
-                    if (matched) name else "$name · 需选集",
+                    label,
                     { onSelectSource(target) },
                     enabled = hasPlayable,
                     glass = !onMedia,

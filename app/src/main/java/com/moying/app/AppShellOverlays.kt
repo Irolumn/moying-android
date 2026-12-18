@@ -653,6 +653,8 @@ internal data class ConfirmDialogRequest(
     val secondaryNote: String? = null,
     val confirmEnabled: Boolean = true,
     val destructive: Boolean = isDestructiveConfirmLabel(confirmLabel),
+    val dismissLabel: String = "取消",
+    val onDismissButton: (() -> Unit)? = null,
 )
 
 @Stable
@@ -669,7 +671,8 @@ internal class ConfirmDialogHostState {
             prev.confirmLabel == request.confirmLabel &&
             prev.secondaryNote == request.secondaryNote &&
             prev.confirmEnabled == request.confirmEnabled &&
-            prev.destructive == request.destructive
+            prev.destructive == request.destructive &&
+            prev.dismissLabel == request.dismissLabel
         ) {
             return
         }
@@ -781,7 +784,12 @@ internal fun LiquidConfirmDialogOverlay(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                         ) {
-                            ActionButton("取消", request.onDismiss, Modifier.weight(Theme.Size.Weight), primary = false)
+                            ActionButton(
+                                request.dismissLabel,
+                                request.onDismissButton ?: request.onDismiss,
+                                Modifier.weight(Theme.Size.Weight),
+                                primary = false,
+                            )
                             ActionButton(
                                 request.confirmLabel,
                                 request.onConfirm,

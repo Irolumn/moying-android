@@ -239,7 +239,7 @@ internal object PlaybackNetworkPreferences {
     }
 
     fun readDoubleTapSeek(context: Context): Boolean =
-        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).getBoolean(DoubleTapSeekKey, false)
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).getBoolean(DoubleTapSeekKey, true)
 
     fun writeDoubleTapSeek(context: Context, value: Boolean) {
         context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putBoolean(DoubleTapSeekKey, value).apply()

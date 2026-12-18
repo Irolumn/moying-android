@@ -32,6 +32,7 @@ data class VideoBackdropFrame(val bitmap: Bitmap, val videoBounds: Rect, val ver
 /** 采样领域的资源和时序限制；视觉强度仍由玻璃主题管理。 */
 private object VideoBackdropTuning {
     const val FrameIntervalMillis = 33L
+    const val LowPowerFrameIntervalMillis = 100L
     const val SeekBurstIntervalMillis = 65L
     const val SeekBurstWindowMillis = 650L
     const val AmbientOnlyIntervalMillis = 720L
@@ -39,11 +40,12 @@ private object VideoBackdropTuning {
     const val RetryIntervalMillis = 160L
     const val MaxPausedInitialRetries = 6
     const val MaxBitmapEdge = 640
+    const val LowPowerMaxBitmapEdge = 320
     const val AmbientMaxBitmapEdge = 64
     const val PoolSize = 3
 }
 
-/** 输入：玻璃折射开关、环境光开关与是否正在动态播放；输出：随页面销毁的真实视频背景，暂停时仅采样单帧静帧后停止轮询省电。 */
+/** 输入：玻璃折射开关、环境光开关、低帧率轻量胶囊模式与是否正在动态播放；输出：随页面销毁的真实视频背景。 */
 @Composable
 fun rememberVideoBackdrop(
     enabled: Boolean,
@@ -51,9 +53,11 @@ fun rememberVideoBackdrop(
     livePlayback: Boolean = true,
     refreshToken: Long = 0L,
     frameCommitVersion: Long = 0L,
+    lowPowerRate: Boolean = false,
 ): VideoBackdrop {
     val backdrop = remember { VideoBackdrop() }
     SideEffect {
+        backdrop.setLowPowerRate(lowPowerRate)
         backdrop.setEnabled(enabled)
         backdrop.setAmbientEnabled(ambientEnabled)
         backdrop.setLivePlayback(livePlayback, refreshToken, frameCommitVersion)
@@ -97,6 +101,7 @@ class VideoBackdrop internal constructor() {
     private var view: SurfaceView? = null
     private var enabled = false
     private var ambientEnabled = false
+    private var lowPowerRate = false
     private var livePlayback = true
     private var lastRefreshToken = 0L
     private var lastFrameCommitVersion = 0L
@@ -157,6 +162,10 @@ class VideoBackdrop internal constructor() {
             boundsFresh = false
             invalidateGeometry()
         }
+    }
+
+    internal fun setLowPowerRate(value: Boolean) {
+        lowPowerRate = value
     }
 
     /** 输入：开关；输出：开启时立刻续采并复用既有有效帧，全部浮层淡出关闭后再释放旧帧，杜绝瞬黑与跨场景残帧。 */
@@ -278,7 +287,11 @@ class VideoBackdrop internal constructor() {
         val source = view ?: return
         if (inFlight != null || !canCapture(source)) return
         val ambientOnly = !enabled && ambientEnabled
-        val maxEdge = if (ambientOnly) VideoBackdropTuning.AmbientMaxBitmapEdge else VideoBackdropTuning.MaxBitmapEdge
+        val maxEdge = when {
+            ambientOnly -> VideoBackdropTuning.AmbientMaxBitmapEdge
+            lowPowerRate -> VideoBackdropTuning.LowPowerMaxBitmapEdge
+            else -> VideoBackdropTuning.MaxBitmapEdge
+        }
         val scale = min(1f, maxEdge.toFloat() / max(source.width, source.height))
         val width = (source.width * scale).roundToInt().coerceAtLeast(1)
         val height = (source.height * scale).roundToInt().coerceAtLeast(1)
@@ -294,6 +307,7 @@ class VideoBackdrop internal constructor() {
         val interval = when {
             ambientOnly -> VideoBackdropTuning.AmbientOnlyIntervalMillis
             !livePlayback && SystemClock.uptimeMillis() < seekBurstUntilMs -> VideoBackdropTuning.SeekBurstIntervalMillis
+            lowPowerRate -> VideoBackdropTuning.LowPowerFrameIntervalMillis
             else -> VideoBackdropTuning.FrameIntervalMillis
         }
         nextCaptureAt = SystemClock.uptimeMillis() + interval

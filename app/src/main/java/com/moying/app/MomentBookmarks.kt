@@ -187,13 +187,26 @@ internal class MomentBookmarksStore private constructor(context: Context) {
     }
 
     @Synchronized
-    fun deleteBookmark(id: String) {
+    fun deleteBookmark(id: String, keepFile: Boolean = false) {
         val target = bookmarks.firstOrNull { it.id == id } ?: return
-        if (target.thumbnailPath.isNotBlank()) {
+        if (!keepFile && target.thumbnailPath.isNotBlank()) {
             MomentThumbCache.evict(target.thumbnailPath)
             runCatching { File(target.thumbnailPath).delete() }
         }
         commit(bookmarks.filterNot { it.id == id })
+    }
+
+    @Synchronized
+    fun restoreBookmark(item: MomentBookmark) {
+        if (bookmarks.any { it.id == item.id }) return
+        commit((listOf(item) + bookmarks).sortedByDescending { it.createdAt })
+    }
+
+    @Synchronized
+    fun updateNote(id: String, newNote: String) {
+        val cleaned = newNote.trim().take(MomentBookmarksLogic.MaxNoteLength)
+        val updated = bookmarks.map { if (it.id == id) it.copy(note = cleaned) else it }
+        commit(updated)
     }
 
     fun forMovie(movieId: String): List<MomentBookmark> =
@@ -223,8 +236,11 @@ internal fun ColumnScope.MomentBookmarksPanelContent(
     onCaptureMoment: (note: String) -> Unit,
     onJumpToMoment: (MomentBookmark) -> Unit,
     onDeleteMoment: (MomentBookmark) -> Unit,
+    onUpdateNote: ((MomentBookmark, String) -> Unit)? = null,
 ) {
     var noteDraft by remember { mutableStateOf("") }
+    var editingBookmarkId by remember { mutableStateOf<String?>(null) }
+    var editingNoteDraft by remember { mutableStateOf("") }
     var scopeFilter by remember { mutableStateOf("MOVIE") } // "EPISODE" | "MOVIE" | "ALL"
     val shown = remember(allBookmarks, movieId, currentEpisode, scopeFilter) {
         when (scopeFilter) {
@@ -290,12 +306,62 @@ internal fun ColumnScope.MomentBookmarksPanelContent(
                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
             ) {
                 items(shown, key = { it.id }) { item ->
-                    MomentBookmarkRow(
-                        item = item,
-                        showMovieTitle = scopeFilter == "ALL",
-                        onJump = { onJumpToMoment(item) },
-                        onDelete = { onDeleteMoment(item) },
-                    )
+                    val isEditingThis = editingBookmarkId == item.id
+                    Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+                        MomentBookmarkRow(
+                            item = item,
+                            showMovieTitle = scopeFilter == "ALL",
+                            onJump = { onJumpToMoment(item) },
+                            onEdit = if (onUpdateNote != null) {
+                                {
+                                    if (isEditingThis) {
+                                        editingBookmarkId = null
+                                    } else {
+                                        editingBookmarkId = item.id
+                                        editingNoteDraft = item.note
+                                    }
+                                }
+                            } else null,
+                            onDelete = {
+                                if (isEditingThis) editingBookmarkId = null
+                                onDeleteMoment(item)
+                            },
+                        )
+                        if (isEditingThis && onUpdateNote != null) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = Theme.Space.XSmall),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                            ) {
+                                val editShape = RoundedCornerShape(Theme.Radius.Control)
+                                Box(
+                                    Modifier.weight(1f)
+                                        .heightIn(min = 38.dp)
+                                        .clip(editShape)
+                                        .background(fieldFill)
+                                        .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.5f), editShape)
+                                        .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    if (editingNoteDraft.isEmpty()) {
+                                        AppText("输入新的书签备注…", style = Theme.Type.Caption, color = secondaryText)
+                                    }
+                                    BasicTextField(
+                                        value = editingNoteDraft,
+                                        onValueChange = { editingNoteDraft = it.take(MomentBookmarksLogic.MaxNoteLength) },
+                                        singleLine = true,
+                                        textStyle = Theme.Type.Caption.copy(color = primaryText),
+                                        cursorBrush = SolidColor(Theme.Colors.Accent),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                PlayerChip("保存", {
+                                    onUpdateNote(item, editingNoteDraft)
+                                    editingBookmarkId = null
+                                }, selected = true)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -314,6 +380,7 @@ private fun MomentBookmarkRow(
     item: MomentBookmark,
     showMovieTitle: Boolean,
     onJump: () -> Unit,
+    onEdit: (() -> Unit)? = null,
     onDelete: () -> Unit,
 ) {
     val thumb by produceState<ImageBitmap?>(
@@ -389,6 +456,9 @@ private fun MomentBookmarkRow(
                 color = secondaryText,
                 maxLines = 1,
             )
+        }
+        if (onEdit != null) {
+            PlayerChip("备注", onEdit)
         }
         IconAction("删除书签", Theme.IconPaths.Trash, onDelete, tint = dangerTint)
     }

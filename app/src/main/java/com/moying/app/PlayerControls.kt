@@ -207,6 +207,24 @@ internal fun SleepTimerPanelContent(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+        var customMinutes by rememberSaveable {
+            mutableIntStateOf((selectedMinutes?.takeIf { it > 0 && it !in setOf(15, 30, 60) } ?: 45).coerceIn(5, 180))
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+        ) {
+            PlayerChip("-5分", { customMinutes = (customMinutes - 5).coerceAtLeast(5) }, glass = !onMedia)
+            PlayerChip(
+                "自定义 ${customMinutes} 分钟",
+                { onSelect(customMinutes) },
+                selected = selectedMinutes == customMinutes,
+                glass = !onMedia,
+                modifier = Modifier.weight(1f),
+            )
+            PlayerChip("+5分", { customMinutes = (customMinutes + 5).coerceAtMost(180) }, glass = !onMedia)
+        }
     }
 }
 

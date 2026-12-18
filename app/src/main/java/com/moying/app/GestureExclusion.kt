@@ -14,7 +14,7 @@ import kotlin.math.max
 
 /** 系统手势保护参数，单位为 dp；只保护真实窗口边缘，不保护视频自身边缘。 */
 private object GestureExclusionTuning {
-    const val MinimumTopDp = 40f
+    const val MinimumTopDp = 24f
     const val MinimumSideDp = 8f
     const val MinimumBottomDp = 12f
 }

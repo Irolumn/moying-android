@@ -41,10 +41,10 @@ object Playback {
     const val SecondsPerMinute = 60L
     const val DefaultSpeed = 1f
     const val HoldSpeed = 3f
-    val HoldSpeedOptions = listOf(2f, 3f)
+    val HoldSpeedOptions = listOf(2f, 3f, 4f)
     const val DoubleTapSeekMillis = 10_000L
     val Speeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
-    val AllowedSpeeds = (Speeds + HoldSpeed).distinct()
+    val AllowedSpeeds = (Speeds + HoldSpeedOptions).distinct()
 }
 
 object Catalog {
