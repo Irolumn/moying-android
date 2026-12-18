@@ -3,9 +3,12 @@ package com.moying.app
 import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,23 +49,25 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToLong
 
 private const val Percent = 100L
-private val GlassAreaChoices = (listOf<GlassArea?>(null) + GlassArea.entries).chunked(3)
 
 private data class GlassPresetOption(val label: String, val tuning: GlassTuning)
 
-private fun glassMatchesPreset(actual: GlassTuning, target: GlassTuning): Boolean =
+internal fun glassMatchesPreset(actual: GlassTuning, target: GlassTuning): Boolean =
     kotlin.math.abs(actual.transparency - target.transparency) < 0.025f &&
         kotlin.math.abs(actual.blur - target.blur) < 0.025f &&
         kotlin.math.abs(actual.refraction - target.refraction) < 0.025f &&
         kotlin.math.abs(actual.highlight - target.highlight) < 0.025f &&
         kotlin.math.abs(actual.saturation - target.saturation) < 0.035f
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun GlassSettingsContent(appearance: AppAppearanceState) {
     var area by rememberSaveable { mutableStateOf<GlassArea?>(null) }
     var compareOriginal by rememberSaveable { mutableStateOf(false) }
+    var previewHighContrast by rememberSaveable { mutableStateOf(false) }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
-    val current = if (showAdvanced) area else null
+    // 收起高级微调时保留当前调节范围，不再静默切回全局。
+    val current = area
     val saved = appearance.glassTuningState(current)
     val draft = remember(current) { mutableStateOf<GlassTuning?>(null) }
     val lightDraft = remember { mutableStateOf<Long?>(null) }
@@ -70,8 +75,9 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
     val previewLight = remember(appearance, liveLight) {
         derivedStateOf {
             val angle = lightDraft.value
-            if (angle != null && !appearance.glassFollowsTilt) glassLightDirection(angle.toFloat())
-            else liveLight.value
+            if (angle != null && (!appearance.glassFollowsTilt || appearance.glassFeatures.lowPower)) {
+                glassLightDirection(angle.toFloat())
+            } else liveLight.value
         }
     }
     val custom = current != null && appearance.hasGlassOverride(current)
@@ -92,49 +98,104 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Large),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
     ) {
+        val feedback = LocalInteractionHaptics.current
         Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
             Row(
                 Modifier.fillMaxWidth().padding(start = Theme.Space.Small),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AppText(if (compareOriginal) "原始背景" else "实时预览", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                AppText(
+                    if (compareOriginal) "原始背景" else if (previewHighContrast) "高反差预览" else "主题真景预览",
+                    style = Theme.Type.Label,
+                    color = Theme.Colors.Secondary,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                )
+                GlassTextButton(if (previewHighContrast) "主题真景" else "高反差图") {
+                    feedback.detent()
+                    previewHighContrast = !previewHighContrast
+                }
                 GlassTextButton(if (compareOriginal) "显示玻璃" else "对比原图") {
+                    feedback.detent()
                     compareOriginal = !compareOriginal
                 }
             }
-            GlassPreview(preview, compareOriginal, appearance.navigationGlassEnabled, previewLight)
+            GlassPreview(
+                appearance = appearance,
+                tuning = preview,
+                original = compareOriginal,
+                highContrastTest = previewHighContrast,
+                navGlass = appearance.navigationGlassEnabled,
+                light = previewLight,
+            )
         }
 
         GlassQualitySection(appearance)
 
-        // 前置直觉场景预设，标题实时标明作用范围，并高亮当前命中的预设档位。
+        // 前置直觉场景预设，实时高亮命中档位；手工偏离预设时显示「自定义」标签。
         val activeTuning = draft.value ?: saved.value
         val presets = remember(current) {
             listOf(
                 GlassPresetOption("清透", GlassTuning(transparency = .91f, blur = .08f, refraction = .76f, highlight = .36f)),
                 GlassPresetOption("均衡", current?.inheritedTuning(GlassTuning.Default) ?: GlassTuning.Default),
-                GlassPresetOption("护眼雾面", GlassTuning(transparency = .45f, blur = .65f, refraction = .34f, highlight = .28f, saturation = .40f)),
+                GlassPresetOption("柔雾", GlassTuning(transparency = .45f, blur = .65f, refraction = .34f, highlight = .28f, saturation = .40f)),
                 GlassPresetOption("高对比", GlassTuning(transparency = .24f, blur = .78f, refraction = .12f, highlight = .18f, saturation = .32f)),
             )
         }
-        val feedback = LocalInteractionHaptics.current
-        AppearanceSection(if (current == null) "全局预设" else "${current.label}预设") {
+        val anyPresetMatched = presets.any { glassMatchesPreset(activeTuning, it.tuning) }
+        Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
-                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Small),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
             ) {
-                presets.forEach { preset ->
-                    val matched = glassMatchesPreset(activeTuning, preset.tuning)
-                    SettingsTextButton(
-                        label = preset.label,
-                        selected = matched,
-                        modifier = Modifier.weight(1f),
+                AppText(
+                    if (current == null) "全局预设" else "${current.label}预设",
+                    style = Theme.Type.Label,
+                    color = Theme.Colors.Secondary,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!anyPresetMatched) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                            .background(Theme.Colors.AccentSurface)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
-                        feedback.detent()
-                        draft.value = null
-                        appearance.setGlassTuning(preset.tuning, current)
+                        AppText("自定义", style = Theme.Type.Micro, color = Theme.Colors.Accent)
+                    }
+                }
+                if (current != null && !showAdvanced) {
+                    AppText(
+                        "切回全局",
+                        style = Theme.Type.Caption,
+                        color = Theme.Colors.Accent,
+                        modifier = Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                            .hapticClickable {
+                                feedback.detent()
+                                area = null
+                            }
+                            .padding(horizontal = Theme.Space.Small, vertical = 4.dp),
+                    )
+                }
+            }
+            AppearanceSection {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
+                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    presets.forEach { preset ->
+                        val matched = glassMatchesPreset(activeTuning, preset.tuning)
+                        SettingsTextButton(
+                            label = preset.label,
+                            selected = matched,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            feedback.detent()
+                            draft.value = null
+                            appearance.setGlassTuning(preset.tuning, current)
+                        }
                     }
                 }
             }
@@ -158,7 +219,12 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
             ) {
                 Column(Modifier.weight(1f)) {
                     AppText("高级参数微调", style = Theme.Type.Body)
-                    AppText("按区域单独调整通透度、模糊、折射与光源", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                    AppText(
+                        if (current != null) "当前作用域：${current.label} · 按区域调整通透度、模糊与光源"
+                        else "按区域单独调整通透度、模糊、折射与光源",
+                        style = Theme.Type.Caption,
+                        color = Theme.Colors.Secondary,
+                    )
                 }
                 AppIcon(Theme.IconPaths.Chevron, Modifier.size(16.dp).rotate(if (showAdvanced) -90f else 90f), tint = Theme.Colors.Secondary)
             }
@@ -167,48 +233,54 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
         if (showAdvanced) {
             AppearanceSection("调节范围") {
                 val pill = RoundedCornerShape(Theme.Radius.Pill)
-                Column(
-                    Modifier.fillMaxWidth().selectableGroup().padding(Theme.Space.XSmall),
-                    verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny),
+                val allAreas = remember { listOf<GlassArea?>(null) + GlassArea.entries }
+                FlowRow(
+                    Modifier.fillMaxWidth().selectableGroup().padding(Theme.Space.Medium),
+                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                    verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                 ) {
-                    for (options in GlassAreaChoices) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
-                            for (option in options) {
-                                val selected = option == area
-                                val overridden = option != null && appearance.hasGlassOverride(option)
-                                Row(
-                                    Modifier.weight(1f).heightIn(min = Theme.Size.Touch).clip(pill)
-                                        .background(if (selected) Theme.Colors.AccentSurface else Color.Transparent)
-                                        .selectable(
-                                            selected = selected,
-                                            role = Role.RadioButton,
-                                            interactionSource = null,
-                                            indication = null,
-                                        ) {
-                                            if (!selected) feedback.detent()
-                                            area = option
-                                            compareOriginal = false
-                                        }
-                                        .padding(horizontal = Theme.Space.Small),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                                    verticalAlignment = Alignment.CenterVertically,
+                    allAreas.forEach { option ->
+                        val selected = option == area
+                        val overridden = option != null && appearance.hasGlassOverride(option)
+                        Row(
+                            Modifier.heightIn(min = 42.dp)
+                                .clip(pill)
+                                .background(
+                                    if (selected) Theme.Colors.AccentSurface
+                                    else Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.42f else 0.56f),
+                                )
+                                .border(
+                                    if (selected) 1.2.dp else Theme.Space.Hairline,
+                                    if (selected) Theme.Colors.Accent else Theme.Colors.Border.copy(alpha = 0.55f),
+                                    pill,
+                                )
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    interactionSource = null,
+                                    indication = null,
                                 ) {
-                                    AppText(
-                                        option?.label ?: "全局",
-                                        style = Theme.Type.Caption,
-                                        maxLines = 1,
-                                        color = if (selected) Theme.Colors.Accent else Theme.Colors.Text,
-                                    )
-                                    if (overridden) {
-                                        Box(
-                                            Modifier.size(5.dp)
-                                                .clip(pill)
-                                                .background(Theme.Colors.Accent),
-                                        )
-                                    }
+                                    if (!selected) feedback.detent()
+                                    area = option
+                                    compareOriginal = false
                                 }
+                                .padding(horizontal = Theme.Space.Medium),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AppText(
+                                option?.label ?: "全局",
+                                style = Theme.Type.Caption,
+                                maxLines = 1,
+                                color = if (selected) Theme.Colors.Accent else Theme.Colors.Text,
+                            )
+                            if (overridden) {
+                                Box(
+                                    Modifier.size(6.dp)
+                                        .clip(pill)
+                                        .background(Theme.Colors.Accent),
+                                )
                             }
-                            repeat(3 - options.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -235,16 +307,18 @@ internal fun GlassSettingsContent(appearance: AppAppearanceState) {
                 GlassTuningSlider("背景饱和度", current, appearance, saved, draft, GlassTuning::saturation) { copy(saturation = it) }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) AppearanceSection("光源") {
+                val lowPowerLocked = appearance.glassFeatures.lowPower
                 MoyingSwitch(
                     label = "高光跟随手机倾斜",
-                    subtitle = "应用于所有区域",
-                    checked = appearance.glassFollowsTilt,
+                    subtitle = if (lowPowerLocked) "流畅性能模式已开启，已自动锁定固定光源以省电" else "应用于所有区域",
+                    checked = appearance.glassFollowsTilt && !lowPowerLocked,
+                    enabled = !lowPowerLocked,
                     onCheckedChange = {
                         lightDraft.value = null
                         appearance.setGlassFollowsTilt(it)
                     },
                 )
-                if (!appearance.glassFollowsTilt) {
+                if (!appearance.glassFollowsTilt || lowPowerLocked) {
                     SettingsDivider()
                     GlassLightAngleSlider(appearance, lightDraft)
                 }
@@ -277,19 +351,13 @@ private fun GlassQualitySection(appearance: AppAppearanceState) {
     val quality = appearance.glassQuality
     val capable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     AppearanceSection("玻璃画质") {
-        Row(Modifier.fillMaxWidth().selectableGroup().padding(Theme.Space.XSmall)) {
-            for (entry in GlassQuality.entries) {
-                val selected = entry == quality
-                Box(
-                    Modifier.weight(1f).heightIn(min = Theme.Size.Touch).clip(RoundedCornerShape(Theme.Radius.Pill))
-                        .background(if (selected) Theme.Colors.AccentSurface else Color.Transparent)
-                        .selectable(selected, role = Role.RadioButton) { appearance.chooseGlassQuality(entry) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AppText(entry.label, style = Theme.Type.Label,
-                        color = if (selected) Theme.Colors.Accent else Theme.Colors.Text)
-                }
-            }
+        Box(Modifier.fillMaxWidth().padding(Theme.Space.Small)) {
+            MoyingSegmentedControl(
+                options = GlassQuality.entries,
+                selected = quality,
+                labelOf = { it.label },
+                onSelect = appearance::chooseGlassQuality,
+            )
         }
         if (!capable || quality != GlassQuality.CUSTOM) {
             AppText(when {
@@ -340,6 +408,7 @@ private fun SettingsTextButton(
     val base = modifier.heightIn(min = Theme.Size.Touch)
         .clip(pill)
         .background(if (selected) Theme.Colors.AccentSurface else Color.Transparent)
+        .then(if (selected) Modifier.border(1.2.dp, Theme.Colors.Accent.copy(alpha = 0.7f), pill) else Modifier)
     val interactive = if (jelly) {
         base.dampedJellyClickable(tier = JellyPressTier.LIGHT, shape = pill, onClick = onClick)
     } else {
@@ -423,33 +492,73 @@ private fun GlassLightAngleReadout(label: String, saved: Long, draft: State<Long
 
 @Composable
 private fun GlassPreview(
+    appearance: AppAppearanceState,
     tuning: Map<GlassArea, State<GlassTuning>>,
     original: Boolean,
+    highContrastTest: Boolean,
     navGlass: Boolean,
     light: State<Offset>,
 ) {
     val backdrop = rememberAmbientBackdrop()
     val shape = RoundedCornerShape(Theme.Radius.Card)
     val dark = Theme.isDark
-    val base = if (dark) listOf(Color(0xFF152744), Color(0xFF204E6C)) else listOf(Color(0xFFB3C6EA), Color(0xFFC7E9E8))
-    val bands = if (dark) listOf(Color(0xFF7056A7), Color(0xFF248B9D)) else listOf(Color(0xFF8E9EDD), Color(0xFF77B9CE))
+    val useRealBackdrop = !highContrastTest &&
+        (appearance.background != AppBackgroundStyle.SOLID || appearance.stylePack.ambientMotif != AmbientMotif.NONE)
 
-    Box(Modifier.fillMaxWidth().height(140.dp).clip(shape)
+    Box(Modifier.fillMaxWidth().height(148.dp).clip(shape)
         .clearAndSetSemantics { contentDescription = if (original) "玻璃预览原始背景" else "液态玻璃实时预览" }) {
         AmbientBackdropHost(backdrop, Modifier.matchParentSize()) {
-            Canvas(Modifier.fillMaxSize()) {
-                drawRect(Brush.linearGradient(base))
-                drawLine(
-                    bands[0], Offset(-size.width * .12f, size.height * .88f),
-                    Offset(size.width * .56f, size.height * .22f), size.height * .48f, StrokeCap.Round,
+            if (useRealBackdrop) {
+                AppBackground(
+                    style = appearance.background,
+                    customImageUri = appearance.customImageUri,
+                    modifier = Modifier.fillMaxSize(),
+                    builtInWallpaper = appearance.builtInWallpaper,
+                    timeGradient = appearance.stylePack == AppStylePack.TIME,
+                    cinemaGlow = appearance.stylePack == AppStylePack.CINEMA,
+                    wallpaperSoftness = appearance.wallpaperSoftness,
+                    ambientMotif = appearance.stylePack.ambientMotif,
+                    animateAmbient = false,
                 )
-                drawLine(
-                    bands[1], Offset(size.width * .51f, size.height * .80f),
-                    Offset(size.width * 1.06f, size.height * .17f), size.height * .42f, StrokeCap.Round,
-                )
-                repeat(12) { index ->
-                    val x = size.width * (index + .5f) / 12f
-                    drawLine(Color.White.copy(alpha = .14f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+            } else {
+                // 高反差海报网格与色带压力测试图，直观检验文字清晰度。
+                val base = if (dark) listOf(Color(0xFF101B33), Color(0xFF1E3F5E)) else listOf(Color(0xFFA7BFE8), Color(0xFFC2E7E4))
+                val bands = if (dark) listOf(Color(0xFF7B57B8), Color(0xFF1E9BA8), Color(0xFFE58C4C))
+                else listOf(Color(0xFF7D8EE0), Color(0xFF4CA8C2), Color(0xFFE69462))
+                Canvas(Modifier.fillMaxSize()) {
+                    drawRect(Brush.linearGradient(base))
+                    if (highContrastTest) {
+                        val cols = 6
+                        val rows = 3
+                        val cw = size.width / cols
+                        val rh = size.height / rows
+                        val palette = listOf(
+                            Color(0xFF1A2233), Color(0xFFF2F5FA), Color(0xFFE86A58),
+                            Color(0xFF2882A8), Color(0xFFF3C65F), Color(0xFF3E2A64),
+                        )
+                        for (r in 0 until rows) {
+                            for (c in 0 until cols) {
+                                drawRect(
+                                    color = palette[(r * 2 + c) % palette.size].copy(alpha = 0.78f),
+                                    topLeft = Offset(c * cw, r * rh),
+                                    size = androidx.compose.ui.geometry.Size(cw + 1f, rh + 1f),
+                                )
+                            }
+                        }
+                    } else {
+                        drawLine(
+                            bands[0], Offset(-size.width * .12f, size.height * .88f),
+                            Offset(size.width * .56f, size.height * .22f), size.height * .48f, StrokeCap.Round,
+                        )
+                        drawLine(
+                            bands[1], Offset(size.width * .51f, size.height * .80f),
+                            Offset(size.width * 1.06f, size.height * .17f), size.height * .42f, StrokeCap.Round,
+                        )
+                        repeat(12) { index ->
+                            val x = size.width * (index + .5f) / 12f
+                            drawLine(Color.White.copy(alpha = .14f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                        }
+                    }
                 }
             }
         }

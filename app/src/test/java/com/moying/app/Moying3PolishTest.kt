@@ -1263,4 +1263,37 @@ class Moying3PolishTest {
         // 设置中心 4 大分组验证
         assertEquals(listOf("外观", "播放", "片源", "存储"), SettingsTab.entries.map { it.label })
     }
+
+    @Test
+    fun glassPresetMatchingAndSourceManagerFilterSortWorkAccurately() {
+        // 玻璃预设命中与自定义偏离识别
+        assertTrue(glassMatchesPreset(GlassTuning.Default, GlassTuning.Default))
+        assertFalse(glassMatchesPreset(GlassTuning.Default.copy(blur = 0.85f), GlassTuning.Default))
+
+        // 片源筛选（仅看可用）、按延迟升序排序与失效源判定
+        val sources = listOf(
+            TvBoxSource("s-slow", "慢速影视", "https://slow.example/api"),
+            TvBoxSource("s-fail", "失效站源", "https://fail.example/api"),
+            TvBoxSource("s-fast", "极速影院", "https://fast.example/api"),
+            TvBoxSource("s-untested", "未测站源", "https://new.example/api"),
+            TvBoxSource("local", "本地 / 直链", ""),
+        )
+        val checks = mapOf(
+            "s-slow" to SourceCheckResult("s-slow", SourceAvailability.AVAILABLE, 820L, "OK", 1L),
+            "s-fail" to SourceCheckResult("s-fail", SourceAvailability.FAILED, 0L, "Timeout", 1L),
+            "s-fast" to SourceCheckResult("s-fast", SourceAvailability.AVAILABLE, 110L, "OK", 1L),
+        )
+        assertTrue(isFailedSourceCheck(checks["s-fail"]))
+        assertFalse(isFailedSourceCheck(checks["s-fast"]))
+        assertFalse(isFailedSourceCheck(null))
+
+        val onlyAvail = filterAndSortManagedSources(sources, checks, query = "", onlyAvailable = true, sortByLatency = false)
+        assertEquals(listOf("s-slow", "s-fast", "local"), onlyAvail.map { it.id })
+
+        val sortedByLatency = filterAndSortManagedSources(sources, checks, query = "", onlyAvailable = false, sortByLatency = true)
+        assertEquals(listOf("s-fast", "s-slow", "s-untested", "local", "s-fail"), sortedByLatency.map { it.id })
+
+        val queried = filterAndSortManagedSources(sources, checks, query = "极速", onlyAvailable = false, sortByLatency = true)
+        assertEquals(listOf("s-fast"), queried.map { it.id })
+    }
 }

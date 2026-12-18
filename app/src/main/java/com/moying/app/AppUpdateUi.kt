@@ -556,7 +556,7 @@ internal fun AppUpdateDialogOverlay(
                             AppText(
                                 controller.errorText.orEmpty(),
                                 style = Theme.Type.Caption,
-                                color = Theme.Colors.BatteryLow,
+                                color = Theme.Colors.Danger,
                             )
                         }
 

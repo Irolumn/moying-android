@@ -811,7 +811,8 @@ class MainActivity : ComponentActivity() {
         }
         val scrollNavigation = rememberScrollNavigationState(!fullscreen && !inPipMode && !playerOpen, screen)
         val glassLight = rememberGlassLight(
-            followTilt = appearance.glassFollowsTilt && !fullscreen && !inPipMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+            followTilt = appearance.glassFollowsTilt && !appearance.glassFeatures.lowPower &&
+                !fullscreen && !inPipMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
             fixedAngle = appearance.glassLightAngle,
         ) {
             scrollNavigation.isMoving || homeState.gridState.isScrollInProgress ||

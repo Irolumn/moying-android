@@ -266,9 +266,10 @@ internal fun LiquidToggle(
     val lightDir = LocalGlassLight.current
     val switchSkin = Theme.effectiveSliderSkin
 
+    // 纵向热区扩至 44dp（视觉轨道仍保持精致的 58×28dp），显著降低点按误触率。
     Box(
         modifier = modifier
-            .size(trackWidthDp, trackHeightDp)
+            .size(trackWidthDp, 44.dp)
             .pointerInput(enabled, isLtr, dragTravelPx) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
@@ -343,10 +344,10 @@ internal fun LiquidToggle(
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        // 轨道底槽
+        // 轨道底槽（视觉维持 58×28dp，居中置于 44dp 热区盒内）
         Box(
             Modifier
-                .fillMaxSize()
+                .size(trackWidthDp, trackHeightDp)
                 .clip(pillShape)
                 .drawBehind {
                     val f = motion.value.coerceIn(0f, 1f)

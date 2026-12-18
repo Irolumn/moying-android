@@ -920,6 +920,19 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
         }
     }
 
+    fun saveHostsDraft(
+        dohEnabled: Boolean,
+        customHostsText: String,
+        hostsSubscriptionUrl: String,
+    ) {
+        val next = config.copy(
+            dohEnabled = dohEnabled,
+            customHostsText = customHostsText,
+            hostsSubscriptionUrl = hostsSubscriptionUrl.trim(),
+        )
+        persistConfig(next)
+    }
+
     fun saveAndStartHosts(
         dohEnabled: Boolean,
         customHostsText: String,

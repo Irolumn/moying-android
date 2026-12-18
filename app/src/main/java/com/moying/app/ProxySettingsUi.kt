@@ -152,6 +152,8 @@ private fun ProxyConfiguration(manager: ProxyAcceleratorManager, subscription: M
                             dohDraft = checked
                             if (config.enabled) {
                                 manager.saveAndStartHosts(checked, customHostsDraft, hostsSubDraft, forceRefreshRemote = false)
+                            } else {
+                                manager.saveHostsDraft(checked, customHostsDraft, hostsSubDraft)
                             }
                         },
                     )
