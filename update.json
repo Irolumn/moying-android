@@ -1,9 +1,9 @@
 {
-    "versionName":  "2.4.1",
-    "versionCode":  173,
-    "apkSize":  19453668,
-    "apkSha256":  "9944a022dd2161bd24cf4295b42e8be85b8b80a4ba053a750993e01ce21bdcfa",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.4.1/moying-2.4.1.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.4.1",
-    "notes":  "## 墨映 Moying v2.4.1（修复共享元素跨页飞离 + 落地第 2 条平板/折叠屏导航与响应式架构）\n\n### 缺陷修复与细节打磨\n1. **修复首页聚光灯下方「继续观看」返回时视频向右飞离屏幕**：`HeroTransitionState` 新增视口边界守卫过滤 `HorizontalPager` 两侧离屏锚点；为 `CompactResume`、平板「最近观看」与 `CinemaSpotlight` 补齐真实 `heroPosterAnchor`，展开与返回精准锚定原封面位置。\n2. **悬浮迷你播控胶囊精修**：手机端左右边距与底栏对齐至 `28dp`，新增自适应阅读薄纱提升亮/暗主题高对比海报上的清晰度。\n\n### 架构升级（第 2 条：平板/折叠屏侧边导航轨与响应式断点）\n1. **统一 `WindowLayout` 唯一响应式断点源**：引入 `WindowWidthTier` / `WindowHeightTier` 并区分 `useTabletSideRail`（平板横竖屏 + 折叠屏展开态）、`useSplitPlayerLayout`（大屏横屏/宽窗分栏播放）、`contentWidthDp`（扣除 `100dp` 侧轨后真实净宽）、`useSideBySideHomeHero`、`useCompactLibraryHeader`、`useTwoColumnCards` 与 `useCompactRailSpacing`，清除全部遗留硬编码宽度断点。\n2. **升级 `TabletNavigationRail` 与横屏安全区**：`80dp` 宽 + `CatalogGlassStyle.BOTTOM_TABS` 厚玻璃光学；修复纵向拖拽松手速度采样与 1 帧回跳（`0.72 / 340` 阻尼）；底部「搜索」「设置」双双接入真实 `capsuleAnchor`，平板态首页/片库自动去重重复 Logo 与设置钮；手机横屏全页面补齐左右 `safeDrawing` 避让。\n\n### 版本信息\n- `versionCode`: 173\n- 提交：`f62229b354b3acc46ff8a474e6f7d16f1dea99ca`\n- APK 大小：`19453668` bytes\n- APK SHA-256：`9944a022dd2161bd24cf4295b42e8be85b8b80a4ba053a750993e01ce21bdcfa`"
+    "versionName":  "2.4.2",
+    "versionCode":  174,
+    "apkSize":  19460184,
+    "apkSha256":  "e7454db0ca9c8f8b73bda98fe07d61c52c4a9aae2671860fbd13134705f3a1e8",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.4.2/moying-2.4.2.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.4.2",
+    "notes":  "## 墨映 Moying v2.4.2（全局悬浮胶囊变形面板深度重塑 + 更新通道即时穿透）\n\n### 核心优化落地（第 3 条：全局悬浮胶囊变形面板）\n1. **四类浮层呈现分级（`CapsulePresentationMode`）**：\n   - **底部标准 Bottom Sheet（手机「设置」）**：消除底部约 20–48dp 漏缝与海报残影，玻璃壳体底部无缝贴齐屏幕底边；接入 `Medium (64%) ↔ Large (92%)` 两档 `SheetDetent` 连续拖拉吸附（支持上拉升档、下滑降档/快甩直关、点按抓手切换、进入深层子页自动升档，弹起键盘自动扩至 `94%`）。\n   - **顶部就近 Popover（手机「片源与导入」）**：紧贴「片源」胶囊正下方展开，支持上推回锚点收起并配备底部轻巧抓手；新增键盘安全排版绝不反盖自身触发锚点或溢出；补齐 `animateContentSize` 平滑高度过渡。\n   - **平板居中悬浮卡片与搜索胶囊**：大屏统一居中宽屏浮层，搜索胶囊丝滑上滑避让键盘。\n2. **背景遮罩与液态玻璃光学升级**：遮罩压暗至暗 `52%` / 亮 `28%`；`LiquidMorphGlass` 实时折射页面时中央内容区磨砂着墨提至 `68%–76%` 根除海报杂色干扰，同时 `24dp` 曲边外缘透镜保持晶莹立体折射与棱镜微光。\n\n### 顺手修复（应用内自动更新体验）\n- 检查 `update.json` 自动附加分钟级防缓存参数（`?_=`），绕过 CDN 短期缓存；更新加速默认节点为直达可用的 `hk.gh-proxy.org`、`gh-proxy.com`、`gh-proxy.org`；新增前后台切回节流静默复查。\n\n### 版本信息\n- `versionCode`: 174\n- 提交：`c7337e6e9f66cdaaf06a93ebf629a539e488693b`\n- APK 大小：`19460184` bytes\n- APK SHA-256：`e7454db0ca9c8f8b73bda98fe07d61c52c4a9aae2671860fbd13134705f3a1e8`"
 }
