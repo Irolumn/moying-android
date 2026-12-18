@@ -23,13 +23,16 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.toSize
 
-private val headerActions = listOf(HomePanel.SOURCES, HomePanel.APPEARANCE)
+private val phoneHeaderActions = listOf(HomePanel.SOURCES, HomePanel.APPEARANCE)
+private val tabletRailHeaderActions = listOf(HomePanel.SOURCES)
 
 /** Share only the optical layer. Each button retains its original input, semantics and panel anchor. */
 @Composable
 internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String, sourceStatusColor: Color? = null) {
+    val useTabletRail = LocalWindowLayout.current.useTabletSideRail
+    val headerActions = if (useTabletRail) tabletRailHeaderActions else phoneHeaderActions
     val features = LocalGlassFeatures.current
-    val joined = features.joinButtons && !LocalReducedMotion.current &&
+    val joined = headerActions.size > 1 && features.joinButtons && !LocalReducedMotion.current &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val spacing = Arrangement.spacedBy(Theme.Space.XSmall)
     if (!joined) {

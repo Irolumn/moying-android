@@ -275,7 +275,9 @@ internal fun CapsulePanelHost(
         }.background(Theme.Appearance.PanelScrim).then(scrimAction))
         val flushBottomSheet = !widePanel && panel == HomePanel.APPEARANCE
         Layout(
-            modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
+            modifier = Modifier.fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .statusBarsPadding().navigationBarsPadding().imePadding()
                 .padding(
                     start = Theme.Space.Medium,
                     end = Theme.Space.Medium,

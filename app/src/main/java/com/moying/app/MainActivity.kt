@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -425,10 +426,10 @@ class MainActivity : ComponentActivity() {
             WindowInsets.statusBars.getTop(density),
             WindowInsets.displayCutout.getTop(density),
         ).toFloat()
-        val estimatedVideoStageRect = remember(configuration.screenWidthDp, configuration.screenHeightDp, stageTopPx, density, windowLayout.useTabletSideRail) {
+        val estimatedVideoStageRect = remember(configuration.screenWidthDp, configuration.screenHeightDp, stageTopPx, density, windowLayout.useSplitPlayerLayout) {
             val screenW = with(density) { configuration.screenWidthDp.dp.toPx() }
             val screenH = with(density) { configuration.screenHeightDp.dp.toPx() }
-            if (windowLayout.useTabletSideRail) {
+            if (windowLayout.useSplitPlayerLayout) {
                 val stageStart = with(density) { Theme.Space.Large.toPx() }
                 val contentW = (screenW - stageStart - with(density) { Theme.Space.Medium.toPx() }).coerceAtLeast(1f)
                 val paneW = contentW * Theme.Layout.PlayerSplitMainWeight /
@@ -865,7 +866,7 @@ class MainActivity : ComponentActivity() {
             hasEnteredPlayer = true
             miniPlayerDismissed = false
             val heroFallback = estimatedVideoStageRect
-            val heroStageRadius = if (windowLayout.useTabletSideRail) 20.dp else 0.dp
+            val heroStageRadius = if (windowLayout.useSplitPlayerLayout) 20.dp else 0.dp
             if (!playerOpen) {
                 heroTransition.launchOpen(selected, heroFallback, reducedMotion, targetCornerRadius = heroStageRadius)
             }
@@ -1010,7 +1011,7 @@ class MainActivity : ComponentActivity() {
 
         SideEffect {
             updateWindowBackground(windowColor.toArgb())
-            val portraitBlackStageTop = playerActive && !fullscreen && !(windowLayout.isLargeScreen && windowLayout.isLandscape)
+            val portraitBlackStageTop = playerActive && !fullscreen && !windowLayout.useSplitPlayerLayout
             val insetsController = WindowCompat.getInsetsController(window, window.decorView)
             insetsController.isAppearanceLightStatusBars = !dark && !fullscreen && !inPipMode && !portraitBlackStageTop
             insetsController.isAppearanceLightNavigationBars = !dark && !fullscreen && !inPipMode
@@ -1025,7 +1026,7 @@ class MainActivity : ComponentActivity() {
                 heroTransition.launchClose(
                     it,
                     reducedMotion,
-                    sourceCornerRadius = if (windowLayout.useTabletSideRail) 20.dp else 0.dp,
+                    sourceCornerRadius = if (windowLayout.useSplitPlayerLayout) 20.dp else 0.dp,
                 )
             }
             playerOpen = false
@@ -1071,7 +1072,11 @@ class MainActivity : ComponentActivity() {
             LocalGlassFeatures provides appearance.glassFeatures,
             LocalGlassPerformanceMode provides appearance.glassFeatures.lowPower,
             LocalConfirmDialogHost provides confirmDialogHost) {
-        Box(Modifier.fillMaxSize().background(windowColor)) {
+        Box(
+            Modifier.fillMaxSize()
+                .background(windowColor)
+                .onSizeChanged { heroTransition.updateViewportSize(Size(it.width.toFloat(), it.height.toFloat())) },
+        ) {
             PageBackdropHost(pageBackdrop, Modifier.fillMaxSize().nestedScroll(scrollNavigation.connection)
                 .then(if (panels.active != null || playerOpen) Modifier.clearAndSetSemantics { } else Modifier)) {
                 val modalOccludingBackground = panels.active != null || details != null || watchReportVisible ||
@@ -1091,7 +1096,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val railContentInset = if (showTabletRail) {
                     Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.End))
-                        .padding(start = 96.dp)
+                        .padding(start = windowLayout.railOuterWidthDp.dp)
                 } else Modifier
                 val landscapeSideInset = if (!showTabletRail && !fullscreen && !inPipMode && windowLayout.isLandscape) {
                     Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
@@ -1293,13 +1298,14 @@ class MainActivity : ComponentActivity() {
                             onOpenSearch = { panels.open(HomePanel.SEARCH) },
                             searchAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH),
                             onOpenSettings = { panels.open(HomePanel.APPEARANCE) },
+                            settingsAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.APPEARANCE),
                         )
                     }
                 }
                 Box(
                     Modifier.align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(start = 112.dp, end = 24.dp, bottom = Theme.Space.Medium)
+                        .padding(start = (windowLayout.railOuterWidthDp + 16).dp, end = 24.dp, bottom = Theme.Space.Medium)
                         .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier),
                 ) {
                     CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.NAVIGATION)) {
@@ -1321,8 +1327,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (!fullscreen && !inPipMode && !playerOpen && !showTabletRail && !imeVisible) {
+                val phoneDockSideInset = if (windowLayout.isLandscape) {
+                    Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                } else Modifier
                 Column(
                     Modifier.align(Alignment.BottomCenter)
+                        .then(phoneDockSideInset)
                         .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -1340,7 +1350,7 @@ class MainActivity : ComponentActivity() {
                             onOpenPlayer = ::openFromMiniPlayer,
                             onTogglePlayPause = onToggleMiniPlayPause,
                             onDismiss = onDismissMiniPlayer,
-                            modifier = Modifier.padding(horizontal = 20.dp),
+                            modifier = Modifier.padding(horizontal = 28.dp),
                             bottomSpacing = MiniPlayerDockGap / 2,
                         )
                         BottomNavigation(

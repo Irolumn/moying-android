@@ -343,9 +343,11 @@ internal fun LiquidMiniPlayerBar(
             glassEnabled = glassEnabled,
             style = CatalogGlassStyle.BOTTOM_TABS,
         ) {
+            val readabilityVeil = if (Theme.isDark) Color.Black.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.26f)
             Box(
                 Modifier.fillMaxSize()
                     .clip(capsuleShape)
+                    .background(readabilityVeil)
                     .hapticClickable(onClick = onOpenPlayer)
                     .semantics {
                         contentDescription = "正在播放 ${currentMovie.title}，点击展开播放器"

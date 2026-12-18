@@ -1,6 +1,7 @@
 package com.moying.app
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -307,5 +308,119 @@ class Moying3PolishTest {
             topMarginPx = 24f,
         )
         assertEquals(110f, fromTopToolbar, 0.1f)
+    }
+
+    @Test
+    fun heroTransitionViewportGuardBlocksOffscreenPagerAnchorsAndTargetsCompactResume() {
+        val state = HeroTransitionState()
+        val viewport = Size(1080f, 2400f)
+        state.updateViewportSize(viewport)
+        val movie = Movie(
+            id = "m-ghoul",
+            title = "东京食尸鬼第二季",
+            category = "动漫",
+            year = "2015",
+            region = "日本",
+            genres = "热血",
+            score = "8.7",
+            status = "全12集",
+            poster = "https://img/ghoul.jpg",
+            backdrop = "",
+            synopsis = "",
+            episodeCount = 12,
+            durationMillis = 1_466_000L,
+        )
+        val stageRect = Rect(0f, 96f, 1080f, 704f)
+        state.updateVideoStageBounds(stageRect)
+
+        // 右侧离屏片库页注册的 history 锚点（x = 1120..1280，完全位于屏幕右外侧）必须被视口守卫拦截，绝不能飞向右外侧！
+        val offscreenRightHistory = Rect(1120f, 360f, 1280f, 580f)
+        state.recordAnchor(movie.id, offscreenRightHistory, slot = "history", artwork = movie.poster, cornerRadius = 10.dp)
+        assertFalse(isHeroAnchorVisibleInViewport(offscreenRightHistory, viewport))
+        assertFalse(state.launchOpen(movie, stageRect, reducedMotion = false))
+        assertFalse(state.launchClose(movie, reducedMotion = false))
+
+        // 首页聚光灯下方的精简继续观看条（compact-resume）位于屏幕左侧可见区，展开与返回均精准锚定该小封面！
+        val compactResumeThumb = Rect(86f, 940f, 206f, 1096f)
+        state.recordAnchor(movie.id, compactResumeThumb, slot = "compact-resume", artwork = movie.poster, cornerRadius = 10.dp)
+        assertTrue(isHeroAnchorVisibleInViewport(compactResumeThumb, viewport))
+
+        state.selectNextSlot("compact-resume")
+        assertTrue(state.launchOpen(movie, stageRect, reducedMotion = false))
+        val openFlight = requireNotNull(state.activeFlight)
+        assertEquals("compact-resume", openFlight.slot)
+        assertEquals(compactResumeThumb, openFlight.from)
+        state.finish(openFlight.id)
+
+        assertTrue(state.launchClose(movie, reducedMotion = false))
+        val closeFlight = requireNotNull(state.activeFlight)
+        assertEquals("compact-resume", closeFlight.slot)
+        assertEquals(compactResumeThumb, closeFlight.to)
+    }
+
+    @Test
+    fun windowLayoutUnifiesPhoneFoldableTabletAndSplitScreenBreakpoints() {
+        // 1. 手机竖屏（411×891）：Compact，底栏模式
+        val phonePortrait = WindowLayout(411, 891, smallestWidthDp = 411)
+        assertEquals(WindowWidthTier.COMPACT, phonePortrait.widthTier)
+        assertFalse(phonePortrait.useTabletSideRail)
+        assertFalse(phonePortrait.useSplitPlayerLayout)
+        assertFalse(phonePortrait.useSideBySideHomeHero)
+        assertEquals(0, phonePortrait.railOuterWidthDp)
+        assertEquals(3, phonePortrait.posterColumnsFor(411f))
+
+        // 2. 手机横屏（891×411）：高度 Compact 且 sw < 520，不误开平板侧轨与分栏，保持紧凑底栏 + 左右安全距
+        val phoneLandscape = WindowLayout(891, 411, smallestWidthDp = 411)
+        assertEquals(WindowHeightTier.COMPACT, phoneLandscape.heightTier)
+        assertFalse(phoneLandscape.isLargeScreen)
+        assertFalse(phoneLandscape.useTabletSideRail)
+        assertFalse(phoneLandscape.useSplitPlayerLayout)
+
+        // 3. 折叠屏展开态竖向（673×841）：启用悬浮侧轨，扣除 100dp 侧轨后净宽 573dp，自动规避挤压型并列头图与拥挤单排片库顶栏
+        val foldableUnfolded = WindowLayout(673, 841, smallestWidthDp = 673)
+        assertEquals(WindowWidthTier.MEDIUM, foldableUnfolded.widthTier)
+        assertTrue(foldableUnfolded.isLargeScreen)
+        assertTrue(foldableUnfolded.useTabletSideRail)
+        assertEquals(100, foldableUnfolded.railOuterWidthDp)
+        assertEquals(573, foldableUnfolded.contentWidthDp)
+        assertFalse(foldableUnfolded.useSplitPlayerLayout)
+        assertFalse(foldableUnfolded.useSideBySideHomeHero)
+        assertFalse(foldableUnfolded.useCompactLibraryHeader)
+        assertFalse(foldableUnfolded.useTwoColumnCards)
+        assertEquals(3, foldableUnfolded.posterColumnsFor(573f))
+
+        // 4. 竖屏平板（800×1280）：侧轨开启、内容净宽 700dp -> 启用 1.6:1 并列头图、单排片库顶栏与双列卡片，播放器保持竖向大画幅
+        val portraitTablet = WindowLayout(800, 1280, smallestWidthDp = 800)
+        assertEquals(WindowWidthTier.MEDIUM, portraitTablet.widthTier)
+        assertTrue(portraitTablet.useTabletSideRail)
+        assertEquals(700, portraitTablet.contentWidthDp)
+        assertTrue(portraitTablet.useSideBySideHomeHero)
+        assertTrue(portraitTablet.useCompactLibraryHeader)
+        assertTrue(portraitTablet.useTwoColumnCards)
+        assertFalse(portraitTablet.useSplitPlayerLayout)
+        assertEquals(4, portraitTablet.posterColumnsFor(700f))
+
+        // 5. 横屏大平板（1280×800）：Expanded，全功能侧轨 + 影院左右分栏播放 + 6 列海报墙
+        val landscapeTablet = WindowLayout(1280, 800, smallestWidthDp = 800)
+        assertEquals(WindowWidthTier.EXPANDED, landscapeTablet.widthTier)
+        assertTrue(landscapeTablet.useTabletSideRail)
+        assertTrue(landscapeTablet.useSplitPlayerLayout)
+        assertTrue(landscapeTablet.useSideBySideHomeHero)
+        assertTrue(landscapeTablet.useCompactLibraryHeader)
+        assertTrue(landscapeTablet.useTwoColumnCards)
+        assertFalse(landscapeTablet.useCompactRailSpacing)
+        assertEquals(6, landscapeTablet.posterColumnsFor(1180f))
+
+        // 6. 平板窄分屏半窗（390×800，设备 sw 仍是 800）：因当前窗口宽度 Compact，自动退回手机底栏
+        val tabletNarrowSplit = WindowLayout(390, 800, smallestWidthDp = 800)
+        assertEquals(WindowWidthTier.COMPACT, tabletNarrowSplit.widthTier)
+        assertFalse(tabletNarrowSplit.isLargeScreen)
+        assertFalse(tabletNarrowSplit.useTabletSideRail)
+        assertFalse(tabletNarrowSplit.useSplitPlayerLayout)
+
+        // 7. 浅高度横分屏（840×500）：启用侧轨紧凑间距模式防止裁切底部快捷钮
+        val shallowSplit = WindowLayout(840, 500, smallestWidthDp = 600)
+        assertTrue(shallowSplit.useTabletSideRail)
+        assertTrue(shallowSplit.useCompactRailSpacing)
     }
 }

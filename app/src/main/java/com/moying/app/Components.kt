@@ -490,8 +490,8 @@ fun BottomNavigation(
 }
 
 /**
- * 平板横屏专属左侧悬浮液态玻璃导航栏（对标 iPadOS / visionOS 悬浮胶囊侧轨）：
- * 同步关联 pager 连续位置，支持点击 Q 弹液滴滑行与纵向跟手拖拽无缝切页，与手机底栏体验完全一致。
+ * 平板横竖屏与折叠屏展开态专属左侧悬浮液态玻璃导航轨（对标 iPadOS / visionOS 悬浮胶囊侧轨）：
+ * 同步关联 pager 连续位置，支持点击阻尼液滴滑行、纵向跟手拖拽与甩动速度预测切页，底部直达搜索与设置并携带真实变形锚点。
  */
 @Composable
 internal fun TabletNavigationRail(
@@ -507,6 +507,7 @@ internal fun TabletNavigationRail(
     onOpenSearch: (() -> Unit)? = null,
     searchAnchorModifier: Modifier = Modifier,
     onOpenSettings: (() -> Unit)? = null,
+    settingsAnchorModifier: Modifier = Modifier,
 ) {
     val destinations = listOf(
         "首页" to Theme.IconPaths.Home,
@@ -514,10 +515,14 @@ internal fun TabletNavigationRail(
     )
     val itemCount = destinations.size
     val selectedIndex = destinations.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    val windowLayout = LocalWindowLayout.current
+    val compactRail = windowLayout.useCompactRailSpacing
     val railShape = RoundedCornerShape(28.dp)
     val itemShape = RoundedCornerShape(20.dp)
-    val itemHeight = 60.dp
-    val itemGap = 10.dp
+    val itemHeight = if (compactRail) 52.dp else 60.dp
+    val itemGap = if (compactRail) 6.dp else 10.dp
+    val railVerticalPad = if (compactRail) 10.dp else 14.dp
+    val sectionGap = if (compactRail) 7.dp else 10.dp
     val pitchDp = itemHeight + itemGap
     val feedback = LocalInteractionHaptics.current
     val reducedMotion = LocalReducedMotion.current
@@ -537,7 +542,7 @@ internal fun TabletNavigationRail(
     val latestOnDragCancel by rememberUpdatedState(onPagerDragCancel)
     val visualPosition = remember {
         derivedStateOf {
-            // 拖动时 1:1 跟手，点击与松手由独立欠阻尼弹簧驱动，不被 Pager 边界锁死，确保过冲回弹肉眼清晰可见。
+            // 拖动时 1:1 跟手，点击与松手由阻尼弹簧顺滑驱动，不被 Pager 边界锁死。
             val linked = latestLinkedPosition?.value
             val base = if (dragging && linked != null) linked else selection.value
             base + dragOvershoot
@@ -548,13 +553,13 @@ internal fun TabletNavigationRail(
             if (abs(selection.value - selectedIndex.toFloat()) > 0.05f && !reducedMotion) {
                 launch {
                     travelPulse.stop()
-                    travelPulse.animateTo(0.54f, spring(dampingRatio = 0.72f, stiffness = 560f))
+                    travelPulse.animateTo(0.48f, spring(dampingRatio = 0.72f, stiffness = 520f))
                     travelPulse.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 340f))
                 }
             }
             selection.animateTo(
                 selectedIndex.toFloat(),
-                if (reducedMotion) spring(1f, 1000f) else spring(Theme.NavGlass.SelectionDamping, Theme.NavGlass.SelectionStiffness),
+                if (reducedMotion) spring(1f, 1000f) else spring(0.72f, 340f),
             )
         }
     }
@@ -582,50 +587,60 @@ internal fun TabletNavigationRail(
         }
     }
     val pitchPx = with(density) { pitchDp.toPx() }.coerceAtLeast(1f)
+    val railShadowRadius = with(density) { 2.dp.toPx() }
+    val railShadowColor = if (Theme.isDark) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.88f)
     val labelStyle = Theme.Type.Caption.copy(
         fontSize = Theme.BottomTabsGlass.LabelSize,
         lineHeight = Theme.BottomTabsGlass.LabelLineHeight,
+        fontWeight = FontWeight.Medium,
+        shadow = Shadow(railShadowColor, blurRadius = railShadowRadius),
     )
+    val isDarkRail = Theme.isDark
+    val lowPowerRail = LocalGlassPerformanceMode.current
     AmbientGlassSurface(
         modifier = modifier
-            .width(76.dp)
+            .width(80.dp)
+            .liquidGlassShadow({ railShape }) { defaultLiquidGlassShadow(CatalogGlassStyle.BOTTOM_TABS, isDarkRail, lowPowerRail) }
             .graphicsLayer {
-                // 胶囊抵达首尾页签时给侧轨极克制的纵向惯性呼吸，避免过度晃动。
+                // 胶囊抵达首尾页签时给侧轨克制的纵向惯性呼吸，避免过度晃动。
                 val lastIdx = (itemCount - 1).toFloat()
                 val raw = visualPosition.value
                 val edgeOver = if (reducedMotion) 0f else (raw - raw.coerceIn(0f, lastIdx))
-                val squash = abs(edgeOver).coerceAtMost(0.20f)
-                translationY = edgeOver * 6.dp.toPx()
-                scaleY = 1f + squash * 0.045f
-                scaleX = 1f - squash * 0.03f
+                val squash = abs(edgeOver).coerceAtMost(0.18f)
+                translationY = edgeOver * 5.dp.toPx()
+                scaleY = 1f + squash * 0.04f
+                scaleX = 1f - squash * 0.025f
             },
         shape = railShape,
         lightResponse = true,
-        style = CatalogGlassStyle.SCROLL,
+        style = CatalogGlassStyle.BOTTOM_TABS,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 14.dp),
+                .padding(horizontal = 8.dp, vertical = railVerticalPad),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(sectionGap),
         ) {
             Box(
-                Modifier.size(44.dp)
+                Modifier.size(if (compactRail) 40.dp else 44.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .then(if (onBrandClick != null) Modifier.hapticClickable(onClick = onBrandClick) else Modifier)
-                    .semantics { contentDescription = "回到首页顶部" },
+                    .semantics {
+                        contentDescription = "墨映，回到首页顶部"
+                        role = Role.Button
+                    },
                 contentAlignment = Alignment.Center,
             ) {
-                BrandIcon(Modifier.size(30.dp))
+                BrandIcon(Modifier.size(if (compactRail) 26.dp else 30.dp))
             }
             Box(
                 Modifier
-                    .width(30.dp)
+                    .width(32.dp)
                     .height(Theme.Space.Hairline)
                     .background(Theme.Colors.Border.copy(alpha = 0.55f)),
             )
-            // 纵向液态胶囊滑轨区：支持 1:1 上下滑动切换三页，带边界橡皮筋阻尼、速度拉丝与落点 Q 弹回弹。
+            // 纵向液态胶囊滑轨区：支持 1:1 上下滑动切换首页/片库，带甩动速度预测、边界阻尼与 0.72/340 干脆回弹。
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -672,14 +687,21 @@ internal fun TabletNavigationRail(
                                 },
                                 onDragEnd = {
                                     val lastIndex = (itemCount - 1).coerceAtLeast(0)
-                                    tracker.addPosition(SystemClock.uptimeMillis(), Offset(0f, distance))
-                                    val velocity = (tracker.calculateVelocity().y / pitchPx)
+                                    val trackerVel = tracker.calculateVelocity().y / pitchPx
+                                    val velocity = (if (abs(trackerVel) >= 0.08f) trackerVel else dragVelocity)
                                         .coerceIn(-Theme.NavGlass.MaxSwipeVelocity, Theme.NavGlass.MaxSwipeVelocity)
                                     val target = (lastBounded + velocity * Theme.BottomTabsGlass.FlingProjectionSeconds)
                                         .roundToInt().coerceIn(0, lastIndex)
                                     dragInProgress = false
                                     dragging = false
                                     dragVelocity = 0f
+                                    scope.launch {
+                                        selection.animateTo(
+                                            target.toFloat(),
+                                            if (reducedMotion) spring(1f, 1000f) else spring(0.72f, 340f),
+                                            initialVelocity = velocity,
+                                        )
+                                    }
                                     scope.launch {
                                         Animatable(dragOvershoot).animateTo(
                                             0f, spring(Theme.NavGlass.TetherDamping, Theme.NavGlass.TetherStiffness),
@@ -695,7 +717,7 @@ internal fun TabletNavigationRail(
                             ) { change, dragAmount ->
                                 change.consume()
                                 distance += dragAmount
-                                val now = SystemClock.uptimeMillis()
+                                val now = change.uptimeMillis
                                 val elapsed = if (lastMoveAt == 0L) 16L else (now - lastMoveAt).coerceAtLeast(1L)
                                 lastMoveAt = now
                                 val lastIndex = (itemCount - 1).toFloat()
@@ -707,7 +729,7 @@ internal fun TabletNavigationRail(
                                 val vel = (dragAmount / pitchPx / elapsed * 1_000f)
                                     .coerceIn(-Theme.NavGlass.MaxSwipeVelocity, Theme.NavGlass.MaxSwipeVelocity)
                                 dragVelocity += (vel - dragVelocity) * Theme.NavGlass.TetherFollow
-                                tracker.addPosition(change.uptimeMillis, Offset(0f, distance))
+                                tracker.addPosition(now, Offset(0f, distance))
                                 latestOnDragPosition(bounded)
                                 val detent = bounded.roundToInt()
                                 if (detent != lastDetent) {
@@ -724,7 +746,7 @@ internal fun TabletNavigationRail(
                         }
                     },
             ) {
-                // 实时滑行的液态指示胶囊：随速度纵向拉丝、横向微收，松手带 Q 弹果冻回弹。
+                // 实时滑行的液态指示胶囊：随速度纵向微拉、松手顺滑落位。
                 val activeFill = Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.88f else 0.96f)
                 val activeBorder = Theme.Colors.Accent.copy(alpha = if (Theme.isDark) 0.50f else 0.42f)
                 Box(
@@ -835,7 +857,7 @@ internal fun TabletNavigationRail(
             if (onOpenSearch != null || onOpenSettings != null) {
                 Box(
                     Modifier
-                        .width(30.dp)
+                        .width(32.dp)
                         .height(Theme.Space.Hairline)
                         .background(Theme.Colors.Border.copy(alpha = 0.55f)),
                 )
@@ -845,7 +867,9 @@ internal fun TabletNavigationRail(
                     }
                 }
                 onOpenSettings?.let { openSettings ->
-                    IconAction("设置", Theme.IconPaths.Settings, openSettings)
+                    Box(settingsAnchorModifier) {
+                        IconAction("设置", Theme.IconPaths.Settings, openSettings)
+                    }
                 }
             }
         }

@@ -168,7 +168,7 @@ internal fun HistoryScreen(
     }
 
     val windowLayout = LocalWindowLayout.current
-    val compactLandscapeHeader = windowLayout.useTabletSideRail
+    val compactLandscapeHeader = windowLayout.useCompactLibraryHeader
     val horizontalInset = if (windowLayout.isWide) Theme.Space.XXLarge else Theme.ScrollGlass.PageInset
 
     Column(Modifier.fillMaxSize()) {
@@ -284,7 +284,7 @@ internal fun HistoryScreen(
                         }
                     }
                 }
-                if (onOpenSettings != null) {
+                if (onOpenSettings != null && !windowLayout.useTabletSideRail) {
                     AmbientGlassSurface(
                         shape = RoundedCornerShape(Theme.Radius.Pill),
                         style = CatalogGlassStyle.SCROLL,

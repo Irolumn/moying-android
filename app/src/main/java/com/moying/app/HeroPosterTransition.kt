@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -52,22 +53,43 @@ internal data class HeroPosterFlight(
     val opening: Boolean,
 )
 
+/** 判断锚点矩形是否真实落在当前可视视口内（过滤 HorizontalPager 两侧离屏页及已滚出屏幕的网格卡片）。 */
+internal fun isHeroAnchorVisibleInViewport(rect: Rect, viewport: Size): Boolean {
+    if (rect.isEmpty || rect.width <= 0f || rect.height <= 0f) return false
+    if (viewport.width <= 0f || viewport.height <= 0f) return true
+    val clippedLeft = rect.left.coerceIn(0f, viewport.width)
+    val clippedRight = rect.right.coerceIn(0f, viewport.width)
+    val clippedTop = rect.top.coerceIn(0f, viewport.height)
+    val clippedBottom = rect.bottom.coerceIn(0f, viewport.height)
+    val visibleW = (clippedRight - clippedLeft).coerceAtLeast(0f)
+    val visibleH = (clippedBottom - clippedTop).coerceAtLeast(0f)
+    return visibleW >= rect.width * 0.25f && visibleH >= rect.height * 0.25f
+}
+
 /**
  * 不依赖实验性 SharedElement API 的苹果 TV 式海报放大/回落过渡控制器：
- * 按 `(slot, movieId)` 多槽位记录网格、续播 Hero、历史、收藏与详情锚点的真实图源与圆角，
- * 避免横版剧照与竖版海报互相覆盖，并在飞跃期间锁定已解码位图杜绝跨桶反复解码。
+ * 按 `(slot, movieId)` 多槽位记录网格、续播 Hero、精简续播条、历史、收藏与详情锚点的真实图源与圆角，
+ * 结合视口边界守卫彻底杜绝跨页离屏锚点劫持飞行轨迹，并在飞跃期间锁定已解码位图杜绝跨桶反复解码。
  */
 @Stable
 internal class HeroTransitionState {
     private val anchors = mutableStateMapOf<HeroAnchorKey, HeroAnchorSpec>()
     private var pendingSlot: String? = null
     private var lastOpenedSlot: String? = null
+    var viewportSize by mutableStateOf(Size.Zero)
+        private set
     var videoBounds by mutableStateOf<Rect?>(null)
         private set
     private var nextId = 0L
 
     var activeFlight by mutableStateOf<HeroPosterFlight?>(null)
         private set
+
+    fun updateViewportSize(size: Size) {
+        if (size.width > 0f && size.height > 0f) {
+            viewportSize = size
+        }
+    }
 
     fun selectNextSlot(slot: String) {
         pendingSlot = slot
@@ -91,11 +113,12 @@ internal class HeroTransitionState {
 
     fun anchorSpecFor(movieId: String, preferredSlot: String? = null): Pair<String, HeroAnchorSpec>? {
         if (preferredSlot != null) {
-            anchors[HeroAnchorKey(preferredSlot, movieId)]?.takeIf { !it.rect.isEmpty }?.let {
-                return preferredSlot to it
-            }
+            anchors[HeroAnchorKey(preferredSlot, movieId)]
+                ?.takeIf { isHeroAnchorVisibleInViewport(it.rect, viewportSize) }
+                ?.let { return preferredSlot to it }
         }
-        return anchors.entries.firstOrNull { it.key.movieId == movieId && !it.value.rect.isEmpty }
+        return anchors.entries
+            .firstOrNull { it.key.movieId == movieId && isHeroAnchorVisibleInViewport(it.value.rect, viewportSize) }
             ?.let { it.key.slot to it.value }
     }
 
@@ -207,7 +230,9 @@ internal fun HeroPosterOverlay(state: HeroTransitionState, modifier: Modifier = 
     val liveTarget = if (flight.opening) {
         state.videoBounds?.takeIf { !it.isEmpty } ?: flight.to
     } else {
-        state.anchorFor(flight.movieId, flight.slot)?.takeIf { !it.isEmpty } ?: flight.to
+        state.anchorFor(flight.movieId, flight.slot)
+            ?.takeIf { isHeroAnchorVisibleInViewport(it, state.viewportSize) }
+            ?: flight.to
     }
     val left = flight.from.left + (liveTarget.left - flight.from.left) * t
     val top = flight.from.top + (liveTarget.top - flight.from.top) * t

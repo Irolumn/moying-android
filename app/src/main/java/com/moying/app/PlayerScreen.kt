@@ -1225,7 +1225,7 @@ fun PlayerScreen(
     val cutoutTop = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
     val topInset = maxOf(statusBarTop, cutoutTop)
     val windowLayout = LocalWindowLayout.current
-    val splitLayout = !fullscreen && windowLayout.isLargeScreen && windowLayout.isLandscape
+    val splitLayout = !fullscreen && windowLayout.useSplitPlayerLayout
     val portraitBelowVideoDrawer = !fullscreen && !splitLayout
     val widePlayer = windowLayout.isWide
     val drawerPanelWidth = if (widePlayer) Theme.Layout.PlayerPanelWidthWide else Theme.Size.PlayerPanelWidth

@@ -187,9 +187,9 @@ internal fun OfflineCacheContent(
             }
         }
 
-        // 每部已缓存影片以一张完整的液态玻璃大卡呈现；宽屏下按两列编排，避免超宽拉条且不嵌套懒网格。
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val twoColumn = maxWidth >= 680.dp && groups.size > 1
+        // 每部已缓存影片以一张完整的液态玻璃大卡呈现；宽屏下统一按 LocalWindowLayout 断点双列编排，避免超宽拉条。
+        val twoColumn = LocalWindowLayout.current.useTwoColumnCards && groups.size > 1
+        Box(Modifier.fillMaxWidth()) {
             if (twoColumn) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
                     groups.chunked(2).forEach { pair ->

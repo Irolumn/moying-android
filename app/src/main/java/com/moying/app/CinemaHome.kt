@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -35,7 +36,13 @@ internal fun cinemaTint(source: String): Color {
 }
 
 @Composable
-internal fun CinemaSpotlight(films: List<Movie>, idle: Boolean, wide: Boolean, open: (Movie) -> Unit) {
+internal fun CinemaSpotlight(
+    films: List<Movie>,
+    idle: Boolean,
+    wide: Boolean,
+    heroState: HeroTransitionState? = null,
+    open: (Movie) -> Unit,
+) {
     if (films.isEmpty()) return
     val pager = rememberPagerState { films.size }
     val dragging by pager.interactionSource.collectIsDraggedAsState()
@@ -60,7 +67,15 @@ internal fun CinemaSpotlight(films: List<Movie>, idle: Boolean, wide: Boolean, o
         HorizontalPager(pager, Modifier.fillMaxSize(), key = { films[it].id }) { i ->
             val film = films[i]
             val full = film.backdrop.isNotBlank() && film.backdrop != film.poster
-            Box(Modifier.fillMaxSize().hapticClickable { open(film) }) {
+            val artwork = if (full) film.backdrop else film.poster
+            Box(
+                Modifier.fillMaxSize()
+                    .heroPosterAnchor(heroState, film.id, slot = "spotlight", artwork = artwork, cornerRadius = 28.dp)
+                    .hapticClickable {
+                        heroState?.selectNextSlot("spotlight")
+                        open(film)
+                    },
+            ) {
                 // 目录只给竖版封面时完整保留人物，不把竖图拉成横幅。
                 if (full) AssetImage(film.backdrop, film.title, Modifier.matchParentSize())
                 else AssetImage(film.poster, film.title, Modifier.align(Alignment.CenterEnd)
@@ -107,16 +122,32 @@ internal fun CinemaSpotlight(films: List<Movie>, idle: Boolean, wide: Boolean, o
 }
 
 @Composable
-internal fun CompactResume(movie: Movie, record: WatchHistory, open: () -> Unit) {
+internal fun CompactResume(
+    movie: Movie,
+    record: WatchHistory,
+    heroState: HeroTransitionState? = null,
+    open: () -> Unit,
+) {
     val shape = RoundedCornerShape(20.dp)
+    val thumbShape = RoundedCornerShape(10.dp)
     AmbientGlassSurface(
         shape = shape,
         style = CatalogGlassStyle.SCROLL,
-        modifier = Modifier.fillMaxWidth().hapticClickable(onClick = open),
+        modifier = Modifier.fillMaxWidth().hapticClickable {
+            heroState?.selectNextSlot("compact-resume")
+            open()
+        },
     ) {
         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            AssetImage(movie.poster, movie.title, Modifier.size(40.dp, 52.dp).clip(RoundedCornerShape(10.dp)))
+            Box(
+                Modifier.size(40.dp, 52.dp)
+                    .heroPosterAnchor(heroState, movie.id, slot = "compact-resume", artwork = movie.poster, cornerRadius = 10.dp)
+                    .graphicsLayer { alpha = if (heroState?.isHidingAnchor(movie.id, "compact-resume") == true) 0f else 1f }
+                    .clip(thumbShape),
+            ) {
+                AssetImage(movie.poster, movie.title, Modifier.fillMaxSize())
+            }
             Column(Modifier.weight(1f)) {
                 WallpaperText(movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = 1)
                 WallpaperText("继续观看 · ${episodeLabel(movie, record.episode)} · ${formatTime(record.positionMillis)}",

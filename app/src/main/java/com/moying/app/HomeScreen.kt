@@ -204,9 +204,8 @@ internal fun HomeScreen(
         }
     }) {
     val wideContent = windowLayout.isWide
-    val columnStep = if (wideContent) 168.dp else Theme.Layout.PosterColumnStep
-    val columns = (maxWidth.value / columnStep.value).toInt()
-        .coerceIn(Theme.Layout.PosterColumnsMin, Theme.Layout.PosterColumnsMax)
+    val sideBySideHero = windowLayout.useSideBySideHomeHero
+    val columns = windowLayout.posterColumnsFor(maxWidth.value)
     val horizontalPadding = if (wideContent) Theme.Space.XXLarge else Theme.Space.Page
     val gridGap = if (wideContent) Theme.Space.Large else Theme.Space.Medium
 
@@ -270,8 +269,8 @@ internal fun HomeScreen(
                         .filter { !feedbackSnapshot.isDismissed(it) && (it.poster.isNotBlank() || it.backdrop.isNotBlank()) }
                         .distinctBy { it.id }.take(5).toList() else emptyList()
                 val showRecentRow = recent.isNotEmpty() && showRecommendations && panels.active != HomePanel.SEARCH
-                if (wideContent && spotlight.isNotEmpty() && showRecentRow) {
-                    // 宽屏影院首页：将聚光灯与续播卡同排并列，首屏立刻呈现瀑布流海报而非堆叠 700dp 头图。
+                if (sideBySideHero && spotlight.isNotEmpty() && showRecentRow) {
+                    // 宽屏影院首页：将聚光灯与续播卡同排 1.6 : 1 并列，首屏立刻呈现瀑布流海报而非堆叠头图。
                     val (resumeMovie, resume) = recent.first()
                     val atTop by remember(state.gridState) {
                         derivedStateOf { state.gridState.firstVisibleItemIndex == 0 && state.gridState.firstVisibleItemScrollOffset < 250 }
@@ -282,8 +281,8 @@ internal fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Large),
                         verticalAlignment = Alignment.Top,
                     ) {
-                        Box(Modifier.weight(1.55f).fillMaxHeight()) {
-                            CinemaSpotlight(spotlight, atTop && !deferNewPosters, wideContent) { film ->
+                        Box(Modifier.weight(1.6f).fillMaxHeight()) {
+                            CinemaSpotlight(spotlight, atTop && !deferNewPosters, wideContent, heroState) { film ->
                                 inspect(film, historyByMovieId[film.id])
                             }
                         }
@@ -303,16 +302,16 @@ internal fun HomeScreen(
                     val atTop by remember(state.gridState) {
                         derivedStateOf { state.gridState.firstVisibleItemIndex == 0 && state.gridState.firstVisibleItemScrollOffset < 250 }
                     }
-                    CinemaSpotlight(spotlight, atTop && !deferNewPosters, wideContent) { film ->
+                    CinemaSpotlight(spotlight, atTop && !deferNewPosters, wideContent, heroState) { film ->
                         inspect(film, historyByMovieId[film.id])
                     }
                 }
                 if (showRecentRow) {
                     val (resumeMovie, resume) = recent.first()
                     Spacer(Modifier.height(Theme.Space.Page))
-                    if (spotlight.isNotEmpty() && !wideContent) {
-                        CompactResume(resumeMovie, resume) { onOpenMovie(resumeMovie, resume) }
-                    } else if (wideContent) {
+                    if (spotlight.isNotEmpty() && !sideBySideHero) {
+                        CompactResume(resumeMovie, resume, heroState) { onOpenMovie(resumeMovie, resume) }
+                    } else if (sideBySideHero) {
                         // 平板宽屏双栏影院续播区：固定 236dp 电影横幅高度，不再按 2.1:1 拉伸吞掉整屏，右侧常驻最近观看。
                         val heroHeight = 236.dp
                         if (recent.size > 1) {
@@ -340,7 +339,10 @@ internal fun HomeScreen(
                                             Row(
                                                 Modifier.fillMaxWidth().weight(1f, fill = false)
                                                     .clip(RoundedCornerShape(14.dp))
-                                                    .hapticClickable { onOpenMovie(movie, record) }
+                                                    .hapticClickable {
+                                                        heroState?.selectNextSlot("recent-list")
+                                                        onOpenMovie(movie, record)
+                                                    }
                                                     .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
                                                 horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -350,6 +352,8 @@ internal fun HomeScreen(
                                                         movie.poster,
                                                         movie.title,
                                                         Modifier.width(36.dp).aspectRatio(Theme.Size.CoverAspect)
+                                                            .heroPosterAnchor(heroState, movie.id, slot = "recent-list", artwork = movie.poster, cornerRadius = Theme.Radius.Poster)
+                                                            .graphicsLayer { alpha = if (heroState?.isHidingAnchor(movie.id, "recent-list") == true) 0f else 1f }
                                                             .clip(RoundedCornerShape(Theme.Radius.Poster)),
                                                         loadingDeferred = deferNewPosters,
                                                     )
@@ -381,8 +385,9 @@ internal fun HomeScreen(
                             )
                         }
                     } else {
+                        // 手机与窄折叠屏：折叠屏限高 224dp 防止撑出巨型卡片，手机多剧使用 HorizontalPager Peek 横滑切换。
+                        val boundedHeroHeight = if (wideContent) 224.dp else null
                         if (recent.size > 1) {
-                            // 手机端多剧横滑续播轮播（HorizontalPager Peek）：右侧自然露出下一部在追剧边缘，一滑直切续播。
                             val resumePager = rememberPagerState(pageCount = { recent.size })
                             HorizontalPager(
                                 state = resumePager,
@@ -399,6 +404,7 @@ internal fun HomeScreen(
                                     heroState = heroState,
                                     pagerBadge = "${idx + 1}/${recent.size}",
                                     onOpen = { onOpenMovie(itemMovie, itemRecord) },
+                                    fixedHeight = boundedHeroHeight,
                                 )
                             }
                         } else {
@@ -408,6 +414,7 @@ internal fun HomeScreen(
                                 loadingDeferred = deferNewPosters,
                                 heroState = heroState,
                                 onOpen = { onOpenMovie(resumeMovie, resume) },
+                                fixedHeight = boundedHeroHeight,
                             )
                         }
                     }
