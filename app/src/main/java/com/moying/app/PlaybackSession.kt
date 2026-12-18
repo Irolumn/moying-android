@@ -69,6 +69,7 @@ class PlaybackSession private constructor(context: Context) {
     private var foregroundOwner by mutableStateOf<Any?>(null)
     private var visibleOwner: Any? = null
     private var visibleMovieId: String? = null
+    private var miniPlayerOwner: Any? = null
     private var active = false
     private var resumeRequested = false
     private var suppressedHistoryKey: String? = null
@@ -92,11 +93,33 @@ class PlaybackSession private constructor(context: Context) {
 
     /** 输入：播放页身份、影片及可见性；输出：页面销毁不释放已准备的媒体实例。 */
     fun setVisible(owner: Any, movieId: String, visible: Boolean) {
-        if (visible) { visibleOwner = owner; visibleMovieId = movieId }
-        else if (visibleOwner === owner && visibleMovieId == movieId) {
-            visibleOwner = null; visibleMovieId = null
+        if (visible) {
+            visibleOwner = owner
+            visibleMovieId = movieId
+            if (miniPlayerOwner === owner) miniPlayerOwner = null
+        } else if (visibleOwner === owner && visibleMovieId == movieId) {
+            visibleOwner = null
+            visibleMovieId = null
         } else return
         updateActivity()
+    }
+
+    /** 迷你播控胶囊在首页/片库页内联续播或暂停（退到后台时随 foregroundOwner 置空自动暂停）。 */
+    fun setMiniPlayerActive(owner: Any, playing: Boolean) {
+        if (playing) {
+            if (selection?.url.isNullOrBlank()) return
+            miniPlayerOwner = owner
+            resumeRequested = true
+            updateActivity()
+            if (active) controller.play()
+        } else {
+            controller.pause()
+            resumeRequested = false
+            if (miniPlayerOwner === owner) {
+                miniPlayerOwner = null
+                updateActivity()
+            }
+        }
     }
 
     /** 原子交接前台宿主与可见影片（例如主界面 <-> 悬浮小窗），交接瞬间不误触发暂停。 */
@@ -113,6 +136,7 @@ class PlaybackSession private constructor(context: Context) {
         var changed = false
         if (hostOwner === owner) { foregroundOwner = null; changed = true }
         if (visibleOwner === owner) { visibleOwner = null; visibleMovieId = null; changed = true }
+        if (miniPlayerOwner === owner) { miniPlayerOwner = null; changed = true }
         if (changed) updateActivity()
     }
 
@@ -121,6 +145,7 @@ class PlaybackSession private constructor(context: Context) {
         if (hostOwner !== owner) return
         foregroundOwner = null
         if (visibleOwner === owner) { visibleOwner = null; visibleMovieId = null }
+        if (miniPlayerOwner === owner) miniPlayerOwner = null
         updateActivity()
         controller.detachSurface()
         hostOwner = null
@@ -200,7 +225,12 @@ class PlaybackSession private constructor(context: Context) {
         }
     }
 
-    private fun desiredActive() = foregroundOwner != null && foregroundOwner === visibleOwner && visibleMovieId == selection?.movieId
+    private fun desiredActive(): Boolean {
+        val fg = foregroundOwner ?: return false
+        val pageVisible = fg === visibleOwner && visibleMovieId == selection?.movieId
+        val miniPlaying = fg === miniPlayerOwner && selection?.url?.isNotBlank() == true
+        return pageVisible || miniPlaying
+    }
 
     /** 输入：宿主与页面可见性；输出：重复离页不会把第一次保存的播放意愿覆盖成暂停。 */
     private fun updateActivity() {

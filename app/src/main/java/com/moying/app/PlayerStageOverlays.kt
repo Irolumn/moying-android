@@ -155,9 +155,11 @@ internal fun BoxScope.PlayerTopStageBadges(
     reducedMotion: Boolean,
     onOpenCastPanel: () -> Unit,
     onBack: (() -> Unit)? = null,
+    videoPlaying: Boolean = true,
 ) {
-    // 竖屏画面左上角液态玻璃返回圆钮：点击画面呼出控制条时显现，提供清晰直观的退出路径。
-    val showPortraitBack = !fullscreen && active && !pipMode && playbackControlsVisible && !heroOpeningActive && onBack != null
+    // 竖屏画面左上角液态玻璃返回圆钮：点击画面、缓冲加载、暂停或出错时清晰显现；顺畅播片收起控件后自动隐去，不挡画面。
+    val showPortraitBack = !fullscreen && active && !pipMode && !heroOpeningActive && onBack != null &&
+        (playbackControlsVisible || !videoPlaying)
     AnimatedVisibility(
         visible = showPortraitBack,
         modifier = Modifier.align(Alignment.TopStart).padding(Theme.Space.Medium),

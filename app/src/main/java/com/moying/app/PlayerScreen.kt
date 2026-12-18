@@ -1816,6 +1816,7 @@ fun PlayerScreen(
                 reducedMotion = reducedMotion,
                 onOpenCastPanel = { togglePanel(CastPanel) },
                 onBack = onBack,
+                videoPlaying = controller.isPlaying,
             )
             val showCenterPausePlay = active && !locked && !controller.playbackRequested && !controller.isBuffering &&
                 !resolving && error == null && currentUrl.isNotBlank() && panel == null &&

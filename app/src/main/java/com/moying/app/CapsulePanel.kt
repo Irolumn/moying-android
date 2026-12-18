@@ -358,7 +358,7 @@ internal fun CapsulePanelHost(
             val targetWidth = width.coerceAtMost(Theme.PanelMotion.MaxWidth.roundToPx()).coerceAtLeast(1)
             val targetX = (width - targetWidth) / 2f
             val barHeight = touch.coerceAtMost(height.toFloat())
-            val barY = (anchor.center.y - barHeight / 2f).coerceIn(0f, height - barHeight)
+            val barY = resolveSearchBarTopPx(anchor.center.y, barHeight, height.toFloat(), Theme.Space.Small.toPx())
             val gap = Theme.Space.Small.toPx()
             val below = anchor.bottom + 18.dp.toPx()
             val centered = widePanel

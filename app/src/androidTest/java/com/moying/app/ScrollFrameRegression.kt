@@ -63,7 +63,7 @@ internal object ScrollFrameRegression {
         }
         fun navigate(page: Int) {
             val nav = main { host.nav }
-            val x = nav.left + nav.width * (if (page == 2) .78f else .22f)
+            val x = nav.left + nav.width * (if (page == Theme.PagerMotion.HistoryPage) .74f else .26f)
             val y = nav.top + 31f * density
             val start = SystemClock.uptimeMillis()
             pointer(start, MotionEvent.ACTION_DOWN, x, y)
@@ -126,9 +126,9 @@ internal object ScrollFrameRegression {
         try {
             ready(0)
             drag("homeSlow")
-            navigate(2)
+            navigate(Theme.PagerMotion.HistoryPage)
             drag("historySlow")
-            navigate(0)
+            navigate(Theme.PagerMotion.HomePage)
             drag("homeAfterTab")
             main { host.styleChanged = true }
             ready(0)

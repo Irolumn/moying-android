@@ -35,7 +35,7 @@ internal fun rememberHorizontalPageConnection(pager: PagerState): NestedScrollCo
     return remember(connection) { HorizontalPageConnection(connection) }
 }
 
-/** 底栏与三页只共用这一份连续位置；不把离屏预览当成正在播放的页面。 */
+/** 底栏与主浏览双页（首页｜片库）共用同一份连续位置，点击与拖拽行为完全统一。 */
 @Stable
 internal class ScreenPagerState(val pager: PagerState, private val scope: CoroutineScope) {
     val position: State<Float> = derivedStateOf { pager.currentPage + pager.currentPageOffsetFraction }
@@ -92,7 +92,7 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
     }
     fun navigateTo(page: Int) = settleTo(page, Theme.Size.EmptyFraction)
 
-    // 跨过播放页直达列表页（首页↔片库）时不唤醒中间播放页画布。
+    /** 无动画直达指定主浏览页（用于深链或返回恢复列表位置）。 */
     fun showListPage(page: Int) = settleTo(page, Theme.Size.EmptyFraction, animate = false)
 
     private fun settleTo(page: Int, velocity: Float, animate: Boolean = true) {

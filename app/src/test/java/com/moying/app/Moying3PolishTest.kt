@@ -253,4 +253,59 @@ class Moying3PolishTest {
         assertEquals(movie.poster, fallbackClose.poster)
         assertEquals(18.dp, fallbackClose.toRadius)
     }
+
+    @Test
+    fun flagshipTwoTabArchitectureMiniPlayerAndSearchDockGeometry() {
+        // 1. 底部导航精简为 2 页浏览结构（首页 | 片库），播放舞台独立解耦
+        assertEquals(listOf("首页", "片库"), Theme.PagerMotion.PageNames)
+        assertEquals(2, Theme.PagerMotion.PageCount)
+        assertEquals(0, Theme.PagerMotion.HomePage)
+        assertEquals(1, Theme.PagerMotion.HistoryPage)
+
+        // 2. 迷你播控胶囊可见性门控
+        assertTrue(
+            shouldShowMiniPlayer(
+                playerOpen = false,
+                fullscreen = false,
+                inPipMode = false,
+                imeVisible = false,
+                dismissed = false,
+                hasActiveSession = true,
+            ),
+        )
+        assertFalse(shouldShowMiniPlayer(playerOpen = true, fullscreen = false, inPipMode = false, imeVisible = false, dismissed = false, hasActiveSession = true))
+        assertFalse(shouldShowMiniPlayer(playerOpen = false, fullscreen = true, inPipMode = false, imeVisible = false, dismissed = false, hasActiveSession = true))
+        assertFalse(shouldShowMiniPlayer(playerOpen = false, fullscreen = false, inPipMode = true, imeVisible = false, dismissed = false, hasActiveSession = true))
+        assertFalse(shouldShowMiniPlayer(playerOpen = false, fullscreen = false, inPipMode = false, imeVisible = true, dismissed = false, hasActiveSession = true))
+        assertFalse(shouldShowMiniPlayer(playerOpen = false, fullscreen = false, inPipMode = false, imeVisible = false, dismissed = true, hasActiveSession = true))
+        assertFalse(shouldShowMiniPlayer(playerOpen = false, fullscreen = false, inPipMode = false, imeVisible = false, dismissed = false, hasActiveSession = false))
+
+        // 3. 首页/片库底部留白在迷你播控出现时精确追加安全距（手机底栏与平板侧轨均适配）
+        val phoneWithoutMini = resolveBottomDockPaddingDp(showTabletRail = false, navBarBottomDp = 24f, navigationContentPaddingDp = 112f, miniPlayerVisible = false)
+        val phoneWithMini = resolveBottomDockPaddingDp(showTabletRail = false, navBarBottomDp = 24f, navigationContentPaddingDp = 112f, miniPlayerVisible = true)
+        assertEquals(112f, phoneWithoutMini, 0.1f)
+        assertEquals(112f + MiniPlayerCapsuleHeight.value + MiniPlayerDockGap.value, phoneWithMini, 0.1f)
+
+        val tabletWithoutMini = resolveBottomDockPaddingDp(showTabletRail = true, navBarBottomDp = 20f, navigationContentPaddingDp = 112f, miniPlayerVisible = false)
+        val tabletWithMini = resolveBottomDockPaddingDp(showTabletRail = true, navBarBottomDp = 20f, navigationContentPaddingDp = 112f, miniPlayerVisible = true)
+        assertEquals(36f, tabletWithoutMini, 0.1f)
+        assertEquals(36f + MiniPlayerCapsuleHeight.value + MiniPlayerDockGap.value, tabletWithMini, 0.1f)
+
+        // 4. 从底栏右侧悬浮搜索圆钮触发搜索时，搜索条目标纵坐标自动上移至顶部安全区（避让软键盘）；从顶栏触发则贴近锚点
+        val fromBottomSearchCircle = resolveSearchBarTopPx(
+            anchorCenterY = 2180f,
+            barHeight = 140f,
+            containerHeight = 2400f,
+            topMarginPx = 24f,
+        )
+        assertEquals(24f, fromBottomSearchCircle, 0.1f)
+
+        val fromTopToolbar = resolveSearchBarTopPx(
+            anchorCenterY = 180f,
+            barHeight = 140f,
+            containerHeight = 2400f,
+            topMarginPx = 24f,
+        )
+        assertEquals(110f, fromTopToolbar, 0.1f)
+    }
 }

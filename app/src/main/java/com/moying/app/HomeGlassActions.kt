@@ -23,7 +23,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.toSize
 
-private val headerActions = listOf(HomePanel.SOURCES, HomePanel.SEARCH, HomePanel.APPEARANCE)
+private val headerActions = listOf(HomePanel.SOURCES, HomePanel.APPEARANCE)
 
 /** Share only the optical layer. Each button retains its original input, semantics and panel anchor. */
 @Composable
@@ -49,8 +49,8 @@ internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String, sou
 
     val density = LocalDensity.current.density
     val tuning = LocalGlassTuning.current
-    val bounds = remember { mutableStateListOf(Rect.Zero, Rect.Zero, Rect.Zero) }
-    val touches = listOf(rememberGlassTouchInteraction(), rememberGlassTouchInteraction(), rememberGlassTouchInteraction())
+    val bounds = remember { mutableStateListOf(Rect.Zero, Rect.Zero) }
+    val touches = listOf(rememberGlassTouchInteraction(), rememberGlassTouchInteraction())
     val geometry = remember { LiquidMorphGeometry(buttonRow = true) }
     Box {
         LiquidMorphGlassSurface(
@@ -66,15 +66,14 @@ internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String, sou
                     return rect.inflate(pressure * 2.4f * density)
                 }
                 val left = amount(0)
-                val middle = amount(1)
-                val right = amount(2)
+                val right = amount(1)
                 geometry.anchorLocal = capsule(0, left)
-                geometry.panelLocal = capsule(1, middle)
-                geometry.thirdLocal = capsule(2, right)
+                geometry.panelLocal = capsule(1, right)
+                geometry.thirdLocal = Rect.Zero
                 geometry.anchorRadiusPx = geometry.anchorLocal.height * .5f
                 geometry.panelRadiusPx = geometry.panelLocal.height * .5f
-                geometry.overlapFilletPx = maxOf(left, middle) * 16f * density
-                geometry.thirdFilletPx = maxOf(middle, right) * 16f * density
+                geometry.overlapFilletPx = maxOf(left, right) * 16f * density
+                geometry.thirdFilletPx = 0f
                 geometry.active = true
             },
         )

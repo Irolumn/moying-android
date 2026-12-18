@@ -55,7 +55,7 @@ class DebugScrollActivity : ComponentActivity() {
             val state = rememberHomeState(catalog)
             val library = rememberLazyGridState()
             val panels = rememberCapsulePanelState()
-            val pager = rememberPagerState { 3 }
+            val pager = rememberPagerState { Theme.PagerMotion.PageCount }
             val navigation = rememberScreenPagerState(pager)
             val selected = Theme.PagerMotion.PageNames[navigation.targetPage]
             val scroll = rememberScrollNavigationState(true, selected)
@@ -64,7 +64,7 @@ class DebugScrollActivity : ComponentActivity() {
             val tuning = remember(styleChanged) {
                 mutableStateOf(if (styleChanged) GlassTuning(blur = .05f, transparency = .94f) else GlassTuning())
             }
-            val visible = if (navigation.committedPage == 2) library else state.gridState
+            val visible = if (navigation.committedPage == Theme.PagerMotion.HistoryPage) library else state.gridState
             SideEffect {
                 grid = visible
                 activePage = navigation.activePage
@@ -88,8 +88,8 @@ class DebugScrollActivity : ComponentActivity() {
                         ) { index ->
                             CompositionLocalProvider(LocalPageActive provides (navigation.activePage == index)) {
                                 when (index) {
-                                    0 -> HomeScreen(catalog, state, { _, _ -> }, panels, tuning, tuning, bottomPadding = 100.dp)
-                                    2 -> HistoryScreen(
+                                    Theme.PagerMotion.HomePage -> HomeScreen(catalog, state, { _, _ -> }, panels, tuning, tuning, bottomPadding = 100.dp)
+                                    Theme.PagerMotion.HistoryPage -> HistoryScreen(
                                         catalog, { _, _ -> }, bottomPadding = 100.dp, listState = library,
                                         sectionPager = rememberPagerState { 3 },
                                         favoritesGridState = rememberLazyGridState(), offlineGridState = rememberLazyGridState(),

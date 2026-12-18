@@ -31,6 +31,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -54,11 +56,13 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
@@ -425,13 +429,13 @@ class MainActivity : ComponentActivity() {
             val screenW = with(density) { configuration.screenWidthDp.dp.toPx() }
             val screenH = with(density) { configuration.screenHeightDp.dp.toPx() }
             if (windowLayout.useTabletSideRail) {
-                val railStart = with(density) { (96.dp + Theme.Space.Large).toPx() }
-                val contentW = (screenW - railStart - with(density) { Theme.Space.Medium.toPx() }).coerceAtLeast(1f)
+                val stageStart = with(density) { Theme.Space.Large.toPx() }
+                val contentW = (screenW - stageStart - with(density) { Theme.Space.Medium.toPx() }).coerceAtLeast(1f)
                 val paneW = contentW * Theme.Layout.PlayerSplitMainWeight /
                     (Theme.Layout.PlayerSplitMainWeight + Theme.Layout.PlayerSplitSideWeight)
                 val stageH = (paneW / Theme.Size.VideoAspect).coerceAtMost((screenH - stageTopPx) * 0.68f)
                 val stageW = stageH * Theme.Size.VideoAspect
-                val left = railStart + (paneW - stageW) * 0.5f
+                val left = stageStart + (paneW - stageW) * 0.5f
                 val top = stageTopPx + ((screenH - stageTopPx - stageH) * 0.42f).coerceAtLeast(0f)
                 Rect(left, top, left + stageW, top + stageH)
             } else {
@@ -537,7 +541,10 @@ class MainActivity : ComponentActivity() {
         }
         val pager = rememberPagerState(pageCount = { Theme.PagerMotion.PageCount })
         val pageNavigation = rememberScreenPagerState(pager)
-        val needReport = watchReportVisible || pageNavigation.activePage == Theme.PagerMotion.HistoryPage
+        var playerOpen by rememberSaveable { mutableStateOf(false) }
+        var hasEnteredPlayer by rememberSaveable { mutableStateOf(false) }
+        var miniPlayerDismissed by rememberSaveable { mutableStateOf(false) }
+        val needReport = watchReportVisible || (!playerOpen && pageNavigation.activePage == Theme.PagerMotion.HistoryPage)
         val watchReport by produceState<WatchReport?>(null, needReport, if (needReport) watchStatsStore.revision else -1) {
             if (needReport) {
                 value = withContext(Dispatchers.Default) { watchStatsStore.buildReport(repository = repository) }
@@ -549,19 +556,7 @@ class MainActivity : ComponentActivity() {
         var historyReturnOffset by rememberSaveable { mutableIntStateOf(0) }
         var historyReturnOrder by remember { mutableStateOf<List<String>?>(null) }
         val screen = Theme.PagerMotion.PageNames[pageNavigation.targetPage]
-        val playerActive = pageNavigation.activePage == Theme.PagerMotion.PlayerPage
-        val playerSurfaceVisible = remember(pageNavigation) {
-            derivedStateOf(structuralEqualityPolicy()) {
-                val playerPage = Theme.PagerMotion.PlayerPage
-                // 仅在播放页落位后或从播放页滑出前半程挂载 SurfaceView，避免切入播放页中途同步打洞重建画布拖慢平板滑页。
-                if (!pageNavigation.navDragging && !pageNavigation.isTransitioning) {
-                    pageNavigation.committedPage == playerPage
-                } else {
-                    pageNavigation.committedPage == playerPage &&
-                        kotlin.math.abs(pageNavigation.position.value - playerPage) < .45f
-                }
-            }
-        }
+        val playerActive = playerOpen
         LaunchedEffect(configuration.orientation, configuration.screenWidthDp) {
             pageNavigation.restorePosition()
         }
@@ -631,6 +626,70 @@ class MainActivity : ComponentActivity() {
         }
         val fullscreen = playerActive && (immersive || inPipMode || (autoLandscapeFullscreen && !suppressAutoLandscape))
         val movie = (if (offlineMode) offlineCache.movieFor(movieId) else null) ?: repository.getMovie(movieId) ?: firstMovie
+        val retainedSelection = playbackSession.selection
+        val miniMovie = remember(retainedSelection?.movieId, movieId, offlineMode, hasEnteredPlayer, repository.history.size) {
+            val targetId = retainedSelection?.movieId
+                ?: movieId.takeIf { hasEnteredPlayer && it.isNotBlank() }
+                ?: return@remember null
+            (if (offlineMode) offlineCache.movieFor(targetId) else null)
+                ?: repository.getMovie(targetId)
+                ?: offlineCache.movieFor(targetId)
+        }
+        val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val miniPlayerVisible = shouldShowMiniPlayer(
+            playerOpen = playerOpen,
+            fullscreen = fullscreen,
+            inPipMode = inPipMode,
+            imeVisible = imeVisible,
+            dismissed = miniPlayerDismissed,
+            hasActiveSession = miniMovie != null && (retainedSelection != null || hasEnteredPlayer),
+        )
+        val miniEpisodeNumber = retainedSelection?.episode
+            ?: repository.history.firstOrNull { it.movieId == miniMovie?.id }?.episode
+            ?: initialEpisode
+        val miniEpisodeLabel = miniMovie?.let { episodeLabel(it, miniEpisodeNumber) }.orEmpty()
+        var miniPositionMillis by remember(miniMovie?.id, miniEpisodeNumber) {
+            mutableLongStateOf(
+                retainedSelection?.let {
+                    controller.getPosition().takeIf { pos -> pos > Playback.Start } ?: playbackSession.confirmedPositionMillis
+                }
+                    ?: repository.history.firstOrNull { it.movieId == miniMovie?.id }?.positionMillis
+                    ?: initialPosition,
+            )
+        }
+        var miniDurationMillis by remember(miniMovie?.id, miniEpisodeNumber) {
+            mutableLongStateOf(
+                controller.getDuration().takeIf { retainedSelection != null && it > Playback.Start }
+                    ?: repository.history.firstOrNull { it.movieId == miniMovie?.id }?.durationMillis?.takeIf { it > Playback.Start }
+                    ?: miniMovie?.durationMillis?.coerceAtLeast(Playback.Start)
+                    ?: Playback.Start,
+            )
+        }
+        LaunchedEffect(miniPlayerVisible, controller.isPlaying, retainedSelection?.key, miniMovie?.id) {
+            if (!miniPlayerVisible) return@LaunchedEffect
+            fun syncMiniProgress() {
+                val sel = playbackSession.selection
+                if (sel != null && sel.movieId == miniMovie?.id) {
+                    val pos = controller.getPosition().coerceAtLeast(Playback.Start)
+                    miniPositionMillis = if (pos > Playback.Start || playbackSession.confirmedPositionMillis == Playback.Start) {
+                        pos
+                    } else {
+                        playbackSession.confirmedPositionMillis
+                    }
+                    controller.getDuration().takeIf { it > Playback.Start }?.let { miniDurationMillis = it }
+                } else {
+                    repository.history.firstOrNull { it.movieId == miniMovie?.id }?.let { rec ->
+                        miniPositionMillis = rec.positionMillis
+                        if (rec.durationMillis > Playback.Start) miniDurationMillis = rec.durationMillis
+                    }
+                }
+            }
+            syncMiniProgress()
+            while (controller.isPlaying) {
+                delay(1_000L)
+                syncMiniProgress()
+            }
+        }
 
         // 动态影院主题：从当前观看（或最近观看）影片海报提取低开销氛围主色。
         val seedPoster = movie?.poster?.takeIf { it.isNotBlank() }
@@ -685,7 +744,7 @@ class MainActivity : ComponentActivity() {
             LibrarySection.FAVORITES -> favoritesGridState
             LibrarySection.OFFLINE -> offlineGridState
         }
-        val scrollNavigation = rememberScrollNavigationState(!fullscreen && !inPipMode, screen)
+        val scrollNavigation = rememberScrollNavigationState(!fullscreen && !inPipMode && !playerOpen, screen)
         val glassLight = rememberGlassLight(
             followTilt = appearance.glassFollowsTilt && !fullscreen && !inPipMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
             fixedAngle = appearance.glassLightAngle,
@@ -696,13 +755,20 @@ class MainActivity : ComponentActivity() {
         val navigationGlassEnabled = appearance.navigationGlassEnabled
         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val navigationContentPadding = Theme.Size.NavHeight + Theme.Space.Large + Theme.NavGlass.TetherUp + navBarBottom
-        val showTabletRail = windowLayout.useTabletSideRail && !fullscreen && !inPipMode
-        val pageBottomPadding = if (showTabletRail) navBarBottom + Theme.Space.Large else navigationContentPadding
-        // 平板端平时免录整屏 PageBackdrop 省带宽；开启底栏玻璃或展开顶栏浮层面板时启用，确保面板变形实时折射首页海报。
+        val showTabletRail = windowLayout.useTabletSideRail && !fullscreen && !inPipMode && !playerOpen
+        val pageBottomPadding = resolveBottomDockPaddingDp(
+            showTabletRail = showTabletRail,
+            navBarBottomDp = navBarBottom.value,
+            navigationContentPaddingDp = navigationContentPadding.value,
+            miniPlayerVisible = miniPlayerVisible,
+        ).dp
+        val playerBottomPadding = navBarBottom + Theme.Space.Large
+        // 播放页已独立为全屏沉浸舞台，观影期间无需录制首页/片库 PageBackdrop 节省 GPU 带宽；浏览态为底栏/搜钮/迷你播控/顶栏面板提供实时折射。
         val pageBackdrop = rememberPageBackdrop(
-            enabled = !fullscreen && !inPipMode && ((navigationGlassEnabled && !showTabletRail) || panels.presented != null),
+            enabled = !fullscreen && !inPipMode && !playerOpen &&
+                ((navigationGlassEnabled && !showTabletRail) || panels.presented != null || miniPlayerVisible),
             page = screen,
-            shareRenderedPage = pageNavigation.activePage != Theme.PagerMotion.PlayerPage,
+            shareRenderedPage = !playerOpen,
         )
         val ambientBackdrop = rememberAmbientBackdrop()
         val solidFlatBackground = background == AppBackgroundStyle.SOLID && !timeTheme && !cinemaTheme && stylePack.ambientMotif == AmbientMotif.NONE
@@ -766,8 +832,8 @@ class MainActivity : ComponentActivity() {
         }
 
         fun rememberPlayerOrigin() {
+            if (playerOpen) return
             val origin = pageNavigation.committedPage
-            if (origin == Theme.PagerMotion.PlayerPage) return
             playerReturnPage = origin
             playerReturnPanel = panels.active
             if (origin == Theme.PagerMotion.HistoryPage) {
@@ -790,17 +856,20 @@ class MainActivity : ComponentActivity() {
             panels.dismiss()
             focusManager.clearFocus()
             keyboard?.hide()
-            if (!playerActive || movieId != selected.id) playbackRequestId++
+            if (!playerOpen || movieId != selected.id || offlineMode) playbackRequestId++
             offlineMode = false
             movieId = selected.id
             initialEpisode = history?.episode ?: Playback.FirstEpisode
             initialRouteId = history?.routeId
             initialPosition = history?.positionMillis ?: Playback.Start
+            hasEnteredPlayer = true
+            miniPlayerDismissed = false
             val heroFallback = estimatedVideoStageRect
             val heroStageRadius = if (windowLayout.useTabletSideRail) 20.dp else 0.dp
-            val launchedHero = !playerActive && heroTransition.launchOpen(selected, heroFallback, reducedMotion, targetCornerRadius = heroStageRadius)
-            if (launchedHero) pageNavigation.showListPage(Theme.PagerMotion.PlayerPage)
-            else pageNavigation.navigateTo(Theme.PagerMotion.PlayerPage)
+            if (!playerOpen) {
+                heroTransition.launchOpen(selected, heroFallback, reducedMotion, targetCornerRadius = heroStageRadius)
+            }
+            playerOpen = true
         }
 
         fun openOfflineEpisode(targetMovieId: String, targetRouteId: String, targetEpisode: Int) {
@@ -810,14 +879,16 @@ class MainActivity : ComponentActivity() {
             panels.dismiss()
             focusManager.clearFocus()
             keyboard?.hide()
-            if (!playerActive || movieId != targetMovieId) playbackRequestId++
+            if (!playerOpen || movieId != targetMovieId || !offlineMode || offlineRouteId != targetRouteId) playbackRequestId++
             offlineMode = true
             offlineRouteId = targetRouteId
             initialRouteId = targetRouteId
             movieId = targetMovieId
             initialEpisode = targetEpisode
             initialPosition = record?.positionMillis ?: Playback.Start
-            pageNavigation.navigateTo(Theme.PagerMotion.PlayerPage)
+            hasEnteredPlayer = true
+            miniPlayerDismissed = false
+            playerOpen = true
         }
 
         fun preparePlayerPage() {
@@ -827,7 +898,6 @@ class MainActivity : ComponentActivity() {
                 playbackSession.selection, controller.getPosition(), repository.history,
                 repository::getMovie, offlineCache::movieFor, offlineCache::routesFor, repository.fallbackMovie,
             ) ?: return
-            // 仅在影片或离线线路实际变更时才重置播放页组合键，保留 HorizontalPager 预组合好的 PlayerScreen，切入零重建卡顿。
             if (movieId != target.movie.id || offlineMode != target.offline ||
                 (target.offline && offlineRouteId != target.offlineRouteId)) playbackRequestId++
             offlineMode = target.offline
@@ -838,10 +908,22 @@ class MainActivity : ComponentActivity() {
             initialPosition = target.positionMillis
         }
 
+        fun openFromMiniPlayer() {
+            panels.dismiss()
+            focusManager.clearFocus()
+            keyboard?.hide()
+            preparePlayerPage()
+            hasEnteredPlayer = true
+            miniPlayerDismissed = false
+            playerOpen = true
+        }
+
         fun navigateToPage(index: Int) {
+            val target = index.coerceIn(Theme.PagerMotion.HomePage, Theme.PagerMotion.HistoryPage)
+            if (playerOpen) playerOpen = false
             // 再次点击当前底栏页签：平滑滚回顶部；首页已在顶部则直接刷新片单。
-            if (pageNavigation.activePage == index) {
-                when (index) {
+            if (pageNavigation.activePage == target) {
+                when (target) {
                     Theme.PagerMotion.HomePage -> {
                         if (homeState.gridState.firstVisibleItemIndex > 0 || homeState.gridState.firstVisibleItemScrollOffset > 0) {
                             scope.launch { homeState.gridState.animateScrollToItem(0) }
@@ -857,27 +939,18 @@ class MainActivity : ComponentActivity() {
                 }
                 return
             }
-            val currentOrigin = pageNavigation.targetPage
-            if (index == Theme.PagerMotion.PlayerPage) {
-                preparePlayerPage()
-                pageNavigation.navigateTo(index)
-            } else {
-                historyReturnOrder = null
-                // 与播放页相邻的切出（播放→首页 / 播放→片库）走连续滑动；首页↔片库跨页直达跳过中间播放页。
-                if (kotlin.math.abs(index - currentOrigin) == 1) {
-                    pageNavigation.navigateTo(index)
-                } else {
-                    pageNavigation.showListPage(index)
-                }
-            }
+            historyReturnOrder = null
+            pageNavigation.navigateTo(target)
         }
 
         LaunchedEffect(openPlayerOnResume) {
             if (openPlayerOnResume) {
                 openPlayerOnResume = false
-                if (pageNavigation.committedPage != Theme.PagerMotion.PlayerPage) {
+                if (!playerOpen) {
                     preparePlayerPage()
-                    pageNavigation.showListPage(Theme.PagerMotion.PlayerPage)
+                    hasEnteredPlayer = true
+                    miniPlayerDismissed = false
+                    playerOpen = true
                 }
             }
         }
@@ -946,6 +1019,8 @@ class MainActivity : ComponentActivity() {
         }
 
         fun leavePlayerPage() {
+            playbackSession.saveProgress(repository)
+            if (fullscreen) exitPlayerFullscreen()
             movie?.let {
                 heroTransition.launchClose(
                     it,
@@ -953,6 +1028,8 @@ class MainActivity : ComponentActivity() {
                     sourceCornerRadius = if (windowLayout.useTabletSideRail) 20.dp else 0.dp,
                 )
             }
+            playerOpen = false
+            miniPlayerDismissed = false
             if (playerReturnPage == Theme.PagerMotion.HistoryPage) {
                 historyGridState.requestScrollToItem(historyReturnIndex, historyReturnOffset)
             }
@@ -965,7 +1042,7 @@ class MainActivity : ComponentActivity() {
         BackHandler(enabled = !inPipMode) {
             if (fullscreen) {
                 exitPlayerFullscreen()
-            } else if (pageNavigation.committedPage == Theme.PagerMotion.PlayerPage || pager.targetPage == Theme.PagerMotion.PlayerPage) {
+            } else if (playerOpen) {
                 leavePlayerPage()
             } else if (pageNavigation.isTransitioning || screen != "首页") {
                 historyReturnOrder = null
@@ -996,7 +1073,7 @@ class MainActivity : ComponentActivity() {
             LocalConfirmDialogHost provides confirmDialogHost) {
         Box(Modifier.fillMaxSize().background(windowColor)) {
             PageBackdropHost(pageBackdrop, Modifier.fillMaxSize().nestedScroll(scrollNavigation.connection)
-                .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier)) {
+                .then(if (panels.active != null || playerOpen) Modifier.clearAndSetSemantics { } else Modifier)) {
                 val modalOccludingBackground = panels.active != null || details != null || watchReportVisible ||
                     collectionPickerMovie != null || collectionEditorState != null
                 AmbientBackdropHost(ambientBackdrop, Modifier.fillMaxSize()) {
@@ -1009,8 +1086,7 @@ class MainActivity : ComponentActivity() {
                         cinemaGlow = cinemaTheme,
                         wallpaperSoftness = appearance.wallpaperSoftness,
                         ambientMotif = stylePack.ambientMotif,
-                        animateAmbient = !fullscreen && !inPipMode && !modalOccludingBackground &&
-                            pageNavigation.activePage != Theme.PagerMotion.PlayerPage,
+                        animateAmbient = !fullscreen && !inPipMode && !modalOccludingBackground && !playerOpen,
                     )
                 }
                 val railContentInset = if (showTabletRail) {
@@ -1033,7 +1109,7 @@ class MainActivity : ComponentActivity() {
                         Theme.PagerMotion.HomePage -> Box(Modifier.fillMaxSize().statusBarsPadding().then(landscapeSideInset)) {
                             CompositionLocalProvider(
                                 LocalGlassTuning provides appearance.glassTuningState(GlassArea.CONTINUE),
-                                LocalPageActive provides (pageNavigation.activePage == index && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && collectionEditorState == null && !watchReportVisible),
+                                LocalPageActive provides (pageNavigation.activePage == index && !playerOpen && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && collectionEditorState == null && !watchReportVisible),
                             ) {
                                 HomeScreen(repository, homeState, ::openMovie, panels,
                                     cinemaHome = appearance.cinemaHome,
@@ -1075,12 +1151,61 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
-                        Theme.PagerMotion.PlayerPage -> movie?.let { selected ->
-                            key(selected.id, playbackRequestId) {
-                              CompositionLocalProvider(
-                                  LocalGlassTuning provides appearance.glassTuningState(GlassArea.PLAYER),
-                                  LocalPageActive provides (playerActive && !inPipMode),
-                              ) {
+                    }
+                }
+                if (!fullscreen && !inPipMode && !playerOpen && !showTabletRail) {
+                    BottomNavigationScrim(dark, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+                }
+            }
+            // 独立沉浸式全出血播放舞台：彻底与底部导航栏及首页/片库分页解耦，观影空间拉满且切页零黑屏闪动。
+            val playerLandscapeSideInset = if (!fullscreen && !inPipMode && windowLayout.isLandscape) {
+                Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            } else Modifier
+            val activeHeroOpening = movie != null && heroTransition.isOpeningMovie(movie.id)
+            val activeHeroClosing = heroTransition.activeFlight?.opening == false
+            AnimatedVisibility(
+                visible = playerOpen && movie != null,
+                modifier = Modifier.fillMaxSize(),
+                enter = if (activeHeroOpening) EnterTransition.None else {
+                    fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
+                        slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { (it * 0.08f).roundToInt() }
+                },
+                exit = if (activeHeroClosing) ExitTransition.None else {
+                    fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
+                        slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { (it * 0.08f).roundToInt() }
+                },
+            ) {
+                movie?.let { selected ->
+                    val stageTouchBlocker = remember { MutableInteractionSource() }
+                    Box(
+                        Modifier.fillMaxSize()
+                            .background(if (fullscreen) Theme.Colors.Black else Theme.Colors.Background)
+                            .drawBehind {
+                                if (!fullscreen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && ambientBackdrop.ready) {
+                                    drawLayer(ambientBackdrop.layer)
+                                }
+                            }
+                            .clickable(interactionSource = stageTouchBlocker, indication = null, onClick = {})
+                            .then(playerLandscapeSideInset),
+                    ) {
+                        if (!fullscreen && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && background != AppBackgroundStyle.SOLID) {
+                            AppBackground(
+                                style = background,
+                                customImageUri = appearance.customImageUri,
+                                modifier = Modifier.fillMaxSize(),
+                                builtInWallpaper = appearance.builtInWallpaper,
+                                timeGradient = timeTheme,
+                                cinemaGlow = cinemaTheme,
+                                wallpaperSoftness = appearance.wallpaperSoftness,
+                                ambientMotif = stylePack.ambientMotif,
+                                animateAmbient = false,
+                            )
+                        }
+                        key(selected.id, playbackRequestId) {
+                            CompositionLocalProvider(
+                                LocalGlassTuning provides appearance.glassTuningState(GlassArea.PLAYER),
+                                LocalPageActive provides (playerActive && !inPipMode),
+                            ) {
                                 PlayerScreen(
                                     movie = selected,
                                     initialHistory = WatchHistory(selected.id, initialEpisode, initialPosition, selected.durationMillis, System.currentTimeMillis(), routeId = initialRouteId),
@@ -1093,9 +1218,9 @@ class MainActivity : ComponentActivity() {
                                     playbackSession = playbackSession,
                                     playbackOwner = playbackOwner,
                                     onSwitchMovie = { target, history -> openMovie(target, history) },
-                                    bottomPadding = pageBottomPadding,
+                                    bottomPadding = playerBottomPadding,
                                     active = playerActive,
-                                    surfaceVisible = playerSurfaceVisible.value && (!floatingActive || returningFromFloating),
+                                    surfaceVisible = playerOpen && (!floatingActive || returningFromFloating),
                                     routesOverride = if (offlineMode) {
                                         offlineCache.routesFor(selected.id).sortedBy { if (it.id == offlineRouteId) 0 else 1 }
                                     } else null,
@@ -1120,19 +1245,29 @@ class MainActivity : ComponentActivity() {
                                     heroOpeningActive = heroTransition.isOpeningMovie(selected.id),
                                     onBack = ::leavePlayerPage,
                                 )
-                              }
                             }
                         }
                     }
-                }
-                if (!fullscreen && !inPipMode && !showTabletRail) {
-                    BottomNavigationScrim(dark, Modifier.align(Alignment.BottomCenter).fillMaxWidth())
                 }
             }
             if (!fullscreen && !inPipMode) {
                 HeroPosterOverlay(heroTransition, Modifier.matchParentSize())
             }
-            val isPlayingBackground = controller.isPlaying && !playerActive
+            val onToggleMiniPlayPause: () -> Unit = {
+                if (controller.playbackRequested) {
+                    playbackSession.setMiniPlayerActive(playbackOwner, false)
+                    playbackSession.saveProgress(repository)
+                } else if (playbackSession.selection?.url?.isNotBlank() == true) {
+                    playbackSession.setMiniPlayerActive(playbackOwner, true)
+                } else {
+                    openFromMiniPlayer()
+                }
+            }
+            val onDismissMiniPlayer: () -> Unit = {
+                playbackSession.setMiniPlayerActive(playbackOwner, false)
+                playbackSession.saveProgress(repository)
+                miniPlayerDismissed = true
+            }
             if (showTabletRail) {
                 Box(
                     Modifier.align(Alignment.CenterStart)
@@ -1150,46 +1285,92 @@ class MainActivity : ComponentActivity() {
                             onPagerDragStart = pageNavigation::beginDrag,
                             onPagerDragPosition = pageNavigation::dragTo,
                             onPagerDragEnd = { target, velocity ->
-                                if (target == Theme.PagerMotion.PlayerPage) preparePlayerPage()
-                                else if (target != pageNavigation.committedPage) historyReturnOrder = null
+                                if (target != pageNavigation.committedPage) historyReturnOrder = null
                                 pageNavigation.finishDrag(target, velocity)
                             },
                             onPagerDragCancel = pageNavigation::cancelDrag,
-                            isPlayingBackground = isPlayingBackground,
                             onBrandClick = { navigateToPage(Theme.PagerMotion.HomePage) },
                             onOpenSearch = { panels.open(HomePanel.SEARCH) },
+                            searchAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH),
                             onOpenSettings = { panels.open(HomePanel.APPEARANCE) },
                         )
                     }
                 }
+                Box(
+                    Modifier.align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(start = 112.dp, end = 24.dp, bottom = Theme.Space.Medium)
+                        .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier),
+                ) {
+                    CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.NAVIGATION)) {
+                        LiquidMiniPlayerBar(
+                            visible = miniPlayerVisible,
+                            movie = miniMovie,
+                            episodeLabel = miniEpisodeLabel,
+                            positionMillis = miniPositionMillis,
+                            durationMillis = miniDurationMillis,
+                            playing = controller.playbackRequested,
+                            glassEnabled = navigationGlassEnabled,
+                            reducedMotion = reducedMotion,
+                            scrollState = null,
+                            onOpenPlayer = ::openFromMiniPlayer,
+                            onTogglePlayPause = onToggleMiniPlayPause,
+                            onDismiss = onDismissMiniPlayer,
+                        )
+                    }
+                }
             }
-            val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-            if (!fullscreen && !inPipMode && !showTabletRail && !imeVisible) Box(Modifier.align(Alignment.BottomCenter).then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier)) {
-                CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.NAVIGATION)) {
-                    BottomNavigation(screen, onNavigate = { destination ->
-                        navigateToPage(Theme.PagerMotion.PageNames.indexOf(destination).coerceAtLeast(Theme.PagerMotion.HomePage))
-                    }, scrollState = scrollNavigation,
-                        linkedPosition = pageNavigation.position,
-                        onPagerDragStart = pageNavigation::beginDrag,
-                        onPagerDragPosition = pageNavigation::dragTo,
-                        onPagerDragEnd = { target, velocity ->
-                            if (target == Theme.PagerMotion.PlayerPage) preparePlayerPage()
-                            else if (target != pageNavigation.committedPage) historyReturnOrder = null
-                            pageNavigation.finishDrag(target, velocity)
-                        },
-                        onPagerDragCancel = pageNavigation::cancelDrag,
-                        glassEnabled = navigationGlassEnabled,
-                        pageScrollState = if (panels.active == null) {
-                            when (pageNavigation.committedPage) {
-                                Theme.PagerMotion.HomePage -> homeState.gridState
-                                Theme.PagerMotion.HistoryPage -> libraryGrid
-                                else -> null
-                            }
-                        } else {
-                            null
-                        },
-                        isPlayingBackground = isPlayingBackground,
-                    )
+            if (!fullscreen && !inPipMode && !playerOpen && !showTabletRail && !imeVisible) {
+                Column(
+                    Modifier.align(Alignment.BottomCenter)
+                        .then(if (panels.active != null) Modifier.clearAndSetSemantics { } else Modifier),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.NAVIGATION)) {
+                        LiquidMiniPlayerBar(
+                            visible = miniPlayerVisible,
+                            movie = miniMovie,
+                            episodeLabel = miniEpisodeLabel,
+                            positionMillis = miniPositionMillis,
+                            durationMillis = miniDurationMillis,
+                            playing = controller.playbackRequested,
+                            glassEnabled = navigationGlassEnabled,
+                            reducedMotion = reducedMotion,
+                            scrollState = scrollNavigation,
+                            onOpenPlayer = ::openFromMiniPlayer,
+                            onTogglePlayPause = onToggleMiniPlayPause,
+                            onDismiss = onDismissMiniPlayer,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                            bottomSpacing = MiniPlayerDockGap / 2,
+                        )
+                        BottomNavigation(
+                            selected = screen,
+                            onNavigate = { destination ->
+                                navigateToPage(Theme.PagerMotion.PageNames.indexOf(destination).coerceAtLeast(Theme.PagerMotion.HomePage))
+                            },
+                            scrollState = scrollNavigation,
+                            linkedPosition = pageNavigation.position,
+                            onPagerDragStart = pageNavigation::beginDrag,
+                            onPagerDragPosition = pageNavigation::dragTo,
+                            onPagerDragEnd = { target, velocity ->
+                                if (target != pageNavigation.committedPage) historyReturnOrder = null
+                                pageNavigation.finishDrag(target, velocity)
+                            },
+                            onPagerDragCancel = pageNavigation::cancelDrag,
+                            glassEnabled = navigationGlassEnabled,
+                            pageScrollState = if (panels.active == null) {
+                                when (pageNavigation.committedPage) {
+                                    Theme.PagerMotion.HomePage -> homeState.gridState
+                                    Theme.PagerMotion.HistoryPage -> libraryGrid
+                                    else -> null
+                                }
+                            } else {
+                                null
+                            },
+                            onOpenSearch = { panels.open(HomePanel.SEARCH) },
+                            searchAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH),
+                        )
+                    }
                 }
             }
             if (!fullscreen && !inPipMode) {
@@ -1413,7 +1594,7 @@ class MainActivity : ComponentActivity() {
                 toastHost = toastHost,
                 hidden = inPipMode,
                 reducedMotion = reducedMotion,
-                bottomPadding = if (fullscreen || showTabletRail) navBarBottom + Theme.Space.XXLarge else navigationContentPadding + Theme.Space.Medium,
+                bottomPadding = if (fullscreen || playerOpen) navBarBottom + Theme.Space.XXLarge else pageBottomPadding + Theme.Space.Medium,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }

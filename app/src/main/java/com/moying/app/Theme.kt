@@ -493,11 +493,10 @@ object Theme {
         const val MaxSwipeVelocity = 10f
     }
     object PagerMotion {
-        val PageNames = listOf("首页", "播放", "片库")
-        const val PageCount = 3
+        val PageNames = listOf("首页", "片库")
+        const val PageCount = 2
         const val HomePage = 0
-        const val PlayerPage = 1
-        const val HistoryPage = 2
+        const val HistoryPage = 1
         const val AdjacentPages = 1
         const val VisibleEpsilon = .001f
         const val SettleDamping = .78f
