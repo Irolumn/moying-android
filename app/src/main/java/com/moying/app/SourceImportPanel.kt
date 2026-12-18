@@ -56,7 +56,11 @@ fun SourceImportPanel(repository: MovieRepository, state: HomeState, appearance:
         }
     }
         Column(modifier.fillMaxWidth().padding(Theme.Space.Page), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(
+                Modifier.fillMaxWidth().then(LocalSheetHeaderDrag.current),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 AppText("片源与导入", style = Theme.Type.Section, modifier = Modifier.weight(Theme.Size.Weight))
                 if (tvBox != null) {
                     Box(Modifier.heightIn(min = Theme.Size.Touch).hapticClickable(enabled = importEnabled) {

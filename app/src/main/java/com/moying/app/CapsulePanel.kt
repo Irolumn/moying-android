@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -119,15 +120,23 @@ internal fun Modifier.searchNeighbors(state: CapsulePanelState, actions: Boolean
 internal fun SourceCapsuleLabel(
     name: String,
     modifier: Modifier = Modifier,
+    statusColor: Color? = null,
     onClick: (() -> Unit)? = null,
 ) {
     Row(
-        modifier.height(Theme.Size.Touch).widthIn(max = 132.dp)
+        modifier.height(Theme.Size.Touch).widthIn(max = 140.dp)
             .then(if (onClick != null) Modifier.hapticClickable(onClick = onClick) else Modifier)
             .padding(horizontal = Theme.Space.Medium),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
     ) {
+        if (statusColor != null) {
+            Box(
+                Modifier.size(6.dp)
+                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                    .background(statusColor),
+            )
+        }
         AppText(
             name,
             style = Theme.Type.Label,
@@ -150,6 +159,7 @@ internal fun CapsulePanelHost(
     savedPanels: SaveableStateHolder,
     onDismiss: () -> Unit,
     sourceLabel: String = "片源",
+    sourceStatusColor: Color? = null,
     content: @Composable (HomePanel, Boolean) -> Unit,
 ) {
     val reducedMotion = LocalReducedMotion.current
@@ -202,7 +212,7 @@ internal fun CapsulePanelHost(
     val search = panel == HomePanel.SEARCH
     val panelShape = remember { RoundedCornerShape(Theme.Appearance.PanelRadius) }
     val widePanel = LocalWindowLayout.current.isWide
-    val bottomSheetDraggable = isActive && !widePanel && panel == HomePanel.APPEARANCE
+    val bottomSheetDraggable = isActive && !widePanel && (panel == HomePanel.APPEARANCE || panel == HomePanel.SOURCES)
     val dismissInteraction = remember { MutableInteractionSource() }
     val latestOnDismiss by rememberUpdatedState(onDismiss)
 
@@ -263,9 +273,15 @@ internal fun CapsulePanelHost(
             val dragFade = (1f - (sheetDragOffset.value / dismissFadeRangePx).coerceIn(0f, 0.72f))
             alpha = state.frame.growth.coerceIn(0f, 1f) * dragFade
         }.background(Theme.Appearance.PanelScrim).then(scrimAction))
+        val flushBottomSheet = !widePanel && panel == HomePanel.APPEARANCE
         Layout(
             modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
-                .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small)
+                .padding(
+                    start = Theme.Space.Medium,
+                    end = Theme.Space.Medium,
+                    top = Theme.Space.Small,
+                    bottom = if (flushBottomSheet) 0.dp else Theme.Space.Small,
+                )
                 .onGloballyPositioned { measuredContainerOrigin = it.localToRoot(Offset.Zero) },
             content = {
                 LiquidMorphGlassSurface(
@@ -319,7 +335,7 @@ internal fun CapsulePanelHost(
                     contentAlignment = Alignment.Center,
                 ) {
                     when (panel) {
-                        HomePanel.SOURCES -> SourceCapsuleLabel(sourceLabel)
+                        HomePanel.SOURCES -> SourceCapsuleLabel(sourceLabel, statusColor = sourceStatusColor)
                         HomePanel.SEARCH -> AppIcon(Theme.IconPaths.Search)
                         HomePanel.APPEARANCE -> AppIcon(Theme.IconPaths.Settings)
                     }

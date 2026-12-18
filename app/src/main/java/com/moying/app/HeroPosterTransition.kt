@@ -29,8 +29,20 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
+internal data class HeroAnchorKey(
+    val slot: String,
+    val movieId: String,
+)
+
+internal data class HeroAnchorSpec(
+    val rect: Rect,
+    val artwork: String = "",
+    val cornerRadius: Dp = Theme.PlaygroundGlass.PosterRadius,
+)
+
 internal data class HeroPosterFlight(
     val id: Long,
+    val slot: String,
     val movieId: String,
     val poster: String,
     val from: Rect,
@@ -42,11 +54,14 @@ internal data class HeroPosterFlight(
 
 /**
  * 不依赖实验性 SharedElement API 的苹果 TV 式海报放大/回落过渡控制器：
- * 记录网格海报与播放舞台的根坐标，在切页瞬间叠放一张跟手弹簧缩放的飞行封面。
+ * 按 `(slot, movieId)` 多槽位记录网格、续播 Hero、历史、收藏与详情锚点的真实图源与圆角，
+ * 避免横版剧照与竖版海报互相覆盖，并在飞跃期间锁定已解码位图杜绝跨桶反复解码。
  */
 @Stable
 internal class HeroTransitionState {
-    private val anchors = mutableStateMapOf<String, Rect>()
+    private val anchors = mutableStateMapOf<HeroAnchorKey, HeroAnchorSpec>()
+    private var pendingSlot: String? = null
+    private var lastOpenedSlot: String? = null
     var videoBounds by mutableStateOf<Rect?>(null)
         private set
     private var nextId = 0L
@@ -54,17 +69,38 @@ internal class HeroTransitionState {
     var activeFlight by mutableStateOf<HeroPosterFlight?>(null)
         private set
 
-    fun recordAnchor(movieId: String, rect: Rect) {
+    fun selectNextSlot(slot: String) {
+        pendingSlot = slot
+    }
+
+    fun recordAnchor(
+        movieId: String,
+        rect: Rect,
+        slot: String = "grid",
+        artwork: String = "",
+        cornerRadius: Dp = Theme.PlaygroundGlass.PosterRadius,
+    ) {
         if (!rect.isEmpty && rect.width > 0f && rect.height > 0f) {
-            anchors[movieId] = rect
+            anchors[HeroAnchorKey(slot, movieId)] = HeroAnchorSpec(rect, artwork, cornerRadius)
         }
     }
 
-    fun clearAnchor(movieId: String) {
-        anchors.remove(movieId)
+    fun clearAnchor(movieId: String, slot: String = "grid") {
+        anchors.remove(HeroAnchorKey(slot, movieId))
     }
 
-    fun anchorFor(movieId: String): Rect? = anchors[movieId]
+    fun anchorSpecFor(movieId: String, preferredSlot: String? = null): Pair<String, HeroAnchorSpec>? {
+        if (preferredSlot != null) {
+            anchors[HeroAnchorKey(preferredSlot, movieId)]?.takeIf { !it.rect.isEmpty }?.let {
+                return preferredSlot to it
+            }
+        }
+        return anchors.entries.firstOrNull { it.key.movieId == movieId && !it.value.rect.isEmpty }
+            ?.let { it.key.slot to it.value }
+    }
+
+    fun anchorFor(movieId: String, preferredSlot: String? = null): Rect? =
+        anchorSpecFor(movieId, preferredSlot)?.second?.rect
 
     fun updateVideoStageBounds(rect: Rect) {
         if (!rect.isEmpty && rect.width > 0f && rect.height > 0f) {
@@ -76,7 +112,8 @@ internal class HeroTransitionState {
         videoBounds = null
     }
 
-    fun isHidingAnchor(movieId: String): Boolean = activeFlight?.movieId == movieId
+    fun isHidingAnchor(movieId: String, slot: String = "grid"): Boolean =
+        activeFlight?.let { it.movieId == movieId && it.slot == slot } == true
 
     fun isOpeningMovie(movieId: String): Boolean =
         activeFlight?.let { it.opening && it.movieId == movieId } == true
@@ -86,18 +123,25 @@ internal class HeroTransitionState {
         fallbackTarget: Rect,
         reducedMotion: Boolean,
         targetCornerRadius: Dp = 0.dp,
+        preferredSlot: String? = null,
     ): Boolean {
-        if (reducedMotion || movie.poster.isBlank()) return false
-        val origin = anchors[movie.id]?.takeIf { !it.isEmpty } ?: return false
+        val chosenSlot = preferredSlot ?: pendingSlot
+        pendingSlot = null
+        if (reducedMotion) return false
+        val (slot, spec) = anchorSpecFor(movie.id, chosenSlot) ?: return false
+        val artwork = spec.artwork.ifBlank { movie.poster }
+        if (artwork.isBlank()) return false
         val target = videoBounds?.takeIf { !it.isEmpty } ?: fallbackTarget
         if (target.isEmpty) return false
+        lastOpenedSlot = slot
         activeFlight = HeroPosterFlight(
             id = ++nextId,
+            slot = slot,
             movieId = movie.id,
-            poster = movie.poster,
-            from = origin,
+            poster = artwork,
+            from = spec.rect,
             to = target,
-            fromRadius = Theme.PlaygroundGlass.PosterRadius,
+            fromRadius = spec.cornerRadius,
             toRadius = targetCornerRadius,
             opening = true,
         )
@@ -105,17 +149,20 @@ internal class HeroTransitionState {
     }
 
     fun launchClose(movie: Movie, reducedMotion: Boolean, sourceCornerRadius: Dp = 0.dp): Boolean {
-        if (reducedMotion || movie.poster.isBlank()) return false
+        if (reducedMotion) return false
         val origin = videoBounds?.takeIf { !it.isEmpty } ?: return false
-        val target = anchors[movie.id]?.takeIf { !it.isEmpty } ?: return false
+        val (slot, spec) = anchorSpecFor(movie.id, lastOpenedSlot) ?: return false
+        val artwork = spec.artwork.ifBlank { movie.poster }
+        if (artwork.isBlank()) return false
         activeFlight = HeroPosterFlight(
             id = ++nextId,
+            slot = slot,
             movieId = movie.id,
-            poster = movie.poster,
+            poster = artwork,
             from = origin,
-            to = target,
+            to = spec.rect,
             fromRadius = sourceCornerRadius,
-            toRadius = Theme.PlaygroundGlass.PosterRadius,
+            toRadius = spec.cornerRadius,
             opening = false,
         )
         return true
@@ -129,13 +176,19 @@ internal class HeroTransitionState {
 @Composable
 internal fun rememberHeroTransitionState(): HeroTransitionState = remember { HeroTransitionState() }
 
-internal fun Modifier.heroPosterAnchor(state: HeroTransitionState?, movieId: String): Modifier =
+internal fun Modifier.heroPosterAnchor(
+    state: HeroTransitionState?,
+    movieId: String,
+    slot: String = "grid",
+    artwork: String = "",
+    cornerRadius: Dp = Theme.PlaygroundGlass.PosterRadius,
+): Modifier =
     if (state == null) this else composed {
-        DisposableEffect(state, movieId) {
-            onDispose { state.clearAnchor(movieId) }
+        DisposableEffect(state, slot, movieId) {
+            onDispose { state.clearAnchor(movieId, slot) }
         }
         onGloballyPositioned { coordinates ->
-            state.recordAnchor(movieId, coordinates.boundsInRoot())
+            state.recordAnchor(movieId, coordinates.boundsInRoot(), slot, artwork, cornerRadius)
         }
     }
 
@@ -154,7 +207,7 @@ internal fun HeroPosterOverlay(state: HeroTransitionState, modifier: Modifier = 
     val liveTarget = if (flight.opening) {
         state.videoBounds?.takeIf { !it.isEmpty } ?: flight.to
     } else {
-        state.anchorFor(flight.movieId)?.takeIf { !it.isEmpty } ?: flight.to
+        state.anchorFor(flight.movieId, flight.slot)?.takeIf { !it.isEmpty } ?: flight.to
     }
     val left = flight.from.left + (liveTarget.left - flight.from.left) * t
     val top = flight.from.top + (liveTarget.top - flight.from.top) * t

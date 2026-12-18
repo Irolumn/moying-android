@@ -44,6 +44,7 @@ internal fun CategoryTabs(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
     textStyle: TextStyle = Theme.Type.Section,
+    compactWrap: Boolean = false,
 ) {
     val widths = remember(categories) { mutableStateMapOf<String, Int>() }
     val density = LocalDensity.current
@@ -65,7 +66,7 @@ internal fun CategoryTabs(
     val fadeWidthPx = with(density) { 20.dp.toPx() }
     val needsEdgeFade = scrollState.canScrollBackward || scrollState.canScrollForward
     Row(
-        modifier.fillMaxWidth()
+        (if (compactWrap) modifier else modifier.fillMaxWidth())
             .onSizeChanged { viewportWidth = it.width }
             .then(
                 if (needsEdgeFade) {

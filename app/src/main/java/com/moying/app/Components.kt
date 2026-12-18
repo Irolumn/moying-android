@@ -346,6 +346,7 @@ fun BottomNavigation(
     onPagerDragCancel: () -> Unit = {},
     glassEnabled: Boolean = true,
     pageScrollState: ScrollableState? = null,
+    isPlayingBackground: Boolean = false,
 ) {
     val destinations = listOf("首页" to Theme.IconPaths.Home, "播放" to Theme.IconPaths.Play, "片库" to Theme.IconPaths.Library)
     // 宽屏下收敛为居中胶囊；手机上仍铺满可用宽度，保持原触控面积。
@@ -417,6 +418,15 @@ fun BottomNavigation(
                             .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
                         alpha = proximity
                     }, tint = Theme.Colors.Accent)
+                    if (isPlayingBackground && label == "播放") {
+                        Box(
+                            Modifier.align(Alignment.TopEnd)
+                                .offset(x = 3.dp, y = (-2).dp)
+                                .size(6.dp)
+                                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                .background(Theme.Colors.Accent),
+                        )
+                    }
                 }
                 Box(contentAlignment = Alignment.Center) {
                     AppText(label, style = labelStyle, color = Theme.NavGlass.InactiveText, modifier = Modifier.graphicsLayer {
@@ -452,6 +462,10 @@ internal fun TabletNavigationRail(
     onPagerDragPosition: (Float) -> Unit = {},
     onPagerDragEnd: (Int, Float) -> Unit = { _, _ -> },
     onPagerDragCancel: () -> Unit = {},
+    isPlayingBackground: Boolean = false,
+    onBrandClick: (() -> Unit)? = null,
+    onOpenSearch: (() -> Unit)? = null,
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     val destinations = listOf(
         "首页" to Theme.IconPaths.Home,
@@ -494,8 +508,8 @@ internal fun TabletNavigationRail(
             if (abs(selection.value - selectedIndex.toFloat()) > 0.05f && !reducedMotion) {
                 launch {
                     travelPulse.stop()
-                    travelPulse.animateTo(0.62f, spring(dampingRatio = 0.72f, stiffness = 620f))
-                    travelPulse.animateTo(0f, spring(dampingRatio = 0.66f, stiffness = 280f))
+                    travelPulse.animateTo(0.54f, spring(dampingRatio = 0.72f, stiffness = 560f))
+                    travelPulse.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 340f))
                 }
             }
             selection.animateTo(
@@ -556,7 +570,15 @@ internal fun TabletNavigationRail(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            BrandIcon(Modifier.size(30.dp))
+            Box(
+                Modifier.size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .then(if (onBrandClick != null) Modifier.hapticClickable(onClick = onBrandClick) else Modifier)
+                    .semantics { contentDescription = "回到首页顶部" },
+                contentAlignment = Alignment.Center,
+            ) {
+                BrandIcon(Modifier.size(30.dp))
+            }
             Box(
                 Modifier
                     .width(30.dp)
@@ -605,7 +627,7 @@ internal fun TabletNavigationRail(
                                     tracker.addPosition(lastMoveAt, Offset.Zero)
                                     feedback.tap()
                                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                        travelPulse.animateTo(1f, spring(dampingRatio = 0.58f, stiffness = 540f))
+                                        travelPulse.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 520f))
                                     }
                                 },
                                 onDragEnd = {
@@ -624,7 +646,7 @@ internal fun TabletNavigationRail(
                                         ) { dragOvershoot = value }
                                     }
                                     scope.launch {
-                                        travelPulse.animateTo(0f, spring(dampingRatio = 0.68f, stiffness = 300f))
+                                        travelPulse.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 340f))
                                     }
                                     if (target != startIndex) feedback.confirm()
                                     latestOnDragEnd(target, velocity)
@@ -743,6 +765,15 @@ internal fun TabletNavigationRail(
                                     },
                                     tint = Theme.Colors.Accent,
                                 )
+                                if (isPlayingBackground && label == "播放") {
+                                    Box(
+                                        Modifier.align(Alignment.TopEnd)
+                                            .offset(x = 3.dp, y = (-2).dp)
+                                            .size(6.dp)
+                                            .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                            .background(Theme.Colors.Accent),
+                                    )
+                                }
                             }
                             Box(contentAlignment = Alignment.Center) {
                                 AppText(
@@ -768,6 +799,20 @@ internal fun TabletNavigationRail(
                             }
                         }
                     }
+                }
+            }
+            if (onOpenSearch != null || onOpenSettings != null) {
+                Box(
+                    Modifier
+                        .width(30.dp)
+                        .height(Theme.Space.Hairline)
+                        .background(Theme.Colors.Border.copy(alpha = 0.55f)),
+                )
+                onOpenSearch?.let { openSearch ->
+                    IconAction("搜索影片", Theme.IconPaths.Search, openSearch)
+                }
+                onOpenSettings?.let { openSettings ->
+                    IconAction("设置", Theme.IconPaths.Settings, openSettings)
                 }
             }
         }

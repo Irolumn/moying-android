@@ -1,6 +1,10 @@
 package com.moying.app
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -89,7 +93,12 @@ internal fun CinemaSpotlight(films: List<Movie>, idle: Boolean, wide: Boolean, o
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 films.indices.forEach { dot ->
-                    Box(Modifier.width(if (activeIndex == dot) 20.dp else 5.dp).height(4.dp)
+                    val dotWidth by animateDpAsState(
+                        targetValue = if (activeIndex == dot) 20.dp else 5.dp,
+                        animationSpec = if (reduced) snap() else spring(Spring.DampingRatioNoBouncy, 480f),
+                        label = "cinema-dot-$dot",
+                    )
+                    Box(Modifier.width(dotWidth).height(4.dp)
                         .clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = if (activeIndex == dot) .96f else .36f)))
                 }
             }

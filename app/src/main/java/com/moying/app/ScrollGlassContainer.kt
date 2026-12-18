@@ -248,7 +248,10 @@ internal fun PlaybackHistoryGlassContainer(
                     .hapticClickable(enabled = !editing) {
                         if (swipeOffset.value < -8f) {
                             scope.launch { swipeOffset.animateTo(0f, spring(dampingRatio = .82f, stiffness = 420f)) }
-                        } else onOpen()
+                        } else {
+                            heroState?.selectNextSlot("history")
+                            onOpen()
+                        }
                     }
                     .padding(contentPadding),
                 horizontalArrangement = Arrangement.spacedBy(if (compact) Theme.Space.Medium else Theme.Space.Large),
@@ -259,7 +262,7 @@ internal fun PlaybackHistoryGlassContainer(
                     movie.title,
                     Modifier.width(posterWidth)
                         .aspectRatio(Theme.Size.CoverAspect)
-                        .heroPosterAnchor(heroState, movie.id)
+                        .heroPosterAnchor(heroState, movie.id, slot = "history", artwork = movie.poster, cornerRadius = Theme.Radius.Poster)
                         .clip(RoundedCornerShape(Theme.Radius.Poster)),
                     loadingDeferred = loadingDeferred,
                 )

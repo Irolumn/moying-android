@@ -123,6 +123,7 @@ fun PlayerScreen(
     onEpisodeCompletedForTimer: (() -> Unit)? = null,
     onVideoStageBounds: ((Rect) -> Unit)? = null,
     heroOpeningActive: Boolean = false,
+    onBack: (() -> Unit)? = null,
 ) {
     var detailRoutes by remember(movie.id, routesOverride) { mutableStateOf<List<PlaybackRoute>?>(null) }
     var displayMovie by remember(movie.id) { mutableStateOf(movie) }
@@ -1814,6 +1815,7 @@ fun PlayerScreen(
                 castDevice = castDevice,
                 reducedMotion = reducedMotion,
                 onOpenCastPanel = { togglePanel(CastPanel) },
+                onBack = onBack,
             )
             val showCenterPausePlay = active && !locked && !controller.playbackRequested && !controller.isBuffering &&
                 !resolving && error == null && currentUrl.isNotBlank() && panel == null &&

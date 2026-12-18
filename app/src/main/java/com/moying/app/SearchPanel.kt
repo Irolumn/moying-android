@@ -1,7 +1,9 @@
 package com.moying.app
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -25,17 +27,42 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SearchPanelContent(
     state: HomeState,
     ready: Boolean,
     onDismiss: () -> Unit,
     onSearchOtherSources: (() -> Unit)? = null,
+    repository: MovieRepository? = null,
+    onOpenLocalMovie: ((Movie, WatchHistory?) -> Unit)? = null,
 ) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var field by remember(state) { mutableStateOf(state.query.asSearchFieldValue()) }
     var submittedCandidate by remember(state) { mutableStateOf(false) }
+    var managingHistory by remember { mutableStateOf(false) }
+    val trimmedQuery = field.text.trim()
+    val tvBoxRepo = repository as? TvBoxMovieRepository
+    val localHits = remember(trimmedQuery, repository?.history?.size, tvBoxRepo?.favorites?.size) {
+        if (trimmedQuery.isEmpty() || repository == null) emptyList()
+        else {
+            val seen = LinkedHashSet<String>()
+            val result = mutableListOf<Triple<Movie, WatchHistory?, String>>()
+            repository.history.forEach { rec ->
+                val film = repository.getMovie(rec.movieId) ?: return@forEach
+                if (film.title.contains(trimmedQuery, ignoreCase = true) && seen.add(film.id)) {
+                    result += Triple(film, rec, "观看历史 · ${episodeLabel(film, rec.episode)}")
+                }
+            }
+            tvBoxRepo?.favorites?.forEach { film ->
+                if (film.title.contains(trimmedQuery, ignoreCase = true) && seen.add(film.id)) {
+                    result += Triple(film, repository.history.firstOrNull { it.movieId == film.id }, "我的收藏")
+                }
+            }
+            result.take(4)
+        }
+    }
     fun commitAndDismiss(searchAll: Boolean = false) {
         val keyword = field.text.trim()
         if (keyword.isNotEmpty()) {
@@ -112,13 +139,32 @@ internal fun SearchPanelContent(
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                             AppText("最近搜索", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-                            Box(
-                                Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
-                                    .hapticClickable { state.clearSearchHistory() }
-                                    .padding(horizontal = Theme.Space.Small),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                AppText("清空历史", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                            Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall), verticalAlignment = Alignment.CenterVertically) {
+                                if (managingHistory) {
+                                    Box(
+                                        Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
+                                            .hapticClickable {
+                                                state.clearSearchHistory()
+                                                managingHistory = false
+                                            }
+                                            .padding(horizontal = Theme.Space.Small),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        AppText("清空全部", style = Theme.Type.Caption, color = Theme.Colors.Danger)
+                                    }
+                                }
+                                Box(
+                                    Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
+                                        .hapticClickable { managingHistory = !managingHistory }
+                                        .padding(horizontal = Theme.Space.Small),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    AppText(
+                                        if (managingHistory) "完成" else "管理",
+                                        style = Theme.Type.Caption,
+                                        color = if (managingHistory) Theme.Colors.Accent else Theme.Colors.Muted,
+                                    )
+                                }
                             }
                         }
                         Row(
@@ -130,26 +176,58 @@ internal fun SearchPanelContent(
                                     Modifier.heightIn(min = 40.dp).widthIn(max = 180.dp)
                                         .clip(RoundedCornerShape(Theme.Radius.Pill))
                                         .background(Theme.Glass.FieldFill)
-                                        .hapticClickable {
-                                            submittedCandidate = true
-                                            state.recordSearchHistory(term)
-                                            state.setQuery(term)
-                                            onDismiss()
-                                        }
-                                        .padding(start = Theme.Space.Medium, end = Theme.Space.XSmall),
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (managingHistory) {
+                                                    state.removeSearchHistory(term)
+                                                } else {
+                                                    submittedCandidate = true
+                                                    state.recordSearchHistory(term)
+                                                    state.setQuery(term)
+                                                    onDismiss()
+                                                }
+                                            },
+                                            onLongClick = { managingHistory = true },
+                                        )
+                                        .padding(
+                                            start = Theme.Space.Medium,
+                                            end = if (managingHistory) Theme.Space.XSmall else Theme.Space.Medium,
+                                        ),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(Theme.Space.Tiny),
                                 ) {
                                     AppText(term, style = Theme.Type.Caption, color = Theme.Colors.Text, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-                                    Box(
-                                        Modifier.size(32.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
-                                            .hapticClickable { state.removeSearchHistory(term) }
-                                            .semantics { contentDescription = "删除历史 $term" },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        AppIcon(Theme.IconPaths.Close, Modifier.size(13.dp), tint = Theme.Colors.Muted)
+                                    if (managingHistory) {
+                                        Box(
+                                            Modifier.size(28.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
+                                                .semantics { contentDescription = "删除历史 $term" },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            AppIcon(Theme.IconPaths.Close, Modifier.size(12.dp), tint = Theme.Colors.Danger)
+                                        }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+                if (localHits.isNotEmpty() && onOpenLocalMovie != null) {
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                    ) {
+                        AppText("片库直达（历史与收藏）", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                        localHits.forEach { (film, rec, badge) ->
+                            SearchCandidateRow(
+                                title = film.title,
+                                sourceName = badge,
+                                poster = film.poster,
+                                trailingChevron = true,
+                            ) {
+                                submittedCandidate = true
+                                state.recordSearchHistory(film.title)
+                                onDismiss()
+                                onOpenLocalMovie(film, rec)
                             }
                         }
                     }
@@ -192,12 +270,15 @@ internal fun SearchPanelContent(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SearchCandidateRow(
     title: String,
     sourceName: String? = null,
     poster: String? = null,
+    badge: String? = null,
     trailingChevron: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(18.dp)
@@ -205,10 +286,15 @@ internal fun SearchCandidateRow(
         Modifier.fillMaxWidth(), shape = shape,
         tint = Theme.Glass.FieldFill, style = CatalogGlassStyle.SCROLL,
     ) {
+        val clickModifier = if (onLongClick != null) {
+            Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        } else {
+            Modifier.hapticClickable(onClick = onClick)
+        }
         Row(
             modifier = Modifier.fillMaxWidth()
                 .clip(shape)
-                .hapticClickable(onClick = onClick)
+                .then(clickModifier)
                 .sizeIn(minHeight = 56.dp)
                 .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
             verticalAlignment = Alignment.CenterVertically,
@@ -225,6 +311,15 @@ internal fun SearchCandidateRow(
                 AppText(title, maxLines = 1)
                 sourceName?.let {
                     AppText(it, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
+                }
+            }
+            if (!badge.isNullOrBlank()) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(Theme.Colors.AccentSurface)
+                        .padding(horizontal = Theme.Space.Small, vertical = 2.dp),
+                ) {
+                    AppText(badge, style = Theme.Type.Micro, color = Theme.Colors.Accent, maxLines = 1)
                 }
             }
             if (trailingChevron) {

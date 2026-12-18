@@ -831,7 +831,7 @@ object Theme {
             "M4 9 L4 6 A2 2 0 0 1 6 4 L9 4 M15 4 L18 4 A2 2 0 0 1 20 6 L20 9 M20 15 L20 18 A2 2 0 0 1 18 20 L15 20 M9 20 L6 20 A2 2 0 0 1 4 18 L4 15"
         } else "M3 9 L3 3 L9 3 M15 3 L21 3 L21 9 M21 15 L21 21 L15 21 M9 21 L3 21 L3 15"
         val Trash = "M3 6 L21 6 M9 6 L9 3 L15 3 L15 6 M6 6 L7 21 L17 21 L18 6 M10 10 L10 17 M14 10 L14 17"
-        val Chevron = "M9 5 L16 12 L9 19"
+        val Chevron = "M9 6 L15 12 L9 18"
         val ChevronDown = "M6 9 L12 15 L18 9"
         val Download get() = if (isAnimeIcons) {
             "M12 4 L12 14.5 M8 11 L12 15.2 L16 11 M5 17.5 A2.5 2.5 0 0 0 7.5 20 L16.5 20 A2.5 2.5 0 0 0 19 17.5"

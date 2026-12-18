@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -26,7 +27,7 @@ private val headerActions = listOf(HomePanel.SOURCES, HomePanel.SEARCH, HomePane
 
 /** Share only the optical layer. Each button retains its original input, semantics and panel anchor. */
 @Composable
-internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String) {
+internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String, sourceStatusColor: Color? = null) {
     val features = LocalGlassFeatures.current
     val joined = features.joinButtons && !LocalReducedMotion.current &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -40,7 +41,7 @@ internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String) {
                     style = CatalogGlassStyle.SCROLL,
                     pressDeformation = true,
                     pressTier = JellyPressTier.FULL,
-                ) { HeaderAction(action, panels, sourceName) }
+                ) { HeaderAction(action, panels, sourceName, sourceStatusColor) }
             }
         }
         return
@@ -98,7 +99,7 @@ internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String) {
                         },
                 ) {
                     CompositionLocalProvider(LocalGlassTouchInteraction provides touch) {
-                        HeaderAction(action, panels, sourceName)
+                        HeaderAction(action, panels, sourceName, sourceStatusColor)
                     }
                 }
             }
@@ -107,10 +108,10 @@ internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String) {
 }
 
 @Composable
-private fun HeaderAction(action: HomePanel, panels: CapsulePanelState, sourceName: String) {
+private fun HeaderAction(action: HomePanel, panels: CapsulePanelState, sourceName: String, sourceStatusColor: Color?) {
     val open = { panels.open(action) }
     when (action) {
-        HomePanel.SOURCES -> SourceCapsuleLabel(sourceName, onClick = open)
+        HomePanel.SOURCES -> SourceCapsuleLabel(sourceName, statusColor = sourceStatusColor, onClick = open)
         HomePanel.SEARCH -> IconAction("搜索影片", Theme.IconPaths.Search, open, jelly = false)
         HomePanel.APPEARANCE -> IconAction("设置", Theme.IconPaths.Settings, open, jelly = false)
     }

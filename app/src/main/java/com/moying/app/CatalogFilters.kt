@@ -1,6 +1,10 @@
 package com.moying.app
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -56,16 +60,22 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
         ) {
-            val tabsShape = RoundedCornerShape(if (subtype == null) Theme.Radius.Pill else 24.dp)
+            val compactTabs = refinements.isEmpty() && subtype == null && state.catalog.channels.size <= 3
+            val tabsRadius by animateDpAsState(
+                targetValue = if (subtype == null) 26.dp else 22.dp,
+                animationSpec = if (reducedMotion) snap() else spring(Spring.DampingRatioNoBouncy, 440f),
+                label = "catalog-tabs-radius",
+            )
+            val tabsShape = RoundedCornerShape(tabsRadius)
             AmbientGlassSurface(
-                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                modifier = (if (compactTabs) Modifier else Modifier.weight(1f)).heightIn(min = 52.dp),
                 shape = tabsShape,
                 lightResponse = false,
                 style = CatalogGlassStyle.SCROLL,
             ) {
-                Column(Modifier.fillMaxWidth()) {
+                Column(if (compactTabs) Modifier else Modifier.fillMaxWidth()) {
                     key(state.sourceId) {
-                        CategoryTabs(state.catalog.channels, state.category, state::selectCategory)
+                        CategoryTabs(state.catalog.channels, state.category, state::selectCategory, compactWrap = compactTabs)
                     }
                     key(state.sourceId, state.category) {
                         subtype?.let { facet ->
@@ -288,21 +298,27 @@ internal fun CatalogEmptyState(state: HomeState, onSearchOtherSources: (() -> Un
 }
 
 @Composable
-internal fun CrossSourceResult(group: HomeState.SearchGroup, onOpen: (Movie) -> Unit) {
+internal fun CrossSourceResult(
+    group: HomeState.SearchGroup,
+    onLongClick: ((Movie) -> Unit)? = null,
+    onOpen: (Movie) -> Unit,
+) {
     val (source, movie) = group.first
     val count = group.matches.size
     var expanded by rememberSaveable(movie.id) { mutableStateOf(false) }
     val detail = when {
         count == 1 -> source.name
-        expanded -> "收起 $count 条线路"
-        else -> "$count 条线路 · 选择片源"
+        expanded -> "点击收起线路列表"
+        else -> "点击展开对比片源"
     }
     Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
         SearchCandidateRow(
             title = movie.title,
             sourceName = listOf(movie.year, detail).filter { it.isNotBlank() }.joinToString(" · "),
             poster = movie.poster,
+            badge = if (count > 1) "${count} 源" else null,
             trailingChevron = count > 1,
+            onLongClick = onLongClick?.let { handler -> { handler(movie) } },
         ) {
             if (count == 1) onOpen(movie) else expanded = !expanded
         }
@@ -346,20 +362,26 @@ internal fun CrossSourceSearchStatus(state: HomeState, onRetry: () -> Unit) {
         resultCount == 0 -> "已完成的片源未找到相关影片"
         else -> "合计 $resultCount 部影片"
     }
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-    ) {
-        Column(Modifier.weight(1f)) {
-            WallpaperText(message, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-            if (failed > 0) {
-                WallpaperText("$failed 个片源搜索失败", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+        ) {
+            Column(Modifier.weight(1f)) {
+                WallpaperText(message, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                if (failed > 0) {
+                    WallpaperText("$failed 个片源搜索失败", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                }
+            }
+            when {
+                state.crossSourceRunning -> CatalogTextAction("停止搜索", state::cancelCrossSourceSearch)
+                state.crossSourceStopped || failed > 0 || resultCount == 0 -> CatalogTextAction("重新搜索", onRetry)
             }
         }
-        when {
-            state.crossSourceRunning -> CatalogTextAction("停止搜索", state::cancelCrossSourceSearch)
-            state.crossSourceStopped || failed > 0 || resultCount == 0 -> CatalogTextAction("重新搜索", onRetry)
+        if (state.crossSourceRunning && state.crossSourceTotal > 0) {
+            val fraction = (state.crossSourceCompleted.toFloat() / state.crossSourceTotal.toFloat()).coerceIn(0.08f, 1f)
+            ThinProgressFraction(fraction)
         }
     }
 }

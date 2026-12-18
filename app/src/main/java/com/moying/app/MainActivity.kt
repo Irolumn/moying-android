@@ -421,10 +421,23 @@ class MainActivity : ComponentActivity() {
             WindowInsets.statusBars.getTop(density),
             WindowInsets.displayCutout.getTop(density),
         ).toFloat()
-        val estimatedVideoStageRect = remember(configuration.screenWidthDp, stageTopPx, density) {
-            val widthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
-            val heightPx = widthPx / Theme.Size.VideoAspect
-            Rect(0f, stageTopPx, widthPx, stageTopPx + heightPx)
+        val estimatedVideoStageRect = remember(configuration.screenWidthDp, configuration.screenHeightDp, stageTopPx, density, windowLayout.useTabletSideRail) {
+            val screenW = with(density) { configuration.screenWidthDp.dp.toPx() }
+            val screenH = with(density) { configuration.screenHeightDp.dp.toPx() }
+            if (windowLayout.useTabletSideRail) {
+                val railStart = with(density) { (96.dp + Theme.Space.Large).toPx() }
+                val contentW = (screenW - railStart - with(density) { Theme.Space.Medium.toPx() }).coerceAtLeast(1f)
+                val paneW = contentW * Theme.Layout.PlayerSplitMainWeight /
+                    (Theme.Layout.PlayerSplitMainWeight + Theme.Layout.PlayerSplitSideWeight)
+                val stageH = (paneW / Theme.Size.VideoAspect).coerceAtMost((screenH - stageTopPx) * 0.68f)
+                val stageW = stageH * Theme.Size.VideoAspect
+                val left = railStart + (paneW - stageW) * 0.5f
+                val top = stageTopPx + ((screenH - stageTopPx - stageH) * 0.42f).coerceAtLeast(0f)
+                Rect(left, top, left + stageW, top + stageH)
+            } else {
+                val heightPx = screenW / Theme.Size.VideoAspect
+                Rect(0f, stageTopPx, screenW, stageTopPx + heightPx)
+            }
         }
         val systemDark = isSystemInDarkTheme()
         val dark = when (appearance.themeMode) {
@@ -783,7 +796,7 @@ class MainActivity : ComponentActivity() {
             initialEpisode = history?.episode ?: Playback.FirstEpisode
             initialRouteId = history?.routeId
             initialPosition = history?.positionMillis ?: Playback.Start
-            val heroFallback = if (windowLayout.useTabletSideRail) Rect.Zero else estimatedVideoStageRect
+            val heroFallback = estimatedVideoStageRect
             val heroStageRadius = if (windowLayout.useTabletSideRail) 20.dp else 0.dp
             val launchedHero = !playerActive && heroTransition.launchOpen(selected, heroFallback, reducedMotion, targetCornerRadius = heroStageRadius)
             if (launchedHero) pageNavigation.showListPage(Theme.PagerMotion.PlayerPage)
@@ -932,18 +945,28 @@ class MainActivity : ComponentActivity() {
             if (fullscreen || inPipMode) insetsController.hide(WindowInsetsCompat.Type.systemBars()) else insetsController.show(WindowInsetsCompat.Type.systemBars())
         }
 
+        fun leavePlayerPage() {
+            movie?.let {
+                heroTransition.launchClose(
+                    it,
+                    reducedMotion,
+                    sourceCornerRadius = if (windowLayout.useTabletSideRail) 20.dp else 0.dp,
+                )
+            }
+            if (playerReturnPage == Theme.PagerMotion.HistoryPage) {
+                historyGridState.requestScrollToItem(historyReturnIndex, historyReturnOffset)
+            }
+            pageNavigation.showListPage(playerReturnPage)
+            playerReturnPanel?.let(panels::open)
+            playerReturnPanel = null
+        }
+
         // 首页返回二次确认防误退，其余页面正常返回上一级。
         BackHandler(enabled = !inPipMode) {
             if (fullscreen) {
                 exitPlayerFullscreen()
             } else if (pageNavigation.committedPage == Theme.PagerMotion.PlayerPage || pager.targetPage == Theme.PagerMotion.PlayerPage) {
-                movie?.let { heroTransition.launchClose(it, reducedMotion, sourceCornerRadius = if (windowLayout.useTabletSideRail) 20.dp else 0.dp) }
-                if (playerReturnPage == Theme.PagerMotion.HistoryPage) {
-                    historyGridState.requestScrollToItem(historyReturnIndex, historyReturnOffset)
-                }
-                pageNavigation.showListPage(playerReturnPage)
-                playerReturnPanel?.let(panels::open)
-                playerReturnPanel = null
+                leavePlayerPage()
             } else if (pageNavigation.isTransitioning || screen != "首页") {
                 historyReturnOrder = null
                 pageNavigation.showListPage(Theme.PagerMotion.HomePage)
@@ -1095,6 +1118,7 @@ class MainActivity : ComponentActivity() {
                                         heroTransition.updateVideoStageBounds(bounds)
                                     },
                                     heroOpeningActive = heroTransition.isOpeningMovie(selected.id),
+                                    onBack = ::leavePlayerPage,
                                 )
                               }
                             }
@@ -1108,6 +1132,7 @@ class MainActivity : ComponentActivity() {
             if (!fullscreen && !inPipMode) {
                 HeroPosterOverlay(heroTransition, Modifier.matchParentSize())
             }
+            val isPlayingBackground = controller.isPlaying && !playerActive
             if (showTabletRail) {
                 Box(
                     Modifier.align(Alignment.CenterStart)
@@ -1130,6 +1155,10 @@ class MainActivity : ComponentActivity() {
                                 pageNavigation.finishDrag(target, velocity)
                             },
                             onPagerDragCancel = pageNavigation::cancelDrag,
+                            isPlayingBackground = isPlayingBackground,
+                            onBrandClick = { navigateToPage(Theme.PagerMotion.HomePage) },
+                            onOpenSearch = { panels.open(HomePanel.SEARCH) },
+                            onOpenSettings = { panels.open(HomePanel.APPEARANCE) },
                         )
                     }
                 }
@@ -1159,6 +1188,7 @@ class MainActivity : ComponentActivity() {
                         } else {
                             null
                         },
+                        isPlayingBackground = isPlayingBackground,
                     )
                 }
             }
@@ -1173,8 +1203,20 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val currentSourceLabel = repository.sources.find { it.id == homeState.sourceId }?.name ?: "片源"
+                val currentSourceStatusColor = when {
+                    homeState.loadError != null -> Theme.Colors.Danger
+                    homeState.loading -> Theme.Colors.Warning
+                    homeState.movies.isNotEmpty() -> Theme.Colors.Success
+                    else -> Theme.Colors.Muted
+                }
                 CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
-                  CapsulePanelHost(panels, savedPanels, onDismiss = dismissPanel, sourceLabel = currentSourceLabel) { panel, ready ->
+                  CapsulePanelHost(
+                      panels,
+                      savedPanels,
+                      onDismiss = dismissPanel,
+                      sourceLabel = currentSourceLabel,
+                      sourceStatusColor = currentSourceStatusColor,
+                  ) { panel, ready ->
                     when (panel) {
                         HomePanel.SOURCES -> SourceImportPanel(repository, homeState, appearance, ::openMovie, onDismiss = dismissPanel)
                         HomePanel.SEARCH -> SearchPanelContent(
@@ -1184,6 +1226,8 @@ class MainActivity : ComponentActivity() {
                             onSearchOtherSources = if (repository.sources.any { it.id != homeState.sourceId }) {
                                 { homeState.searchOtherSources(repository) }
                             } else null,
+                            repository = repository,
+                            onOpenLocalMovie = ::openMovie,
                         )
                         HomePanel.APPEARANCE -> AppearancePanelContent(
                             appearance = appearance,
@@ -1251,8 +1295,9 @@ class MainActivity : ComponentActivity() {
                 homeState = homeState,
                 onDismiss = { quickActionMovie = null },
                 onPlay = { target -> openMovie(target, repository.history.find { it.movieId == target.id }) },
+                onDetails = { target -> details = target },
                 onManageCollections = { target -> collectionPickerMovie = target },
-                onNotInterested = ::dismissRecommendation,
+                onNotInterested = if (homeState.catalogKey.isRecommendation) ::dismissRecommendation else null,
                 modifier = Modifier.matchParentSize(),
             )
             details?.takeIf { !inPipMode && !fullscreen }?.let { selected ->

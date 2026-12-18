@@ -96,7 +96,7 @@ internal fun FilmDetails(
                         if (movie.poster.isNotBlank()) {
                             AssetImage(movie.poster, movie.title, Modifier.width(158.dp).aspectRatio(2f/3)
                                 .appleFloatingShadow(shape, elevation = 14.dp).clip(shape)
-                                .heroPosterAnchor(hero, movie.id))
+                                .heroPosterAnchor(hero, movie.id, slot = "details", artwork = movie.poster, cornerRadius = 22.dp))
                         }
                         Spacer(Modifier.height(22.dp))
                         AppText(movie.title, style = Theme.Type.PageTitle, color = Theme.Colors.Text, maxLines = 3)

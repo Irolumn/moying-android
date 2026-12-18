@@ -1,5 +1,7 @@
 package com.moying.app
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -195,5 +197,60 @@ class Moying3PolishTest {
         // A brand-new item whose left edge overlaps lane 2 moves to lane 3 instead.
         val nextLane = lanes.assignScrollLane(itemKey = 99L, preferredLane = 2, laneCount = 6, itemLeftX = 480f, laneRightEdges = edges)
         assertEquals(3, nextLane)
+    }
+
+    @Test
+    fun heroTransitionMultiSlotAnchorsIsolateHeroAndGridArtworkAndRadii() {
+        val state = HeroTransitionState()
+        val movie = Movie(
+            id = "m-hero",
+            title = "测试电影",
+            category = "电影",
+            year = "2026",
+            region = "中国",
+            genres = "科幻",
+            score = "8.8",
+            status = "全12集",
+            poster = "https://img/poster.jpg",
+            backdrop = "https://img/backdrop.jpg",
+            synopsis = "",
+            episodeCount = 12,
+            durationMillis = 2_400_000L,
+        )
+        val heroRect = Rect(16f, 120f, 396f, 300f)
+        val gridRect = Rect(16f, 420f, 130f, 590f)
+        val stageRect = Rect(0f, 36f, 412f, 268f)
+
+        state.recordAnchor(movie.id, heroRect, slot = "hero", artwork = movie.backdrop, cornerRadius = 24.dp)
+        state.recordAnchor(movie.id, gridRect, slot = "grid", artwork = movie.poster, cornerRadius = 18.dp)
+        state.updateVideoStageBounds(stageRect)
+
+        // 点击续播 Hero 卡：保留横版 backdrop 与 24dp 圆角，且只隐藏 hero 槽位不误隐 grid 卡片
+        state.selectNextSlot("hero")
+        assertTrue(state.launchOpen(movie, stageRect, reducedMotion = false, targetCornerRadius = 0.dp))
+        val openFlight = requireNotNull(state.activeFlight)
+        assertEquals("hero", openFlight.slot)
+        assertEquals(movie.backdrop, openFlight.poster)
+        assertEquals(24.dp, openFlight.fromRadius)
+        assertEquals(heroRect, openFlight.from)
+        assertTrue(state.isHidingAnchor(movie.id, slot = "hero"))
+        assertFalse(state.isHidingAnchor(movie.id, slot = "grid"))
+        state.finish(openFlight.id)
+
+        // 返回时准确飞回刚才的 hero 槽位
+        assertTrue(state.launchClose(movie, reducedMotion = false))
+        val closeFlight = requireNotNull(state.activeFlight)
+        assertEquals("hero", closeFlight.slot)
+        assertEquals(24.dp, closeFlight.toRadius)
+        assertEquals(heroRect, closeFlight.to)
+        state.finish(closeFlight.id)
+
+        // 当 hero 槽位离屏注销后，优雅回落到存活的 grid 槽位
+        state.clearAnchor(movie.id, slot = "hero")
+        assertTrue(state.launchClose(movie, reducedMotion = false))
+        val fallbackClose = requireNotNull(state.activeFlight)
+        assertEquals("grid", fallbackClose.slot)
+        assertEquals(movie.poster, fallbackClose.poster)
+        assertEquals(18.dp, fallbackClose.toRadius)
     }
 }

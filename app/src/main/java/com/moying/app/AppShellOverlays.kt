@@ -2,12 +2,16 @@ package com.moying.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,7 +26,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -74,10 +80,17 @@ internal fun AppToastOverlay(
     val current = toastHost.message
     val undo = toastHost.undo
     val token = toastHost.version
+    val undoCountdown = remember { Animatable(1f) }
     LaunchedEffect(token, current) {
         if (current != null) {
-            delay(if (undo != null) 5_000L else 2_200L)
-            if (toastHost.version == token) toastHost.dismiss()
+            if (undo != null) {
+                undoCountdown.snapTo(1f)
+                undoCountdown.animateTo(0f, tween(5_000, easing = LinearEasing))
+                if (toastHost.version == token) toastHost.dismiss()
+            } else {
+                delay(2_200L)
+                if (toastHost.version == token) toastHost.dismiss()
+            }
         }
     }
     AnimatedVisibility(
@@ -106,9 +119,27 @@ internal fun AppToastOverlay(
                     modifier = Modifier.weight(1f, fill = false).padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
                 )
                 if (activeUndo != null) {
-                    AppText("撤销", style = Theme.Type.Label, color = Theme.Colors.Accent,
+                    val ringAccent = Theme.Colors.Accent
+                    val ringTrack = Theme.Colors.Accent.copy(alpha = 0.24f)
+                    Row(
                         modifier = Modifier.hapticClickable { activeUndo(); toastHost.dismiss() }
-                            .padding(horizontal = 16.dp, vertical = 12.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Canvas(Modifier.size(14.dp)) {
+                            val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                            drawArc(ringTrack, startAngle = 0f, sweepAngle = 360f, useCenter = false, style = stroke)
+                            drawArc(
+                                ringAccent,
+                                startAngle = -90f,
+                                sweepAngle = 360f * undoCountdown.value.coerceIn(0f, 1f),
+                                useCenter = false,
+                                style = stroke,
+                            )
+                        }
+                        AppText("撤销", style = Theme.Type.Label, color = ringAccent)
+                    }
                 }
             }
         }
@@ -237,6 +268,7 @@ internal fun MovieQuickActionOverlay(
     homeState: HomeState,
     onDismiss: () -> Unit,
     onPlay: (Movie) -> Unit,
+    onDetails: ((Movie) -> Unit)? = null,
     onManageCollections: ((Movie) -> Unit)? = null,
     onNotInterested: ((Movie) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -290,33 +322,60 @@ internal fun MovieQuickActionOverlay(
                                 }
                                 IconAction("关闭菜单", Theme.IconPaths.Close, onDismiss)
                             }
-                            ActionButton("立即播放", {
+                            QuickActionMenuRow(
+                                label = "立即播放",
+                                iconPath = Theme.IconPaths.Play,
+                                primary = true,
+                                filledIcon = true,
+                            ) {
                                 onDismiss()
                                 onPlay(target)
-                            }, Modifier.fillMaxWidth())
-                            ActionButton(if (fav) "取消收藏" else "加入收藏", {
+                            }
+                            if (onDetails != null) {
+                                QuickActionMenuRow(
+                                    label = "查看影片详情",
+                                    iconPath = Theme.IconPaths.Library,
+                                ) {
+                                    onDismiss()
+                                    onDetails(target)
+                                }
+                            }
+                            QuickActionMenuRow(
+                                label = if (fav) "取消收藏" else "加入收藏",
+                                iconPath = Theme.IconPaths.Bookmark,
+                                filledIcon = fav,
+                            ) {
                                 repository.setFavorite(target, !fav)
                                 onDismiss()
-                            }, Modifier.fillMaxWidth(), primary = false)
+                            }
                             if (onManageCollections != null) {
-                                ActionButton("片库分组 / 收藏夹", {
+                                QuickActionMenuRow(
+                                    label = "片库分组 / 收藏夹",
+                                    iconPath = Theme.IconPaths.Download,
+                                ) {
                                     onDismiss()
                                     onManageCollections(target)
-                                }, Modifier.fillMaxWidth(), primary = false)
+                                }
                             }
                             if (repository.sources.any { it.id != homeState.sourceId }) {
-                                ActionButton("在其他片源搜索《${target.title}》", {
+                                QuickActionMenuRow(
+                                    label = "在其他片源搜索《${target.title}》",
+                                    iconPath = Theme.IconPaths.Search,
+                                ) {
                                     onDismiss()
                                     homeState.recordSearchHistory(target.title)
                                     homeState.setQuery(target.title)
                                     homeState.searchOtherSources(repository)
-                                }, Modifier.fillMaxWidth(), primary = false)
+                                }
                             }
                             if (onNotInterested != null) {
-                                ActionButton("不感兴趣（减少此类推荐）", {
+                                QuickActionMenuRow(
+                                    label = "不感兴趣（减少此类推荐）",
+                                    iconPath = Theme.IconPaths.Close,
+                                ) {
                                     onDismiss()
                                     onNotInterested(target)
-                                }, Modifier.fillMaxWidth(), primary = false)
+                                }
                             }
                         }
                     }
@@ -452,5 +511,37 @@ internal fun LiquidConfirmDialogOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QuickActionMenuRow(
+    label: String,
+    iconPath: String,
+    primary: Boolean = false,
+    filledIcon: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(Theme.Radius.Control)
+    val fill = if (primary) Theme.Colors.Accent else Theme.Glass.FieldFill
+    val contentColor = if (primary) Theme.Colors.OnAccent else Theme.Colors.Text
+    val iconColor = if (primary) Theme.Colors.OnAccent else Theme.Colors.Accent
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = Theme.Size.Touch)
+            .clip(shape)
+            .background(fill)
+            .border(
+                Theme.Space.Hairline,
+                if (primary) Color.White.copy(alpha = 0.22f) else Theme.Colors.Border.copy(alpha = 0.45f),
+                shape,
+            )
+            .hapticClickable(onClick = onClick)
+            .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+    ) {
+        AppIcon(iconPath, Modifier.size(18.dp), tint = iconColor, filled = filledIcon)
+        AppText(label, style = Theme.Type.Label, color = contentColor, maxLines = 1, modifier = Modifier.weight(1f))
     }
 }

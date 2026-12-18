@@ -22,9 +22,11 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,6 +85,7 @@ internal fun PlaygroundMovieCard(
     staggerIndex: Int = 0,
     heroState: HeroTransitionState? = null,
     isFavorite: Boolean = false,
+    watchProgress: Float? = null,
     recommendationReason: String? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
@@ -120,7 +123,7 @@ internal fun PlaygroundMovieCard(
             }
         }
     }
-    val hiddenByHero = heroState?.isHidingAnchor(movie.id) == true
+    val hiddenByHero = heroState?.isHidingAnchor(movie.id, slot = "grid") == true
 
     Column(
         Modifier
@@ -183,6 +186,7 @@ internal fun PlaygroundMovieCard(
                         }
                         if (tapped) {
                             feedback.tap()
+                            heroState?.selectNextSlot("grid")
                             latestOnClick()
                         }
                     }
@@ -243,15 +247,23 @@ internal fun PlaygroundMovieCard(
                 })
                 val displayScore = PosterBadgePolicy.displayPosterScore(movie.score)
                 if (displayScore.isNotBlank()) {
-                    AppText(
-                        displayScore,
+                    val numericScore = displayScore.toFloatOrNull() ?: 0f
+                    val starColor = if (numericScore >= 7.5f) Color(0xFFFFD166) else Theme.Colors.OnMedia
+                    Row(
                         modifier = Modifier.align(Alignment.TopStart).padding(Theme.Space.Small)
                             .clip(RoundedCornerShape(Theme.Radius.Pill)).background(Theme.PlaygroundGlass.ScoreTint)
                             .padding(horizontal = Theme.PlaygroundGlass.ScoreHorizontal, vertical = Theme.PlaygroundGlass.ScoreVertical),
-                        style = Theme.Type.Micro,
-                        color = Theme.Colors.OnMedia,
-                        maxLines = Theme.Size.SingleLine,
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        AppText("★", style = Theme.Type.Micro, color = starColor, maxLines = 1)
+                        AppText(
+                            displayScore,
+                            style = Theme.Type.NumericMicro,
+                            color = Theme.Colors.OnMedia,
+                            maxLines = Theme.Size.SingleLine,
+                        )
+                    }
                 }
                 if (isFavorite) {
                     Box(
@@ -272,7 +284,7 @@ internal fun PlaygroundMovieCard(
                                 start = Theme.Space.Small,
                                 end = Theme.Space.Small,
                                 top = Theme.Space.Large,
-                                bottom = Theme.Space.Small,
+                                bottom = if (watchProgress != null && watchProgress > 0.01f) Theme.Space.Small + 3.dp else Theme.Space.Small,
                             ),
                     ) {
                         AppText(
@@ -283,11 +295,26 @@ internal fun PlaygroundMovieCard(
                         )
                     }
                 }
+                if (watchProgress != null && watchProgress > 0.01f) {
+                    val clamped = watchProgress.coerceIn(0f, 1f)
+                    Box(
+                        Modifier.align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .background(Color.Black.copy(alpha = 0.36f)),
+                    ) {
+                        Box(
+                            Modifier.fillMaxWidth(clamped)
+                                .height(2.5.dp)
+                                .background(Theme.Colors.Accent),
+                        )
+                    }
+                }
             }
         }
         Box(
             Modifier.fillMaxWidth().aspectRatio(Theme.Size.CoverAspect)
-                .heroPosterAnchor(heroState, movie.id)
+                .heroPosterAnchor(heroState, movie.id, slot = "grid", artwork = movie.poster, cornerRadius = Theme.PlaygroundGlass.PosterRadius)
                 .clip(RoundedCornerShape(Theme.PlaygroundGlass.PosterRadius)),
         ) {
             if (lowPower || posterBackdrop == null) {

@@ -575,7 +575,10 @@ internal fun HistoryScreen(
                                         Row(
                                             Modifier.weight(Theme.Size.Weight)
                                                 .clip(RoundedCornerShape(Theme.Radius.Control))
-                                                .hapticClickable { onOpenMovie(movie, rec) },
+                                                .hapticClickable {
+                                                    heroState?.selectNextSlot("favorites")
+                                                    onOpenMovie(movie, rec)
+                                                },
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                                         ) {
@@ -583,7 +586,7 @@ internal fun HistoryScreen(
                                                 movie.poster, movie.title,
                                                 Modifier.width(Theme.ScrollGlass.CompactPosterWidth)
                                                     .aspectRatio(Theme.Size.CoverAspect)
-                                                    .heroPosterAnchor(heroState, movie.id)
+                                                    .heroPosterAnchor(heroState, movie.id, slot = "favorites", artwork = movie.poster, cornerRadius = Theme.Radius.Poster)
                                                     .clip(RoundedCornerShape(Theme.Radius.Poster)),
                                                 loadingDeferred = deferFavoritePosters,
                                             )

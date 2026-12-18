@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -77,10 +79,9 @@ internal fun HomeScreen(
         derivedStateOf {
             repository.history.asSequence().mapNotNull { record ->
                 repository.getMovie(record.movieId)?.let { it to record }
-            }.take(3).toList()
+            }.take(5).toList()
         }
     }
-    var showRecent by rememberSaveable { mutableStateOf(false) }
     var recommendationMode by rememberSaveable { mutableStateOf(RecommendationMode.FOR_YOU) }
     var similarAnchorIndex by rememberSaveable { mutableIntStateOf(0) }
     val feedbackSnapshot = recommendationFeedback?.snapshot ?: RecommendationFeedbackSnapshot()
@@ -149,6 +150,12 @@ internal fun HomeScreen(
 
     val windowLayout = LocalWindowLayout.current
     val currentSourceName = tvBox?.sources?.find { it.id == state.sourceId }?.name ?: "片源"
+    val currentSourceStatusColor = when {
+        state.loadError != null -> Theme.Colors.Danger
+        state.loading -> Theme.Colors.Warning
+        state.movies.isNotEmpty() -> Theme.Colors.Success
+        else -> Theme.Colors.Muted
+    }
     val canSearchOtherSources = tvBox != null && state.query.isNotBlank() && tvBox.sources.any { it.id != state.sourceId }
     val headerScrollScope = rememberCoroutineScope()
     val collapseThresholdPx = with(density) { 82.dp.toPx() }
@@ -177,6 +184,7 @@ internal fun HomeScreen(
                         if (delta.y <= slop || delta.y <= kotlin.math.abs(delta.x)) break
                         pulling = true
                     }
+                    if (change.pressed && delta.y > slop) change.consume()
                     val distance = ((delta.y - slop) * .45f).coerceIn(0f, refreshMaxPx)
                     if (!pullArmed && distance >= refreshTriggerPx) feedback.detent()
                     pullDistance = distance
@@ -195,7 +203,7 @@ internal fun HomeScreen(
             }
         }
     }) {
-    val wideContent = windowLayout.isLargeScreen || maxWidth >= 680.dp
+    val wideContent = windowLayout.isWide
     val columnStep = if (wideContent) 168.dp else Theme.Layout.PosterColumnStep
     val columns = (maxWidth.value / columnStep.value).toInt()
         .coerceIn(Theme.Layout.PosterColumnsMin, Theme.Layout.PosterColumnsMax)
@@ -226,7 +234,7 @@ internal fun HomeScreen(
                     }
                     CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                         Box(Modifier.searchNeighbors(panels, actions = true)) {
-                            HomeGlassActions(panels, currentSourceName)
+                            HomeGlassActions(panels, currentSourceName, currentSourceStatusColor)
                         }
                     }
                 }
@@ -284,9 +292,6 @@ internal fun HomeScreen(
                             record = resume,
                             loadingDeferred = deferNewPosters,
                             heroState = heroState,
-                            hasMoreRecent = false,
-                            showingMoreRecent = false,
-                            onToggleMoreRecent = {},
                             onOpen = { onOpenMovie(resumeMovie, resume) },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             fixedHeight = 244.dp,
@@ -321,9 +326,6 @@ internal fun HomeScreen(
                                     record = resume,
                                     loadingDeferred = deferNewPosters,
                                     heroState = heroState,
-                                    hasMoreRecent = false,
-                                    showingMoreRecent = false,
-                                    onToggleMoreRecent = {},
                                     onOpen = { onOpenMovie(resumeMovie, resume) },
                                     modifier = Modifier.weight(1.45f).fillMaxHeight(),
                                     fixedHeight = heroHeight,
@@ -373,45 +375,40 @@ internal fun HomeScreen(
                                 record = resume,
                                 loadingDeferred = deferNewPosters,
                                 heroState = heroState,
-                                hasMoreRecent = false,
-                                showingMoreRecent = false,
-                                onToggleMoreRecent = {},
                                 onOpen = { onOpenMovie(resumeMovie, resume) },
                                 modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
                                 fixedHeight = heroHeight,
                             )
                         }
                     } else {
-                        CinemaResumeHeroCard(
-                            movie = resumeMovie,
-                            record = resume,
-                            loadingDeferred = deferNewPosters,
-                            heroState = heroState,
-                            hasMoreRecent = recent.size > 1,
-                            showingMoreRecent = showRecent,
-                            onToggleMoreRecent = { showRecent = !showRecent },
-                            onOpen = { onOpenMovie(resumeMovie, resume) },
-                        )
-                        if (showRecent && recent.size > 1) {
-                            Spacer(Modifier.height(Theme.Space.Small))
-                            ScrollGlassContainer {
-                                Column {
-                                    recent.drop(1).forEach { (movie, record) ->
-                                        Row(Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
-                                            .hapticClickable { onOpenMovie(movie, record) }
-                                            .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
-                                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
-                                            verticalAlignment = Alignment.CenterVertically) {
-                                            Column(Modifier.weight(1f)) {
-                                                WallpaperText(movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = 2)
-                                                WallpaperText("${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)}",
-                                                    style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-                                            }
-                                            AppIcon(Theme.IconPaths.Play, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Secondary)
-                                        }
-                                    }
-                                }
+                        if (recent.size > 1) {
+                            // 手机端多剧横滑续播轮播（HorizontalPager Peek）：右侧自然露出下一部在追剧边缘，一滑直切续播。
+                            val resumePager = rememberPagerState(pageCount = { recent.size })
+                            HorizontalPager(
+                                state = resumePager,
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(end = 28.dp),
+                                pageSpacing = Theme.Space.Medium,
+                                key = { recent[it].first.id },
+                            ) { idx ->
+                                val (itemMovie, itemRecord) = recent[idx]
+                                CinemaResumeHeroCard(
+                                    movie = itemMovie,
+                                    record = itemRecord,
+                                    loadingDeferred = deferNewPosters,
+                                    heroState = heroState,
+                                    pagerBadge = "${idx + 1}/${recent.size}",
+                                    onOpen = { onOpenMovie(itemMovie, itemRecord) },
+                                )
                             }
+                        } else {
+                            CinemaResumeHeroCard(
+                                movie = resumeMovie,
+                                record = resume,
+                                loadingDeferred = deferNewPosters,
+                                heroState = heroState,
+                                onOpen = { onOpenMovie(resumeMovie, resume) },
+                            )
                         }
                     }
                 }
@@ -477,12 +474,42 @@ internal fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RecommendationMode.entries.forEach { mode ->
-                                PlayerChip(
-                                    text = mode.label,
-                                    selected = recommendationMode == mode,
-                                    onClick = { recommendationMode = mode },
-                                    glass = true,
-                                )
+                                val modeIcon = when (mode) {
+                                    RecommendationMode.FOR_YOU -> Theme.IconPaths.Appearance
+                                    RecommendationMode.TRENDING -> Theme.IconPaths.ChargingBolt
+                                    RecommendationMode.HIDDEN_GEMS -> Theme.IconPaths.Bookmark
+                                    RecommendationMode.SIMILAR -> Theme.IconPaths.Library
+                                }
+                                val selected = recommendationMode == mode
+                                val chipShape = RoundedCornerShape(Theme.Radius.Pill)
+                                AmbientGlassSurface(
+                                    shape = chipShape,
+                                    tint = if (selected) Theme.Colors.AccentSurface else Theme.Glass.Fill,
+                                    style = CatalogGlassStyle.SCROLL,
+                                    pressDeformation = true,
+                                    pressTier = JellyPressTier.LIGHT,
+                                ) {
+                                    Row(
+                                        Modifier.heightIn(min = 42.dp)
+                                            .clip(chipShape)
+                                            .hapticClickable { recommendationMode = mode }
+                                            .padding(horizontal = Theme.Space.Medium),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        AppIcon(
+                                            modeIcon,
+                                            Modifier.size(14.dp),
+                                            tint = if (selected) Theme.Colors.Accent else Theme.Colors.Secondary,
+                                        )
+                                        AppText(
+                                            mode.label,
+                                            style = Theme.Type.Label,
+                                            color = if (selected) Theme.Colors.Accent else Theme.Colors.Text,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -518,12 +545,19 @@ internal fun HomeScreen(
                             }
                         }
                         if (recommendationMode == RecommendationMode.SIMILAR && (feed?.anchors?.size ?: 0) > 1) {
-                            AppText(
-                                "换一部",
-                                style = Theme.Type.Caption,
-                                color = Theme.Colors.Accent,
-                                modifier = Modifier.hapticClickable { similarAnchorIndex++ }.padding(horizontal = 6.dp, vertical = 4.dp),
-                            )
+                            Box(
+                                Modifier.heightIn(min = 44.dp)
+                                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                    .hapticClickable { similarAnchorIndex++ }
+                                    .padding(horizontal = Theme.Space.Medium),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AppText(
+                                    "换一部",
+                                    style = Theme.Type.Label,
+                                    color = Theme.Colors.Accent,
+                                )
+                            }
                         }
                     }
                 }
@@ -544,7 +578,10 @@ internal fun HomeScreen(
                 contentType = { "search-candidate" },
             ) { group ->
                 CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
-                    CrossSourceResult(group) { movie -> inspect(movie, historyByMovieId[movie.id]) }
+                    CrossSourceResult(
+                        group = group,
+                        onLongClick = onQuickActionMovie,
+                    ) { movie -> inspect(movie, historyByMovieId[movie.id]) }
                 }
             }
         } else if ((state.loading || ranking) && displayedMovies.isEmpty()) {
@@ -581,6 +618,8 @@ internal fun HomeScreen(
             }
             itemsIndexed(displayedMovies, key = { _, movie -> movie.id }, contentType = { _, _ -> "movie" }) { index, movie ->
                 val enterOnce = remember(state.catalogKey, movie.id) { state.markRecommendationShown(movie.id) && !deferNewPosters }
+                val record = historyByMovieId[movie.id]
+                val watchProgress = record?.let { resolveHistoryDisplayState(it, movie.episodeCount).visualProgress }
                 CompositionLocalProvider(LocalGlassTuning provides posterGlass) {
                     PlaygroundMovieCard(
                         movie = movie,
@@ -589,12 +628,13 @@ internal fun HomeScreen(
                         staggerIndex = index,
                         heroState = heroState,
                         isFavorite = tvBox?.isFavorite(movie.id) == true,
+                        watchProgress = watchProgress,
                         recommendationReason = movie.sourceCredit.takeIf {
                             multiSource && displayed != null && !movie.id.startsWith("tvbox:${state.sourceId}:") && it.isNotBlank()
                         }?.removePrefix("片源：") ?: displayed?.getOrNull(index)?.reason,
                         onLongClick = onQuickActionMovie?.let { action -> { action(movie) } },
                     ) {
-                        inspect(movie, historyByMovieId[movie.id])
+                        inspect(movie, record)
                     }
                 }
             }
@@ -653,16 +693,16 @@ internal fun HomeScreen(
                 lightResponse = false,
                 style = CatalogGlassStyle.SCROLL,
             ) {
-                Row(
+                // 采用三区叠放 Box，确保中间标题在任意片源名长度下始终光学绝对居中。
+                Box(
                     Modifier.fillMaxWidth().heightIn(min = 52.dp)
                         .background(Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.14f else 0.24f))
                         .padding(horizontal = Theme.Space.Small),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Tiny),
                 ) {
                     Row(
-                        Modifier.heightIn(min = Theme.Size.Touch)
-                            .widthIn(max = 118.dp)
+                        Modifier.align(Alignment.CenterStart)
+                            .heightIn(min = Theme.Size.Touch)
+                            .widthIn(max = 114.dp)
                             .onGloballyPositioned { panels.compactAnchors[HomePanel.SOURCES] = it.boundsInRoot() }
                             .dampedJellyClickable(tier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true, shape = pillShape) {
                                 panels.openCompact(HomePanel.SOURCES)
@@ -671,16 +711,24 @@ internal fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
                     ) {
-                        BrandIcon(Modifier.size(20.dp))
+                        BrandIcon(Modifier.size(18.dp))
+                        Box(
+                            Modifier.size(5.dp)
+                                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                .background(currentSourceStatusColor),
+                        )
                         AppText(currentSourceName, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
                         AppIcon(Theme.IconPaths.ChevronDown, Modifier.size(13.dp), tint = Theme.Colors.Muted)
                     }
                     Box(
-                        Modifier.weight(1f).heightIn(min = Theme.Size.Touch)
+                        Modifier.align(Alignment.Center)
+                            .padding(horizontal = 108.dp)
+                            .heightIn(min = Theme.Size.Touch)
                             .clip(pillShape)
                             .hapticClickable(pressScale = false) {
                                 headerScrollScope.launch { state.gridState.animateScrollToItem(0) }
-                            },
+                            }
+                            .padding(horizontal = Theme.Space.Small),
                         contentAlignment = Alignment.Center,
                     ) {
                         AppText(
@@ -689,15 +737,20 @@ internal fun HomeScreen(
                             maxLines = 1,
                         )
                     }
-                    Box(Modifier.onGloballyPositioned { panels.compactAnchors[HomePanel.SEARCH] = it.boundsInRoot() }
-                        .graphicsLayer { alpha = if (panels.presented == HomePanel.SEARCH) 0f else 1f }) {
-                        IconAction("搜索影片", Theme.IconPaths.Search, { panels.openCompact(HomePanel.SEARCH) },
-                            jellyTier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true)
-                    }
-                    Box(Modifier.onGloballyPositioned { panels.compactAnchors[HomePanel.APPEARANCE] = it.boundsInRoot() }
-                        .graphicsLayer { alpha = if (panels.presented == HomePanel.APPEARANCE) 0f else 1f }) {
-                        IconAction("设置", Theme.IconPaths.Settings, { panels.openCompact(HomePanel.APPEARANCE) },
-                            jellyTier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true)
+                    Row(
+                        Modifier.align(Alignment.CenterEnd),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.onGloballyPositioned { panels.compactAnchors[HomePanel.SEARCH] = it.boundsInRoot() }
+                            .graphicsLayer { alpha = if (panels.presented == HomePanel.SEARCH) 0f else 1f }) {
+                            IconAction("搜索影片", Theme.IconPaths.Search, { panels.openCompact(HomePanel.SEARCH) },
+                                jellyTier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true)
+                        }
+                        Box(Modifier.onGloballyPositioned { panels.compactAnchors[HomePanel.APPEARANCE] = it.boundsInRoot() }
+                            .graphicsLayer { alpha = if (panels.presented == HomePanel.APPEARANCE) 0f else 1f }) {
+                            IconAction("设置", Theme.IconPaths.Settings, { panels.openCompact(HomePanel.APPEARANCE) },
+                                jellyTier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true)
+                        }
                     }
                 }
             }
@@ -741,11 +794,9 @@ private fun CinemaResumeHeroCard(
     record: WatchHistory,
     loadingDeferred: Boolean,
     heroState: HeroTransitionState?,
-    hasMoreRecent: Boolean,
-    showingMoreRecent: Boolean,
-    onToggleMoreRecent: () -> Unit,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
+    pagerBadge: String? = null,
     fixedHeight: Dp? = null,
 ) {
     val heroShape = RoundedCornerShape(24.dp)
@@ -786,9 +837,12 @@ private fun CinemaResumeHeroCard(
         sizeModifier
             .appleFloatingShadow(heroShape, elevation = 20.dp)
             .clip(heroShape)
-            .heroPosterAnchor(heroState, movie.id)
+            .heroPosterAnchor(heroState, movie.id, slot = "hero", artwork = artwork, cornerRadius = 24.dp)
             .background(Brush.linearGradient(listOf(heroTint, Color(0xFF0B0E17))))
-            .hapticClickable(onClick = onOpen)
+            .hapticClickable {
+                heroState?.selectNextSlot("hero")
+                onOpen()
+            }
             .border(Theme.Space.Hairline, rimBrush, heroShape),
     ) {
         if (artwork.isNotBlank()) {
@@ -839,19 +893,17 @@ private fun CinemaResumeHeroCard(
                 AppIcon(Theme.IconPaths.Play, Modifier.size(10.dp), tint = Theme.Colors.Accent, filled = true)
                 AppText(if (watched) "继续追剧" else "续播", style = Theme.Type.Micro, color = Theme.Colors.OnMedia)
             }
-            if (hasMoreRecent) {
+            if (!pagerBadge.isNullOrBlank()) {
                 Box(
-                    Modifier.heightIn(min = 36.dp)
-                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                    Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
                         .background(Color(0x660A101B))
                         .border(Theme.Space.Hairline, Color.White.copy(alpha = 0.20f), RoundedCornerShape(Theme.Radius.Pill))
-                        .hapticClickable(onClick = onToggleMoreRecent)
-                        .padding(horizontal = Theme.Space.Medium),
+                        .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.Tiny),
                     contentAlignment = Alignment.Center,
                 ) {
                     AppText(
-                        if (showingMoreRecent) "收起" else "更多历史",
-                        style = Theme.Type.Micro,
+                        pagerBadge,
+                        style = Theme.Type.NumericMicro,
                         color = Theme.Colors.OnMedia,
                     )
                 }

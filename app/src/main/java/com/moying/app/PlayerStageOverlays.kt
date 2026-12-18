@@ -142,7 +142,7 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
     }
 }
 
-/** 视频舞台顶部微胶囊：右上角内核状态徽标与左上角 DLNA 投屏状态胶囊。 */
+/** 视频舞台顶部微胶囊：竖屏左上返回键、右上角内核状态徽标与左上角 DLNA 投屏状态胶囊。 */
 @Composable
 internal fun BoxScope.PlayerTopStageBadges(
     fullscreen: Boolean,
@@ -154,7 +154,34 @@ internal fun BoxScope.PlayerTopStageBadges(
     castDevice: DlnaDevice?,
     reducedMotion: Boolean,
     onOpenCastPanel: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
+    // 竖屏画面左上角液态玻璃返回圆钮：点击画面呼出控制条时显现，提供清晰直观的退出路径。
+    val showPortraitBack = !fullscreen && active && !pipMode && playbackControlsVisible && !heroOpeningActive && onBack != null
+    AnimatedVisibility(
+        visible = showPortraitBack,
+        modifier = Modifier.align(Alignment.TopStart).padding(Theme.Space.Medium),
+        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
+        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+    ) {
+        GlassSurface(
+            Modifier.size(38.dp),
+            shape = RoundedCornerShape(Theme.Radius.Pill),
+            tint = Theme.Glass.VideoGlassTint,
+            lightResponse = false,
+            style = CatalogGlassStyle.OSHIN_CONTROL,
+            pressDeformation = true,
+        ) {
+            Box(
+                Modifier.fillMaxSize()
+                    .hapticClickable { onBack?.invoke() }
+                    .semantics { contentDescription = "返回上一页" },
+                contentAlignment = Alignment.Center,
+            ) {
+                AppIcon(Theme.IconPaths.Back, Modifier.size(18.dp), tint = Theme.Colors.OnMedia)
+            }
+        }
+    }
     // 竖屏画面右上角微胶囊：随播放控件淡入淡出，展示当前生效的播放内核与硬解状态。
     AnimatedVisibility(
         visible = !fullscreen && active && playbackControlsVisible && !heroOpeningActive,
@@ -164,13 +191,20 @@ internal fun BoxScope.PlayerTopStageBadges(
     ) {
         EngineStatusCapsule(engineStatusLabel)
     }
-    // 已连接电视投屏时在画面左上角显示常驻轻巧玻璃状态胶囊，点按可随时打开遥控面板。
+    // 已连接电视投屏时在画面左上角显示常驻轻巧玻璃状态胶囊，点按可随时打开遥控面板；竖屏返回键显出时自动右让不重叠。
     val castBadgeInset = if (fullscreen) {
         Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Start))
     } else Modifier
     AnimatedVisibility(
         visible = active && !pipMode && !heroOpeningActive && castDevice != null && (!fullscreen || !playbackControlsVisible),
-        modifier = Modifier.align(Alignment.TopStart).then(castBadgeInset).padding(Theme.Space.Medium),
+        modifier = Modifier.align(Alignment.TopStart)
+            .then(castBadgeInset)
+            .padding(
+                start = if (showPortraitBack) Theme.Space.Medium + 46.dp else Theme.Space.Medium,
+                top = Theme.Space.Medium,
+                end = Theme.Space.Medium,
+                bottom = Theme.Space.Medium,
+            ),
         enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
         exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
     ) {
