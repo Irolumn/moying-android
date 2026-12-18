@@ -8,6 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -62,6 +63,52 @@ internal enum class VideoScaleMode(val label: String) {
     STRETCH("拉伸");
 
     fun next(): VideoScaleMode = entries[(ordinal + 1) % entries.size]
+}
+
+internal enum class PlayerControlsLayoutMode {
+    FULLSCREEN_SINGLE_ROW,
+    FULLSCREEN_COMPACT_TWO_ROW,
+    PORTRAIT_WIDE_SINGLE_ROW,
+    PORTRAIT_TWO_ROW,
+}
+
+/** 按全屏态、实际容器宽度与系统字体缩放决定播放控制栏排布，杜绝竖屏全屏时间码被挤压归零。 */
+internal fun resolvePlayerControlsLayoutMode(
+    fullscreen: Boolean,
+    controlsWidthDp: Float,
+    fontScale: Float,
+): PlayerControlsLayoutMode = when {
+    fullscreen && (controlsWidthDp < 520f || fontScale > 1.25f) -> PlayerControlsLayoutMode.FULLSCREEN_COMPACT_TWO_ROW
+    fullscreen -> PlayerControlsLayoutMode.FULLSCREEN_SINGLE_ROW
+    controlsWidthDp >= 560f && fontScale <= 1.15f -> PlayerControlsLayoutMode.PORTRAIT_WIDE_SINGLE_ROW
+    else -> PlayerControlsLayoutMode.PORTRAIT_TWO_ROW
+}
+
+/** 水平可滚动控制行双向边缘羽化渐隐（左侧可回滚、右侧可继续滚时自动过渡）。 */
+internal fun Modifier.horizontalScrollEdgeFade(scrollState: ScrollState): Modifier {
+    val fadeLeft = scrollState.canScrollBackward
+    val fadeRight = scrollState.canScrollForward
+    if (!fadeLeft && !fadeRight) return this
+    return this
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val stops = buildList {
+                if (fadeLeft) {
+                    add(0f to Color.Transparent)
+                    add(0.08f to Color.Black)
+                } else {
+                    add(0f to Color.Black)
+                }
+                if (fadeRight) {
+                    add(0.90f to Color.Black)
+                    add(1f to Color.Transparent)
+                } else {
+                    add(1f to Color.Black)
+                }
+            }.toTypedArray()
+            drawRect(brush = Brush.horizontalGradient(*stops), blendMode = BlendMode.DstIn)
+        }
 }
 
 internal fun isNearEpisodeEnd(positionMillis: Long, durationMillis: Long): Boolean =
@@ -192,16 +239,30 @@ internal fun PlaybackControls(
     onSubtitle: (() -> Unit)? = null,
     subtitleActive: Boolean = false,
     onDanmaku: (() -> Unit)? = null,
+    onToggleDanmaku: (() -> Unit)? = null,
     danmakuActive: Boolean = false,
     onBookmarks: (() -> Unit)? = null,
     bookmarkCount: Int = 0,
     onCast: (() -> Unit)? = null,
     castActive: Boolean = false,
+    muted: Boolean = false,
+    onToggleMute: (() -> Unit)? = null,
+    onMoreSettings: (() -> Unit)? = null,
+    animateFlow: Boolean = playing,
+    trackMarkers: SeekTrackMarkers = SeekTrackMarkers(),
+    onScrubPrecisionChange: ((ScrubPrecision) -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall)) {
-        // 按实际控件容器宽度与字号决定单排还是双排：平板宽容器走单排大间距释放视频高度，手机竖屏走双排布局。
         val controlsWidth = maxWidth
-        val wideSingleRow = !fullscreen && controlsWidth >= 560.dp && LocalDensity.current.fontScale <= 1.15f
+        val layoutMode = resolvePlayerControlsLayoutMode(
+            fullscreen = fullscreen,
+            controlsWidthDp = controlsWidth.value,
+            fontScale = LocalDensity.current.fontScale,
+        )
+        val wideSingleRow = layoutMode == PlayerControlsLayoutMode.PORTRAIT_WIDE_SINGLE_ROW
+        val fullscreenSingleRow = layoutMode == PlayerControlsLayoutMode.FULLSCREEN_SINGLE_ROW
+        val fullscreenTwoRow = layoutMode == PlayerControlsLayoutMode.FULLSCREEN_COMPACT_TWO_ROW
+        val portraitTwoRow = layoutMode == PlayerControlsLayoutMode.PORTRAIT_TWO_ROW
         val portraitWindowGap = if (controlsWidth >= 340.dp) Theme.Space.Medium else 9.dp
         Column(Modifier.fillMaxWidth()) {
             key(playbackKey) {
@@ -213,7 +274,9 @@ internal fun PlaybackControls(
                     trackOffset = Theme.Size.PlayerSeekLowerOffset,
                     detentFractions = detentFractions,
                     markerFractions = markerFractions,
-                    animateFlow = playing,
+                    animateFlow = animateFlow,
+                    trackMarkers = trackMarkers,
+                    onPrecisionChange = onScrubPrecisionChange,
                 )
             }
             Row(Modifier.fillMaxWidth().height(Theme.Size.PlayerControlsRow), verticalAlignment = Alignment.CenterVertically) {
@@ -255,8 +318,13 @@ internal fun PlaybackControls(
                 } else {
                     formatTime(knownDuration)
                 }
-                Box(
+                val timeWidthModifier = if (fullscreenSingleRow) {
+                    Modifier.widthIn(min = 104.dp).weight(Theme.Size.Weight, fill = false)
+                } else {
                     Modifier.weight(Theme.Size.Weight)
+                }
+                Box(
+                    timeWidthModifier
                         .heightIn(min = Theme.Size.Touch)
                         .clip(RoundedCornerShape(Theme.Radius.Control))
                         .hapticClickable { showRemainingTime = !showRemainingTime }
@@ -276,12 +344,16 @@ internal fun PlaybackControls(
                         maxLines = 1,
                     )
                 }
-                if (fullscreen || wideSingleRow) {
-                    val useGlassPills = !fullscreen && wideSingleRow
+                if (fullscreenSingleRow || wideSingleRow) {
+                    val useGlassPills = wideSingleRow
+                    val chipScroll = rememberScrollState()
+                    if (fullscreenSingleRow) Spacer(Modifier.width(Theme.Space.Small))
                     Row(
-                        Modifier.weight(Theme.Size.Weight, fill = false).horizontalScroll(rememberScrollState()),
+                        Modifier.weight(Theme.Size.Weight, fill = fullscreenSingleRow)
+                            .horizontalScrollEdgeFade(chipScroll)
+                            .horizontalScroll(chipScroll),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp, if (fullscreenSingleRow) Alignment.End else Alignment.Start),
                     ) {
                         PlayerChip("${speed}×", onSpeed, selected = abs(speed - 1f) > 0.01f, glass = useGlassPills)
                         onSubtitle?.let { PlayerChip("字幕", it, selected = subtitleActive, glass = useGlassPills) }
@@ -297,23 +369,52 @@ internal fun PlaybackControls(
                             PlayerChip("选集", { onPanel("选集") })
                             PlayerChip("换源", { onPanel("换源") })
                         } else {
+                            scaleModeLabel?.let { label -> onCycleScale?.let { PlayerChip(label, it, glass = useGlassPills) } }
                             onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null, glass = useGlassPills) }
                         }
                     }
+                    onToggleMute?.let { toggleMute ->
+                        IconAction(
+                            label = if (muted) "取消静音" else "静音",
+                            path = if (muted) Theme.IconPaths.VolumeMute else Theme.IconPaths.Volume,
+                            onClick = toggleMute,
+                            tint = if (muted) Theme.Colors.Accent else if (fullscreen) Theme.Colors.OnMedia else Theme.Colors.Secondary,
+                            cancelOnDrag = false,
+                        )
+                    }
                     onEnterPip?.let {
-                        Spacer(Modifier.width(Theme.Space.XSmall))
                         IconAction("小窗播放", Theme.IconPaths.Pip, it, tint = if (fullscreen) Theme.Colors.OnMedia else Theme.Colors.Secondary, cancelOnDrag = false)
-                        Spacer(Modifier.width(Theme.Space.Small))
+                        Spacer(Modifier.width(Theme.Space.XSmall))
                         Box(
                             Modifier.width(Theme.Space.Hairline)
                                 .height(18.dp)
                                 .background(Theme.Colors.Border.copy(alpha = 0.65f)),
                         )
-                        Spacer(Modifier.width(Theme.Space.Small))
+                        Spacer(Modifier.width(Theme.Space.XSmall))
                     }
                     IconAction(
                         label = if (fullscreen) "退出全屏" else "全屏播放",
                         path = if (fullscreen) Theme.IconPaths.ExitFullscreen else Theme.IconPaths.Fullscreen,
+                        onClick = onToggleFullscreen,
+                        cancelOnDrag = false,
+                    )
+                } else if (fullscreenTwoRow) {
+                    // 竖屏全屏（窄屏/大字号）第一行保持充裕的时间码与静音/小窗/退出全屏按钮，芯片优雅落入第二行。
+                    onToggleMute?.let { toggleMute ->
+                        IconAction(
+                            label = if (muted) "取消静音" else "静音",
+                            path = if (muted) Theme.IconPaths.VolumeMute else Theme.IconPaths.Volume,
+                            onClick = toggleMute,
+                            tint = if (muted) Theme.Colors.Accent else Theme.Colors.OnMedia,
+                            cancelOnDrag = false,
+                        )
+                    }
+                    onEnterPip?.let {
+                        IconAction("小窗播放", Theme.IconPaths.Pip, it, tint = Theme.Colors.OnMedia, cancelOnDrag = false)
+                    }
+                    IconAction(
+                        label = "退出全屏",
+                        path = Theme.IconPaths.ExitFullscreen,
                         onClick = onToggleFullscreen,
                         cancelOnDrag = false,
                     )
@@ -387,7 +488,34 @@ internal fun PlaybackControls(
                     }
                 }
             }
-            if (!fullscreen && !wideSingleRow) {
+            if (fullscreenTwoRow) {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .height(Theme.Space.Hairline)
+                        .background(Color.White.copy(alpha = 0.14f)),
+                )
+                val compactFullscreenScroll = rememberScrollState()
+                Row(
+                    Modifier.fillMaxWidth().height(36.dp)
+                        .horizontalScrollEdgeFade(compactFullscreenScroll)
+                        .horizontalScroll(compactFullscreenScroll),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    PlayerChip("${speed}×", onSpeed, selected = abs(speed - 1f) > 0.01f)
+                    onSubtitle?.let { PlayerChip("字幕", it, selected = subtitleActive) }
+                    onDanmaku?.let { PlayerChip("弹幕", it, selected = danmakuActive) }
+                    PlayerChip("选集", { onPanel("选集") })
+                    PlayerChip("换源", { onPanel("换源") })
+                    onBookmarks?.let {
+                        PlayerChip(if (bookmarkCount > 0) "书签 $bookmarkCount" else "书签", it, selected = bookmarkCount > 0)
+                    }
+                    onCast?.let { PlayerChip("投屏", it, selected = castActive) }
+                    onMoreSettings?.let { PlayerChip("更多", it) }
+                }
+            }
+            if (portraitTwoRow) {
                 Box(
                     Modifier.fillMaxWidth()
                         .padding(vertical = 4.dp)
@@ -396,27 +524,10 @@ internal fun PlaybackControls(
                 )
                 val portraitPillGap = if (controlsWidth >= 380.dp) Theme.Space.Small else 6.dp
                 val pillScroll = rememberScrollState()
-                val needsRightFade = pillScroll.canScrollForward
-                val pillRowModifier = if (needsRightFade) {
-                    Modifier.fillMaxWidth().height(36.dp)
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0f to Color.Black,
-                                    0.88f to Color.Black,
-                                    1f to Color.Transparent,
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        }
-                        .horizontalScroll(pillScroll)
-                } else {
-                    Modifier.fillMaxWidth().height(36.dp).horizontalScroll(pillScroll)
-                }
                 Row(
-                    pillRowModifier,
+                    Modifier.fillMaxWidth().height(36.dp)
+                        .horizontalScrollEdgeFade(pillScroll)
+                        .horizontalScroll(pillScroll),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(portraitPillGap),
                 ) {
@@ -439,11 +550,27 @@ internal fun PlaybackControls(
                         )
                     }
                     onDanmaku?.let { openDanmaku ->
+                        SplitDanmakuControlPill(
+                            active = danmakuActive,
+                            onToggle = onToggleDanmaku ?: openDanmaku,
+                            onSettings = openDanmaku,
+                        )
+                    }
+                    onToggleMute?.let { toggleMute ->
                         PortraitControlPill(
-                            text = "弹幕",
-                            iconPath = Theme.IconPaths.Danmaku,
-                            selected = danmakuActive,
-                            onClick = openDanmaku,
+                            text = if (muted) "已静音" else "静音",
+                            iconPath = if (muted) Theme.IconPaths.VolumeMute else Theme.IconPaths.Volume,
+                            selected = muted,
+                            onClick = toggleMute,
+                            modifier = Modifier.widthIn(min = 62.dp),
+                        )
+                    }
+                    if (scaleModeLabel != null && onCycleScale != null) {
+                        PortraitControlPill(
+                            text = scaleModeLabel,
+                            iconPath = Theme.IconPaths.AspectRatio,
+                            selected = scaleModeLabel != VideoScaleMode.FIT.label,
+                            onClick = onCycleScale,
                             modifier = Modifier.widthIn(min = 62.dp),
                         )
                     }
@@ -484,6 +611,98 @@ internal fun PlaybackControls(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 分段式弹幕胶囊：左半区一键秒切弹幕开关，右半区独立打开弹幕搜索与样式设置面板。 */
+@Composable
+private fun SplitDanmakuControlPill(
+    active: Boolean,
+    onToggle: () -> Unit,
+    onSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pillShape = RoundedCornerShape(Theme.Radius.Pill)
+    val isDark = Theme.isDark
+    val accent = Theme.Colors.Accent
+    val accentSurface = Theme.Colors.AccentSurface
+    val glassTint = if (active) accentSurface else Theme.Colors.Surface
+    val surfaceWash = when {
+        active -> accentSurface.copy(alpha = if (isDark) 0.28f else 0.36f)
+        isDark -> Color.White.copy(alpha = 0.05f)
+        else -> Color.White.copy(alpha = 0.24f)
+    }
+    AmbientGlassSurface(
+        modifier = modifier.height(34.dp),
+        shape = pillShape,
+        tint = glassTint,
+        style = CatalogGlassStyle.OSHIN_CONTROL,
+        pressDeformation = true,
+        pressTier = JellyPressTier.LIGHT,
+        shadow = {
+            LiquidGlassShadow(
+                radius = 8.dp,
+                offset = DpOffset(0.dp, 2.dp),
+                color = if (active) {
+                    accent.copy(alpha = if (isDark) 0.24f else 0.18f)
+                } else {
+                    Color.Black.copy(alpha = if (isDark) 0.28f else 0.14f)
+                },
+            )
+        },
+        innerShadow = {
+            if (isDark) null else LiquidGlassInnerShadow(
+                radius = 4.5.dp,
+                offset = DpOffset(0.dp, 1.5.dp),
+                color = Color.Black.copy(alpha = 0.09f),
+            )
+        },
+        surfaceOverlay = { outline ->
+            if (active) drawOutline(outline, accent, blendMode = BlendMode.Hue)
+            drawOutline(outline, surfaceWash)
+        },
+    ) {
+        Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxHeight()
+                    .hapticClickable(pressScale = false, onClick = onToggle)
+                    .semantics { contentDescription = if (active) "关闭弹幕" else "开启弹幕" }
+                    .padding(start = 11.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                AppIcon(
+                    Theme.IconPaths.Danmaku,
+                    Modifier.size(14.dp),
+                    tint = if (active) accent else Theme.Colors.Secondary,
+                )
+                AppText(
+                    text = "弹幕",
+                    style = Theme.Type.Caption,
+                    color = if (active) accent else Theme.Colors.Text,
+                    maxLines = 1,
+                )
+            }
+            Box(
+                Modifier.width(Theme.Space.Hairline)
+                    .height(14.dp)
+                    .background((if (active) accent else Theme.Colors.Border).copy(alpha = 0.45f)),
+            )
+            Box(
+                Modifier.fillMaxHeight()
+                    .widthIn(min = 30.dp)
+                    .hapticClickable(pressScale = false, onClick = onSettings)
+                    .semantics { contentDescription = "弹幕设置" }
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppIcon(
+                    Theme.IconPaths.Settings,
+                    Modifier.size(13.dp),
+                    tint = if (active) accent else Theme.Colors.Secondary,
+                )
             }
         }
     }
@@ -783,9 +1002,15 @@ internal fun EpisodeCacheTile(
     onDownloadAction: () -> Unit,
     modifier: Modifier = Modifier,
     progress: EpisodeProgress? = null,
+    preloaded: Boolean = false,
 ) {
     val statusText = when (record?.status) {
-        null -> if (available) (if (downloadMode) "点此缓存" else null) else "无地址"
+        null -> when {
+            !available -> "无地址"
+            downloadMode -> "点此缓存"
+            preloaded && !selected -> "已预载"
+            else -> null
+        }
         OfflineStatus.QUEUED -> "排队中"
         OfflineStatus.WAITING -> "等 Wi-Fi"
         OfflineStatus.DOWNLOADING -> record.downloadPercent?.let { "$it%" } ?: "下载中"
@@ -800,6 +1025,7 @@ internal fun EpisodeCacheTile(
     val statusColor = when {
         record?.status == OfflineStatus.COMPLETED || record?.status == OfflineStatus.DOWNLOADING -> Theme.Colors.Accent
         record?.status == OfflineStatus.FAILED -> if (onMedia) VideoOverlayTokens.Danger else Theme.Colors.Danger
+        preloaded && !selected && !downloadMode && record == null -> Theme.Colors.Success
         else -> mutedText
     }
     val shape = RoundedCornerShape(16.dp)
@@ -842,6 +1068,12 @@ internal fun EpisodeCacheTile(
                     Modifier.size(6.dp)
                         .clip(RoundedCornerShape(Theme.Radius.Pill))
                         .background(Theme.Colors.Accent),
+                )
+            } else if (preloaded && !downloadMode && record?.status != OfflineStatus.COMPLETED) {
+                Box(
+                    Modifier.size(6.dp)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(Theme.Colors.Success),
                 )
             }
             AppText(

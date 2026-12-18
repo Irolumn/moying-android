@@ -105,6 +105,8 @@ class Media3PlayerController(context: Context) : PlayerController {
     override val reconnectAttempt: Int get() = if (playRequested && isBuffering) automaticRetries else 0
 
     private var playbackSpeed by mutableFloatStateOf(Playback.DefaultSpeed)
+    private var mutedState by mutableStateOf(false)
+    override val isMuted: Boolean get() = mutedState
     override val engine: PlaybackEngine = PlaybackEngine.MEDIA3
     override var engineBadge by mutableStateOf("Media3")
         private set
@@ -752,10 +754,16 @@ class Media3PlayerController(context: Context) : PlayerController {
         }
         applyOutputSurface(current)
         current.setPlaybackParameters(PlaybackParameters(playbackSpeed))
+        current.volume = if (isMuted) 0f else 1f
         current.setMediaSource(mediaSource, resumePosition.coerceAtLeast(Playback.Start))
         current.playWhenReady = playRequested && hasOutputSurface
         current.prepare()
         watchProgress()
+    }
+
+    override fun setMuted(muted: Boolean) {
+        mutedState = muted
+        exoPlayer?.volume = if (muted) 0f else 1f
     }
 
     private fun ensureExoPlayer(): ExoPlayer {

@@ -514,7 +514,11 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             val cateId = channelId.removePrefix("xbpq:").takeIf { channelId.startsWith("xbpq:") }
             val key = CatalogPageKey(sourceId, page, cateId, query.trim(), emptyMap())
             if (!refresh) synchronized(this) { catalogPages[key] }?.let { return it }
-            return xbpqCatalogPage(source, page, cateId, key.query).also { chunk ->
+            val remote = xbpqCatalogPage(source, page, cateId, key.query)
+            val merged = if (page == Catalog.FirstPage && key.query.isNotBlank()) {
+                mergeCachedSourceSearchHits(remote, sourceId, key.query)
+            } else remote
+            return merged.also { chunk ->
                 cacheCatalogPage(source, key, chunk, refresh)
             }
         }
@@ -531,11 +535,94 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         }.toMap()
         val key = CatalogPageKey(sourceId, page, type, query.trim(), nativeFilters)
         if (!refresh) synchronized(this) { catalogPages[key] }?.let { return it }
-        return fetchType(source, page, type, key.query, nativeFilters) { row ->
+        val categoryResolver: (JSONObject) -> String = { row ->
             SourceImport.clean(row.optString("type_name")).ifBlank {
                 directory?.directory?.channels?.firstOrNull { it.id == channelId }?.label ?: "未分类"
             }
-        }.also { chunk -> cacheCatalogPage(source, key, chunk, refresh) }
+        }
+        var result = fetchType(source, page, type, key.query, nativeFilters, categoryResolver)
+        if (page == Catalog.FirstPage && key.query.isNotBlank()) {
+            // 外文人名含空格或间隔号（·/・）导致部分 CMS `wd=` 返回 0 结果时，尝试规范化/姓氏兜底检索并严格校验匹配。
+            if (result.items.isEmpty() && type == null && nativeFilters.isEmpty()) {
+                for (fallbackQuery in personFallbackSearchQueries(key.query)) {
+                    val candidate = runCatching {
+                        fetchType(source, page, null, fallbackQuery, emptyMap(), categoryResolver)
+                    }.getOrNull() ?: continue
+                    val verified = candidate.items.filter { it.matchesSearchKeyword(key.query) || it.matchesSearchKeyword(fallbackQuery) }
+                    if (verified.isNotEmpty()) {
+                        result = MoviePage(verified, false)
+                        break
+                    }
+                }
+            }
+            result = mergeCachedSourceSearchHits(result, sourceId, key.query)
+        }
+        return result.also { chunk -> cacheCatalogPage(source, key, chunk, refresh) }
+    }
+
+    private fun ownerSourceId(movieId: String): String? = when {
+        movieId.startsWith("tvbox:") -> movieId.substringAfter("tvbox:").substringBefore(':').takeIf { it.isNotBlank() }
+        movieId.startsWith("xbpq:") -> movieId.substringAfter("xbpq:").substringBefore(':').takeIf { it.isNotBlank() }
+        else -> "local"
+    }
+
+    /** 合并同片源已缓存片库中通过导演、主演或片名命中的作品，弥补仅索引片名的 CMS 站点短板。 */
+    private fun mergeCachedSourceSearchHits(remote: MoviePage, sourceId: String, query: String): MoviePage {
+        val cached = searchCachedForSource(sourceId, query)
+        if (cached.isEmpty()) return remote
+        val seenIds = remote.items.mapTo(HashSet(remote.items.size + cached.size)) { it.id }
+        val seenTitles = remote.items.mapTo(HashSet(remote.items.size + cached.size)) { it.recommendationTitleKey() }
+        val extras = cached.filter { movie ->
+            seenIds.add(movie.id) && seenTitles.add(movie.recommendationTitleKey())
+        }
+        if (extras.isEmpty()) return remote
+        return remote.copy(items = remote.items + extras)
+    }
+
+    internal fun searchCachedForSource(sourceId: String, query: String): List<Movie> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return emptyList()
+        val collected = LinkedHashMap<String, Movie>()
+        fun accept(movie: Movie) {
+            if (ownerSourceId(movie.id) == sourceId && movie.matchesSearchKeyword(keyword)) {
+                collected.putIfAbsent(movie.id, movie)
+            }
+        }
+        favoriteEntries.value.forEach { accept(it.movie) }
+        library.values.forEach { accept(it.movie) }
+        synchronized(this) {
+            catalogPages.values.forEach { page -> page.items.forEach(::accept) }
+            pages.values.forEach { page -> page.items.forEach(::accept) }
+            playlists.values.forEach { list -> list.forEach(::accept) }
+        }
+        return collected.values.sortedBy { it.searchMatchRank(keyword) }
+    }
+
+    /** 在全部已缓存片库、收藏与历史中按片名/导演/主演即时检索，并准确归属到真实片源。 */
+    internal fun searchCachedMatchesAcrossSources(
+        query: String,
+        excludeSourceId: String? = null,
+    ): List<Pair<TvBoxSource, Movie>> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return emptyList()
+        val sourceMap = sources.associateBy { it.id }
+        val collected = LinkedHashMap<String, Pair<TvBoxSource, Movie>>()
+        fun accept(movie: Movie) {
+            val ownerId = ownerSourceId(movie.id) ?: return
+            if (excludeSourceId != null && ownerId == excludeSourceId) return
+            val owner = sourceMap[ownerId] ?: return
+            if (movie.matchesSearchKeyword(keyword)) {
+                collected.putIfAbsent(movie.id, owner to movie)
+            }
+        }
+        favoriteEntries.value.forEach { accept(it.movie) }
+        library.values.forEach { accept(it.movie) }
+        synchronized(this) {
+            catalogPages.values.forEach { page -> page.items.forEach(::accept) }
+            pages.values.forEach { page -> page.items.forEach(::accept) }
+            playlists.values.forEach { list -> list.forEach(::accept) }
+        }
+        return collected.values.sortedBy { it.second.searchMatchRank(keyword) }
     }
 
     private fun cacheCatalogPage(source: TvBoxSource, key: CatalogPageKey, chunk: MoviePage, refresh: Boolean) {
@@ -630,7 +717,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         }.also { movies -> cacheIfActive(source) { playlists[source.id] = movies } }
     private fun playlistPage(source: TvBoxSource, page: Int, category: String, query: String): MoviePage {
         val matches = playlistMovies(source).filter {
-            (category == categories.first() || category == "电影") && it.title.contains(query.trim(), true)
+            (category == categories.first() || category == "电影") && it.matchesSearchKeyword(query)
         }
         val start = page.coerceAtLeast(0) * Catalog.PageSize
         return MoviePage(matches.drop(start).take(Catalog.PageSize), start + Catalog.PageSize < matches.size)

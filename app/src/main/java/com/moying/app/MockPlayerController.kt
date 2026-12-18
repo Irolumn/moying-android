@@ -12,6 +12,9 @@ class MockPlayerController : PlayerController {
         private set
     private var playbackSpeed by mutableFloatStateOf(Playback.DefaultSpeed)
     override val speed: Float get() = playbackSpeed
+    private var mutedState by mutableStateOf(false)
+    override val isMuted: Boolean get() = mutedState
+    override fun setMuted(muted: Boolean) { mutedState = muted }
     private var duration = Playback.Start
     private var anchorPosition = Playback.Start
     private var anchorTime = Playback.Start

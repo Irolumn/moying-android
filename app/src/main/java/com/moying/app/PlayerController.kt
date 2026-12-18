@@ -23,6 +23,9 @@ interface PlayerController {
     /** 当前媒体是否自然播放结束（用于自动连播下一集和定时播完停止）。 */
     val isCompleted: Boolean get() = false
     val speed: Float
+    /** 当前是否处于播放器内静音态（不改动系统媒体音量，热切内核时保留）。 */
+    val isMuted: Boolean get() = false
+    fun setMuted(muted: Boolean) { }
     val isBuffering: Boolean get() = false
     val waitingForConnection: Boolean get() = false
     val reconnectAttempt: Int get() = 0

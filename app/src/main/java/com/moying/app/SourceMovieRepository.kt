@@ -46,13 +46,30 @@ class SourceMovieRepository(context: Context) : MovieRepository {
             val tracks = SourceImport.readRoutes(row)
             if (id.isBlank() || tracks.isEmpty()) continue
             routes[id] = tracks
-            library[id] = Movie(id, row.optString("title", "导入媒体"), row.optString("category", "电影"), row.optString("year"), row.optString("region"), row.optString("genres"), row.optString("score"), row.optString("status", "可直接播放"), row.optString("poster"), row.optString("backdrop", row.optString("poster")), row.optString("synopsis"), tracks.first().episodes.size, Playback.Start, listOf(row.optString("credit"), row.optString("license")).filter { it.isNotBlank() }.joinToString(" · "))
+            library[id] = Movie(
+                id = id,
+                title = row.optString("title", "导入媒体"),
+                category = row.optString("category", "电影"),
+                year = row.optString("year"),
+                region = row.optString("region"),
+                genres = row.optString("genres"),
+                score = row.optString("score"),
+                status = row.optString("status", "可直接播放"),
+                poster = row.optString("poster"),
+                backdrop = row.optString("backdrop", row.optString("poster")),
+                synopsis = row.optString("synopsis"),
+                episodeCount = tracks.first().episodes.size,
+                durationMillis = Playback.Start,
+                sourceCredit = listOf(row.optString("credit"), row.optString("license")).filter { it.isNotBlank() }.joinToString(" · "),
+                director = row.optString("director"),
+                cast = row.optString("cast"),
+            )
         }
     }
 
     @Synchronized
     override fun getMovies(page: Int, category: String, query: String): MoviePage {
-        val matches = library.values.filter { (category == categories.first() || it.category == category) && it.title.contains(query.trim(), ignoreCase = true) }
+        val matches = library.values.filter { (category == categories.first() || it.category == category) && it.matchesSearchKeyword(query) }
         val start = page.coerceAtLeast(Catalog.FirstPage) * Catalog.PageSize
         return MoviePage(matches.drop(start).take(Catalog.PageSize), start + Catalog.PageSize < matches.size)
     }

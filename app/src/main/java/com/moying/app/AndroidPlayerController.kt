@@ -146,14 +146,14 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 ducked = true
-                player?.let { if (prepared) runCatching { it.setVolume(0.25f, 0.25f) } }
+                applyCurrentVolume()
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 hasAudioFocus = true
                 pausedByAudioFocus = false
                 if (ducked) {
                     ducked = false
-                    player?.let { if (prepared) runCatching { it.setVolume(1f, 1f) } }
+                    applyCurrentVolume()
                 }
                 if (resumeOnAudioFocusGain) {
                     resumeOnAudioFocusGain = false
@@ -197,7 +197,23 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
     override var nextPreloadMessage: String? by mutableStateOf(null)
         private set
     override val speed: Float get() = playbackSpeed
+    private var mutedState by mutableStateOf(false)
+    override val isMuted: Boolean get() = mutedState
     override val playbackRequested: Boolean get() = playRequested
+
+    private fun applyCurrentVolume(target: MediaPlayer? = player) {
+        val level = when {
+            mutedState -> 0f
+            ducked -> 0.25f
+            else -> 1f
+        }
+        target?.let { if (prepared) runCatching { it.setVolume(level, level) } }
+    }
+
+    override fun setMuted(muted: Boolean) {
+        mutedState = muted
+        applyCurrentVolume()
+    }
 
     /** 输入：可用的 SurfaceHolder；输出：准备完成后绑定画布并恢复用户要求的播放。 */
     override fun attachSurface(holder: SurfaceHolder) {
@@ -569,7 +585,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             cancelWatchdog()
             prepared = true
             waitingForNetworkRecovery = false
-            ready.setVolume(1f, 1f)
+            applyCurrentVolume(ready)
             applyOutputSurface(ready)
             updateVideoSize(ready.videoWidth, ready.videoHeight)
             ready.duration.toLong().takeIf { it > Playback.Start }?.let { durationHint = it }

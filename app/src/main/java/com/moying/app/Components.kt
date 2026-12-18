@@ -899,7 +899,7 @@ internal fun TabletNavigationRail(
     }
 }
 
-/** 输入：播放器进度；输出：Catalog 胶囊滑块，支持片头/片尾刻度触感与视觉标记。 */
+/** 输入：播放器进度；输出：Catalog 胶囊滑块，支持片头/片尾区间、书签菱形标记与纵向精调倍速反馈。 */
 @Composable
 fun SeekBar(
     position: Long,
@@ -912,14 +912,28 @@ fun SeekBar(
     markerFractions: List<Float> = emptyList(),
     onPreview: ((Long?) -> Unit)? = null,
     animateFlow: Boolean = false,
+    trackMarkers: SeekTrackMarkers = SeekTrackMarkers(),
+    onPrecisionChange: ((ScrubPrecision) -> Unit)? = null,
 ) {
-    LiquidSlider(position, duration, { target ->
-        onPreview?.invoke(null)
-        onSeek(target)
-    }, modifier, bufferedPosition, trackOffset,
+    LiquidSlider(
+        position = position,
+        duration = duration,
+        onSeek = { target ->
+            onPreview?.invoke(null)
+            onPrecisionChange?.invoke(ScrubPrecision.NORMAL)
+            onSeek(target)
+        },
+        modifier = modifier,
+        bufferedPosition = bufferedPosition,
+        trackOffset = trackOffset,
         onPreviewChange = onPreview,
-        detentFractions = detentFractions, markerFractions = markerFractions, showTimeBubble = onPreview == null,
-        animateFlow = animateFlow)
+        detentFractions = detentFractions,
+        markerFractions = markerFractions,
+        showTimeBubble = onPreview == null,
+        animateFlow = animateFlow,
+        trackMarkers = trackMarkers,
+        onPrecisionChange = onPrecisionChange,
+    )
 }
 
 @Composable

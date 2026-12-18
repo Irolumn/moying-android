@@ -653,9 +653,9 @@ object Theme {
         val NavHeight = 64.dp
         val ResumeHeight = 82.dp
         val ProgressHeight = 3.dp
-        val SeekHeight = 36.dp
-        val PlayerSeekHeight = 34.dp
-        val PlayerSeekLowerOffset = 2.dp
+        val SeekHeight = 38.dp
+        val PlayerSeekHeight = 38.dp
+        val PlayerSeekLowerOffset = 0.dp
         val PlayerControlsRow = 40.dp
         val PlayerControlsHeight = 72.dp
         val CenterPlayButton = 54.dp
@@ -846,6 +846,9 @@ object Theme {
         val AspectRatio = "M3 6 L21 6 L21 18 L3 18 Z M7 10 L7 14 L11 14 M17 14 L17 10 L13 10"
         val Refresh = "M20 12 A8 8 0 1 1 17.5 6.2 M20 4 L20 9 L15 9"
         val Volume = "M4 9 L8 9 L13 5 L13 19 L8 15 L4 15 Z M16.5 8.5 A5 5 0 0 1 16.5 15.5 M19 6 A8.5 8.5 0 0 1 19 18"
+        val VolumeMute = "M4 9 L8 9 L13 5 L13 19 L8 15 L4 15 Z M16.5 9.5 L21.5 14.5 M21.5 9.5 L16.5 14.5"
+        val More = "M5.5 12 L5.51 12 M12 12 L12.01 12 M18.5 12 L18.51 12"
+        val Camera = "M4 8 A2 2 0 0 1 6 6 L8.5 6 L10 4 L14 4 L15.5 6 L18 6 A2 2 0 0 1 20 8 L20 18 A2 2 0 0 1 18 20 L6 20 A2 2 0 0 1 4 18 Z M12 10 A3.2 3.2 0 1 0 12 16.4 A3.2 3.2 0 1 0 12 10"
         val Brightness = "M12 8 A4 4 0 1 0 12 16 A4 4 0 1 0 12 8 M12 3 L12 5 M12 19 L12 21 M3 12 L5 12 M19 12 L21 12 M5.6 5.6 L7.1 7.1 M16.9 16.9 L18.4 18.4 M18.4 5.6 L16.9 7.1 M7.1 16.9 L5.6 18.4"
     }
 }

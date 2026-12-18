@@ -206,6 +206,23 @@ class HomeState internal constructor(
 
     fun setQuery(value: String) = changeCatalog(catalogKey.copy(query = value))
 
+    /** 检索导演/演员作品：自动清除旧频道与多维筛选限制，并立即触发全源聚合（弥补仅索引片名的 CMS 站点）。 */
+    internal fun searchPerson(personName: String, repository: TvBoxMovieRepository? = null) {
+        val cleaned = parseCreditNames(personName, limit = 1).firstOrNull() ?: personName.trim()
+        if (cleaned.isEmpty()) return
+        recordSearchHistory(cleaned)
+        changeCatalog(
+            catalogKey.copy(
+                category = CatalogRecommend,
+                query = cleaned,
+                filters = emptyMap(),
+            ),
+        )
+        if (repository != null && repository.sources.any { it.id != sourceId }) {
+            searchOtherSources(repository)
+        }
+    }
+
     internal fun sourceChanged(revision: Int, selectedSourceId: String) {
         if (sourceId == selectedSourceId && catalogKey.revision == revision) return
         catalog = initialCatalog
@@ -323,6 +340,10 @@ class HomeState internal constructor(
         resetCrossSourceSearch()
         searchOrigin = repository.sources.firstOrNull { it.id == sourceId }
         searchOrigin?.let { appendMatches(it, movies) }
+        // 0ms 即时注入全部已缓存片库/收藏/历史中通过片名、导演或主演命中的作品，并准确归属真实片源。
+        repository.searchCachedMatchesAcrossSources(keyword).forEach { (owner, movie) ->
+            appendMatches(owner, listOf(movie))
+        }
         crossSourceTotal = targets.size
         crossSourceRunning = true
         crossSourceJob = scope.launch {
@@ -581,7 +602,21 @@ fun rememberHomeState(repository: MovieRepository): HomeState {
                     else tvBox.getCatalogMovies(key.sourceId, requestedPage, key.category, key.query, key.filters, refresh)
                 }
             }
-            if (state.catalogKey == key) state.accept(chunk, requestedPage)
+            if (state.catalogKey == key) {
+                state.accept(chunk, requestedPage)
+                // 当前源检索关键词（如导演/演员名）返回 0 结果时，自动启动全源聚合，避免仅索引片名的站点陷入空页死胡同。
+                if (requestedPage == Catalog.FirstPage &&
+                    key.query.isNotBlank() &&
+                    !refresh &&
+                    state.movies.isEmpty() &&
+                    tvBox != null &&
+                    tvBox.sources.any { it.id != key.sourceId } &&
+                    state.crossSourceTotal == 0 &&
+                    !state.crossSourceRunning
+                ) {
+                    state.searchOtherSources(tvBox)
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {

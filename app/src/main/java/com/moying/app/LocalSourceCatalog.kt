@@ -11,6 +11,97 @@ private const val GroupPrefix = "local:"
 private val metadataSeparators = Regex("[/、,，|;；]+")
 private val missingMetadata = setOf("未知", "不详", "暂无", "无", "-", "—", "0", "null", "none", "n/a")
 private val yearPattern = Regex("""(?<!\d)(?:18|19|20|21)\d{2}(?!\d)""")
+private val searchNormalizePattern = Regex("""[\s·・•.\-_　]+""")
+private val personSplitSeparators = Regex("""[·・•\s　]+""")
+
+/** 规范化搜索词与演职员姓名：忽略空格及中英文间隔号（·/・/•/.）差异。 */
+internal fun normalizeSearchToken(raw: String): String =
+    raw.trim().lowercase().replace(searchNormalizePattern, "")
+
+/** 判断影片是否匹配关键词（同时检索片名、导演与主演，并兼容外文译名间隔号差异）。 */
+internal fun Movie.matchesSearchKeyword(rawQuery: String): Boolean {
+    val keyword = rawQuery.trim()
+    if (keyword.isEmpty()) return true
+    if (title.contains(keyword, ignoreCase = true) ||
+        director.contains(keyword, ignoreCase = true) ||
+        cast.contains(keyword, ignoreCase = true)
+    ) {
+        return true
+    }
+    val normalizedQuery = normalizeSearchToken(keyword)
+    if (normalizedQuery.length < 2) return false
+    return normalizeSearchToken(title).contains(normalizedQuery) ||
+        normalizeSearchToken(director).contains(normalizedQuery) ||
+        normalizeSearchToken(cast).contains(normalizedQuery)
+}
+
+/** 排序权重：0=片名前缀，1=片名包含，2=演职员精确命中，3=演职员包含，4=其他。 */
+internal fun Movie.searchMatchRank(rawQuery: String): Int {
+    val keyword = rawQuery.trim()
+    if (keyword.isEmpty()) return 4
+    val cleanTitle = title.trim()
+    if (cleanTitle.startsWith(keyword, ignoreCase = true)) return 0
+    if (cleanTitle.contains(keyword, ignoreCase = true)) return 1
+    val normalizedQuery = normalizeSearchToken(keyword)
+    if (normalizedQuery.length >= 2 && normalizeSearchToken(cleanTitle).contains(normalizedQuery)) return 1
+    val creditTokens = parseCreditNames(director, limit = 16) + parseCreditNames(cast, limit = 32)
+    if (creditTokens.any { token ->
+            token.equals(keyword, ignoreCase = true) ||
+                (normalizedQuery.length >= 2 && normalizeSearchToken(token) == normalizedQuery)
+        }
+    ) return 2
+    if (director.contains(keyword, ignoreCase = true) ||
+        cast.contains(keyword, ignoreCase = true) ||
+        (normalizedQuery.length >= 2 && (
+            normalizeSearchToken(director).contains(normalizedQuery) ||
+                normalizeSearchToken(cast).contains(normalizedQuery)
+            ))
+    ) return 3
+    return 4
+}
+
+/** 当影片通过导演或主演而非片名命中搜索词时，返回直观的演职员命中提示标签。 */
+internal fun Movie.matchedCreditSummary(rawQuery: String): String? {
+    val keyword = rawQuery.trim()
+    if (keyword.isEmpty()) return null
+    val normalizedQuery = normalizeSearchToken(keyword)
+    val titleMatched = title.contains(keyword, ignoreCase = true) ||
+        (normalizedQuery.length >= 2 && normalizeSearchToken(title).contains(normalizedQuery))
+    if (titleMatched) return null
+    val matchedDirector = parseCreditNames(director, limit = 16).firstOrNull { name ->
+        name.contains(keyword, ignoreCase = true) ||
+            (normalizedQuery.length >= 2 && normalizeSearchToken(name).contains(normalizedQuery))
+    }
+    if (matchedDirector != null) return "导演：$matchedDirector"
+    val matchedActor = parseCreditNames(cast, limit = 32).firstOrNull { name ->
+        name.contains(keyword, ignoreCase = true) ||
+            (normalizedQuery.length >= 2 && normalizeSearchToken(name).contains(normalizedQuery))
+    }
+    if (matchedActor != null) return "主演：$matchedActor"
+    return null
+}
+
+/**
+ * 外文人名/带空格姓名在 CMS `wd=` 返回 0 结果时的兜底检索词：
+ * 例如「克里斯托弗·诺兰」-> 尝试「克里斯托弗诺兰」或姓氏「诺兰」（结果会再按原词规范化校验，绝不引入无关噪声）。
+ */
+internal fun personFallbackSearchQueries(rawQuery: String): List<String> {
+    val trimmed = rawQuery.trim()
+    if (trimmed.length < 2) return emptyList()
+    val candidates = LinkedHashSet<String>()
+    val collapsed = trimmed.replace(Regex("""[\s　]+"""), "")
+    if (collapsed.length >= 2 && !collapsed.equals(trimmed, ignoreCase = true)) {
+        candidates += collapsed
+    }
+    val parts = trimmed.split(personSplitSeparators).map { it.trim() }.filter { it.length >= 2 }
+    if (parts.size >= 2) {
+        val lastPart = parts.last()
+        if (!lastPart.equals(trimmed, ignoreCase = true)) {
+            candidates += lastPart
+        }
+    }
+    return candidates.take(2)
+}
 
 internal fun buildLocalCatalog(movies: Collection<Movie>): SourceCatalog {
     val grouped = movies.groupBy { localChannelLabel(it.category) }
@@ -36,7 +127,7 @@ internal fun localCatalogPage(
     val year = filters[LocalYear].orEmpty()
     val matches = movies.filter { movie ->
         (channelId == CatalogRecommend || localChannelId(localChannelLabel(movie.category)) == channelId) &&
-            movie.title.contains(keyword, ignoreCase = true) &&
+            movie.matchesSearchKeyword(keyword) &&
             (genre.isEmpty() || metadataValues(movie.genres).any { it.equals(genre, ignoreCase = true) }) &&
             (region.isEmpty() || metadataValues(movie.region).any { it.equals(region, ignoreCase = true) }) &&
             (year.isEmpty() || catalogYears(movie.year).any { it.toString() == year })

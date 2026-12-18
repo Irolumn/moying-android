@@ -940,4 +940,139 @@ class Moying3PolishTest {
         assertEquals(1f, computeDetailCollapseFraction(scrollPx = 500f, collapseRangePx = 220f), 0.001f)
         assertEquals(0f, computeDetailCollapseFraction(scrollPx = 100f, collapseRangePx = 0f), 0.001f)
     }
+
+    @Test
+    fun personCreditSearchMatchesNormalizedDirectorAndCastAndRanksCleanly() {
+        // 清洗角色括号注释、统一中英文间隔号并去重
+        assertEquals(
+            listOf("克里斯托弗·诺兰", "成龙", "周星驰"),
+            parseCreditNames("克里斯托弗・诺兰, 克里斯托弗·诺兰, 成龙(饰陈家驹) / 周星驰 饰演 尹天仇"),
+        )
+
+        val interstellar = Movie(
+            id = "m-interstellar",
+            title = "星际穿越",
+            category = "电影",
+            year = "2014",
+            region = "美国",
+            genres = "科幻",
+            score = "9.4",
+            status = "HD",
+            poster = "",
+            backdrop = "",
+            synopsis = "",
+            episodeCount = 1,
+            durationMillis = 10_000_000L,
+            director = "克里斯托弗・诺兰",
+            cast = "马修·麦康纳, 安妮·海瑟薇",
+        )
+        val kungFu = Movie(
+            id = "m-kungfu",
+            title = "功夫",
+            category = "电影",
+            year = "2004",
+            region = "香港",
+            genres = "喜剧",
+            score = "8.8",
+            status = "HD",
+            poster = "",
+            backdrop = "",
+            synopsis = "",
+            episodeCount = 1,
+            durationMillis = 6_000_000L,
+            director = "周星驰",
+            cast = "周星驰, 元秋, 元华",
+        )
+        val documentary = Movie(
+            id = "m-doc",
+            title = "周星驰喜剧特辑",
+            category = "纪录片",
+            year = "2020",
+            region = "香港",
+            genres = "纪录",
+            score = "8.0",
+            status = "HD",
+            poster = "",
+            backdrop = "",
+            synopsis = "",
+            episodeCount = 1,
+            durationMillis = 3_600_000L,
+        )
+
+        // 支持不同间隔号（· / ・ / 无间隔号）匹配导演与主演
+        assertTrue(interstellar.matchesSearchKeyword("克里斯托弗·诺兰"))
+        assertTrue(interstellar.matchesSearchKeyword("克里斯托弗诺兰"))
+        assertTrue(interstellar.matchesSearchKeyword("安妮·海瑟薇"))
+        assertFalse(interstellar.matchesSearchKeyword("张艺谋"))
+
+        // 命中排序：片名前缀(0) < 演职员精确(2) < 演职员包含(3)
+        assertEquals(0, documentary.searchMatchRank("周星驰"))
+        assertEquals(2, kungFu.searchMatchRank("周星驰"))
+        assertEquals(3, interstellar.searchMatchRank("诺兰"))
+
+        // 演职员命中提示标签（片名命中时不重复展示）
+        assertEquals("导演：克里斯托弗·诺兰", interstellar.matchedCreditSummary("克里斯托弗·诺兰"))
+        assertEquals("主演：安妮·海瑟薇", interstellar.matchedCreditSummary("安妮·海瑟薇"))
+        assertNull(documentary.matchedCreditSummary("周星驰"))
+
+        // 外文姓名兜底词生成
+        assertEquals(listOf("诺兰"), personFallbackSearchQueries("克里斯托弗·诺兰"))
+        assertEquals(listOf("宫崎骏", "宫崎骏".take(0)).filter { it.isNotEmpty() }, personFallbackSearchQueries("宫崎 骏"))
+
+        // 本地目录与本地片库直达均可搜索导演/主演并带提示
+        val page = localCatalogPage(listOf(interstellar, kungFu), page = 0, channelId = CatalogRecommend, query = "克里斯托弗·诺兰", filters = emptyMap())
+        assertEquals(listOf("m-interstellar"), page.items.map { it.id })
+
+        val localHits = resolveLocalLibrarySearchHits(
+            query = "安妮·海瑟薇",
+            history = emptyList(),
+            favorites = listOf(interstellar, kungFu),
+            movieById = { null },
+        )
+        assertEquals(listOf("m-interstellar"), localHits.map { it.movie.id })
+        assertTrue(localHits.single().subtitle.contains("主演：安妮·海瑟薇"))
+    }
+
+    @Test
+    fun playerFineScrubbingMarkersLayoutModesAndEpisodeAutoScrollWorkAccurately() {
+        // 纵向拉升精细倍速挡位
+        assertEquals(ScrubPrecision.NORMAL, resolveScrubPrecision(10f))
+        assertEquals(ScrubPrecision.FINE, resolveScrubPrecision(40f))
+        assertEquals(ScrubPrecision.ULTRA_FINE, resolveScrubPrecision(100f))
+
+        // 精细倍速增量推进无跳变且支持 LTR / RTL 边界夹紧
+        assertEquals(0.525f, advanceScrubFraction(0.50f, stepDxPx = 100f, usableWidthPx = 1000f, isLtr = true, precision = ScrubPrecision.FINE), 0.0001f)
+        assertEquals(0.490f, advanceScrubFraction(0.50f, stepDxPx = 100f, usableWidthPx = 1000f, isLtr = false, precision = ScrubPrecision.ULTRA_FINE), 0.0001f)
+        assertEquals(1.0f, advanceScrubFraction(0.99f, stepDxPx = 500f, usableWidthPx = 1000f, isLtr = true, precision = ScrubPrecision.NORMAL), 0.0001f)
+
+        // 进度条语义化标记近邻识别
+        val markers = SeekTrackMarkers(introEndFraction = 0.08f, outroStartFraction = 0.92f, bookmarkFractions = listOf(0.45f))
+        assertEquals("片头结束", markers.labelNear(0.085f))
+        assertEquals("片尾起点", markers.labelNear(0.918f))
+        assertEquals("精彩书签", markers.labelNear(0.452f))
+        assertNull(markers.labelNear(0.30f))
+
+        // 播放控制栏自适应布局模式（竖屏全屏必须走双排，防止时间码被压为 0dp）
+        assertEquals(PlayerControlsLayoutMode.FULLSCREEN_COMPACT_TWO_ROW, resolvePlayerControlsLayoutMode(fullscreen = true, controlsWidthDp = 390f, fontScale = 1.0f))
+        assertEquals(PlayerControlsLayoutMode.FULLSCREEN_SINGLE_ROW, resolvePlayerControlsLayoutMode(fullscreen = true, controlsWidthDp = 760f, fontScale = 1.0f))
+        assertEquals(PlayerControlsLayoutMode.FULLSCREEN_COMPACT_TWO_ROW, resolvePlayerControlsLayoutMode(fullscreen = true, controlsWidthDp = 760f, fontScale = 1.35f))
+        assertEquals(PlayerControlsLayoutMode.PORTRAIT_WIDE_SINGLE_ROW, resolvePlayerControlsLayoutMode(fullscreen = false, controlsWidthDp = 640f, fontScale = 1.0f))
+        assertEquals(PlayerControlsLayoutMode.PORTRAIT_TWO_ROW, resolvePlayerControlsLayoutMode(fullscreen = false, controlsWidthDp = 390f, fontScale = 1.0f))
+
+        // 横向选集速览自动定位当前集（正序/倒序/边界）
+        val eps = (1..60).map { Episode(it, "第${it}集", "https://example.com/$it.m3u8") }
+        assertEquals(0, resolveEpisodeAutoScrollIndex(eps, currentEpisodeNumber = 1))
+        assertEquals(26, resolveEpisodeAutoScrollIndex(eps, currentEpisodeNumber = 28))
+        assertEquals(58, resolveEpisodeAutoScrollIndex(eps, currentEpisodeNumber = 60))
+        assertEquals(31, resolveEpisodeAutoScrollIndex(eps.asReversed(), currentEpisodeNumber = 28))
+        assertEquals(0, resolveEpisodeAutoScrollIndex(emptyList(), currentEpisodeNumber = 1))
+
+        // 静音状态切换
+        val mock = MockPlayerController()
+        assertFalse(mock.isMuted)
+        mock.setMuted(true)
+        assertTrue(mock.isMuted)
+        mock.setMuted(false)
+        assertFalse(mock.isMuted)
+    }
 }

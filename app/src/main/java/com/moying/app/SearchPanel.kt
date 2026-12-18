@@ -64,20 +64,27 @@ internal fun resolveLocalLibrarySearchHits(
     val result = mutableListOf<LocalSearchHit>()
     history.forEach { rec ->
         val film = movieById(rec.movieId) ?: return@forEach
-        if (film.title.contains(keyword, ignoreCase = true) && seen.add(film.id)) {
-            result += LocalSearchHit(film, rec, "观看历史 · ${episodeLabel(film, rec.episode)}")
+        if (film.matchesSearchKeyword(keyword) && seen.add(film.id)) {
+            val creditHint = film.matchedCreditSummary(keyword)
+            val subtitle = listOfNotNull(
+                "观看历史 · ${episodeLabel(film, rec.episode)}",
+                creditHint,
+            ).joinToString(" · ")
+            result += LocalSearchHit(film, rec, subtitle)
         }
     }
     val historyMap = history.associateBy { it.movieId }
     favorites.forEach { film ->
-        if (film.title.contains(keyword, ignoreCase = true) && seen.add(film.id)) {
-            result += LocalSearchHit(film, historyMap[film.id], "我的收藏")
+        if (film.matchesSearchKeyword(keyword) && seen.add(film.id)) {
+            val creditHint = film.matchedCreditSummary(keyword)
+            val subtitle = listOfNotNull("我的收藏", creditHint).joinToString(" · ")
+            result += LocalSearchHit(film, historyMap[film.id], subtitle)
         }
     }
-    return result.take(limit)
+    return result.sortedBy { it.movie.searchMatchRank(keyword) }.take(limit)
 }
 
-/** 从当前片源片单提取富媒体联想候选（前缀匹配 > 包含匹配），保留海报、评分与剧集状态。 */
+/** 从当前片源片单提取富媒体联想候选（片名前缀 > 片名包含 > 演职员精确 > 演职员包含），保留海报、评分与剧集状态。 */
 internal fun resolveCurrentSourceSearchHits(
     movies: List<Movie>,
     query: String,
@@ -88,12 +95,7 @@ internal fun resolveCurrentSourceSearchHits(
     return movies.asSequence()
         .filter { it.title.isNotBlank() }
         .distinctBy { it.id }
-        .sortedWith(
-            compareBy<Movie>(
-                { !it.title.trim().startsWith(keyword, ignoreCase = true) },
-                { !it.title.contains(keyword, ignoreCase = true) },
-            ),
-        )
+        .sortedBy { it.searchMatchRank(keyword) }
         .take(limit)
         .toList()
 }
@@ -207,7 +209,7 @@ internal fun SearchPanelContent(
         ) {
             AppIcon(Theme.IconPaths.Search, tint = Theme.Colors.Secondary)
             Box(Modifier.weight(Theme.Size.Weight)) {
-                if (field.text.isEmpty()) AppText("输入片名或关键词", color = Theme.Colors.Muted)
+                if (field.text.isEmpty()) AppText("搜片名、导演或演员", color = Theme.Colors.Muted)
                 BasicTextField(
                     value = field,
                     onValueChange = { edited ->
@@ -465,9 +467,13 @@ internal fun SearchPanelContent(
                                 if (currentSourceHits.isNotEmpty()) {
                                     currentSourceHits.forEach { movie ->
                                         val statusText = PosterBadgePolicy.displayPosterStatus(movie.status)
-                                        val meta = listOf(movie.year, movie.genres, statusText)
-                                            .filter { it.isNotBlank() }
-                                            .joinToString(" · ")
+                                        val creditHint = movie.matchedCreditSummary(trimmedQuery)
+                                        val meta = listOfNotNull(
+                                            creditHint,
+                                            movie.year.takeIf { it.isNotBlank() },
+                                            movie.genres.takeIf { it.isNotBlank() },
+                                            statusText.takeIf { it.isNotBlank() },
+                                        ).joinToString(" · ")
                                             .ifBlank { currentSourceName }
                                         SearchCandidateRow(
                                             title = movie.title,
@@ -492,13 +498,24 @@ internal fun SearchPanelContent(
                                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                                     ) {
                                         AppText(
-                                            "「$currentSourceName」未找到《$trimmedQuery》",
+                                            "「$currentSourceName」未找到「$trimmedQuery」",
                                             style = Theme.Type.Label,
                                             color = Theme.Colors.Secondary,
                                         )
-                                        if (canSearchAll) {
+                                        if (canSearchAll && state.crossSourceGroups.isNotEmpty()) {
+                                            ActionButton(
+                                                label = "已在其他片源找到 ${state.crossSourceGroups.size} 部相关作品，查看全源聚合",
+                                                onClick = {
+                                                    activeTab = SearchPanelTab.ALL_SOURCES
+                                                    keyboard?.hide()
+                                                },
+                                                primary = false,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        } else if (canSearchAll) {
                                             AppText(
-                                                "可一键切换「全源聚合」跨站对比清晰度与可用线路",
+                                                if (state.crossSourceRunning) "正在自动跨源检索其他支持演员/导演索引的片源…"
+                                                else "部分片源仅索引片名，可一键切换「全源聚合」检索演员与导演作品",
                                                 style = Theme.Type.Caption,
                                                 color = Theme.Colors.Muted,
                                             )

@@ -42,6 +42,7 @@ class SwitchablePlayerController(context: Context) : PlayerController {
     override val playbackRequested: Boolean get() = delegate.playbackRequested
     override val isCompleted: Boolean get() = delegate.isCompleted
     override val speed: Float get() = delegate.speed
+    override val isMuted: Boolean get() = delegate.isMuted
     override val isBuffering: Boolean get() = delegate.isBuffering
     override val waitingForConnection: Boolean get() = delegate.waitingForConnection
     override val reconnectAttempt: Int get() = delegate.reconnectAttempt
@@ -78,6 +79,7 @@ class SwitchablePlayerController(context: Context) : PlayerController {
         val snapPosition = old.getPosition().coerceAtLeast(Playback.Start)
         val snapDuration = maxOf(old.getDuration(), currentDurationHint)
         val snapSpeed = old.speed
+        val snapMuted = old.isMuted
         val shouldPlay = old.playbackRequested || old.errorMessage != null
         val savedHolder = activeHolder
         val savedSurface = activeOutputSurface?.takeIf { it.isValid }
@@ -89,6 +91,7 @@ class SwitchablePlayerController(context: Context) : PlayerController {
         val replacement = createEngine(target)
         delegate = replacement
         replacement.setSpeed(snapSpeed)
+        replacement.setMuted(snapMuted)
 
         when {
             savedHolder != null -> replacement.attachSurface(savedHolder)
@@ -185,6 +188,8 @@ class SwitchablePlayerController(context: Context) : PlayerController {
     override fun seek(positionMillis: Long) = delegate.seek(positionMillis)
 
     override fun setSpeed(speed: Float) = delegate.setSpeed(speed)
+
+    override fun setMuted(muted: Boolean) = delegate.setMuted(muted)
 
     override fun getPosition(): Long = delegate.getPosition()
 

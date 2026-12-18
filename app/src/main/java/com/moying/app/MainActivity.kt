@@ -1301,6 +1301,11 @@ class MainActivity : ComponentActivity() {
                                     heroStageArtwork = heroTransition.openedArtworkFor(selected.id),
                                     onRegisterClosingSnapshot = { closingSnapshotProvider = it },
                                     onBack = ::leavePlayerPage,
+                                    onSearchPerson = { personName ->
+                                        leavePlayerPage()
+                                        homeState.searchPerson(personName, repository)
+                                        pageNavigation.showListPage(Theme.PagerMotion.HomePage)
+                                    },
                                 )
                             }
                         }
@@ -1587,8 +1592,7 @@ class MainActivity : ComponentActivity() {
                     onNotInterested = ::dismissRecommendation,
                     onSearchPerson = { personName ->
                         details = null
-                        homeState.recordSearchHistory(personName)
-                        homeState.setQuery(personName)
+                        homeState.searchPerson(personName, repository)
                         pageNavigation.showListPage(Theme.PagerMotion.HomePage)
                     },
                     onSearchOtherSources = if (repository.sources.any { it.id != homeState.sourceId }) {

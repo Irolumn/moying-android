@@ -6,6 +6,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.text.format.DateFormat
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -16,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.core.content.ContextCompat
@@ -55,6 +59,8 @@ fun PlayerStatusBar(
         onDispose { context.unregisterReceiver(receiver) }
     }
 
+    val systemStatusVisible = WindowInsets.statusBars.getTop(LocalDensity.current) > 0
+    if (systemStatusVisible) return
     Box(modifier.fillMaxWidth()) {
         AppText(time, Modifier.align(Alignment.Center), style = Theme.Type.PlayerStatus, color = Theme.Colors.OnMedia, maxLines = Theme.Size.SingleLine)
         val percentage = battery.percent?.let { "$it%" } ?: "--%"
@@ -107,21 +113,30 @@ internal fun PlayerStatusCompactCluster(modifier: Modifier = Modifier) {
         onDispose { context.unregisterReceiver(receiver) }
     }
 
+    val systemStatusVisible = WindowInsets.statusBars.getTop(LocalDensity.current) > 0
+    val reducedMotion = LocalReducedMotion.current
     val percentage = battery.percent?.let { "$it%" } ?: "--%"
     val description = "时间 $time，电量 $percentage${if (battery.charging) "，正在充电" else ""}"
-    Row(
-        modifier.padding(start = Theme.Space.XSmall)
-            .clearAndSetSemantics { contentDescription = description },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+    // 下拉系统状态栏时自动淡隐自绘时间与电量，彻底避免双时钟重叠。
+    AnimatedVisibility(
+        visible = !systemStatusVisible,
+        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)),
+        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
     ) {
-        AppText(time, style = Theme.Type.PlayerStatus, color = Theme.Colors.OnMedia, maxLines = Theme.Size.SingleLine)
         Row(
+            modifier.padding(start = Theme.Space.XSmall)
+                .clearAndSetSemantics { contentDescription = description },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Theme.Space.StatusGap),
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
         ) {
-            StatusBatteryIcon(battery)
-            AppText(percentage, style = Theme.Type.PlayerStatus, color = Theme.Colors.OnMedia, maxLines = Theme.Size.SingleLine)
+            AppText(time, style = Theme.Type.PlayerStatus, color = Theme.Colors.OnMedia, maxLines = Theme.Size.SingleLine)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.StatusGap),
+            ) {
+                StatusBatteryIcon(battery)
+                AppText(percentage, style = Theme.Type.PlayerStatus, color = Theme.Colors.OnMedia, maxLines = Theme.Size.SingleLine)
+            }
         }
     }
 }

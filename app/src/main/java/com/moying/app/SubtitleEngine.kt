@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.IOException
@@ -446,10 +447,11 @@ internal fun SubtitleOverlay(
     fullscreen: Boolean,
     modifier: Modifier = Modifier,
     secondaryText: String? = null,
+    extraBottomClearance: Dp = 0.dp,
 ) {
     // 竖屏下控制条位于视频外侧而非画布内，因此仅全屏显示底部玻璃控制坞时上抬字幕，杜绝竖屏单击造成字幕上下跳动。
     val liftDp = if (fullscreen && controlsVisible) {
-        Theme.Size.PlayerControlsHeight + 16.dp
+        Theme.Size.PlayerControlsHeight + 16.dp + extraBottomClearance
     } else 0.dp
     val hasPrimary = !text.isNullOrBlank()
     val hasSecondary = !secondaryText.isNullOrBlank()

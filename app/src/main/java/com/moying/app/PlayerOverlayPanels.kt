@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -34,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 
 /** 视频舞台右侧液态玻璃抽屉框架（选集 / 换源 / 字幕 / 投屏 / 定时 / 片头 / 确认目标集数）。 */
 @Composable
@@ -52,10 +57,12 @@ internal fun BoxScope.PlayerDrawerOverlay(
     dismissInteractionSource: MutableInteractionSource,
     onToggleReverseEpisodes: () -> Unit,
     onDismiss: () -> Unit,
+    compactFullscreenDock: Boolean = false,
     content: @Composable ColumnScope.(compactPanel: Boolean) -> Unit,
 ) {
     val panelControlsClearance = if (fullscreen) {
-        Theme.Size.PlayerControlsHeight + Theme.Space.Small + Theme.Space.Small + Theme.Space.Small
+        Theme.Size.PlayerControlsHeight + Theme.Space.Small + Theme.Space.Small + Theme.Space.Small +
+            if (compactFullscreenDock) 40.dp else Theme.Space.None
     } else Theme.Space.Small
     if (visible) {
         Box(
@@ -284,6 +291,113 @@ internal fun ColumnScope.RouteAndSourceDrawerPanelContent(
             item {
                 val message = sourceError ?: if (searchedSources && alternatives.isEmpty() && !findingSources) "暂未找到同名可播放片源" else null
                 message?.let { AppText(it, style = Theme.Type.Micro, color = secondaryText) }
+            }
+        }
+    }
+}
+
+/** 全屏与竖屏统一「更多设置」抽屉：收纳画面比例、静音、内核热切、定时关闭、片头与精彩书签入口，保持顶栏清爽克制。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ColumnScope.MoreSettingsPanelContent(
+    scaleMode: VideoScaleMode,
+    muted: Boolean,
+    currentEngine: PlaybackEngine,
+    sleepTimerMinutes: Int?,
+    sleepTimerLabel: String?,
+    introSummary: String,
+    bookmarkCount: Int,
+    onSelectScale: (VideoScaleMode) -> Unit,
+    onToggleMute: () -> Unit,
+    onSwitchEngine: (PlaybackEngine) -> Unit,
+    onSelectSleepTimer: ((Int?) -> Unit)?,
+    onOpenIntroSettings: () -> Unit,
+    onOpenBookmarks: () -> Unit,
+) {
+    val onMedia = LocalVideoBackdrop.current != null
+    val secondaryText = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
+    Column(
+        Modifier.weight(Theme.Size.Weight).fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.XSmall),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+            AppText("画面比例", style = Theme.Type.Caption, color = secondaryText)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+            ) {
+                VideoScaleMode.entries.forEach { mode ->
+                    PlayerChip(
+                        text = mode.label,
+                        onClick = { onSelectScale(mode) },
+                        selected = mode == scaleMode,
+                        glass = !onMedia,
+                    )
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+            AppText("声音与解码内核", style = Theme.Type.Caption, color = secondaryText)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+            ) {
+                PlayerChip(
+                    text = if (muted) "静音：开" else "静音：关",
+                    onClick = onToggleMute,
+                    selected = muted,
+                    glass = !onMedia,
+                )
+                PlaybackEngine.entries.forEach { engine ->
+                    PlayerChip(
+                        text = engine.label,
+                        onClick = { if (engine != currentEngine) onSwitchEngine(engine) },
+                        selected = engine == currentEngine,
+                        glass = !onMedia,
+                    )
+                }
+            }
+        }
+        if (onSelectSleepTimer != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+                AppText(
+                    if (!sleepTimerLabel.isNullOrBlank()) "定时关闭 · $sleepTimerLabel" else "定时关闭",
+                    style = Theme.Type.Caption,
+                    color = if (!sleepTimerLabel.isNullOrBlank()) Theme.Colors.Accent else secondaryText,
+                )
+                val timerChoices = listOf(null to "关闭", 0 to "播完本集", 15 to "15分", 30 to "30分", 60 to "60分")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                    verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                ) {
+                    timerChoices.forEach { (minutes, label) ->
+                        PlayerChip(
+                            text = label,
+                            onClick = { onSelectSleepTimer(minutes) },
+                            selected = sleepTimerMinutes == minutes,
+                            glass = !onMedia,
+                        )
+                    }
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+            AppText("片头片尾与书签", style = Theme.Type.Caption, color = secondaryText)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+            ) {
+                PlayerChip(
+                    text = introSummary,
+                    onClick = onOpenIntroSettings,
+                    glass = !onMedia,
+                )
+                PlayerChip(
+                    text = if (bookmarkCount > 0) "精彩书签 ($bookmarkCount)" else "精彩书签",
+                    onClick = onOpenBookmarks,
+                    selected = bookmarkCount > 0,
+                    glass = !onMedia,
+                )
             }
         }
     }

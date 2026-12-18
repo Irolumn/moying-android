@@ -53,7 +53,9 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -81,7 +83,49 @@ import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
-/** Catalog 鐨勮兌鍥婃粦鍧楋細鎷栧姩鍙瑙堬紝姝ｅ父鏉炬墜鎴栫偣鍑绘椂鎵嶅悜鎾斁鍣ㄦ彁浜や竴娆°€?*/
+/** 进度条纵向拖拽精细倍速档位（模拟主流专业播放器上滑精调手感）。 */
+enum class ScrubPrecision(val scale: Float, val label: String?) {
+    NORMAL(1.0f, null),
+    FINE(0.25f, "0.25× 精细调节"),
+    ULTRA_FINE(0.10f, "0.1× 逐秒精调"),
+}
+
+/** 进度条语义化视觉标记：区分片头阴影区间、片尾阴影区间与金色菱形精彩书签。 */
+data class SeekTrackMarkers(
+    val introEndFraction: Float? = null,
+    val outroStartFraction: Float? = null,
+    val bookmarkFractions: List<Float> = emptyList(),
+) {
+    val isEmpty: Boolean
+        get() = introEndFraction == null && outroStartFraction == null && bookmarkFractions.isEmpty()
+
+    fun labelNear(fraction: Float, tolerance: Float = 0.015f): String? = when {
+        introEndFraction != null && abs(fraction - introEndFraction) <= tolerance -> "片头结束"
+        outroStartFraction != null && abs(fraction - outroStartFraction) <= tolerance -> "片尾起点"
+        bookmarkFractions.any { abs(fraction - it) <= tolerance } -> "精彩书签"
+        else -> null
+    }
+}
+
+internal fun resolveScrubPrecision(verticalDriftDp: Float): ScrubPrecision = when {
+    verticalDriftDp >= 92f -> ScrubPrecision.ULTRA_FINE
+    verticalDriftDp >= 36f -> ScrubPrecision.FINE
+    else -> ScrubPrecision.NORMAL
+}
+
+internal fun advanceScrubFraction(
+    currentFraction: Float,
+    stepDxPx: Float,
+    usableWidthPx: Float,
+    isLtr: Boolean,
+    precision: ScrubPrecision,
+): Float {
+    if (usableWidthPx <= 0f || !stepDxPx.isFinite()) return currentFraction.coerceIn(0f, 1f)
+    val direction = if (isLtr) 1f else -1f
+    return (currentFraction + direction * (stepDxPx / usableWidthPx) * precision.scale).coerceIn(0f, 1f)
+}
+
+/** 液态玻璃与二次元皮肤通用进度滑块：支持边缘防误触、纵向拉升精细倍速寻帧、语义化片头/片尾/书签标记与静止零帧率休眠。 */
 @Composable
 fun LiquidSlider(
     position: Long,
@@ -98,6 +142,8 @@ fun LiquidSlider(
     showTimeBubble: Boolean = false,
     skin: SliderSkin = Theme.effectiveSliderSkin,
     animateFlow: Boolean = false,
+    trackMarkers: SeekTrackMarkers = SeekTrackMarkers(),
+    onPrecisionChange: ((ScrubPrecision) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
@@ -114,9 +160,11 @@ fun LiquidSlider(
     var expanded by remember(duration) { mutableStateOf(false) }
     var pendingSeek by remember(duration) { mutableStateOf<Long?>(null) }
     var dragVelocity by remember(duration) { mutableFloatStateOf(Theme.Size.EmptyFraction) }
+    var scrubPrecision by remember(duration) { mutableStateOf(ScrubPrecision.NORMAL) }
     val targetFraction = if (tracking) previewFraction else pendingSeek?.let { sliderFraction(it, duration) } ?: externalFraction
     val latestSeek by rememberUpdatedState(onSeek)
     val latestPreviewChange by rememberUpdatedState(onPreviewChange)
+    val latestPrecisionChange by rememberUpdatedState(onPrecisionChange)
     val latestFraction by rememberUpdatedState(targetFraction)
     val latestDetents by rememberUpdatedState(detentFractions)
     val latestPosition by rememberUpdatedState(position)
@@ -271,12 +319,16 @@ fun LiquidSlider(
                     val tracker = VelocityTracker().also { it.addPosition(down.uptimeMillis, down.position) }
                     var dragged = false
                     var completed = false
+                    var lastPointerX = down.position.x
+                    var activePrecision = ScrubPrecision.NORMAL
                     previewFraction = startFraction
                     dragStartPosition = latestPosition
                     pendingSeek = null
                     tracking = true
                     expanded = true
                     dragVelocity = Theme.Size.EmptyFraction
+                    scrubPrecision = ScrubPrecision.NORMAL
+                    latestPrecisionChange?.invoke(ScrubPrecision.NORMAL)
                     feedback.tap()
                     try {
                         while (true) {
@@ -288,35 +340,52 @@ fun LiquidSlider(
                             if (!change.pressed) {
                                 change.consume()
                                 if (dragged) {
-                                    val direction = if (isLtr) Theme.Size.FullFraction else -Theme.Size.FullFraction
-                                    previewFraction = if (grabbedThumb) {
-                                        (startFraction + direction * delta.x / usableWidth)
-                                            .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
-                                    } else fractionAt(change.position.x)
                                     submit(previewFraction, confirm = true)
+                                } else {
+                                    submit(fractionAt(change.position.x), confirm = false)
                                 }
-                                else submit(fractionAt(change.position.x), confirm = false)
                                 completed = true
                                 break
                             }
                             tracker.addPosition(change.uptimeMillis, change.position)
-                            if (!dragged && abs(delta.x) > viewConfiguration.touchSlop) dragged = true
+                            if (!dragged && abs(delta.x) > viewConfiguration.touchSlop) {
+                                dragged = true
+                                previewFraction = if (grabbedThumb) {
+                                    advanceScrubFraction(startFraction, delta.x, usableWidth, isLtr, ScrubPrecision.NORMAL)
+                                } else {
+                                    fractionAt(change.position.x)
+                                }
+                                lastPointerX = change.position.x
+                            }
                             if (dragged) {
                                 change.consume()
                                 val direction = if (isLtr) Theme.Size.FullFraction else -Theme.Size.FullFraction
+                                val verticalDriftDp = with(density) { abs(change.position.y - down.position.y).toDp().value }
+                                val nextPrecision = resolveScrubPrecision(verticalDriftDp)
+                                if (nextPrecision != activePrecision) {
+                                    activePrecision = nextPrecision
+                                    scrubPrecision = nextPrecision
+                                    latestPrecisionChange?.invoke(nextPrecision)
+                                    feedback.detent()
+                                }
+                                val stepDx = change.position.x - lastPointerX
+                                lastPointerX = change.position.x
                                 val previousFraction = previewFraction
-                                previewFraction = if (grabbedThumb) {
-                                    (startFraction + direction * delta.x / usableWidth)
-                                        .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
-                                } else fractionAt(change.position.x)
-                                // 拖过 10% 刻度、片头结束点或片尾起点时给予轻刻度触感。
+                                previewFraction = advanceScrubFraction(
+                                    currentFraction = previewFraction,
+                                    stepDxPx = stepDx,
+                                    usableWidthPx = usableWidth,
+                                    isLtr = isLtr,
+                                    precision = activePrecision,
+                                )
+                                // 拖过 10% 刻度、片头结束点、片尾起点或书签时给予轻刻度触感。
                                 val low = minOf(previousFraction, previewFraction)
                                 val high = maxOf(previousFraction, previewFraction)
                                 if (high > low && latestDetents.any { it in low..high }) {
                                     feedback.detent()
                                 }
                                 latestPreviewChange?.invoke((duration.toDouble() * previewFraction).roundToLong())
-                                dragVelocity = tracker.calculateVelocity().x / usableWidth * direction
+                                dragVelocity = tracker.calculateVelocity().x / usableWidth * direction * activePrecision.scale
                             }
                         }
                     } finally {
@@ -327,6 +396,8 @@ fun LiquidSlider(
                         }
                         tracking = false
                         dragVelocity = Theme.Size.EmptyFraction
+                        scrubPrecision = ScrubPrecision.NORMAL
+                        latestPrecisionChange?.invoke(ScrubPrecision.NORMAL)
                     }
                 }
             },
@@ -391,7 +462,64 @@ fun LiquidSlider(
             drawLine(trackColor, Offset(trackStart, trackY), Offset(trackEnd, trackY), activeTrackHeightPx, StrokeCap.Round)
             drawLine(bufferColor, Offset(start, trackY), Offset(physicalX(bufferedFraction.coerceAtLeast(value)), trackY), activeTrackHeightPx, StrokeCap.Round)
             drawSkinnedPlayedTrack(resolvedSkin, start, playedEnd, trackY, activeTrackHeightPx, playedColor, p, flowPhase)
-            if (markerFractions.isNotEmpty()) {
+            if (!trackMarkers.isEmpty) {
+                trackMarkers.introEndFraction?.takeIf { it in 0.01f..0.99f }?.let { introFrac ->
+                    val introX = physicalX(introFrac)
+                    drawLine(
+                        color = Color(0xFF4CE0B3).copy(alpha = 0.42f),
+                        start = Offset(start, trackY),
+                        end = Offset(introX, trackY),
+                        strokeWidth = activeTrackHeightPx,
+                        cap = StrokeCap.Round,
+                    )
+                    val tickHalf = (activeTrackHeightPx * 0.72f).coerceAtLeast(3.dp.toPx())
+                    drawLine(
+                        color = Color(0xFF7CF7D0),
+                        start = Offset(introX, trackY - tickHalf),
+                        end = Offset(introX, trackY + tickHalf),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+                trackMarkers.outroStartFraction?.takeIf { it in 0.01f..0.99f }?.let { outroFrac ->
+                    val outroX = physicalX(outroFrac)
+                    val endX = physicalX(Theme.Size.FullFraction)
+                    drawLine(
+                        color = Color(0xFFA78BFA).copy(alpha = 0.42f),
+                        start = Offset(outroX, trackY),
+                        end = Offset(endX, trackY),
+                        strokeWidth = activeTrackHeightPx,
+                        cap = StrokeCap.Round,
+                    )
+                    val tickHalf = (activeTrackHeightPx * 0.72f).coerceAtLeast(3.dp.toPx())
+                    drawLine(
+                        color = Color(0xFFC4B5FD),
+                        start = Offset(outroX, trackY - tickHalf),
+                        end = Offset(outroX, trackY + tickHalf),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+                if (trackMarkers.bookmarkFractions.isNotEmpty()) {
+                    val diamondRadius = (activeTrackHeightPx * 0.68f).coerceAtLeast(3.4.dp.toPx())
+                    val bookmarkFill = Color(0xFFFFC567)
+                    val bookmarkHalo = Color.Black.copy(alpha = 0.55f)
+                    val diamond = Path()
+                    trackMarkers.bookmarkFractions.forEach { marker ->
+                        if (marker in 0.01f..0.99f) {
+                            val mx = physicalX(marker)
+                            diamond.reset()
+                            diamond.moveTo(mx, trackY - diamondRadius)
+                            diamond.lineTo(mx + diamondRadius, trackY)
+                            diamond.lineTo(mx, trackY + diamondRadius)
+                            diamond.lineTo(mx - diamondRadius, trackY)
+                            diamond.close()
+                            drawPath(diamond, bookmarkFill)
+                            drawPath(diamond, bookmarkHalo, style = Stroke(width = 1.dp.toPx()))
+                        }
+                    }
+                }
+            } else if (markerFractions.isNotEmpty()) {
                 val markerColor = Color.White.copy(alpha = .78f)
                 val markerRadius = (activeTrackHeightPx * .55f).coerceAtLeast(2f)
                 markerFractions.forEach { marker ->
@@ -400,7 +528,7 @@ fun LiquidSlider(
                     }
                 }
             }
-            if (!reducedMotion && enabled) {
+            if (runFlow && !reducedMotion && enabled) {
                 val baseRadius = minOf(10.5.dp.toPx(), widthPx * 0.12f)
                 val flowThumbX = playedEnd.coerceIn(baseRadius * 1.4f, (widthPx - baseRadius * 1.4f).coerceAtLeast(baseRadius * 1.4f))
                 drawSliderFlowParticles(resolvedSkin, start, playedEnd, trackY, flowThumbX, flowSeconds, playedColor)
@@ -465,6 +593,9 @@ fun LiquidSlider(
                     AppText(formatTime(previewMillis), style = Theme.Type.NumericLabel, color = Theme.Colors.OnMedia, maxLines = 1)
                     if (deltaText != null) {
                         AppText(deltaText, style = Theme.Type.NumericMicro, color = Theme.Colors.Accent, maxLines = 1)
+                    }
+                    scrubPrecision.label?.let { precisionLabel ->
+                        AppText(precisionLabel, style = Theme.Type.Micro, color = Color(0xFFFFC567), maxLines = 1)
                     }
                 }
             }

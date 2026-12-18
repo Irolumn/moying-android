@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -155,6 +157,7 @@ internal fun BoxScope.PlayerTopStageBadges(
     reducedMotion: Boolean,
     onOpenCastPanel: () -> Unit,
     onBack: (() -> Unit)? = null,
+    onOpenMoreSettings: (() -> Unit)? = null,
     videoPlaying: Boolean = true,
 ) {
     // 竖屏画面左上角液态玻璃返回圆钮：点击画面、缓冲加载、暂停或出错时清晰显现；顺畅播片收起控件后自动隐去，不挡画面。
@@ -184,14 +187,21 @@ internal fun BoxScope.PlayerTopStageBadges(
             }
         }
     }
-    // 竖屏画面右上角微胶囊：随播放控件淡入淡出，展示当前生效的播放内核与硬解状态。
+    // 竖屏画面右上角微胶囊：随播放控件淡入淡出，展示当前生效的播放内核并可轻点直达更多设置。
     AnimatedVisibility(
         visible = !fullscreen && active && playbackControlsVisible && !heroOpeningActive,
         modifier = Modifier.align(Alignment.TopEnd).padding(Theme.Space.Medium),
         enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
         exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
     ) {
-        EngineStatusCapsule(engineStatusLabel)
+        Box(
+            Modifier.then(
+                if (onOpenMoreSettings != null) Modifier.hapticClickable(onClick = onOpenMoreSettings)
+                else Modifier,
+            ),
+        ) {
+            EngineStatusCapsule(engineStatusLabel)
+        }
     }
     // 已连接电视投屏时在画面左上角显示常驻轻巧玻璃状态胶囊，点按可随时打开遥控面板；竖屏返回键显出时自动右让不重叠。
     val castBadgeInset = if (fullscreen) {
@@ -311,7 +321,49 @@ internal fun BoxScope.PlayerScreenLockButton(
     }
 }
 
-/** 全屏顶部返回栏、标题跑马灯、内核状态与横屏快捷操作（收藏、投屏、画面比例、定时）。 */
+/** 全屏右侧对称一键抓拍精彩书签液态玻璃浮钮（与左侧锁屏键对称，自动避让右侧异形挖孔）。 */
+@Composable
+internal fun BoxScope.PlayerQuickCaptureButton(
+    visible: Boolean,
+    capturing: Boolean,
+    reducedMotion: Boolean,
+    onCapture: () -> Unit,
+) {
+    val rightCutoutInset = WindowInsets.displayCutout.asPaddingValues().calculateEndPadding(LocalLayoutDirection.current)
+    AnimatedVisibility(
+        visible = visible,
+        modifier = Modifier.align(Alignment.CenterEnd).padding(end = maxOf(Theme.Space.Large, rightCutoutInset)),
+        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
+            slideInHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { it / 3 } +
+            scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
+        exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
+            slideOutHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { it / 3 },
+    ) {
+        GlassSurface(
+            Modifier.size(50.dp),
+            shape = RoundedCornerShape(Theme.Radius.Pill),
+            tint = if (capturing) lerp(Theme.Glass.VideoGlassTint, Theme.Colors.Accent, .30f) else Theme.Glass.VideoGlassTint,
+            style = CatalogGlassStyle.SCROLL,
+            pressDeformation = true,
+        ) {
+            Box(
+                Modifier.fillMaxSize()
+                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                    .hapticClickable(enabled = !capturing, onClick = onCapture)
+                    .semantics { contentDescription = "抓拍精彩书签" },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (capturing) {
+                    BufferingGlassSpinner(reducedMotion = reducedMotion)
+                } else {
+                    AppIcon(Theme.IconPaths.Camera, tint = Theme.Colors.OnMedia)
+                }
+            }
+        }
+    }
+}
+
+/** 全屏顶部三区精简顶栏：左区返回+标题+内核，右区自隐时钟电量+收藏+投屏+更多设置，彻底消除拥挤遮挡。 */
 @Composable
 internal fun BoxScope.PlayerFullscreenTopBar(
     visible: Boolean,
@@ -324,12 +376,7 @@ internal fun BoxScope.PlayerFullscreenTopBar(
     onToggleFavorite: (() -> Unit)?,
     castActive: Boolean,
     onOpenCast: () -> Unit,
-    bookmarkCount: Int = 0,
-    onOpenBookmarks: (() -> Unit)? = null,
-    scaleModeLabel: String,
-    onCycleScale: () -> Unit,
-    sleepTimerLabel: String?,
-    onOpenSleepTimer: (() -> Unit)?,
+    onOpenMoreSettings: () -> Unit,
     onExitFullscreen: () -> Unit,
     reducedMotion: Boolean,
 ) {
@@ -349,7 +396,7 @@ internal fun BoxScope.PlayerFullscreenTopBar(
             Modifier.fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.48f),
+                        0f to Color.Black.copy(alpha = 0.52f),
                         1f to Color.Transparent,
                     ),
                 )
@@ -360,7 +407,7 @@ internal fun BoxScope.PlayerFullscreenTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
         ) {
-            // 左侧：返回 + 跑马灯标题 + 内核徽标（自适应占据剩余宽度，竖屏全屏不再死限 42% 截断标题）。
+            // 左区：返回 + 跑马灯标题 + 内核徽标（自适应占据充裕剩余宽度）。
             Row(
                 Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
@@ -373,8 +420,9 @@ internal fun BoxScope.PlayerFullscreenTopBar(
                     cancelOnDrag = false,
                 )
                 val titleMarquee = if (reducedMotion) Modifier else Modifier.basicMarquee(initialDelayMillis = 1_500)
+                val displayTitle = listOf(movieTitle, episodeName).filter { it.isNotBlank() }.joinToString(" · ")
                 AppText(
-                    "$movieTitle · $episodeName",
+                    displayTitle,
                     style = Theme.Type.Label,
                     maxLines = Playback.FirstEpisode,
                     modifier = Modifier.weight(Theme.Size.Weight, fill = false).then(titleMarquee),
@@ -382,35 +430,37 @@ internal fun BoxScope.PlayerFullscreenTopBar(
                 Spacer(Modifier.width(Theme.Space.XSmall))
                 EngineStatusCapsule(engineStatusLabel, glass = false)
             }
-            // 右侧：横屏快捷胶囊 + 紧凑系统时间与电量，绝不与标题或时钟发生重叠遮挡。
-            if (landscape) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    if (onToggleFavorite != null) {
-                        FavoriteButton(isFavorite, onToggleFavorite, title = movieTitle)
-                    }
-                    if (onOpenBookmarks != null) {
-                        PlayerChip(if (bookmarkCount > 0) "书签 $bookmarkCount" else "书签", onOpenBookmarks, selected = bookmarkCount > 0)
-                    }
-                    PlayerChip("投屏", onOpenCast, selected = castActive)
-                    PlayerChip(scaleModeLabel, onCycleScale)
-                    if (onOpenSleepTimer != null) {
-                        PlayerChip(
-                            sleepTimerLabel ?: "定时",
-                            onOpenSleepTimer,
-                            selected = sleepTimerLabel != null,
-                        )
-                    }
+            // 右区：紧凑时钟电量（系统状态栏下拉时自动淡隐）+ 收藏 + 投屏（横屏）+ 更多设置（收纳画面比例/定时/片头/内核）。
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                PlayerStatusCompactCluster()
+                if (onToggleFavorite != null) {
+                    FavoriteButton(isFavorite, onToggleFavorite, title = movieTitle)
                 }
+                if (landscape) {
+                    IconAction(
+                        label = if (castActive) "投屏控制" else "电视投屏",
+                        path = Theme.IconPaths.Cast,
+                        onClick = onOpenCast,
+                        tint = if (castActive) Theme.Colors.Accent else Theme.Colors.OnMedia,
+                        cancelOnDrag = false,
+                    )
+                }
+                IconAction(
+                    label = "更多播放设置",
+                    path = Theme.IconPaths.More,
+                    onClick = onOpenMoreSettings,
+                    tint = Theme.Colors.OnMedia,
+                    cancelOnDrag = false,
+                )
             }
-            PlayerStatusCompactCluster()
         }
     }
 }
 
-/** 全屏底部液态玻璃控制坞。 */
+/** 全屏底部液态玻璃控制坞（自动避让横屏左右异形屏挖孔与底部手势条，竖屏全屏优雅切换双排不挤压时间码）。 */
 @Composable
 internal fun BoxScope.PlayerFullscreenBottomDock(
     visible: Boolean,
@@ -420,13 +470,15 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
     knownDuration: Long,
     bufferedPosition: Long,
     playing: Boolean,
+    animateFlow: Boolean,
     canNext: Boolean,
     speed: Float,
-    scaleModeLabel: String,
-    sleepTimerLabel: String?,
+    muted: Boolean,
     seekDetents: List<Float>,
     seekMarkers: List<Float>,
+    trackMarkers: SeekTrackMarkers,
     onSeekPreview: (Long?) -> Unit,
+    onScrubPrecisionChange: (ScrubPrecision) -> Unit,
     hasActiveSubtitle: Boolean,
     danmakuActive: Boolean = false,
     bookmarkCount: Int = 0,
@@ -436,8 +488,7 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onSpeed: () -> Unit,
-    onCycleScale: () -> Unit,
-    onOpenSleepTimer: (() -> Unit)?,
+    onToggleMute: () -> Unit,
     onEnterPip: (() -> Unit)?,
     onOpenPanel: (String) -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -445,10 +496,13 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
     onOpenDanmaku: (() -> Unit)? = null,
     onOpenBookmarks: (() -> Unit)? = null,
     onOpenCast: () -> Unit,
+    onOpenMoreSettings: () -> Unit,
 ) {
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
             .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
         enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
             slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { it / 2 },
@@ -472,19 +526,22 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
                 knownDuration = knownDuration,
                 bufferedPosition = bufferedPosition,
                 playing = playing,
+                animateFlow = animateFlow,
                 canNext = canNext,
                 speed = speed,
-                scaleModeLabel = if (moveExtrasToTop) null else scaleModeLabel,
-                sleepTimerLabel = if (moveExtrasToTop) null else sleepTimerLabel,
+                scaleModeLabel = null,
+                sleepTimerLabel = null,
                 detentFractions = seekDetents,
                 markerFractions = seekMarkers,
+                trackMarkers = trackMarkers,
                 onSeekPreview = onSeekPreview,
+                onScrubPrecisionChange = onScrubPrecisionChange,
                 onSeek = onSeek,
                 onPlayPause = onPlayPause,
                 onNext = onNext,
                 onSpeed = onSpeed,
-                onCycleScale = if (moveExtrasToTop) null else onCycleScale,
-                onSleepTimer = if (!moveExtrasToTop) onOpenSleepTimer else null,
+                onCycleScale = null,
+                onSleepTimer = null,
                 onEnterPip = onEnterPip,
                 onPanel = onOpenPanel,
                 onToggleFullscreen = onToggleFullscreen,
@@ -496,6 +553,9 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
                 bookmarkCount = bookmarkCount,
                 onCast = if (moveExtrasToTop) null else onOpenCast,
                 castActive = castActive,
+                muted = muted,
+                onToggleMute = onToggleMute,
+                onMoreSettings = onOpenMoreSettings,
             )
         }
     }
@@ -513,12 +573,14 @@ internal fun BoxScope.PlayerAutoNextCard(
     reducedMotion: Boolean,
     onCancel: () -> Unit,
     onPlayNow: (Int) -> Unit,
+    compactFullscreenDock: Boolean = false,
 ) {
+    val dockExtra = if (compactFullscreenDock) 40.dp else Theme.Space.None
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.align(Alignment.BottomEnd).padding(
             end = Theme.Space.Medium,
-            bottom = if (fullscreen && playbackControlsVisible) Theme.Size.PlayerControlsHeight + Theme.Space.Large else Theme.Space.Medium,
+            bottom = if (fullscreen && playbackControlsVisible) Theme.Size.PlayerControlsHeight + Theme.Space.Large + dockExtra else Theme.Space.Medium,
         ),
         enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
             slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { it / 2 } +
@@ -567,13 +629,15 @@ internal fun BoxScope.PlayerIntroSkipAndNextBufferOverlays(
     reducedMotion: Boolean,
     onSkipIntro: () -> Unit,
     onOpenIntroSettings: () -> Unit,
+    compactFullscreenDock: Boolean = false,
 ) {
+    val dockExtra = if (compactFullscreenDock) 40.dp else Theme.Space.None
     AnimatedVisibility(
         visible = showSkipRow,
         modifier = Modifier.align(Alignment.BottomEnd).padding(
             end = Theme.Space.Small,
             bottom = if (fullscreen && playbackControlsVisible)
-                Theme.Size.PlayerControlsHeight + Theme.Space.Large else Theme.Space.Small,
+                Theme.Size.PlayerControlsHeight + Theme.Space.Large + dockExtra else Theme.Space.Small,
         ),
         enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
             slideInHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { it / 3 },
@@ -596,7 +660,7 @@ internal fun BoxScope.PlayerIntroSkipAndNextBufferOverlays(
     AnimatedVisibility(
         visible = showNextBufferPill,
         modifier = Modifier.align(Alignment.BottomStart)
-            .padding(start = Theme.Space.Page, bottom = Theme.Size.PlayerControlsHeight + Theme.Space.Large),
+            .padding(start = Theme.Space.Page, bottom = Theme.Size.PlayerControlsHeight + Theme.Space.Large + dockExtra),
         enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)),
         exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
     ) {
@@ -624,12 +688,14 @@ internal fun BoxScope.PlayerSpeedPickerOverlay(
     currentSpeed: Float,
     reducedMotion: Boolean,
     onSelectSpeed: (Float) -> Unit,
+    compactFullscreenDock: Boolean = false,
 ) {
+    val dockExtra = if (compactFullscreenDock) 40.dp else Theme.Space.None
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.align(Alignment.BottomEnd).padding(
             end = Theme.Space.Small,
-            bottom = if (fullscreen) Theme.Size.PlayerControlsHeight + Theme.Space.Large else Theme.Space.Small,
+            bottom = if (fullscreen) Theme.Size.PlayerControlsHeight + Theme.Space.Large + dockExtra else Theme.Space.Small,
         ),
         enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
             scaleIn(initialScale = 0.92f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)),

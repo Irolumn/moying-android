@@ -59,17 +59,25 @@ internal fun relatedFilms(
 }
 
 private val CreditSplitRegex = Regex("""[,，、/|;；\n]+""")
+private val CreditParenNoteRegex = Regex("""\s*[（(][^()（）]{1,48}[)）]\s*""")
+private val CreditRoleSuffixRegex = Regex("""\s*(?:饰|饰演|配音)\s+.*$""")
+private val CreditMiddleDotRegex = Regex("""[・•]""")
 private val InvalidCreditLabels = setOf("未知", "内详", "不详", "暂无", "无", "n/a", "unknown")
 
-/** 解析导演/主演字符串为去重、可点击检索的演员芯片列表。 */
+/** 解析导演/主演字符串为去重、清洗角色注释且规范化间隔号的可点击芯片列表。 */
 internal fun parseCreditNames(raw: String, limit: Int = 12): List<String> {
     val cleaned = raw.trim()
     if (cleaned.isEmpty() || limit <= 0) return emptyList()
     return cleaned.split(CreditSplitRegex)
         .asSequence()
-        .map { it.trim() }
+        .map { token ->
+            token.replace(CreditParenNoteRegex, " ")
+                .replace(CreditRoleSuffixRegex, "")
+                .replace(CreditMiddleDotRegex, "·")
+                .trim()
+        }
         .filter { token -> token.isNotEmpty() && token.lowercase() !in InvalidCreditLabels }
-        .distinctBy { it.lowercase() }
+        .distinctBy { normalizeSearchToken(it).ifEmpty { it.lowercase() } }
         .take(limit)
         .toList()
 }

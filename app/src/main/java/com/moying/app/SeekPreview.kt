@@ -125,8 +125,10 @@ internal fun SeekPreview(
     target: State<Long?>, key: String, url: String?, headers: Map<String, String>,
     duration: Long, modifier: Modifier,
     currentPositionMillis: Long? = null,
+    precision: ScrubPrecision = ScrubPrecision.NORMAL,
+    trackMarkers: SeekTrackMarkers = SeekTrackMarkers(),
 ) {
-    val frames = remember(key, url) { android.util.LruCache<Long, Bitmap>(10) }
+    val frames = remember(key, url) { android.util.LruCache<Long, Bitmap>(12) }
     val at = previewTime(target.value ?: return, duration)
     val context = LocalContext.current.applicationContext
     val bucket = at / 1000L
@@ -140,22 +142,77 @@ internal fun SeekPreview(
             bitmap = it
         }
     }
-    val deltaLabel = currentPositionMillis?.let { cur ->
-        val delta = at - cur
-        if (kotlin.math.abs(delta) >= 1_000L) {
-            val sign = if (delta >= 0L) "+" else "−"
-            "  ($sign${formatTime(kotlin.math.abs(delta))})"
-        } else ""
-    }.orEmpty()
-    val shape = RoundedCornerShape(14.dp)
-    Column(modifier.clip(shape).background(Color(0xEB0A0D15))
-        .border(1.dp, Color.White.copy(alpha = .28f), shape).padding(4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        bitmap?.let {
-            Image(it.asImageBitmap(), null, Modifier.size(144.dp, 81.dp).clip(RoundedCornerShape(10.dp)),
-                contentScale = ContentScale.Fit)
+    val deltaMillis = currentPositionMillis?.let { at - it } ?: 0L
+    val hasDelta = currentPositionMillis != null && kotlin.math.abs(deltaMillis) >= 1_000L
+    val deltaText = if (hasDelta) {
+        val sign = if (deltaMillis >= 0L) "+" else "−"
+        "$sign${formatTime(kotlin.math.abs(deltaMillis))}"
+    } else null
+    val deltaColor = if (deltaMillis >= 0L) Color(0xFF6EE7B7) else Color(0xFFFCD34D)
+    val fraction = if (duration > Playback.Start) (at.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+    val markerHint = trackMarkers.labelNear(fraction)
+    val hasFrame = bitmap != null
+    val shape = RoundedCornerShape(if (hasFrame) 16.dp else Theme.Radius.Pill)
+    Column(
+        modifier
+            .appleFloatingShadow(shape, elevation = 14.dp)
+            .clip(shape)
+            .background(Color(0xEB0B0F1A))
+            .border(1.dp, Color.White.copy(alpha = if (precision != ScrubPrecision.NORMAL) 0.42f else 0.28f), shape)
+            .padding(horizontal = if (hasFrame) 6.dp else 14.dp, vertical = if (hasFrame) 6.dp else 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        bitmap?.let { frame ->
+            Image(
+                frame.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier.size(160.dp, 90.dp).clip(RoundedCornerShape(12.dp)),
+                contentScale = ContentScale.Crop,
+            )
         }
-        AppText("${formatTime(at)}$deltaLabel", Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-            style = Theme.Type.NumericCaption, color = Color.White, maxLines = 1)
+        Row(
+            modifier = Modifier.padding(horizontal = if (hasFrame) 6.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            AppText(
+                formatTime(at),
+                style = Theme.Type.NumericLabel,
+                color = Color.White,
+                maxLines = 1,
+            )
+            if (deltaText != null) {
+                AppText(
+                    deltaText,
+                    style = Theme.Type.NumericCaption,
+                    color = deltaColor,
+                    maxLines = 1,
+                )
+            }
+        }
+        val statusPill = precision.label ?: markerHint
+        if (statusPill != null) {
+            val pillColor = if (precision != ScrubPrecision.NORMAL) Theme.Colors.Accent else Color(0xFFFFC567)
+            Box(
+                Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                    .background(pillColor.copy(alpha = 0.22f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                AppText(
+                    statusPill,
+                    style = Theme.Type.Micro,
+                    color = pillColor,
+                    maxLines = 1,
+                )
+            }
+        } else {
+            AppText(
+                "上滑精细调节",
+                style = Theme.Type.Micro,
+                color = Color.White.copy(alpha = 0.56f),
+                maxLines = 1,
+            )
+        }
     }
 }

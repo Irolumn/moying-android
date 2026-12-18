@@ -56,6 +56,7 @@ internal const val IntroSettingsPanel = "片头设置"
 internal const val SleepTimerPanel = "定时关闭"
 internal const val SubtitlePanel = "字幕与音轨"
 internal const val CastPanel = "投屏"
+internal const val MoreSettingsPanel = "更多设置"
 internal const val ConfirmSwitchPanel = "确认目标集数"
 internal const val MinimumIntroEndMillis = 1_000L
 internal const val MinimumOutroMillis = 5_000L
@@ -126,6 +127,7 @@ fun PlayerScreen(
     heroStageArtwork: String? = null,
     onRegisterClosingSnapshot: ((() -> androidx.compose.ui.graphics.ImageBitmap?)?) -> Unit = {},
     onBack: (() -> Unit)? = null,
+    onSearchPerson: ((String) -> Unit)? = null,
 ) {
     var detailRoutes by remember(movie.id, routesOverride) { mutableStateOf<List<PlaybackRoute>?>(null) }
     var displayMovie by remember(movie.id) { mutableStateOf(movie) }
@@ -246,6 +248,7 @@ fun PlayerScreen(
     var autoSwitchCancelToken by remember(playbackKey) { mutableIntStateOf(0) }
     var capturingMoment by remember(playbackKey) { mutableStateOf(false) }
     val previewTime = remember(playbackKey, active, fullscreen) { mutableStateOf<Long?>(null) }
+    var scrubPrecision by remember(playbackKey, active, fullscreen) { mutableStateOf(ScrubPrecision.NORMAL) }
     var externalSubtitle by remember(playbackKey) { mutableStateOf<SubtitleTrack?>(null) }
     var secondarySubtitle by remember(playbackKey) { mutableStateOf<SubtitleTrack?>(null) }
     var subtitleNotice by remember(playbackKey) { mutableStateOf<String?>(null) }
@@ -451,18 +454,25 @@ fun PlayerScreen(
     val animatedTopGlow by animateColorAsState(rawTopGlow, ambientSpec, label = "ambient-top-glow")
     val animatedBottomGlow by animateColorAsState(rawBottomGlow, ambientSpec, label = "ambient-bottom-glow")
 
-    // 进度条 10% 刻度、片头/片尾标记与精彩片段书签视觉标记。
+    // 进度条 10% 刻度、片头/片尾阴影区间与金色菱形精彩书签视觉标记。
     val introEndMillis = if (introRule.endMillis > 0L) introRule.endMillis else (detectedIntro?.endMillis ?: 0L)
     val episodeBookmarkFractions = remember(bookmarkStore.bookmarks, movie.id, episode, knownDuration) {
         MomentBookmarksLogic.markerFractionsFor(bookmarkStore.bookmarks, movie.id, episode, knownDuration)
     }
-    val seekMarkers = remember(knownDuration, introEndMillis, introRule.outroSkipMillis, episodeBookmarkFractions) {
-        if (knownDuration <= Playback.Start) emptyList() else buildList {
-            if (introEndMillis in 1L until knownDuration) add((introEndMillis.toFloat() / knownDuration).coerceIn(0.01f, 0.99f))
-            if (introRule.outroSkipMillis in 1L until knownDuration) {
-                add(((knownDuration - introRule.outroSkipMillis).toFloat() / knownDuration).coerceIn(0.01f, 0.99f))
-            }
-            addAll(episodeBookmarkFractions)
+    val seekTrackMarkers = remember(knownDuration, introEndMillis, introRule.outroSkipMillis, episodeBookmarkFractions) {
+        if (knownDuration <= Playback.Start) SeekTrackMarkers() else SeekTrackMarkers(
+            introEndFraction = introEndMillis.takeIf { it in 1L until knownDuration }
+                ?.let { (it.toFloat() / knownDuration).coerceIn(0.01f, 0.99f) },
+            outroStartFraction = introRule.outroSkipMillis.takeIf { it in 1L until knownDuration }
+                ?.let { ((knownDuration - it).toFloat() / knownDuration).coerceIn(0.01f, 0.99f) },
+            bookmarkFractions = episodeBookmarkFractions,
+        )
+    }
+    val seekMarkers = remember(seekTrackMarkers) {
+        buildList {
+            seekTrackMarkers.introEndFraction?.let(::add)
+            seekTrackMarkers.outroStartFraction?.let(::add)
+            addAll(seekTrackMarkers.bookmarkFractions)
         }.distinct().sorted()
     }
     val seekDetents = remember(seekMarkers) {
@@ -535,6 +545,56 @@ fun PlayerScreen(
         switchNotice = null
         showSpeed = false
         controlsVisible = true
+    }
+    fun toggleMuteQuick() {
+        val next = !controller.isMuted
+        controller.setMuted(next)
+        feedback = GestureFeedback(if (next) "已静音" else "已取消静音")
+    }
+    fun toggleDanmakuQuick() {
+        if (danmakuTrack == null) {
+            togglePanel(DanmakuPanel)
+            return
+        }
+        val updated = danmakuConfig.copy(enabled = !danmakuConfig.enabled)
+        danmakuConfig = updated
+        DanmakuPreferences.write(context, updated)
+        feedback = GestureFeedback(if (updated.enabled) "已开启弹幕" else "已关闭弹幕")
+    }
+    fun captureMomentNow(note: String = "") {
+        if (capturingMoment) return
+        capturingMoment = true
+        refreshProgress()
+        val snapPos = position.coerceAtLeast(Playback.Start)
+        val snapDur = knownDuration
+        val snapEp = episode
+        val snapEpName = currentEpisode?.name.orEmpty()
+        val snapRouteId = routeId
+        val snapKey = playbackKey
+        val snapUrl = castMediaUrl
+        val snapHeaders = castMediaHeaders
+        scope.launch {
+            try {
+                val frame = frameCapturer.captureFrame()
+                    ?: snapUrl?.let { extractPreview(context.applicationContext, snapKey, it, snapHeaders, snapPos) }
+                val saved = withContext(Dispatchers.IO) {
+                    bookmarkStore.saveMoment(
+                        movie = displayMovie,
+                        routeId = snapRouteId,
+                        episode = snapEp,
+                        episodeName = snapEpName,
+                        positionMillis = snapPos,
+                        durationMillis = snapDur,
+                        note = note,
+                        frameBitmap = frame,
+                    )
+                }
+                frame?.recycle()
+                feedback = GestureFeedback("已收藏瞬间 · ${formatTime(saved.positionMillis)}")
+            } finally {
+                capturingMoment = false
+            }
+        }
     }
     fun seekTo(target: Long) {
         if (!activeNow.value || loadedPlaybackKey != latestPlaybackKey ||
@@ -1324,48 +1384,45 @@ fun PlayerScreen(
                     danmakuLookup.select(::showDanmaku) { DanmakuSourceClient.fetchEpisodeComments(candidate) }
                 },
             )
+            MoreSettingsPanel -> {
+                val introSummary = when {
+                    introRule.endMillis > 0L -> "片头 ${formatTime(introRule.endMillis)}"
+                    detectedIntro != null -> "已识别片头"
+                    introRule.outroSkipMillis > 0L -> "片尾 ${formatTime(introRule.outroSkipMillis)}"
+                    else -> "片头片尾设置"
+                }
+                MoreSettingsPanelContent(
+                    scaleMode = scaleMode,
+                    muted = controller.isMuted,
+                    currentEngine = controller.engine,
+                    sleepTimerMinutes = sleepTimerMinutes,
+                    sleepTimerLabel = sleepTimerLabel,
+                    introSummary = introSummary,
+                    bookmarkCount = movieBookmarks.size,
+                    onSelectScale = ::selectScale,
+                    onToggleMute = ::toggleMuteQuick,
+                    onSwitchEngine = { targetEngine ->
+                        controller.switchEngine(targetEngine, persist = false)
+                        feedback = GestureFeedback("已切换至${targetEngine.label}内核")
+                    },
+                    onSelectSleepTimer = onSelectSleepTimer?.let { handler ->
+                        { minutes ->
+                            handler(minutes)
+                            panel = null
+                            controlsVisible = true
+                        }
+                    },
+                    onOpenIntroSettings = { panel = IntroSettingsPanel },
+                    onOpenBookmarks = { panel = MomentBookmarkPanel },
+                )
+            }
             MomentBookmarkPanel -> MomentBookmarksPanelContent(
                 movieId = movie.id,
                 currentEpisode = episode,
                 currentPositionMillis = position,
                 allBookmarks = bookmarkStore.bookmarks,
                 capturing = capturingMoment,
-                onCaptureMoment = { note ->
-                    if (!capturingMoment) {
-                        capturingMoment = true
-                        refreshProgress()
-                        val snapPos = position.coerceAtLeast(Playback.Start)
-                        val snapDur = knownDuration
-                        val snapEp = episode
-                        val snapEpName = currentEpisode?.name.orEmpty()
-                        val snapRouteId = routeId
-                        val snapKey = playbackKey
-                        val snapUrl = castMediaUrl
-                        val snapHeaders = castMediaHeaders
-                        scope.launch {
-                            try {
-                                val frame = frameCapturer.captureFrame()
-                                    ?: snapUrl?.let { extractPreview(context.applicationContext, snapKey, it, snapHeaders, snapPos) }
-                                val saved = withContext(Dispatchers.IO) {
-                                    bookmarkStore.saveMoment(
-                                        movie = displayMovie,
-                                        routeId = snapRouteId,
-                                        episode = snapEp,
-                                        episodeName = snapEpName,
-                                        positionMillis = snapPos,
-                                        durationMillis = snapDur,
-                                        note = note,
-                                        frameBitmap = frame,
-                                    )
-                                }
-                                frame?.recycle()
-                                feedback = GestureFeedback("已收藏瞬间 · ${formatTime(saved.positionMillis)}")
-                            } finally {
-                                capturingMoment = false
-                            }
-                        }
-                    }
-                },
+                onCaptureMoment = ::captureMomentNow,
                 onJumpToMoment = { item ->
                     panel = null
                     if (item.movieId == movie.id) {
@@ -1609,17 +1666,24 @@ fun PlayerScreen(
     }
     val playerDensity = LocalDensity.current
     var portraitControlsBottomDp by remember { mutableStateOf(360.dp) }
+    var portraitStageBottomPx by remember { mutableFloatStateOf(0f) }
+    val compactFullscreenDock = fullscreen && !windowLayout.isLandscape
+    val sliderAnimateFlow = controller.isPlaying && !controller.isBuffering
+    val nextPreloadedEpisodeNumber = nextEpisode?.number?.takeIf {
+        controller.nextPreloadReady || controller.nextBufferedDuration > Playback.Start || controller.nextBufferedBytes > Playback.Start
+    }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()
         .background(if (fullscreen) Theme.Colors.Black else Theme.Colors.Transparent)
         .drawBehind {
             if (!fullscreen && !splitLayout) {
-                // 克制的银幕边界环境光：上缘承接状态栏，下缘自视频底边收窄 48dp 渐隐，保持下方简介纯净阅读底色。
+                // 克制的银幕边界环境光：上缘承接状态栏，下缘精确锚定实测视频底边收窄 48dp 渐隐，保持下方简介纯净阅读底色。
                 val topAlpha = if (Theme.isDark) 0.18f else 0.09f
                 val bottomAlpha = if (Theme.isDark) 0.16f else 0.08f
                 val rawVideoH = size.width / videoAspect.coerceAtLeast(Theme.Size.MinPortraitVideoAspect)
-                val boundedVideoH = if (windowLayout.isLargeScreen) minOf(rawVideoH, 380.dp.toPx()) else rawVideoH
-                val videoBottomY = (topInset.toPx() + boundedVideoH).coerceIn(0f, size.height)
+                val fallbackBoundedH = if (windowLayout.isLargeScreen) minOf(rawVideoH, 380.dp.toPx()) else rawVideoH
+                val videoBottomY = (if (portraitStageBottomPx > 1f) portraitStageBottomPx else (topInset.toPx() + fallbackBoundedH))
+                    .coerceIn(0f, size.height)
                 drawRect(
                     Brush.verticalGradient(
                         0f to animatedTopGlow.copy(alpha = topAlpha),
@@ -1659,6 +1723,10 @@ fun PlayerScreen(
         BoxWithConstraints(
             stageModifier.background(Theme.Colors.Black).clipToBounds()
                 .onGloballyPositioned { coordinates ->
+                    if (!fullscreen && !splitLayout) {
+                        val bottomPx = coordinates.positionInParent().y + coordinates.size.height
+                        if (bottomPx > 0f) portraitStageBottomPx = bottomPx
+                    }
                     if (active && !fullscreen) onVideoStageBounds?.invoke(coordinates.boundsInRoot())
                 },
         ) {
@@ -1671,7 +1739,7 @@ fun PlayerScreen(
                 LocalVideoBackdrop provides backdrop,
                 LocalVideoStageFallbackBackdrop provides stageFallback,
             ) {
-                val activeScale = if (fullscreen) scaleMode else VideoScaleMode.FIT
+                val activeScale = scaleMode
                 val (videoWidth, videoHeight) = when (activeScale) {
                     VideoScaleMode.FIT -> {
                         val w = minOf(maxWidth, maxHeight * videoAspect)
@@ -1732,9 +1800,10 @@ fun PlayerScreen(
                 onTap = {
                     if (locked) {
                         lockButtonVisible = !lockButtonVisible
+                    } else if (showSpeed) {
+                        showSpeed = false
                     } else if (panel == null) {
                         controlsVisible = !controlsVisible
-                        if (!controlsVisible) showSpeed = false
                     }
                 },
                 onSeek = ::seekTo,
@@ -1783,6 +1852,7 @@ fun PlayerScreen(
                     style = subtitleStyle,
                     controlsVisible = fullscreen && playbackControlsVisible,
                     fullscreen = fullscreen,
+                    extraBottomClearance = if (compactFullscreenDock) 40.dp else 0.dp,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
@@ -1824,6 +1894,7 @@ fun PlayerScreen(
                 reducedMotion = reducedMotion,
                 onOpenCastPanel = { togglePanel(CastPanel) },
                 onBack = onBack,
+                onOpenMoreSettings = { togglePanel(MoreSettingsPanel) },
                 videoPlaying = controller.isPlaying,
             )
             val showCenterPausePlay = active && !locked && !controller.playbackRequested && !controller.isBuffering &&
@@ -1853,6 +1924,12 @@ fun PlayerScreen(
                     }
                 },
             )
+            PlayerQuickCaptureButton(
+                visible = fullscreen && active && !locked && playbackControlsVisible && panel == null && !showSpeed,
+                capturing = capturingMoment,
+                reducedMotion = reducedMotion,
+                onCapture = { captureMomentNow() },
+            )
             PlayerFullscreenTopBar(
                 visible = fullscreen && playbackControlsVisible,
                 landscape = windowLayout.isLandscape,
@@ -1864,12 +1941,7 @@ fun PlayerScreen(
                 onToggleFavorite = onToggleFavorite,
                 castActive = castDevice != null,
                 onOpenCast = { togglePanel(CastPanel) },
-                bookmarkCount = movieBookmarks.size,
-                onOpenBookmarks = { togglePanel(MomentBookmarkPanel) },
-                scaleModeLabel = scaleMode.label,
-                onCycleScale = { selectScale(scaleMode.next()) },
-                sleepTimerLabel = sleepTimerLabel,
-                onOpenSleepTimer = if (onSelectSleepTimer != null) { { togglePanel(SleepTimerPanel) } } else null,
+                onOpenMoreSettings = { togglePanel(MoreSettingsPanel) },
                 onExitFullscreen = onFullscreen,
                 reducedMotion = reducedMotion,
             )
@@ -1881,13 +1953,15 @@ fun PlayerScreen(
                 knownDuration = knownDuration,
                 bufferedPosition = controller.bufferedPosition,
                 playing = controller.playbackRequested,
+                animateFlow = sliderAnimateFlow,
                 canNext = nextEpisode != null,
                 speed = controller.speed,
-                scaleModeLabel = scaleMode.label,
-                sleepTimerLabel = sleepTimerLabel,
+                muted = controller.isMuted,
                 seekDetents = seekDetents,
                 seekMarkers = seekMarkers,
+                trackMarkers = seekTrackMarkers,
                 onSeekPreview = { previewTime.value = it },
+                onScrubPrecisionChange = { scrubPrecision = it },
                 hasActiveSubtitle = hasActiveSubtitle,
                 danmakuActive = danmakuActive,
                 bookmarkCount = movieBookmarks.size,
@@ -1897,8 +1971,7 @@ fun PlayerScreen(
                 onPlayPause = { if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry() },
                 onNext = { nextEpisode?.let { selectEpisode(it.number) } },
                 onSpeed = { panel = null; controlsVisible = true; showSpeed = !showSpeed },
-                onCycleScale = { selectScale(scaleMode.next()) },
-                onOpenSleepTimer = if (onSelectSleepTimer != null) { { togglePanel(SleepTimerPanel) } } else null,
+                onToggleMute = ::toggleMuteQuick,
                 onEnterPip = onEnterPip,
                 onOpenPanel = { togglePanel(it) },
                 onToggleFullscreen = onFullscreen,
@@ -1906,6 +1979,7 @@ fun PlayerScreen(
                 onOpenDanmaku = { togglePanel(DanmakuPanel) },
                 onOpenBookmarks = { togglePanel(MomentBookmarkPanel) },
                 onOpenCast = { togglePanel(CastPanel) },
+                onOpenMoreSettings = { togglePanel(MoreSettingsPanel) },
             )
             val showAutoNext = active && !locked && autoNextCountdown != null && nextEpisode != null && panel == null
             PlayerAutoNextCard(
@@ -1924,19 +1998,24 @@ fun PlayerScreen(
                     autoNextCountdown = null
                     selectEpisode(number)
                 },
+                compactFullscreenDock = compactFullscreenDock,
             )
             val showSkipRow = active && !locked && panel == null && !showSpeed && feedback == null && autoNextCountdown == null &&
                 (showIntroSkip || (fullscreen && playbackControlsVisible))
+            val meaningfulNextBuffer = nextBufferLabel?.takeIf {
+                it.startsWith("下一集已缓冲") || it.startsWith("下一集已缓存")
+            }
             PlayerIntroSkipAndNextBufferOverlays(
                 showSkipRow = showSkipRow,
                 showIntroSkip = showIntroSkip,
                 fullscreen = fullscreen,
                 playbackControlsVisible = playbackControlsVisible,
-                showNextBufferPill = fullscreen && playbackControlsVisible && panel == null && !showSpeed && nextBufferLabel != null,
-                nextBufferLabel = nextBufferLabel,
+                showNextBufferPill = fullscreen && playbackControlsVisible && panel == null && !showSpeed && meaningfulNextBuffer != null,
+                nextBufferLabel = meaningfulNextBuffer,
                 reducedMotion = reducedMotion,
                 onSkipIntro = ::skipIntro,
                 onOpenIntroSettings = { togglePanel(IntroSettingsPanel) },
+                compactFullscreenDock = compactFullscreenDock,
             )
             PlayerSpeedPickerOverlay(
                 visible = playbackControlsVisible && showSpeed,
@@ -1949,6 +2028,7 @@ fun PlayerScreen(
                     if (controller.speed == speed) movieSettings.speed = speed
                     showSpeed = false
                 },
+                compactFullscreenDock = compactFullscreenDock,
             )
             PlayerGestureFeedbackOverlay(
                 visible = active && feedback != null,
@@ -1963,6 +2043,8 @@ fun PlayerScreen(
                     previewTime, playbackKey, castMediaUrl, castMediaHeaders, knownDuration,
                     Modifier.align(Alignment.Center),
                     currentPositionMillis = position,
+                    precision = scrubPrecision,
+                    trackMarkers = seekTrackMarkers,
                 )
             }
             if (!portraitBelowVideoDrawer) {
@@ -1981,6 +2063,7 @@ fun PlayerScreen(
                     dismissInteractionSource = panelDismissInteractionSource,
                     onToggleReverseEpisodes = { reverseEpisodes = !reverseEpisodes },
                     onDismiss = { panel = null; controlsVisible = true },
+                    compactFullscreenDock = compactFullscreenDock,
                     content = drawerContent,
                 )
             }
@@ -2002,18 +2085,21 @@ fun PlayerScreen(
                     knownDuration = knownDuration,
                     bufferedPosition = controller.bufferedPosition,
                     playing = controller.playbackRequested,
+                    animateFlow = sliderAnimateFlow,
                     canNext = nextEpisode != null,
                     speed = controller.speed,
-                    scaleModeLabel = null,
+                    scaleModeLabel = scaleMode.label,
                     sleepTimerLabel = sleepTimerLabel,
                     detentFractions = seekDetents,
                     markerFractions = seekMarkers,
+                    trackMarkers = seekTrackMarkers,
                     onSeekPreview = { previewTime.value = it },
+                    onScrubPrecisionChange = { scrubPrecision = it },
                     onSeek = ::seekTo,
                     onPlayPause = { if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry() },
                     onNext = { nextEpisode?.let { selectEpisode(it.number) } },
                     onSpeed = { panel = null; controlsVisible = true; showSpeed = !showSpeed },
-                    onCycleScale = null,
+                    onCycleScale = { selectScale(scaleMode.next()) },
                     onSleepTimer = if (onSelectSleepTimer != null) { { togglePanel(SleepTimerPanel) } } else null,
                     onEnterPip = onEnterPip,
                     onPanel = { togglePanel(it) },
@@ -2022,11 +2108,15 @@ fun PlayerScreen(
                     onSubtitle = { togglePanel(SubtitlePanel) },
                     subtitleActive = hasActiveSubtitle,
                     onDanmaku = { togglePanel(DanmakuPanel) },
+                    onToggleDanmaku = ::toggleDanmakuQuick,
                     danmakuActive = danmakuActive,
                     onBookmarks = { togglePanel(MomentBookmarkPanel) },
                     bookmarkCount = movieBookmarks.size,
                     onCast = { togglePanel(CastPanel) },
                     castActive = castDevice != null,
+                    muted = controller.isMuted,
+                    onToggleMute = ::toggleMuteQuick,
+                    onMoreSettings = { togglePanel(MoreSettingsPanel) },
                 )
             }
         }
@@ -2057,6 +2147,13 @@ fun PlayerScreen(
                 onSelectRange = { selectedRangeIndex = it },
                 onSelectEpisode = ::selectEpisode,
                 onToggleEpisodeDownload = ::toggleEpisodeDownload,
+                orderedEpisodes = orderedEpisodes,
+                nextPreloadedEpisodeNumber = nextPreloadedEpisodeNumber,
+                castActive = castDevice != null,
+                onOpenCast = { togglePanel(CastPanel) },
+                bookmarkCount = movieBookmarks.size,
+                onOpenBookmarks = { togglePanel(MomentBookmarkPanel) },
+                onSearchPerson = onSearchPerson,
                 modifier = detailsModifier,
             )
         }
