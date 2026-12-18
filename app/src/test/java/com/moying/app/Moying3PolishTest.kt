@@ -659,4 +659,52 @@ class Moying3PolishTest {
         dialogHost.dismiss(tokenA)
         assertNull(dialogHost.active)
     }
+
+    @Test
+    fun collapsedHeaderMetricsPreventNarrowCollisionAndDeduplicateTabletRail() {
+        // 窄屏手机（内宽 304dp）：中间标题安全距必须大于左侧片源最大宽与右侧双按钮宽度，绝不撞车
+        val narrowPhone = resolveCollapsedHeaderMetrics(barInnerWidthDp = 304, useTabletSideRail = false)
+        assertTrue(narrowPhone.showLeadingBrand)
+        assertTrue(narrowPhone.showTrailingActions)
+        assertTrue(narrowPhone.centerSafeHorizontalPaddingDp > narrowPhone.sourceMaxWidthDp)
+        assertTrue(304 - narrowPhone.centerSafeHorizontalPaddingDp * 2 >= 88)
+
+        // 标准手机（内宽 355dp）
+        val standardPhone = resolveCollapsedHeaderMetrics(barInnerWidthDp = 355, useTabletSideRail = false)
+        assertTrue(standardPhone.centerSafeHorizontalPaddingDp > standardPhone.sourceMaxWidthDp)
+        assertTrue(standardPhone.sourceMaxWidthDp >= narrowPhone.sourceMaxWidthDp)
+
+        // 平板侧轨模式：自动隐藏重复的品牌图标与搜索/设置按钮，释放更大片源与标题空间
+        val tablet = resolveCollapsedHeaderMetrics(barInnerWidthDp = 636, useTabletSideRail = true)
+        assertFalse(tablet.showLeadingBrand)
+        assertFalse(tablet.showTrailingActions)
+        assertTrue(tablet.sourceMaxWidthDp >= 140)
+        assertTrue(tablet.centerSafeHorizontalPaddingDp > tablet.sourceMaxWidthDp)
+    }
+
+    @Test
+    fun slidingTabsCenteringAndAppliedFilterChipsExtraction() {
+        // 首项居左不越界，中间/末项平滑居中并夹紧在 [0, maxScrollPx]
+        assertEquals(0, resolveCenteredScrollTarget(itemLeftPx = 0f, itemWidthPx = 80f, paddingStartPx = 12f, viewportWidthPx = 360, maxScrollPx = 400))
+        assertEquals(182, resolveCenteredScrollTarget(itemLeftPx = 300f, itemWidthPx = 100f, paddingStartPx = 12f, viewportWidthPx = 360, maxScrollPx = 400))
+        assertEquals(400, resolveCenteredScrollTarget(itemLeftPx = 700f, itemWidthPx = 100f, paddingStartPx = 12f, viewportWidthPx = 360, maxScrollPx = 400))
+        assertEquals(0, resolveCenteredScrollTarget(itemLeftPx = 200f, itemWidthPx = 80f, paddingStartPx = 12f, viewportWidthPx = 360, maxScrollPx = 0))
+
+        // 仅提取生效的非子分类多维筛选条件，自动过滤默认项与子分类
+        val facets = listOf(
+            CatalogFacet(CatalogSubtype, "子分类", listOf(CatalogOption("1", "动作"), CatalogOption("2", "喜剧")), defaultValue = "1"),
+            CatalogFacet("year", "年份", listOf(CatalogOption("", "全部"), CatalogOption("2025", "2025"), CatalogOption("2024", "2024")), defaultValue = ""),
+            CatalogFacet("area", "地区", listOf(CatalogOption("", "全部"), CatalogOption("jp", "日本")), defaultValue = ""),
+            CatalogFacet("sort", "排序", listOf(CatalogOption("time", "最新"), CatalogOption("score", "高分")), defaultValue = "time"),
+        )
+        val active = mapOf(
+            CatalogSubtype to "2",
+            "year" to "2025",
+            "area" to "jp",
+            "sort" to "time",
+        )
+        val chips = resolveAppliedFilterChips(facets, active)
+        assertEquals(listOf("2025", "日本"), chips.map { it.label })
+        assertEquals(listOf("year", "area"), chips.map { it.facet.key })
+    }
 }

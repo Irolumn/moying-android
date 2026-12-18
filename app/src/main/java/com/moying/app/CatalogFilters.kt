@@ -1,8 +1,10 @@
 package com.moying.app
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
@@ -10,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,13 +35,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+
+internal data class AppliedFilterChip(
+    val facet: CatalogFacet,
+    val label: String,
+)
+
+/** 提取当前生效的非子分类多维筛选条件，供独立可删胶囊条与徽章计数共用。 */
+internal fun resolveAppliedFilterChips(
+    facets: List<CatalogFacet>,
+    activeFilters: Map<String, String>,
+): List<AppliedFilterChip> = facets
+    .asSequence()
+    .filterNot { it.key == CatalogSubtype }
+    .mapNotNull { facet ->
+        val value = activeFilters[facet.key] ?: return@mapNotNull null
+        if (value == facet.defaultValue) return@mapNotNull null
+        val label = facet.options.firstOrNull { it.value == value }?.label ?: return@mapNotNull null
+        AppliedFilterChip(facet, label)
+    }
+    .toList()
 
 @Composable
 internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier) {
@@ -47,50 +72,87 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
     val facets = state.catalog.facets(state.category, state.filters)
     val subtype = facets.firstOrNull { it.key == CatalogSubtype }
     val refinements = facets.filterNot { it.key == CatalogSubtype }
-    val appliedPairs = refinements.mapNotNull { facet ->
-        val value = state.filters[facet.key] ?: return@mapNotNull null
-        val label = facet.options.firstOrNull { it.value == value }?.label ?: return@mapNotNull null
-        facet to label
+    val appliedChips = remember(refinements, state.filters) {
+        resolveAppliedFilterChips(refinements, state.filters)
     }
     val showFilters = expanded && refinements.isNotEmpty()
     val reducedMotion = LocalReducedMotion.current
+    val expandSizeSpec = if (reducedMotion) snap<IntSize>() else AppleMotion.critical()
 
     Column(modifier.fillMaxWidth()) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
         ) {
-            val compactTabs = refinements.isEmpty() && subtype == null && state.catalog.channels.size <= 3
             val tabsRadius by animateDpAsState(
                 targetValue = if (subtype == null) 26.dp else 22.dp,
                 animationSpec = if (reducedMotion) snap() else spring(Spring.DampingRatioNoBouncy, 440f),
                 label = "catalog-tabs-radius",
             )
             val tabsShape = RoundedCornerShape(tabsRadius)
-            AmbientGlassSurface(
-                modifier = (if (compactTabs) Modifier else Modifier.weight(1f)).heightIn(min = 52.dp),
-                shape = tabsShape,
-                lightResponse = false,
-                style = CatalogGlassStyle.SCROLL,
-            ) {
-                Column(if (compactTabs) Modifier else Modifier.fillMaxWidth()) {
-                    key(state.sourceId) {
-                        CategoryTabs(state.catalog.channels, state.category, state::selectCategory, compactWrap = compactTabs)
-                    }
-                    key(state.sourceId, state.category) {
-                        subtype?.let { facet ->
-                            val tabs = remember(facet) { facet.displayOptions().map { CatalogChannel(it.value, it.label) } }
-                            CategoryTabs(tabs, state.filters[facet.key] ?: facet.defaultValue,
-                                onSelect = { state.setFilter(facet.key, it) }, textStyle = Theme.Type.Label)
+            // 始终以内容自适应包裹（受 weight(1f) 上界约束），少频道时紧致无空洞，多频道时顺滑横滚。
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                AmbientGlassSurface(
+                    modifier = Modifier.heightIn(min = 52.dp),
+                    shape = tabsShape,
+                    lightResponse = false,
+                    style = CatalogGlassStyle.SCROLL,
+                ) {
+                    Column {
+                        key(state.sourceId) {
+                            CategoryTabs(
+                                categories = state.catalog.channels,
+                                selected = state.category,
+                                onSelect = state::selectCategory,
+                                compactWrap = true,
+                            )
+                        }
+                        key(state.sourceId, state.category) {
+                            subtype?.let { facet ->
+                                val dividerColor = Theme.Colors.Border.copy(alpha = if (Theme.isDark) 0.30f else 0.44f)
+                                val tabs = remember(facet) { facet.displayOptions().map { CatalogChannel(it.value, it.label) } }
+                                CategoryTabs(
+                                    categories = tabs,
+                                    selected = state.filters[facet.key] ?: facet.defaultValue,
+                                    onSelect = { state.setFilter(facet.key, it) },
+                                    modifier = Modifier.drawBehind {
+                                        val inset = Theme.Space.Medium.toPx().coerceAtMost(size.width * 0.2f)
+                                        drawLine(
+                                            color = dividerColor,
+                                            start = Offset(inset, 0f),
+                                            end = Offset((size.width - inset).coerceAtLeast(inset), 0f),
+                                            strokeWidth = Theme.Space.Hairline.toPx(),
+                                        )
+                                    },
+                                    textStyle = Theme.Type.Label,
+                                    compactWrap = true,
+                                )
+                            }
                         }
                     }
                 }
             }
             if (refinements.isNotEmpty()) {
-                val active = showFilters || appliedPairs.isNotEmpty()
+                val active = showFilters || appliedChips.isNotEmpty()
+                val filterTint by animateColorAsState(
+                    targetValue = if (active) Theme.Colors.AccentSurface else Theme.Glass.Fill,
+                    animationSpec = AppleMotion.colorSmooth(reducedMotion),
+                    label = "filter-pill-tint",
+                )
+                val filterContentColor by animateColorAsState(
+                    targetValue = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
+                    animationSpec = AppleMotion.colorSmooth(reducedMotion),
+                    label = "filter-pill-content",
+                )
+                val chevronRotation by animateFloatAsState(
+                    targetValue = if (showFilters) 180f else 0f,
+                    animationSpec = AppleMotion.floatSnappy(reducedMotion),
+                    label = "filter-chevron-rotation",
+                )
                 AmbientGlassSurface(
                     shape = RoundedCornerShape(Theme.Radius.Pill),
-                    tint = if (active) Theme.Colors.AccentSurface else Theme.Glass.Fill,
+                    tint = filterTint,
                     style = CatalogGlassStyle.SCROLL,
                     pressDeformation = true,
                     pressTier = JellyPressTier.LIGHT,
@@ -103,21 +165,26 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
                     ) {
-                        val color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary
-                        AppText("筛选", style = Theme.Type.Label, color = color)
-                        if (appliedPairs.isNotEmpty()) {
+                        AppText("筛选", style = Theme.Type.Label, color = filterContentColor)
+                        if (appliedChips.isNotEmpty()) {
                             Box(
-                                Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
-                                    .background(Theme.Colors.Accent.copy(alpha = 0.18f))
-                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                                Modifier.heightIn(min = 18.dp).widthIn(min = 18.dp)
+                                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                    .background(Theme.Colors.Accent)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                AppText(appliedPairs.size.toString(), style = Theme.Type.Micro, color = Theme.Colors.Accent)
+                                AppText(
+                                    appliedChips.size.toString(),
+                                    style = Theme.Type.NumericMicro,
+                                    color = Theme.Colors.OnAccent,
+                                )
                             }
                         }
                         AppIcon(
                             Theme.IconPaths.ChevronDown,
-                            Modifier.size(14.dp).rotate(if (showFilters) 180f else 0f),
-                            tint = color,
+                            Modifier.size(14.dp).rotate(chevronRotation),
+                            tint = filterContentColor,
                         )
                     }
                 }
@@ -127,8 +194,8 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
         key(state.sourceId, state.category) {
             AnimatedVisibility(
                 visible = showFilters,
-                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) + expandVertically(AppleMotion.smooth()),
-                exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) + shrinkVertically(AppleMotion.smooth()),
+                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) + expandVertically(expandSizeSpec),
+                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) + shrinkVertically(expandSizeSpec),
             ) {
                 AmbientGlassSurface(
                     Modifier.fillMaxWidth().padding(top = Theme.Space.Small),
@@ -143,35 +210,75 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
                         for (facet in refinements) key(facet.key) {
                             CatalogFacetRow(facet, state.filters[facet.key], state::setFilter)
                         }
-                        if (state.filters.isNotEmpty()) {
-                            CatalogTextAction("重置筛选", state::resetFilters, Modifier.align(Alignment.End))
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = Theme.Space.XSmall),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            AppText(
+                                if (appliedChips.isNotEmpty()) "已选 ${appliedChips.size} 项条件" else "轻点条件即时筛选",
+                                style = Theme.Type.Micro,
+                                color = Theme.Colors.Muted,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                            ) {
+                                if (appliedChips.isNotEmpty() || state.filters.isNotEmpty()) {
+                                    CatalogTextAction(
+                                        if (appliedChips.isNotEmpty()) "重置 (${appliedChips.size})" else "重置筛选",
+                                        state::resetFilters,
+                                    )
+                                }
+                                CatalogTextAction("收起", { expanded = false })
+                            }
                         }
                     }
                 }
             }
-            if (!showFilters && appliedPairs.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = !showFilters && appliedChips.isNotEmpty(),
+                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) + expandVertically(expandSizeSpec),
+                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) + shrinkVertically(expandSizeSpec),
+            ) {
+                val chipsScroll = rememberScrollState()
                 Row(
                     Modifier.fillMaxWidth().padding(top = Theme.Space.Small),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                 ) {
                     Row(
-                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        Modifier.weight(1f)
+                            .horizontalScrollEdgeFade(chipsScroll, fadeWidth = 16.dp)
+                            .horizontalScroll(chipsScroll),
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        appliedPairs.forEach { (facet, label) ->
+                        appliedChips.forEach { chip ->
+                            val chipShape = RoundedCornerShape(Theme.Radius.Pill)
                             Row(
-                                Modifier.heightIn(min = 34.dp)
-                                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                Modifier.heightIn(min = 36.dp)
+                                    .clip(chipShape)
                                     .background(Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.72f else 0.88f))
-                                    .hapticClickable { state.setFilter(facet.key, facet.defaultValue) }
-                                    .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
+                                    .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.34f), chipShape)
+                                    .hapticClickable { state.setFilter(chip.facet.key, chip.facet.defaultValue) }
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "移除筛选：${chip.facet.label} ${chip.label}"
+                                    }
+                                    .padding(start = Theme.Space.Medium, end = Theme.Space.Small, top = Theme.Space.XSmall, bottom = Theme.Space.XSmall),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                AppText(label, style = Theme.Type.Micro, color = Theme.Colors.Accent, maxLines = 1)
-                                AppIcon(Theme.IconPaths.Close, Modifier.size(11.dp), tint = Theme.Colors.Accent)
+                                AppText(chip.label, style = Theme.Type.Caption, color = Theme.Colors.Accent, maxLines = 1)
+                                Box(
+                                    Modifier.size(16.dp)
+                                        .clip(chipShape)
+                                        .background(Theme.Colors.Accent.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    AppIcon(Theme.IconPaths.Close, Modifier.size(10.dp), tint = Theme.Colors.Accent)
+                                }
                             }
                         }
                     }
@@ -213,7 +320,9 @@ private fun CatalogFacetRow(
     modifier: Modifier = Modifier,
 ) {
     val selectedValue = filterValue ?: facet.defaultValue
-    val choices = facet.displayOptions()
+    val items = remember(facet) {
+        facet.displayOptions().map { SlidingPillItem(it.value, it.label) }
+    }
     Row(
         modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -226,32 +335,21 @@ private fun CatalogFacetRow(
             color = Theme.Colors.Secondary,
             maxLines = 2,
         )
-        Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()).selectableGroup(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
-        ) {
-            for (option in choices) {
-                val active = option.value == selectedValue
-                val shape = RoundedCornerShape(Theme.Radius.Pill)
-                Box(
-                    Modifier.heightIn(min = Theme.Size.Touch).widthIn(max = 168.dp)
-                        .clip(shape)
-                        .background(if (active) Theme.Colors.AccentSurface else Theme.Colors.Transparent)
-                        .hapticClickable { onSelect(facet.key, option.value) }
-                        .semantics { selected = active; role = Role.RadioButton }
-                        .padding(horizontal = Theme.Space.Small),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AppText(
-                        option.label,
-                        style = Theme.Type.Label,
-                        color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
+        SlidingGlassPillRow(
+            items = items,
+            selectedId = selectedValue,
+            onSelect = { optionValue -> onSelect(facet.key, optionValue) },
+            modifier = Modifier.weight(1f),
+            textStyle = Theme.Type.Label,
+            compactWrap = false,
+            itemRole = Role.RadioButton,
+            minItemHeight = 38.dp,
+            itemHorizontalPadding = Theme.Space.Small,
+            itemSpacing = Theme.Space.XSmall,
+            containerHorizontalPadding = 2.dp,
+            containerVerticalPadding = 2.dp,
+            pillVerticalInset = 1.dp,
+        )
     }
 }
 

@@ -50,6 +50,45 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+internal data class CollapsedHeaderMetrics(
+    val showLeadingBrand: Boolean,
+    val showTrailingActions: Boolean,
+    val sourceMaxWidthDp: Int,
+    val centerSafeHorizontalPaddingDp: Int,
+)
+
+/**
+ * 折叠态悬浮胶囊顶栏自适应几何参数：
+ * - 平板侧轨已常驻品牌与搜索/设置，自动隐藏重复入口；
+ * - 手机端按可用净宽动态限制片源宽度并为中间标题预留对称安全距，杜绝窄屏与长搜索词撞车。
+ */
+internal fun resolveCollapsedHeaderMetrics(
+    barInnerWidthDp: Int,
+    useTabletSideRail: Boolean,
+): CollapsedHeaderMetrics {
+    val safeWidth = barInnerWidthDp.coerceAtLeast(280)
+    if (useTabletSideRail) {
+        val sourceMax = (safeWidth * 0.28f).toInt().coerceIn(112, 160)
+        return CollapsedHeaderMetrics(
+            showLeadingBrand = false,
+            showTrailingActions = false,
+            sourceMaxWidthDp = sourceMax,
+            centerSafeHorizontalPaddingDp = (sourceMax + 8).coerceAtMost((safeWidth / 2 - 48).coerceAtLeast(96)),
+        )
+    }
+    val trailingReservedDp = 94
+    val sourceMax = (safeWidth * 0.30f).toInt().coerceIn(88, 128)
+    val symmetricSafe = maxOf(sourceMax, trailingReservedDp) + 6
+    val maxAllowedPad = (safeWidth / 2 - 44).coerceAtLeast(trailingReservedDp)
+    val clampedPad = symmetricSafe.coerceAtMost(maxAllowedPad)
+    return CollapsedHeaderMetrics(
+        showLeadingBrand = true,
+        showTrailingActions = true,
+        sourceMaxWidthDp = minOf(sourceMax, clampedPad - 4).coerceAtLeast(80),
+        centerSafeHorizontalPaddingDp = clampedPad,
+    )
+}
+
 /** 首页只呈现 Main 持有的状态；支持顶部片源名直切、下拉刷新、始终可用的跨源搜和海报长按快捷菜单。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -693,13 +732,19 @@ internal fun HomeScreen(
         CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
             val pillShape = RoundedCornerShape(Theme.Radius.Pill)
             val pillWidth = if (wideContent) Modifier.widthIn(max = 720.dp).fillMaxWidth() else Modifier.fillMaxWidth()
+            val outerBarWidthDp = (windowLayout.contentWidthDp - horizontalPadding.value.toInt() * 2)
+                .let { if (wideContent) minOf(it, 720) else it }
+            val collapsedMetrics = resolveCollapsedHeaderMetrics(
+                barInnerWidthDp = outerBarWidthDp - 16,
+                useTabletSideRail = windowLayout.useTabletSideRail,
+            )
             AmbientGlassSurface(
                 pillWidth.searchNeighbors(panels),
                 shape = pillShape,
                 lightResponse = false,
                 style = CatalogGlassStyle.SCROLL,
             ) {
-                // 采用三区叠放 Box，确保中间标题在任意片源名长度下始终光学绝对居中。
+                // 采用三区叠放 Box，确保中间标题在任意片源名长度下始终光学绝对居中且不与两侧碰撞。
                 Box(
                     Modifier.fillMaxWidth().heightIn(min = 52.dp)
                         .background(Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.14f else 0.24f))
@@ -708,8 +753,9 @@ internal fun HomeScreen(
                     Row(
                         Modifier.align(Alignment.CenterStart)
                             .heightIn(min = Theme.Size.Touch)
-                            .widthIn(max = 114.dp)
+                            .widthIn(max = collapsedMetrics.sourceMaxWidthDp.dp)
                             .onGloballyPositioned { panels.compactAnchors[HomePanel.SOURCES] = it.boundsInRoot() }
+                            .graphicsLayer { alpha = if (panels.presented == HomePanel.SOURCES) 0f else 1f }
                             .dampedJellyClickable(tier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true, shape = pillShape) {
                                 panels.openCompact(HomePanel.SOURCES)
                             }
@@ -717,7 +763,9 @@ internal fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
                     ) {
-                        BrandIcon(Modifier.size(18.dp))
+                        if (collapsedMetrics.showLeadingBrand) {
+                            BrandIcon(Modifier.size(18.dp))
+                        }
                         Box(
                             Modifier.size(5.dp)
                                 .clip(RoundedCornerShape(Theme.Radius.Pill))
@@ -728,7 +776,7 @@ internal fun HomeScreen(
                     }
                     Box(
                         Modifier.align(Alignment.Center)
-                            .padding(horizontal = 108.dp)
+                            .padding(horizontal = collapsedMetrics.centerSafeHorizontalPaddingDp.dp)
                             .heightIn(min = Theme.Size.Touch)
                             .clip(pillShape)
                             .hapticClickable(pressScale = false) {
@@ -743,19 +791,21 @@ internal fun HomeScreen(
                             maxLines = 1,
                         )
                     }
-                    Row(
-                        Modifier.align(Alignment.CenterEnd),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.onGloballyPositioned { panels.compactAnchors[HomePanel.SEARCH] = it.boundsInRoot() }
-                            .graphicsLayer { alpha = if (panels.presented == HomePanel.SEARCH) 0f else 1f }) {
-                            IconAction("搜索影片", Theme.IconPaths.Search, { panels.openCompact(HomePanel.SEARCH) },
-                                jellyTier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true)
-                        }
-                        Box(Modifier.onGloballyPositioned { panels.compactAnchors[HomePanel.APPEARANCE] = it.boundsInRoot() }
-                            .graphicsLayer { alpha = if (panels.presented == HomePanel.APPEARANCE) 0f else 1f }) {
-                            IconAction("设置", Theme.IconPaths.Settings, { panels.openCompact(HomePanel.APPEARANCE) },
-                                jellyTier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true)
+                    if (collapsedMetrics.showTrailingActions) {
+                        Row(
+                            Modifier.align(Alignment.CenterEnd),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.onGloballyPositioned { panels.compactAnchors[HomePanel.SEARCH] = it.boundsInRoot() }
+                                .graphicsLayer { alpha = if (panels.presented == HomePanel.SEARCH) 0f else 1f }) {
+                                IconAction("搜索影片", Theme.IconPaths.Search, { panels.openCompact(HomePanel.SEARCH) },
+                                    jellyTier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true)
+                            }
+                            Box(Modifier.onGloballyPositioned { panels.compactAnchors[HomePanel.APPEARANCE] = it.boundsInRoot() }
+                                .graphicsLayer { alpha = if (panels.presented == HomePanel.APPEARANCE) 0f else 1f }) {
+                                IconAction("设置", Theme.IconPaths.Settings, { panels.openCompact(HomePanel.APPEARANCE) },
+                                    jellyTier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true)
+                            }
                         }
                     }
                 }
