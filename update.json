@@ -1,9 +1,9 @@
 {
-    "versionName":  "2.3.1",
-    "versionCode":  170,
-    "apkSize":  19423208,
-    "apkSha256":  "a9f8f330ec229c0fdf5989e4508c814fcae2a712dcc4d4ba7a88931af4163ea1",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.3.1/moying-2.3.1.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.3.1",
-    "notes":  "## 墨映 Moying v2.3.1\n\n### 视觉与交互修复\n- **恢复 3D 液态玻璃立体折射质感**：完整恢复底栏与卡片厚玻璃曲边折射位移、静息与按压棱镜边缘色散及 Kyant0 底层色彩鲜活度，并移除卡片与底栏过厚雾面遮罩，恢复晶莹通透的立体景深。\n- **重塑顶栏按钮展开与关闭动画**：持久化面板宿主坐标系原点消除展开首帧向下跳位；改为单体连续液态玻璃形变（彻底消除设置面板悬浮孤点与片源面板异形凸起），关闭时面板内容随玻璃同步缩放淡出不再留空白壳，且展开浮层支持实时折射首页海报并附带柔和轮廓投影。\n- **修复竖屏弹幕/字幕/书签抽屉弹出键盘被折叠**：将竖屏抽屉宿主提升至播放页根容器，弹出软键盘时用键盘高度替代底栏占位（消除 imePadding + bottomPadding 双重挤压），并自动平滑上抬顶缘保障输入框充裕可滚动展示，关闭面板时同步收起软键盘。\n\n### 版本信息\n- `versionCode`: 170\n- 提交：`2cc5eafa9c66416d695c739c29e9559fe7469661`\n- APK 大小：`19423208` bytes\n- APK SHA-256：`a9f8f330ec229c0fdf5989e4508c814fcae2a712dcc4d4ba7a88931af4163ea1`"
+    "versionName":  "2.3.2",
+    "versionCode":  171,
+    "apkSize":  19438592,
+    "apkSha256":  "bef4555e2eda9cb5e63e39dd1b00bdcaf4f6c52c564b84be462ce08f0dee5420",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.3.2/moying-2.3.2.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.3.2",
+    "notes":  "## 墨映 Moying v2.3.2（深度评审方案第 1–10 项全面补齐）\n\n### 核心优化落地（对照方案第 1–10 条）\n1. **底部液态玻璃导航与竖屏播放返回**：底栏与平板侧轨「播放」页签新增后台播放活跃提示点；竖屏播放舞台左上角补齐液态玻璃返回圆钮（与投屏胶囊智能避让）。\n2. **平板/折叠屏侧轨与响应式断点**：首页统一收敛至 `LocalWindowLayout.isWide` 唯一断点源；平板侧轨顶部品牌图标支持点击回首页顶部、调优阻尼（0.72/340），底部新增直达「搜索」「设置」快捷入口。\n3. **全局悬浮胶囊面板**：片源面板同步接入顶部抓手下拉收起；设置面板切换 Tab/子页接入 `animateContentSize` 平滑过渡高度；消除手机端设置面板底部留缝。\n4. **多槽位共享元素海报转场**：升级 `(slot, movieId)` 多槽位锚点模型（`hero`/`grid`/`history`/`favorites`/`details`），锁定实际图源与圆角，并补齐平板端首次打开估算目标矩形。\n5. **全局 Toast 与长按快捷菜单**：Toast 撤销条新增 5 秒圆形倒计时进度环；长按菜单补齐功能微图标与「查看影片详情」，非推荐页自动隐藏「不感兴趣」。\n6. **首页顶栏与折叠悬浮栏**：片源胶囊新增在线/加载/异常状态圆点；折叠顶栏三区叠放实现标题光学绝对居中；统一 `Chevron` 与 `ChevronDown` 几何比例。\n7. **频道分类栏与多维筛选**：少频道紧凑包裹不留空洞；频道栏外框圆角随子分类展开平滑过渡。\n8. **影院轮播与多剧横滑续播 Hero**：手机端多剧续播升级为 `HorizontalPager Peek` 横滑轮播卡（右侧露边 + 页码角标）；影院聚光灯指示点接入平滑宽度动画。\n9. **推荐切换条与海报墙精修**：海报卡片新增底边 `2.5dp` 观看进度细轨与琥珀金高分星标（`★`）；推荐模式胶囊新增微图标，「换一部」扩至 `44dp` 触控区；下拉刷新消费超界手势消除双重拉伸。\n10. **全局搜索与跨源聚合**：搜索历史新增「管理」模式与长按删除（默认隐藏小叉防误触）；输入关键词即时匹配本地历史与收藏（0ms「片库直达」）；跨源聚合新增进度条、源数量徽章与长按快捷菜单。\n\n### 版本信息\n- `versionCode`: 171\n- 提交：`9db785b0ffc7d5f52fce93283ba5e6fa2784eadc`\n- APK 大小：`19438592` bytes\n- APK SHA-256：`bef4555e2eda9cb5e63e39dd1b00bdcaf4f6c52c564b84be462ce08f0dee5420`"
 }
