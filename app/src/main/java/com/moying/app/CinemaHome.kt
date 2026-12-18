@@ -1,13 +1,19 @@
 package com.moying.app
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
@@ -15,16 +21,73 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
+import kotlin.math.absoluteValue
+import kotlinx.coroutines.launch
+
+internal const val CinemaInfiniteVirtualPages = 20_000
+
+/** 计算无限循环轮播的中间对齐起始页，使首帧落在索引 0 且左右双向均可无限平滑滑动。 */
+internal fun resolveInfiniteCarouselStartPage(
+    itemCount: Int,
+    virtualCount: Int = CinemaInfiniteVirtualPages,
+): Int {
+    if (itemCount <= 1) return 0
+    val mid = virtualCount / 2
+    return mid - (mid % itemCount)
+}
+
+/** 将虚拟页号稳定映射到 `[0, itemCount)` 真实片单索引，支持双向任意滑动。 */
+internal fun resolveInfiniteCarouselIndex(virtualPage: Int, itemCount: Int): Int {
+    if (itemCount <= 1) return 0
+    return Math.floorMod(virtualPage, itemCount)
+}
+
+/** 计算无限轮播中点击指示点跳转的最短步长（如 4 -> 0 向前 +1 而非倒退回滚 4 帧）。 */
+internal fun resolveShortestCarouselDelta(
+    currentRealIndex: Int,
+    targetRealIndex: Int,
+    itemCount: Int,
+): Int {
+    if (itemCount <= 1) return 0
+    val forward = Math.floorMod(targetRealIndex - currentRealIndex, itemCount)
+    val backward = forward - itemCount
+    return if (forward <= -backward) forward else backward
+}
+
+/** 统一生成续播副标题（含已看与剩余时长），同时服务 2.1:1 Hero 大卡与紧凑续播条。 */
+internal fun resolveResumeSubtitle(movie: Movie, record: WatchHistory): String {
+    val display = resolveHistoryDisplayState(record, movie.episodeCount)
+    val ep = episodeLabel(movie, record.episode)
+    val remainingMillis = (record.durationMillis - record.positionMillis).coerceAtLeast(0L)
+    return when {
+        display.seriesFinished -> "$ep · 已看完"
+        display.episodeFinished -> "$ep · 本集已看完"
+        record.durationMillis > record.positionMillis && remainingMillis > 0L ->
+            "$ep · 已看 ${formatTime(record.positionMillis)} · 剩 ${formatTime(remainingMillis)}"
+        else -> "$ep · 已看 ${formatTime(record.positionMillis)}"
+    }
+}
 
 @Composable
 internal fun cinemaTint(source: String): Color {
@@ -35,125 +98,488 @@ internal fun cinemaTint(source: String): Color {
     return lerp(tint ?: Theme.Colors.Accent, Color(0xFF071020), .56f)
 }
 
+/**
+ * 影院级双层图幅自适应背景：
+ * - 有独立横版剧照时铺满全画幅并带轻微水平视差；
+ * - 仅有竖版海报时改用「GPU 虚化氛围色底 + 右侧微倾 2:3 浮起圆角海报」，彻底杜绝硬裁切掉主角头脸。
+ */
+@Composable
+internal fun BoxScope.CinemaCardArtwork(
+    movie: Movie,
+    shade: Color,
+    loadingDeferred: Boolean = false,
+    pageOffsetProvider: () -> Float = { 0f },
+    floatingPosterHeightFraction: Float = 0.78f,
+    floatingPosterEndPadding: Dp = 18.dp,
+    floatingPosterTiltDeg: Float = 3.0f,
+) {
+    val hasDistinctBackdrop = movie.backdrop.isNotBlank() && movie.backdrop != movie.poster
+    if (hasDistinctBackdrop) {
+        AssetImage(
+            movie.backdrop,
+            movie.title,
+            Modifier.matchParentSize().graphicsLayer {
+                val offset = pageOffsetProvider().coerceIn(-1.2f, 1.2f)
+                val baseScale = 1.07f
+                scaleX = baseScale
+                scaleY = baseScale
+                translationX = -offset * size.width * 0.16f
+            },
+            contentScale = ContentScale.Crop,
+            alignment = BiasAlignment(0f, -0.18f),
+            loadingDeferred = loadingDeferred,
+        )
+        Box(
+            Modifier.matchParentSize().background(
+                Brush.horizontalGradient(
+                    0f to shade.copy(alpha = 0.76f),
+                    0.46f to shade.copy(alpha = 0.34f),
+                    0.82f to Color.Transparent,
+                ),
+            ),
+        )
+    } else if (movie.poster.isNotBlank()) {
+        // 底层：虚化取色氛围铺底，营造与影片同色系的影院光晕
+        val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Modifier.blur(26.dp, BlurredEdgeTreatment.Unbounded)
+        } else Modifier
+        AssetImage(
+            movie.poster,
+            movie.title,
+            Modifier.matchParentSize()
+                .then(blurMod)
+                .graphicsLayer {
+                    val offset = pageOffsetProvider().coerceIn(-1.2f, 1.2f)
+                    scaleX = 1.24f
+                    scaleY = 1.24f
+                    translationX = -offset * size.width * 0.10f
+                    alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.42f else 0.20f
+                },
+            contentScale = ContentScale.Crop,
+            loadingDeferred = loadingDeferred,
+        )
+        Box(
+            Modifier.matchParentSize().background(
+                Brush.horizontalGradient(
+                    0f to shade.copy(alpha = 0.94f),
+                    0.50f to shade.copy(alpha = 0.78f),
+                    1f to shade.copy(alpha = 0.34f),
+                ),
+            ),
+        )
+        // 右侧精致 2:3 微倾浮起圆角海报：完整保留人物构图，永不裁头
+        val posterShape = RoundedCornerShape(14.dp)
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = floatingPosterEndPadding)
+                .fillMaxHeight(floatingPosterHeightFraction)
+                .aspectRatio(Theme.Size.CoverAspect, matchHeightConstraintsFirst = true)
+                .graphicsLayer {
+                    val offset = pageOffsetProvider().coerceIn(-1.2f, 1.2f)
+                    val focus = (1f - offset.absoluteValue * 0.10f).coerceIn(0.86f, 1f)
+                    scaleX = focus
+                    scaleY = focus
+                    rotationZ = floatingPosterTiltDeg - offset * 4.5f
+                    translationX = -offset * 26.dp.toPx()
+                }
+                .appleFloatingShadow(posterShape, elevation = 16.dp)
+                .clip(posterShape)
+                .background(Theme.Colors.PosterFallback)
+                .border(0.75.dp, Color.White.copy(alpha = 0.32f), posterShape),
+        ) {
+            AssetImage(
+                movie.poster,
+                movie.title,
+                Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                alignment = HeroPosterAlignment,
+                loadingDeferred = loadingDeferred,
+            )
+        }
+    }
+    Box(
+        Modifier.matchParentSize().background(
+            Brush.verticalGradient(
+                0f to Color(0x28060A12),
+                0.42f to Color.Transparent,
+                0.76f to Color(0x8A05080F),
+                1f to Color(0xDE04070D),
+            ),
+        ),
+    )
+}
+
+/**
+ * Apple TV+ 风格影院聚光灯无限轮播：
+ * - 借鉴 `grigorevmp/CarouselCompose` 与 SwiftUI Parallax Carousel：支持双向无缝无限循环，末页回首页平滑前滑不再倒带；
+ * - 背景剧照/浮起海报与前景文字采用双层反向微视差；
+ * - 外置固定底部胶囊指示条内嵌自动轮播进度填充，并支持轻点圆点按最短路径直达。
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun CinemaSpotlight(
     films: List<Movie>,
     idle: Boolean,
     wide: Boolean,
     heroState: HeroTransitionState? = null,
+    onLongClick: ((Movie) -> Unit)? = null,
     open: (Movie) -> Unit,
 ) {
     if (films.isEmpty()) return
-    val pager = rememberPagerState { films.size }
+    val infiniteLoop = films.size > 1
+    val virtualCount = if (infiniteLoop) CinemaInfiniteVirtualPages else films.size
+    val initialPage = remember(films.size) { resolveInfiniteCarouselStartPage(films.size, virtualCount) }
+    val pager = key(films.size) { rememberPagerState(initialPage = initialPage) { virtualCount } }
     val dragging by pager.interactionSource.collectIsDraggedAsState()
     val reduced = LocalReducedMotion.current
-    val current = films[pager.settledPage.coerceIn(films.indices)]
-    val auto = films.size > 1 && idle && !dragging && LocalPageActive.current &&
+    val haptics = LocalInteractionHaptics.current
+    val scope = rememberCoroutineScope()
+
+    val currentRealIndex = resolveInfiniteCarouselIndex(pager.currentPage, films.size)
+    val settledRealIndex = resolveInfiniteCarouselIndex(pager.settledPage, films.size)
+    val current = films[settledRealIndex]
+    val auto = infiniteLoop && idle && !dragging && LocalPageActive.current &&
         LocalWindowInfo.current.isWindowFocused && !reduced
-    LaunchedEffect(current.id, auto, films.size) {
-        if (auto) {
-            delay(6500)
-            if (!pager.isScrollInProgress) {
-                val next = (pager.currentPage + 1) % films.size
-                pager.animateScrollToPage(next)
-            }
+    val autoProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(pager.settledPage, auto, films.size) {
+        autoProgress.snapTo(0f)
+        if (!auto) return@LaunchedEffect
+        autoProgress.animateTo(1f, tween(durationMillis = 6_500, easing = LinearEasing))
+        if (!pager.isScrollInProgress) {
+            val nextPage = (pager.currentPage + 1).coerceAtMost(virtualCount - 1)
+            pager.animateScrollToPage(
+                page = nextPage,
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 200f),
+            )
         }
     }
+
     val shade by animateColorAsState(cinemaTint(current.poster), tween(if (reduced) 0 else 500), label = "cinema")
     val shape = RoundedCornerShape(28.dp)
-    Box(Modifier.fillMaxWidth().height(if (wide) 244.dp else 202.dp).clip(shape)
-        .background(Brush.linearGradient(listOf(shade, Color(0xff0B0E17))))
-        .border(1.dp, Color.White.copy(alpha = .14f), shape)) {
-        HorizontalPager(pager, Modifier.fillMaxSize(), key = { films[it].id }) { i ->
-            val film = films[i]
+    val rimBrush = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (Theme.isDark) 0.28f else 0.44f),
+            Color.White.copy(alpha = 0.08f),
+            Color.Black.copy(alpha = 0.20f),
+        ),
+    )
+
+    Box(
+        Modifier.fillMaxWidth()
+            .height(if (wide) 244.dp else 208.dp)
+            .appleFloatingShadow(shape, elevation = 18.dp)
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(shade, Color(0xFF0B0E17))))
+            .border(Theme.Space.Hairline, rimBrush, shape),
+    ) {
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxSize(),
+            key = { page -> if (infiniteLoop) page else films[page].id },
+        ) { page ->
+            val realIndex = resolveInfiniteCarouselIndex(page, films.size)
+            val film = films[realIndex]
             val full = film.backdrop.isNotBlank() && film.backdrop != film.poster
             val artwork = if (full) film.backdrop else film.poster
+            val pageShade = if (realIndex == settledRealIndex) shade else cinemaTint(film.poster)
+            val offsetProvider = { (pager.currentPage - page) + pager.currentPageOffsetFraction }
+            val interaction = remember { MutableInteractionSource() }
             Box(
                 Modifier.fillMaxSize()
-                    .heroPosterAnchor(heroState, film.id, slot = "spotlight", artwork = artwork, cornerRadius = 28.dp, hideWhileFlying = false)
-                    .hapticClickable {
-                        heroState?.selectNextSlot("spotlight")
-                        open(film)
-                    },
+                    .heroPosterAnchor(
+                        state = if (page == pager.currentPage) heroState else null,
+                        movieId = film.id,
+                        slot = "spotlight",
+                        artwork = artwork,
+                        cornerRadius = 28.dp,
+                        hideWhileFlying = false,
+                    )
+                    .combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        onClick = {
+                            haptics.tap()
+                            heroState?.selectNextSlot("spotlight")
+                            open(film)
+                        },
+                        onLongClick = onLongClick?.let { handler ->
+                            {
+                                haptics.hold()
+                                handler(film)
+                            }
+                        },
+                    ),
             ) {
-                // 目录只给竖版封面时完整保留人物，不把竖图拉成横幅。
-                if (full) AssetImage(film.backdrop, film.title, Modifier.matchParentSize())
-                else AssetImage(film.poster, film.title, Modifier.align(Alignment.CenterEnd)
-                    .fillMaxHeight().fillMaxWidth(if (wide) .48f else .45f))
-                Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-                    0f to shade, .43f to shade.copy(alpha = .96f), .74f to Color.Transparent)))
-                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                    .45f to Color.Transparent, 1f to Color(0xB300030B))))
-                Column(Modifier.fillMaxHeight().fillMaxWidth(.63f).padding(start = 19.dp, top = 17.dp, bottom = 30.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val topMeta = listOf(film.year, film.region, film.genres).filter(String::isNotBlank).joinToString("  ·  ")
+                CinemaCardArtwork(
+                    movie = film,
+                    shade = pageShade,
+                    pageOffsetProvider = offsetProvider,
+                    floatingPosterHeightFraction = if (wide) 0.80f else 0.78f,
+                    floatingPosterEndPadding = if (wide) 22.dp else 18.dp,
+                    floatingPosterTiltDeg = 3.2f,
+                )
+                Column(
+                    Modifier.fillMaxHeight()
+                        .fillMaxWidth(if (full) 0.70f else 0.60f)
+                        .padding(start = 20.dp, top = 18.dp, bottom = 34.dp)
+                        .graphicsLayer {
+                            val offset = offsetProvider().coerceIn(-1f, 1f)
+                            translationX = offset * 24.dp.toPx()
+                            alpha = (1f - offset.absoluteValue * 0.55f).coerceIn(0f, 1f)
+                        },
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val topMeta = listOf(film.year, film.region, film.genres).filter(String::isNotBlank).joinToString(" · ")
                     if (topMeta.isNotBlank()) {
-                        AppText(topMeta, style = Theme.Type.Caption, color = Color.White.copy(alpha = .84f), maxLines = 1)
+                        AppText(topMeta, style = Theme.Type.Caption, color = Color.White.copy(alpha = 0.84f), maxLines = 1)
                     }
                     Spacer(Modifier.weight(1f))
                     AppText(film.title, style = Theme.Type.PageTitle, color = Color.White, maxLines = 2)
                     val scoreText = PosterBadgePolicy.displayPosterScore(film.score).takeIf { it.isNotBlank() }?.let { "★ $it" }
                     val statusText = PosterBadgePolicy.displayPosterStatus(film.status).takeIf { it.isNotBlank() }
-                    val bottomMeta = listOfNotNull(scoreText, statusText).joinToString("    ")
-                    if (bottomMeta.isNotBlank()) {
-                        AppText(bottomMeta, style = Theme.Type.Caption, color = Color.White, maxLines = 1)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                    ) {
+                        if (scoreText != null) {
+                            Box(
+                                Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                                    .background(Color(0x8A080C14))
+                                    .border(Theme.Space.Hairline, Color(0x66FFD166), RoundedCornerShape(Theme.Radius.Pill))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            ) {
+                                AppText(scoreText, style = Theme.Type.NumericMicro, color = Color(0xFFFFD166))
+                            }
+                        }
+                        if (statusText != null) {
+                            AppText(statusText, style = Theme.Type.Caption, color = Color.White.copy(alpha = 0.88f), maxLines = 1)
+                        }
                     }
                 }
             }
         }
+        // 外置固定底部指示条：滑动过程不随页面飘走，当前项内嵌平滑自动轮播进度填充，支持轻点最短路径跳转。
         if (films.size > 1) {
-            val activeIndex = pager.currentPage.coerceIn(films.indices)
             Row(
-                Modifier.align(Alignment.BottomStart).padding(start = 19.dp, bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 films.indices.forEach { dot ->
+                    val active = currentRealIndex == dot
                     val dotWidth by animateDpAsState(
-                        targetValue = if (activeIndex == dot) 20.dp else 5.dp,
-                        animationSpec = if (reduced) snap() else spring(Spring.DampingRatioNoBouncy, 480f),
+                        targetValue = if (active) 26.dp else 6.dp,
+                        animationSpec = if (reduced) snap() else spring(Spring.DampingRatioNoBouncy, 460f),
                         label = "cinema-dot-$dot",
                     )
-                    Box(Modifier.width(dotWidth).height(4.dp)
-                        .clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = if (activeIndex == dot) .96f else .36f)))
+                    val dotShape = RoundedCornerShape(4.dp)
+                    Box(
+                        Modifier
+                            .width(dotWidth)
+                            .height(5.dp)
+                            .clip(dotShape)
+                            .background(Color.White.copy(alpha = if (active && !auto) 0.96f else 0.32f))
+                            .drawBehind {
+                                if (active && auto) {
+                                    val frac = autoProgress.value.coerceIn(0.06f, 1f)
+                                    val r = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+                                    drawRoundRect(
+                                        color = Color.White.copy(alpha = 0.96f),
+                                        size = Size(size.width * frac, size.height),
+                                        cornerRadius = r,
+                                    )
+                                }
+                            }
+                            .hapticClickable(pressScale = false) {
+                                val delta = resolveShortestCarouselDelta(currentRealIndex, dot, films.size)
+                                if (delta != 0) {
+                                    val target = (pager.currentPage + delta).coerceIn(0, virtualCount - 1)
+                                    scope.launch {
+                                        pager.animateScrollToPage(
+                                            page = target,
+                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 320f),
+                                        )
+                                    }
+                                }
+                            }
+                            .semantics {
+                                role = Role.Tab
+                                contentDescription = "切换到第 ${dot + 1} 部精选影片"
+                            },
+                    )
                 }
             }
         }
     }
 }
 
+/**
+ * 影院首页紧凑续播横滑条：
+ * - 单部剧直接展示带进度条与独立液态玻璃播放钮的精致续播卡；
+ * - 同时追多部剧时自动切换为 HorizontalPager Peek（右侧露出下一部边缘），一滑切剧续播无需展开纯文字列表。
+ */
+@Composable
+internal fun CompactResumeStrip(
+    recent: List<Pair<Movie, WatchHistory>>,
+    heroState: HeroTransitionState? = null,
+    onLongClick: ((Movie) -> Unit)? = null,
+    onOpen: (Movie, WatchHistory) -> Unit,
+) {
+    if (recent.isEmpty()) return
+    if (recent.size == 1) {
+        val (movie, record) = recent.first()
+        CompactResume(
+            movie = movie,
+            record = record,
+            heroState = heroState,
+            onLongClick = onLongClick?.let { handler -> { handler(movie) } },
+        ) { onOpen(movie, record) }
+        return
+    }
+    val pager = rememberPagerState(pageCount = { recent.size })
+    HorizontalPager(
+        state = pager,
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(end = 30.dp),
+        pageSpacing = Theme.Space.Small,
+        key = { recent[it].first.id },
+    ) { idx ->
+        val (movie, record) = recent[idx]
+        CompactResume(
+            movie = movie,
+            record = record,
+            heroState = if (idx == pager.currentPage) heroState else null,
+            pagerBadge = "${idx + 1}/${recent.size}",
+            onLongClick = onLongClick?.let { handler -> { handler(movie) } },
+            modifier = Modifier.graphicsLayer {
+                val offset = ((pager.currentPage - idx) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                val s = 1f - offset * 0.04f
+                scaleX = s
+                scaleY = s
+                alpha = 1f - offset * 0.22f
+            },
+        ) { onOpen(movie, record) }
+    }
+}
+
+/** 单条紧凑续播玻璃卡：显式接入 `CatalogGlassStyle.SCROLL` + 续播调参域，内置进度线、剩余时长与独立果冻播放圆钮。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun CompactResume(
     movie: Movie,
     record: WatchHistory,
     heroState: HeroTransitionState? = null,
+    pagerBadge: String? = null,
+    onLongClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
     open: () -> Unit,
 ) {
     val shape = RoundedCornerShape(20.dp)
-    val thumbShape = RoundedCornerShape(10.dp)
+    val thumbShape = RoundedCornerShape(11.dp)
+    val playShape = RoundedCornerShape(Theme.Radius.Pill)
+    val display = resolveHistoryDisplayState(record, movie.episodeCount)
+    val subtitle = resolveResumeSubtitle(movie, record)
+    val haptics = LocalInteractionHaptics.current
+    val interaction = remember { MutableInteractionSource() }
+    val launchPlayback = {
+        heroState?.selectNextSlot("compact-resume")
+        open()
+    }
     AmbientGlassSurface(
         shape = shape,
         style = CatalogGlassStyle.SCROLL,
-        modifier = Modifier.fillMaxWidth().hapticClickable {
-            heroState?.selectNextSlot("compact-resume")
-            open()
-        },
+        pressDeformation = true,
+        pressTier = JellyPressTier.LIGHT,
+        modifier = modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = {
+                    haptics.tap()
+                    launchPlayback()
+                },
+                onLongClick = onLongClick?.let { handler ->
+                    {
+                        haptics.hold()
+                        handler()
+                    }
+                },
+            ),
     ) {
-        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Box(
-                Modifier.size(40.dp, 52.dp)
-                    .heroPosterAnchor(heroState, movie.id, slot = "compact-resume", artwork = movie.poster, cornerRadius = 10.dp)
-                    .clip(thumbShape),
+                Modifier.size(44.dp, 58.dp)
+                    .heroPosterAnchor(heroState, movie.id, slot = "compact-resume", artwork = movie.poster, cornerRadius = 11.dp)
+                    .clip(thumbShape)
+                    .background(Theme.Colors.PosterFallback)
+                    .border(Theme.Space.Hairline, Color.White.copy(alpha = 0.24f), thumbShape),
             ) {
-                AssetImage(movie.poster, movie.title, Modifier.fillMaxSize())
+                AssetImage(movie.poster, movie.title, Modifier.fillMaxSize(), alignment = HeroPosterAlignment)
             }
-            Column(Modifier.weight(1f)) {
-                WallpaperText(movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = 1)
-                WallpaperText("继续观看 · ${episodeLabel(movie, record.episode)} · ${formatTime(record.positionMillis)}",
-                    style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
+            Column(
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                ) {
+                    WallpaperText(
+                        movie.title,
+                        style = Theme.Type.Label,
+                        color = Theme.Colors.Text,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!pagerBadge.isNullOrBlank()) {
+                        Box(
+                            Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                                .background(Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.56f else 0.72f))
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        ) {
+                            AppText(pagerBadge, style = Theme.Type.NumericMicro, color = Theme.Colors.Accent)
+                        }
+                    }
+                }
+                WallpaperText(
+                    subtitle,
+                    style = Theme.Type.NumericMicro,
+                    color = Theme.Colors.Secondary,
+                    maxLines = 1,
+                )
+                ThinProgressFraction(display.visualProgress)
             }
-            AppIcon(Theme.IconPaths.Play, Modifier.size(22.dp), tint = Theme.Colors.Accent, filled = true)
-            Spacer(Modifier.width(2.dp))
+            Box(
+                Modifier.size(40.dp)
+                    .clip(playShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.74f else 0.88f),
+                                Theme.Colors.Accent.copy(alpha = if (Theme.isDark) 0.22f else 0.16f),
+                            ),
+                        ),
+                    )
+                    .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.40f), playShape)
+                    .dampedJellyClickable(tier = JellyPressTier.LIGHT, cancelOnDrag = true, shape = playShape) {
+                        launchPlayback()
+                    }
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "继续播放 ${movie.title}"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                AppIcon(Theme.IconPaths.Play, Modifier.size(18.dp).offset(x = 1.dp), tint = Theme.Colors.Accent, filled = true)
+            }
         }
     }
 }

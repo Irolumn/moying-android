@@ -707,4 +707,50 @@ class Moying3PolishTest {
         assertEquals(listOf("2025", "日本"), chips.map { it.label })
         assertEquals(listOf("year", "area"), chips.map { it.facet.key })
     }
+
+    @Test
+    fun infiniteCinemaCarouselAndResumeSubtitleHelpersWorkAcrossBoundaries() {
+        // 单条不开启虚拟无限页；多条从居中对齐到 itemCount 整倍数的页号起播，确保初始落在索引 0
+        assertEquals(0, resolveInfiniteCarouselStartPage(1))
+        val start5 = resolveInfiniteCarouselStartPage(5)
+        assertTrue(start5 > 1_000)
+        assertEquals(0, resolveInfiniteCarouselIndex(start5, 5))
+        assertEquals(4, resolveInfiniteCarouselIndex(start5 - 1, 5))
+        assertEquals(0, resolveInfiniteCarouselIndex(start5 + 5, 5))
+        assertEquals(2, resolveInfiniteCarouselIndex(start5 + 7, 5))
+
+        // 最短路径跳转：5 部片从索引 4 点第 0 点应向前 +1，从索引 0 点第 4 点应向后 -1
+        assertEquals(1, resolveShortestCarouselDelta(currentRealIndex = 4, targetRealIndex = 0, itemCount = 5))
+        assertEquals(-1, resolveShortestCarouselDelta(currentRealIndex = 0, targetRealIndex = 4, itemCount = 5))
+        assertEquals(2, resolveShortestCarouselDelta(currentRealIndex = 1, targetRealIndex = 3, itemCount = 5))
+        assertEquals(0, resolveShortestCarouselDelta(currentRealIndex = 2, targetRealIndex = 2, itemCount = 5))
+
+        val series = Movie(
+            id = "m-series",
+            title = "鬼灭之刃",
+            category = "动漫",
+            year = "2024",
+            region = "日本",
+            genres = "动作",
+            score = "9.2",
+            status = "全12集",
+            poster = "https://img/p.jpg",
+            backdrop = "",
+            synopsis = "",
+            episodeCount = 12,
+            durationMillis = 1_466_000L,
+        )
+        // 播放中带剩余时长
+        val midRecord = WatchHistory(series.id, episode = 8, positionMillis = 161_000L, durationMillis = 1_466_000L, watchedAt = 1L)
+        assertEquals("第8集 · 已看 02:41 · 剩 21:45", resolveResumeSubtitle(series, midRecord))
+        // 无总时长回退仅展示已看
+        val unknownDuration = WatchHistory(series.id, episode = 3, positionMillis = 300_000L, durationMillis = 0L, watchedAt = 1L)
+        assertEquals("第3集 · 已看 05:00", resolveResumeSubtitle(series, unknownDuration))
+        // 非末集已看完
+        val epDone = WatchHistory(series.id, episode = 8, positionMillis = 1_440_000L, durationMillis = 1_466_000L, watchedAt = 1L)
+        assertEquals("第8集 · 本集已看完", resolveResumeSubtitle(series, epDone))
+        // 全剧末集已看完
+        val allDone = WatchHistory(series.id, episode = 12, positionMillis = 1_440_000L, durationMillis = 1_466_000L, watchedAt = 1L)
+        assertEquals("第12集 · 已看完", resolveResumeSubtitle(series, allDone))
+    }
 }
