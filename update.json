@@ -1,9 +1,9 @@
 {
-    "versionName":  "2.3.2",
-    "versionCode":  171,
-    "apkSize":  19438592,
-    "apkSha256":  "bef4555e2eda9cb5e63e39dd1b00bdcaf4f6c52c564b84be462ce08f0dee5420",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.3.2/moying-2.3.2.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.3.2",
-    "notes":  "## 墨映 Moying v2.3.2（深度评审方案第 1–10 项全面补齐）\n\n### 核心优化落地（对照方案第 1–10 条）\n1. **底部液态玻璃导航与竖屏播放返回**：底栏与平板侧轨「播放」页签新增后台播放活跃提示点；竖屏播放舞台左上角补齐液态玻璃返回圆钮（与投屏胶囊智能避让）。\n2. **平板/折叠屏侧轨与响应式断点**：首页统一收敛至 `LocalWindowLayout.isWide` 唯一断点源；平板侧轨顶部品牌图标支持点击回首页顶部、调优阻尼（0.72/340），底部新增直达「搜索」「设置」快捷入口。\n3. **全局悬浮胶囊面板**：片源面板同步接入顶部抓手下拉收起；设置面板切换 Tab/子页接入 `animateContentSize` 平滑过渡高度；消除手机端设置面板底部留缝。\n4. **多槽位共享元素海报转场**：升级 `(slot, movieId)` 多槽位锚点模型（`hero`/`grid`/`history`/`favorites`/`details`），锁定实际图源与圆角，并补齐平板端首次打开估算目标矩形。\n5. **全局 Toast 与长按快捷菜单**：Toast 撤销条新增 5 秒圆形倒计时进度环；长按菜单补齐功能微图标与「查看影片详情」，非推荐页自动隐藏「不感兴趣」。\n6. **首页顶栏与折叠悬浮栏**：片源胶囊新增在线/加载/异常状态圆点；折叠顶栏三区叠放实现标题光学绝对居中；统一 `Chevron` 与 `ChevronDown` 几何比例。\n7. **频道分类栏与多维筛选**：少频道紧凑包裹不留空洞；频道栏外框圆角随子分类展开平滑过渡。\n8. **影院轮播与多剧横滑续播 Hero**：手机端多剧续播升级为 `HorizontalPager Peek` 横滑轮播卡（右侧露边 + 页码角标）；影院聚光灯指示点接入平滑宽度动画。\n9. **推荐切换条与海报墙精修**：海报卡片新增底边 `2.5dp` 观看进度细轨与琥珀金高分星标（`★`）；推荐模式胶囊新增微图标，「换一部」扩至 `44dp` 触控区；下拉刷新消费超界手势消除双重拉伸。\n10. **全局搜索与跨源聚合**：搜索历史新增「管理」模式与长按删除（默认隐藏小叉防误触）；输入关键词即时匹配本地历史与收藏（0ms「片库直达」）；跨源聚合新增进度条、源数量徽章与长按快捷菜单。\n\n### 版本信息\n- `versionCode`: 171\n- 提交：`9db785b0ffc7d5f52fce93283ba5e6fa2784eadc`\n- APK 大小：`19438592` bytes\n- APK SHA-256：`bef4555e2eda9cb5e63e39dd1b00bdcaf4f6c52c564b84be462ce08f0dee5420`"
+    "versionName":  "2.4.0",
+    "versionCode":  172,
+    "apkSize":  19450312,
+    "apkSha256":  "fafed22ce8731bddd61bb373ecadafe2cc442b60e07ab8365e4d2af36db1b4b3",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.4.0/moying-2.4.0.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.4.0",
+    "notes":  "## 墨映 Moying v2.4.0（旗舰导航架构升级与沉浸播放解耦）\n\n### 核心架构升级（对照优化方案第 1 条旗舰推荐方案）\n1. **2 页悬浮液态玻璃底栏（`首页 | 片库`）+ 右侧独立圆形液态玻璃搜索钮**：移除夹在中间的「播放」页签，彻底消除「首页 ↔ 片库」拖动经过黑屏播放页的视觉割裂；右下角拇指热区常驻实时折射搜索圆钮，支持任意浏览页随手即搜并自动上滑避让软键盘，同时首页顶栏精简为 `[片源 | 设置]`。\n2. **底栏/侧轨上方悬浮液态玻璃迷你播控胶囊（`LiquidMiniPlayerBar`）**：从播放页返回时自动浮出 `54dp` 液态玻璃迷你播控条，呈现海报、片名、集数与实时进度细轨，支持直接内联播/停、一键关闭或点击无缝重开沉浸舞台。\n3. **独立全出血沉浸式播放舞台（与底部导航彻底解耦）**：播放页脱离浏览 `HorizontalPager` 与悬浮导航栏，手机竖屏额外释放约 `88dp` 剧集/简介空间，平板横屏隐藏侧轨释放完整影院画布，且观影期间免录 `PageBackdrop` 节省 GPU 带宽；竖屏左上角液态玻璃返回圆钮在缓冲/暂停/出错/点触时清晰显现。\n\n### 版本信息\n- `versionCode`: 172\n- 提交：`f6fa8c9a47e2d14d489dcae42d2b6c2a49107956`\n- APK 大小：`19450312` bytes\n- APK SHA-256：`fafed22ce8731bddd61bb373ecadafe2cc442b60e07ab8365e4d2af36db1b4b3`"
 }
