@@ -94,6 +94,20 @@ class AppUpdateController(
         private set
     var customMirrorPrefix by mutableStateOf(AppUpdatePreferences.readCustomMirror(appContext))
         private set
+    var ignoredVersion by mutableStateOf(AppUpdatePreferences.readIgnoredVersion(appContext))
+        private set
+
+    fun mirrorStrategySummary(): String = when {
+        customMirrorPrefix.isNotBlank() -> "自定义镜像"
+        else -> mirrorPreset.label
+    }
+
+    fun clearIgnoredVersion() {
+        AppUpdatePreferences.clearIgnoredVersion(appContext)
+        ignoredVersion = ""
+        statusText = "已清除忽略版本记录，将恢复提示新版本"
+        onToast("已重置已忽略版本")
+    }
 
     private var downloadJob: Job? = null
     private var lastAutoCheckAtMillis: Long = 0L
@@ -248,6 +262,7 @@ class AppUpdateController(
         val release = dialogRelease ?: return
         cancelDownload()
         AppUpdatePreferences.ignoreVersion(appContext, release.versionName)
+        ignoredVersion = AppUpdatePreferences.readIgnoredVersion(appContext)
         dialogRelease = null
         statusText = "已忽略版本 v${release.versionName}"
         onToast("已忽略 v${release.versionName}")
@@ -270,11 +285,13 @@ class AppUpdateController(
     }
 }
 
-/** 设置页「网络与存储」底部的内置无服务器更新配置卡。 */
-@OptIn(ExperimentalLayoutApi::class)
+/** 设置页「存储与关于」的内置应用更新区：主列表保持简洁，加速镜像与自定义前缀折叠进「高级下载源」子页。 */
 @Composable
-internal fun AppUpdateSettingsSection(controller: AppUpdateController) {
-    var mirrorDraft by remember(controller.customMirrorPrefix) { mutableStateOf(controller.customMirrorPrefix) }
+internal fun AppUpdateSettingsSection(
+    controller: AppUpdateController,
+    onOpenAdvancedMirrors: (() -> Unit)? = null,
+) {
+    var inlineAdvancedExpanded by remember { mutableStateOf(false) }
     val versionSummary = if (controller.currentVersionCode > 0L) {
         "v${controller.currentVersionName} (${controller.currentVersionCode})"
     } else "v${controller.currentVersionName}"
@@ -289,82 +306,132 @@ internal fun AppUpdateSettingsSection(controller: AppUpdateController) {
         SettingsDivider()
         MoyingSwitch(
             label = "启动自动检查更新",
-            subtitle = "每次启动时静默检查，支持忽略指定版本",
+            subtitle = "每次启动与切回前台时静默复查新版本",
             checked = controller.autoCheckEnabled,
             onCheckedChange = controller::setAutoCheck,
         )
         SettingsDivider()
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
-            verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-        ) {
-            AppText("下载加速策略", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
-                verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
-            ) {
-                UpdateMirrorPreset.entries.forEach { preset ->
-                    PlayerChip(
-                        text = preset.label,
-                        selected = controller.customMirrorPrefix.isBlank() && controller.mirrorPreset == preset,
-                        onClick = { controller.selectMirrorPreset(preset) },
-                        glass = true,
-                    )
-                }
-            }
-            AppText(
-                when {
-                    controller.customMirrorPrefix.isNotBlank() -> "当前优先使用下方自定义加速前缀"
-                    controller.mirrorPreset == UpdateMirrorPreset.AUTO -> "起跑并发测速自动挑选最快节点（优先香港），下载持续低于 120 KB/s 自动无缝续传切源"
-                    else -> "优先使用${controller.mirrorPreset.label}，遇拥堵低速或故障自动无缝切换其他备用节点"
-                },
-                style = Theme.Type.Micro,
-                color = Theme.Colors.Muted,
+        SettingsNavigationRow(
+            title = "高级下载源与镜像加速",
+            subtitle = "选择首选国内加速节点或配置自定义镜像前缀",
+            value = controller.mirrorStrategySummary(),
+            onClick = {
+                if (onOpenAdvancedMirrors != null) onOpenAdvancedMirrors()
+                else inlineAdvancedExpanded = !inlineAdvancedExpanded
+            },
+        )
+        if (controller.ignoredVersion.isNotBlank()) {
+            SettingsDivider()
+            SettingsNavigationRow(
+                title = "重置已忽略版本",
+                subtitle = "已忽略 v${controller.ignoredVersion}，点击后将恢复推送提醒",
+                value = "恢复提示",
+                onClick = controller::clearIgnoredVersion,
             )
-            AppText("自定义加速前缀（可选）", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-            val mirrorShape = RoundedCornerShape(14.dp)
-            Box(
-                Modifier.fillMaxWidth()
-                    .heightIn(min = 44.dp)
-                    .clip(mirrorShape)
-                    .background(Theme.Glass.FieldFill)
-                    .border(Theme.Space.Hairline, Theme.Colors.Border, mirrorShape)
-                    .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (mirrorDraft.isEmpty()) {
-                    AppText(
-                        "留空按上方策略自动加速（默认自动竞速，优先香港节点）",
-                        style = Theme.Type.Caption,
-                        color = Theme.Colors.Muted,
-                        maxLines = 1,
-                    )
-                }
-                BasicTextField(
-                    value = mirrorDraft,
-                    onValueChange = { mirrorDraft = it },
-                    textStyle = Theme.Type.Caption.copy(color = Theme.Colors.Text),
-                    cursorBrush = SolidColor(Theme.Colors.Accent),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "自定义国内加速前缀" },
+        }
+        if (onOpenAdvancedMirrors == null && inlineAdvancedExpanded) {
+            SettingsDivider()
+            UpdateMirrorsFormContent(controller)
+        }
+        if (!controller.statusText.isNullOrBlank()) {
+            SettingsDivider()
+            AppText(
+                controller.statusText.orEmpty(),
+                modifier = Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
+                style = Theme.Type.Caption,
+                color = Theme.Colors.Accent,
+            )
+        }
+    }
+}
+
+/** 独立「高级下载源」子页：集中配置更新加速节点预设与自定义镜像前缀。 */
+@Composable
+internal fun UpdateMirrorsSubpage(controller: AppUpdateController) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Large),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+    ) {
+        AppearanceSection("下载加速策略") {
+            UpdateMirrorsFormContent(controller)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UpdateMirrorsFormContent(controller: AppUpdateController) {
+    var mirrorDraft by remember(controller.customMirrorPrefix) { mutableStateOf(controller.customMirrorPrefix) }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+    ) {
+        AppText("下载加速节点", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+            verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+        ) {
+            UpdateMirrorPreset.entries.forEach { preset ->
+                PlayerChip(
+                    text = preset.label,
+                    selected = controller.customMirrorPrefix.isBlank() && controller.mirrorPreset == preset,
+                    onClick = { controller.selectMirrorPreset(preset) },
+                    glass = true,
                 )
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                ActionButton("保存前缀", { controller.saveCustomMirror(mirrorDraft) }, Modifier.weight(1f), primary = false)
-                if (controller.customMirrorPrefix.isNotEmpty() || mirrorDraft.isNotEmpty()) {
-                    ActionButton("恢复默认", {
-                        mirrorDraft = ""
-                        controller.saveCustomMirror("")
-                    }, Modifier.weight(1f), primary = false)
-                }
-            }
-            if (!controller.statusText.isNullOrBlank()) {
+        }
+        AppText(
+            when {
+                controller.customMirrorPrefix.isNotBlank() -> "当前优先使用下方自定义加速前缀"
+                controller.mirrorPreset == UpdateMirrorPreset.AUTO -> "起跑并发测速自动挑选最快节点（优先香港），下载持续低于 120 KB/s 自动无缝续传切源"
+                else -> "优先使用${controller.mirrorPreset.label}，遇拥堵低速或故障自动无缝切换其他备用节点"
+            },
+            style = Theme.Type.Micro,
+            color = Theme.Colors.Muted,
+        )
+        AppText("自定义加速前缀（可选）", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+        val mirrorShape = RoundedCornerShape(14.dp)
+        Box(
+            Modifier.fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .clip(mirrorShape)
+                .background(Theme.Glass.FieldFill)
+                .border(Theme.Space.Hairline, Theme.Colors.Border, mirrorShape)
+                .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (mirrorDraft.isEmpty()) {
                 AppText(
-                    controller.statusText.orEmpty(),
+                    "留空按上方策略自动加速（默认自动竞速，优先香港节点）",
                     style = Theme.Type.Caption,
-                    color = Theme.Colors.Accent,
+                    color = Theme.Colors.Muted,
+                    maxLines = 1,
                 )
             }
+            BasicTextField(
+                value = mirrorDraft,
+                onValueChange = { mirrorDraft = it },
+                textStyle = Theme.Type.Caption.copy(color = Theme.Colors.Text),
+                cursorBrush = SolidColor(Theme.Colors.Accent),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "自定义国内加速前缀" },
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+            ActionButton("保存前缀", { controller.saveCustomMirror(mirrorDraft) }, Modifier.weight(1f), primary = false)
+            if (controller.customMirrorPrefix.isNotEmpty() || mirrorDraft.isNotEmpty()) {
+                ActionButton("恢复默认", {
+                    mirrorDraft = ""
+                    controller.saveCustomMirror("")
+                }, Modifier.weight(1f), primary = false)
+            }
+        }
+        if (!controller.statusText.isNullOrBlank()) {
+            AppText(
+                controller.statusText.orEmpty(),
+                style = Theme.Type.Caption,
+                color = Theme.Colors.Accent,
+            )
         }
     }
 }

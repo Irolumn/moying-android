@@ -1176,4 +1176,91 @@ class Moying3PolishTest {
         assertEquals("缓存 12 · ↓2", formatOfflineTabLabel(totalCount = 12, activeDownloads = 2))
         assertEquals("缓存 ↓1", formatOfflineTabLabel(totalCount = 0, activeDownloads = 1))
     }
+
+    @Test
+    fun watchStatsMultiRangeScopingDurationSplitAndNewUserThresholdWorkAccurately() {
+        // 新用户累计不足 10 分钟隐藏片库汇总卡
+        assertFalse(shouldShowWatchStatsSummary(0L))
+        assertFalse(shouldShowWatchStatsSummary(599L))
+        assertTrue(shouldShowWatchStatsSummary(600L))
+
+        // 大数字与单位分级拆分，确保窄屏指标卡不截断
+        assertEquals("12.6" to "小时", WatchStatsEngine.splitDurationParts(45_360L))
+        assertEquals("1" to "小时", WatchStatsEngine.splitDurationParts(3_600L))
+        assertEquals("30" to "分钟", WatchStatsEngine.splitDurationParts(1_800L))
+        assertEquals("42" to "秒", WatchStatsEngine.splitDurationParts(42L))
+        assertEquals("0" to "分钟", WatchStatsEngine.splitDurationParts(0L))
+
+        // 近 7 天 / 近 30 天 / 近 90 天口径隔离，文案与真实口径一致
+        val now = 1_760_000_000_000L
+        val dayMs = 86_400_000L
+        val scifi = Movie(
+            id = "m-scifi", title = "星际漫游", category = "电影", year = "2025",
+            region = "美国", genres = "科幻", score = "9.0", status = "",
+            poster = "", backdrop = "", synopsis = "", episodeCount = 1, durationMillis = 7_200_000L,
+        )
+        val mystery = Movie(
+            id = "m-mys", title = "迷雾追凶", category = "剧集", year = "2024",
+            region = "中国", genres = "悬疑", score = "8.7", status = "",
+            poster = "", backdrop = "", synopsis = "", episodeCount = 12, durationMillis = 2_700_000L,
+        )
+        var buckets = emptyMap<String, DailyWatchBucket>()
+        buckets = WatchStatsEngine.recordDelta(buckets, scifi, 300L, now)
+        buckets = WatchStatsEngine.recordDelta(buckets, mystery, 300L, now - 15L * dayMs)
+        buckets = WatchStatsEngine.recordDelta(buckets, mystery, 300L, now - 50L * dayMs)
+
+        val report = WatchStatsEngine.buildReport(buckets, now) { id ->
+            if (id == "m-scifi") "星际漫游" else "迷雾追凶"
+        }
+        val scope7 = report.scopeFor(WatchReportRange.DAYS_7)
+        val scope30 = report.scopeFor(WatchReportRange.DAYS_30)
+        val scopeAll = report.scopeFor(WatchReportRange.ALL)
+
+        assertEquals(300L, scope7.seconds)
+        assertEquals("科幻", scope7.favoriteGenres.first().genre)
+        assertTrue(scope7.personaSubtitle.contains("近 7 天"))
+
+        assertEquals(600L, scope30.seconds)
+        assertEquals(2, scope30.activeDays)
+        assertTrue(scope30.personaSubtitle.contains("近 30 天"))
+
+        assertEquals(900L, scopeAll.seconds)
+        assertEquals("悬疑", scopeAll.favoriteGenres.first().genre)
+        assertTrue(scopeAll.personaSubtitle.contains("近 90 天"))
+    }
+
+    @Test
+    fun offlineGroupDefaultExpansionWidgetResponsiveLayoutAndSettingsFourTabsWorkCleanly() {
+        val sampleMovie = Movie(
+            id = "m-off", title = "测试番剧", category = "动漫", year = "2026",
+            region = "日本", genres = "动漫", score = "8.5", status = "",
+            poster = "", backdrop = "", synopsis = "", episodeCount = 12, durationMillis = 1_440_000L,
+        )
+        fun rec(ep: Int, status: OfflineStatus) = OfflineRecord(
+            cacheKey = "k-$ep", movie = sampleMovie, routeId = "r1", routeName = "线路1",
+            routeEpisodeCount = 12, episode = ep, episodeName = "第${ep}集",
+            url = "https://example.com/$ep.m3u8", status = status, bytes = 1024L,
+        )
+        assertTrue(defaultOfflineGroupExpanded((1..3).map { rec(it, OfflineStatus.COMPLETED) }))
+        assertFalse(defaultOfflineGroupExpanded((1..5).map { rec(it, OfflineStatus.COMPLETED) }))
+        assertTrue(defaultOfflineGroupExpanded((1..4).map { rec(it, OfflineStatus.COMPLETED) } + rec(5, OfflineStatus.DOWNLOADING)))
+
+        // 桌面小组件 4x1 vs 4x2 响应式判定与完播续播文案
+        assertFalse(resolveWidgetUsesExpandedLayout(minHeightDp = 80, recentCount = 3))
+        assertFalse(resolveWidgetUsesExpandedLayout(minHeightDp = 130, recentCount = 1))
+        assertTrue(resolveWidgetUsesExpandedLayout(minHeightDp = 124, recentCount = 2))
+
+        val midFinished = resolveHistoryDisplayState(WatchHistory("m1", 1, 2_380_000L, 2_400_000L, 1L), totalEpisodes = 24)
+        val (midFull, midTag) = formatWidgetResumeSubtitle(1, 24, 2_380_000L, 2_400_000L, midFinished)
+        assertEquals("第 1 集已看完 · 续播第 2 集", midFull)
+        assertEquals("续播第2集", midTag)
+
+        val allFinished = resolveHistoryDisplayState(WatchHistory("m1", 24, 2_380_000L, 2_400_000L, 1L), totalEpisodes = 24)
+        val (allFull, allTag) = formatWidgetResumeSubtitle(24, 24, 2_380_000L, 2_400_000L, allFinished)
+        assertEquals("第 24 集 · 已看完", allFull)
+        assertEquals("已看完", allTag)
+
+        // 设置中心 4 大分组验证
+        assertEquals(listOf("外观", "播放", "片源", "存储"), SettingsTab.entries.map { it.label })
+    }
 }

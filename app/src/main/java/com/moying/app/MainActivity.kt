@@ -1334,6 +1334,8 @@ class MainActivity : ComponentActivity() {
                                     onOpenSettings = { panels.open(HomePanel.APPEARANCE) },
                                     onNotice = toastHost::show,
                                     onUndoNotice = toastHost::showUndo,
+                                    downloadConcurrencyLabel = appearance.downloadConcurrency.label,
+                                    cacheLimitMb = appearance.cacheLimitMb,
                                 )
                             }
                         }
@@ -1650,6 +1652,7 @@ class MainActivity : ComponentActivity() {
                                 toastHost.show("已清空「不感兴趣」列表")
                             },
                             notInterestedCount = recommendationFeedback.snapshot.dismissedCount,
+                            onOpenSources = { panels.open(HomePanel.SOURCES) },
                             onReset = {
                                 appearance.chooseCinemaHome(true)
                                 appearance.setThemeMode(AppThemeMode.DARK)
@@ -1781,6 +1784,7 @@ class MainActivity : ComponentActivity() {
                     watchStatsStore.clearAll()
                     toastHost.show("已清空观影统计")
                 },
+                onNotice = toastHost::show,
                 modifier = Modifier.matchParentSize(),
             ) }
             }

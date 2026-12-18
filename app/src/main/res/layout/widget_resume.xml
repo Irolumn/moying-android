@@ -11,7 +11,7 @@
     <ImageView
         android:id="@+id/widget_poster"
         android:layout_width="44dp"
-        android:layout_height="62dp"
+        android:layout_height="60dp"
         android:contentDescription="影片海报"
         android:scaleType="fitCenter"
         android:src="@mipmap/ic_launcher_round" />
@@ -71,11 +71,11 @@
 
     <TextView
         android:id="@+id/widget_play_badge"
-        android:layout_width="34dp"
-        android:layout_height="34dp"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
         android:background="@drawable/widget_play_bg"
         android:gravity="center"
         android:text="▶"
         android:textColor="@color/widget_badge"
-        android:textSize="13sp" />
+        android:textSize="14sp" />
 </LinearLayout>

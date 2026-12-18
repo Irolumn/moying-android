@@ -7,10 +7,14 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items as lazyRowItems
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -22,13 +26,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -96,8 +105,16 @@ internal fun HistoryScreen(
     onOpenSettings: (() -> Unit)? = null,
     onNotice: ((String) -> Unit)? = null,
     onUndoNotice: ((String, () -> Unit) -> Unit)? = null,
+    downloadConcurrencyLabel: String = "",
+    cacheLimitMb: Int = CacheLimitTuning.DefaultLimitMb,
 ) {
     val tvBox = repository as? TvBoxMovieRepository
+    val context = LocalContext.current
+    val effectiveConcurrencyLabel = downloadConcurrencyLabel.ifBlank {
+        PlaybackNetworkPreferences.readDownloadConcurrency(context).label
+    }
+    val offlinePanelState = offlineCache?.let { rememberOfflineCachePanelState(it) }
+    var favoritesPosterWall by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val sectionNavigation = rememberScreenPagerState(sectionPager)
     val section = LibrarySection.entries[sectionPager.currentPage.coerceIn(LibrarySection.entries.indices)]
@@ -382,7 +399,7 @@ internal fun HistoryScreen(
                         horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                     ) {
-                        if (watchReport != null && watchReport.totalSeconds > 0L && onOpenWatchReport != null) {
+                        if (watchReport != null && shouldShowWatchStatsSummary(watchReport.totalSeconds) && onOpenWatchReport != null) {
                             item(key = "history-watch-stats", contentType = "watch-stats", span = { GridItemSpan(maxLineSpan) }) {
                                 WatchStatsSummaryCard(watchReport, scrollMotion, onOpenWatchReport)
                             }
@@ -502,8 +519,11 @@ internal fun HistoryScreen(
                 }
 
                 LibrarySection.FAVORITES -> {
+                    val updatedFavorites = remember(favorites, tvBox?.newEpisodes) {
+                        favorites.filter { tvBox?.newEpisodes?.contains(it.id) == true }
+                    }
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(Theme.Layout.HistoryCardMinWidth),
+                        columns = if (favoritesPosterWall) GridCells.Adaptive(112.dp) else GridCells.Adaptive(Theme.Layout.HistoryCardMinWidth),
                         Modifier.fillMaxSize().nestedScroll(scrollMotion.connection),
                         state = favoritesGridState,
                         contentPadding = PaddingValues(
@@ -512,39 +532,61 @@ internal fun HistoryScreen(
                             top = Theme.Space.Small,
                             bottom = bottomPadding,
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
+                        horizontalArrangement = Arrangement.spacedBy(if (favoritesPosterWall) Theme.Space.Medium else Theme.ScrollGlass.ItemSpacing),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                     ) {
-                        if (favorites.isEmpty()) {
-                            item(key = "favorites-empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                                ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
-                                    Column(
-                                        Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight)
-                                            .padding(horizontal = Theme.ScrollGlass.ContentPadding, vertical = Theme.Space.XXLarge),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium, Alignment.CenterVertically),
-                                    ) {
-                                        AppIcon(Theme.IconPaths.Bookmark, tint = Theme.Colors.Muted)
-                                        WallpaperText("暂无收藏影片", style = Theme.Type.Label, color = Theme.Colors.Secondary)
-                                        WallpaperText("长按首页海报或在播放页点书签即可收藏。", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                        if (favorites.isNotEmpty() || customCollections.isNotEmpty()) {
+                            item(key = "check-favorites", span = { GridItemSpan(maxLineSpan) }) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                                ) {
+                                    WallpaperText(
+                                        tvBox?.favoriteCheckMessage?.ifBlank { "收藏追剧" } ?: "收藏追剧",
+                                        modifier = Modifier.weight(1f),
+                                        style = Theme.Type.Caption,
+                                        color = Theme.Colors.Secondary,
+                                        maxLines = 2,
+                                    )
+                                    if (tvBox != null && favorites.isNotEmpty()) {
+                                        Box(
+                                            Modifier.heightIn(min = 42.dp)
+                                                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                                .hapticClickable(enabled = !tvBox.checkingFavorites) {
+                                                    scope.launch { tvBox.refreshFavorites(automatic = false) }
+                                                }
+                                                .padding(horizontal = Theme.Space.Small),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            AppText(
+                                                if (tvBox.checkingFavorites) "检查中…" else "检查新集",
+                                                style = Theme.Type.Label,
+                                                color = Theme.Colors.Accent,
+                                            )
+                                        }
                                     }
-                                }
-                            }
-                        } else {
-                            if (tvBox != null) item(key = "check-favorites", span = { GridItemSpan(maxLineSpan) }) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    WallpaperText(tvBox.favoriteCheckMessage.ifBlank { "收藏追剧" },
-                                        modifier = Modifier.weight(1f), style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 2)
-                                    AppText(if (tvBox.checkingFavorites) "检查中…" else "检查新集",
-                                        style = Theme.Type.Label, color = Theme.Colors.Accent,
-                                        modifier = Modifier.hapticClickable(enabled = !tvBox.checkingFavorites) {
-                                            scope.launch { tvBox.refreshFavorites(automatic = false) }
-                                        }.padding(12.dp))
+                                    if (favorites.isNotEmpty()) {
+                                        Box(
+                                            Modifier.heightIn(min = 42.dp)
+                                                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                                .background(Theme.Colors.AccentSurface.copy(alpha = 0.65f))
+                                                .hapticClickable { favoritesPosterWall = !favoritesPosterWall }
+                                                .padding(horizontal = Theme.Space.Medium),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            AppText(
+                                                if (favoritesPosterWall) "列表视图" else "海报墙",
+                                                style = Theme.Type.Caption,
+                                                color = Theme.Colors.Accent,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             if (collectionsStore != null) {
                                 item(key = "favorites-filter-bar", contentType = "filter-bar", span = { GridItemSpan(maxLineSpan) }) {
-                                    val updatedCount = favorites.count { tvBox?.newEpisodes?.contains(it.id) == true }
+                                    val updatedCount = updatedFavorites.size
                                     Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                                         Row(
                                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -584,8 +626,9 @@ internal fun HistoryScreen(
                                             ) {
                                                 WallpaperText("收藏夹「${activeCol.name}」", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f), maxLines = 1)
                                                 Box(
-                                                    Modifier.heightIn(min = 40.dp)
+                                                    Modifier.heightIn(min = 44.dp)
                                                         .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                                        .background(Theme.Colors.AccentSurface.copy(alpha = 0.50f))
                                                         .hapticClickable { onEditCollection?.invoke(activeCol) {} }
                                                         .padding(horizontal = Theme.Space.Medium),
                                                     contentAlignment = Alignment.Center,
@@ -593,8 +636,9 @@ internal fun HistoryScreen(
                                                     AppText("重命名", style = Theme.Type.Caption, color = Theme.Colors.Accent)
                                                 }
                                                 Box(
-                                                    Modifier.heightIn(min = 40.dp)
+                                                    Modifier.heightIn(min = 44.dp)
                                                         .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                                        .background(Theme.Colors.Danger.copy(alpha = 0.14f))
                                                         .hapticClickable { confirmDeleteCollection = activeCol }
                                                         .padding(horizontal = Theme.Space.Medium),
                                                     contentAlignment = Alignment.Center,
@@ -606,6 +650,86 @@ internal fun HistoryScreen(
                                     }
                                 }
                             }
+                            // 今日追更横向速览带：新集更新的剧集置顶聚焦，一键续播新集。
+                            if (updatedFavorites.isNotEmpty() && selectedFavFilter == "ALL") {
+                                item(key = "favorites-today-updates", contentType = "today-updates", span = { GridItemSpan(maxLineSpan) }) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = Theme.Space.XSmall),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            WallpaperText("今日追更", style = Theme.Type.Label, color = Theme.Colors.Accent)
+                                            WallpaperText("${updatedFavorites.size} 部有新集", style = Theme.Type.NumericMicro, color = Theme.Colors.Secondary)
+                                        }
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            lazyRowItems(updatedFavorites, key = { "upd-${it.id}" }) { updMovie ->
+                                                val rec = historyByMovieId[updMovie.id]
+                                                val highestEp = tvBox?.journal?.highestEpisode(updMovie.id) ?: 0
+                                                val badge = computeSeriesTrackingBadge(updMovie, rec, highestEp, hasNewUpdate = true)
+                                                val pillLabel = when {
+                                                    badge != null && badge.unwatchedCount > 0 -> "+${badge.unwatchedCount} 集新更新"
+                                                    else -> "有新更新"
+                                                }
+                                                ScrollGlassContainer(Modifier.width(228.dp), motion = scrollMotion) {
+                                                    Row(
+                                                        Modifier.fillMaxWidth()
+                                                            .hapticClickable {
+                                                                heroState?.selectNextSlot("favorites-upd")
+                                                                onOpenMovie(updMovie, rec)
+                                                            }
+                                                            .padding(Theme.Space.Small),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                                                    ) {
+                                                        AssetImage(
+                                                            updMovie.poster,
+                                                            updMovie.title,
+                                                            Modifier.width(44.dp)
+                                                                .aspectRatio(Theme.Size.CoverAspect)
+                                                                .heroPosterAnchor(heroState, updMovie.id, slot = "favorites-upd", artwork = updMovie.poster, cornerRadius = Theme.Radius.Poster)
+                                                                .clip(RoundedCornerShape(Theme.Radius.Poster)),
+                                                            contentScale = ContentScale.Crop,
+                                                            alignment = HeroPosterAlignment,
+                                                        )
+                                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                            WallpaperText(updMovie.title, style = Theme.Type.Label, maxLines = 1)
+                                                            Box(
+                                                                Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                                                                    .background(Theme.Colors.AccentSurface)
+                                                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                                                            ) {
+                                                                AppText(pillLabel, style = Theme.Type.NumericMicro, color = Theme.Colors.Accent, maxLines = 1)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (favorites.isEmpty()) {
+                            item(key = "favorites-empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                                ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
+                                    Column(
+                                        Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight)
+                                            .padding(horizontal = Theme.ScrollGlass.ContentPadding, vertical = Theme.Space.XXLarge),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium, Alignment.CenterVertically),
+                                    ) {
+                                        AppIcon(Theme.IconPaths.Bookmark, tint = Theme.Colors.Muted)
+                                        WallpaperText("暂无收藏影片", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                                        WallpaperText("长按首页海报或在播放页点书签即可收藏。", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                                    }
+                                }
+                            }
+                        } else {
                             val displayedFavorites = favorites.filter { movie ->
                                 when {
                                     selectedFavFilter == "ALL" -> true
@@ -632,94 +756,114 @@ internal fun HistoryScreen(
                                             verticalArrangement = Arrangement.spacedBy(Theme.Space.Small, Alignment.CenterVertically),
                                         ) {
                                             WallpaperText("该分组下暂无影片", style = Theme.Type.Label, color = Theme.Colors.Secondary)
-                                            WallpaperText("可在影片卡片点「分组」将其加入此分组或收藏夹。", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                                            WallpaperText("可在影片卡片点「分组」或长按海报将其加入此分组。", style = Theme.Type.Caption, color = Theme.Colors.Muted)
                                         }
                                     }
                                 }
                             }
-                            items(displayedFavorites,
-                                key = { "fav-${it.id}" }, contentType = { "favorite-card" }) { movie ->
+                            items(
+                                displayedFavorites,
+                                key = { "fav-${if (favoritesPosterWall) "wall" else "list"}-${it.id}" },
+                                contentType = { if (favoritesPosterWall) "favorite-poster" else "favorite-card" },
+                            ) { movie ->
                                 val rec = historyByMovieId[movie.id]
                                 val highestEp = tvBox?.journal?.highestEpisode(movie.id) ?: 0
                                 val hasNew = tvBox?.newEpisodes?.contains(movie.id) == true
                                 val trackingBadge = computeSeriesTrackingBadge(movie, rec, highestEp, hasNew)
                                 val statusGroup = collectionsStore?.effectiveStatus(movie, rec, highestEp)
                                 val movieFolders = collectionsStore?.collectionsContaining(movie.id).orEmpty()
-                                ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
-                                    Row(
-                                        Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.CompactHistoryHeight).padding(Theme.Space.Medium),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
-                                    ) {
+                                if (favoritesPosterWall) {
+                                    FavoritePosterWallTile(
+                                        movie = movie,
+                                        trackingBadge = trackingBadge,
+                                        statusLabel = statusGroup?.label,
+                                        loadingDeferred = deferFavoritePosters,
+                                        heroState = heroState,
+                                        onOpen = {
+                                            heroState?.selectNextSlot("favorites")
+                                            onOpenMovie(movie, rec)
+                                        },
+                                        onManageCollections = onManageMovieCollections?.let { cb -> { cb(movie) } },
+                                    )
+                                } else {
+                                    ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
                                         Row(
-                                            Modifier.weight(Theme.Size.Weight)
-                                                .clip(RoundedCornerShape(Theme.Radius.Control))
-                                                .hapticClickable {
-                                                    heroState?.selectNextSlot("favorites")
-                                                    onOpenMovie(movie, rec)
-                                                },
+                                            Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.CompactHistoryHeight).padding(Theme.Space.Medium),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                                         ) {
-                                            AssetImage(
-                                                movie.poster, movie.title,
-                                                Modifier.width(Theme.ScrollGlass.CompactPosterWidth)
-                                                    .aspectRatio(Theme.Size.CoverAspect)
-                                                    .heroPosterAnchor(heroState, movie.id, slot = "favorites", artwork = movie.poster, cornerRadius = Theme.Radius.Poster)
-                                                    .clip(RoundedCornerShape(Theme.Radius.Poster)),
-                                                loadingDeferred = deferFavoritePosters,
-                                            )
-                                            Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
-                                                WallpaperText(movie.title, style = Theme.Type.Label, maxLines = 2)
-                                                val details = listOf(movie.year, movie.region, movie.genres)
-                                                    .filter { it.isNotBlank() }.joinToString(" · ")
-                                                if (details.isNotBlank()) {
-                                                    WallpaperText(details, style = Theme.Type.Micro, color = Theme.Colors.Muted, maxLines = 1)
-                                                }
-                                                if (trackingBadge != null) {
-                                                    WallpaperText(
-                                                        trackingBadge.label,
-                                                        style = Theme.Type.Caption,
-                                                        color = if (trackingBadge.hasNewUpdate || trackingBadge.unwatchedCount > 0) Theme.Colors.Accent else Theme.Colors.Secondary,
-                                                        maxLines = 2,
-                                                    )
-                                                } else if (movie.status.isNotBlank()) {
-                                                    WallpaperText(movie.status, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1)
-                                                }
-                                                if (statusGroup != null || movieFolders.isNotEmpty()) {
-                                                    val tagText = buildList {
-                                                        statusGroup?.let { add(it.label) }
-                                                        movieFolders.take(2).forEach { add(it.name) }
-                                                    }.joinToString(" · ")
-                                                    WallpaperText(tagText, style = Theme.Type.Micro, color = Theme.Colors.Muted, maxLines = 1)
+                                            Row(
+                                                Modifier.weight(Theme.Size.Weight)
+                                                    .clip(RoundedCornerShape(Theme.Radius.Control))
+                                                    .hapticClickable {
+                                                        heroState?.selectNextSlot("favorites")
+                                                        onOpenMovie(movie, rec)
+                                                    },
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                                            ) {
+                                                AssetImage(
+                                                    movie.poster, movie.title,
+                                                    Modifier.width(Theme.ScrollGlass.CompactPosterWidth)
+                                                        .aspectRatio(Theme.Size.CoverAspect)
+                                                        .heroPosterAnchor(heroState, movie.id, slot = "favorites", artwork = movie.poster, cornerRadius = Theme.Radius.Poster)
+                                                        .clip(RoundedCornerShape(Theme.Radius.Poster)),
+                                                    contentScale = ContentScale.Crop,
+                                                    alignment = HeroPosterAlignment,
+                                                    loadingDeferred = deferFavoritePosters,
+                                                )
+                                                Column(Modifier.weight(Theme.Size.Weight), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
+                                                    WallpaperText(movie.title, style = Theme.Type.Label, maxLines = 2)
+                                                    val details = listOf(movie.year, movie.region, movie.genres)
+                                                        .filter { it.isNotBlank() }.joinToString(" · ")
+                                                    if (details.isNotBlank()) {
+                                                        WallpaperText(details, style = Theme.Type.Micro, color = Theme.Colors.Muted, maxLines = 1)
+                                                    }
+                                                    if (trackingBadge != null) {
+                                                        WallpaperText(
+                                                            trackingBadge.label,
+                                                            style = Theme.Type.Caption,
+                                                            color = if (trackingBadge.hasNewUpdate || trackingBadge.unwatchedCount > 0) Theme.Colors.Accent else Theme.Colors.Secondary,
+                                                            maxLines = 2,
+                                                        )
+                                                    } else if (movie.status.isNotBlank()) {
+                                                        WallpaperText(movie.status, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1)
+                                                    }
+                                                    if (statusGroup != null || movieFolders.isNotEmpty()) {
+                                                        val tagText = buildList {
+                                                            statusGroup?.let { add(it.label) }
+                                                            movieFolders.take(2).forEach { add(it.name) }
+                                                        }.joinToString(" · ")
+                                                        WallpaperText(tagText, style = Theme.Type.Micro, color = Theme.Colors.Muted, maxLines = 1)
+                                                    }
                                                 }
                                             }
-                                        }
-                                        Column(
-                                            horizontalAlignment = Alignment.End,
-                                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                                        ) {
-                                            FavoriteButton(
-                                                isFavorite = true,
-                                                onClick = {
-                                                    tvBox?.setFavorite(movie, false)
-                                                    collectionsStore?.removeMovieFromAll(movie.id)
-                                                    onUndoNotice?.invoke("已取消收藏「${movie.title}」") {
-                                                        tvBox?.setFavorite(movie, true)
+                                            Column(
+                                                horizontalAlignment = Alignment.End,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                FavoriteButton(
+                                                    isFavorite = true,
+                                                    onClick = {
+                                                        tvBox?.setFavorite(movie, false)
+                                                        collectionsStore?.removeMovieFromAll(movie.id)
+                                                        onUndoNotice?.invoke("已取消收藏「${movie.title}」") {
+                                                            tvBox?.setFavorite(movie, true)
+                                                        }
+                                                    },
+                                                    title = movie.title,
+                                                )
+                                                if (onManageMovieCollections != null) {
+                                                    Box(
+                                                        Modifier.heightIn(min = 44.dp)
+                                                            .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                                            .background(Theme.Colors.AccentSurface.copy(alpha = 0.55f))
+                                                            .hapticClickable { onManageMovieCollections(movie) }
+                                                            .padding(horizontal = Theme.Space.Medium),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        AppText("分组", style = Theme.Type.Caption, color = Theme.Colors.Accent)
                                                     }
-                                                },
-                                                title = movie.title,
-                                            )
-                                            if (onManageMovieCollections != null) {
-                                                Box(
-                                                    Modifier.heightIn(min = 38.dp)
-                                                        .clip(RoundedCornerShape(Theme.Radius.Pill))
-                                                        .background(Theme.Colors.AccentSurface.copy(alpha = 0.55f))
-                                                        .hapticClickable { onManageMovieCollections(movie) }
-                                                        .padding(horizontal = Theme.Space.Medium),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    AppText("分组", style = Theme.Type.Micro, color = Theme.Colors.Accent)
                                                 }
                                             }
                                         }
@@ -745,10 +889,17 @@ internal fun HistoryScreen(
                             horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
                             verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                         ) {
-                            item(key = "library-offline-content", contentType = "offline", span = { GridItemSpan(maxLineSpan) }) {
-                                if (offlineCache != null && onOpenOfflineEpisode != null) {
-                                    OfflineCacheContent(offlineCache, motion = scrollMotion, onOpenEpisode = onOpenOfflineEpisode)
-                                } else {
+                            if (offlineCache != null && offlinePanelState != null && onOpenOfflineEpisode != null) {
+                                offlineCacheItems(
+                                    cache = offlineCache,
+                                    panelState = offlinePanelState,
+                                    motion = scrollMotion,
+                                    downloadConcurrencyLabel = effectiveConcurrencyLabel,
+                                    cacheLimitMb = cacheLimitMb,
+                                    onOpenEpisode = onOpenOfflineEpisode,
+                                )
+                            } else {
+                                item(key = "library-offline-empty", contentType = "offline", span = { GridItemSpan(maxLineSpan) }) {
                                     ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
                                         Column(
                                             Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight).padding(Theme.Space.XXLarge),
@@ -867,6 +1018,10 @@ internal fun HistoryScreen(
         )
     }
 
+    if (offlineCache != null && offlinePanelState != null) {
+        OfflineCacheDialogs(offlineCache, offlinePanelState)
+    }
+
     confirmDeleteCollection?.let { targetCol ->
         GlassConfirmDialog(
             title = "删除收藏夹「${targetCol.name}」？",
@@ -880,6 +1035,92 @@ internal fun HistoryScreen(
                 confirmDeleteCollection = null
             },
         )
+    }
+}
+
+/** 收藏页海报墙模式卡片：2:3 全出血封面、右上角追更徽章、底部护底片名与长按快速分组。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FavoritePosterWallTile(
+    movie: Movie,
+    trackingBadge: SeriesTrackingBadge?,
+    statusLabel: String?,
+    loadingDeferred: Boolean,
+    heroState: HeroTransitionState?,
+    onOpen: () -> Unit,
+    onManageCollections: (() -> Unit)?,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val feedback = LocalInteractionHaptics.current
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+    ) {
+        Box(
+            Modifier.fillMaxWidth()
+                .aspectRatio(Theme.Size.CoverAspect)
+                .heroPosterAnchor(heroState, movie.id, slot = "favorites", artwork = movie.poster, cornerRadius = 16.dp)
+                .clip(shape)
+                .background(Theme.Colors.Surface)
+                .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.35f), shape)
+                .combinedClickable(
+                    onClick = {
+                        feedback.tap()
+                        onOpen()
+                    },
+                    onLongClick = onManageCollections?.let { cb ->
+                        {
+                            feedback.hold()
+                            cb()
+                        }
+                    },
+                ),
+        ) {
+            AssetImage(
+                movie.poster,
+                movie.title,
+                Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                alignment = HeroPosterAlignment,
+                loadingDeferred = loadingDeferred,
+            )
+            Box(
+                Modifier.align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))),
+                    ),
+            )
+            val topBadgeText = when {
+                trackingBadge != null && trackingBadge.hasNewUpdate && trackingBadge.unwatchedCount > 0 -> "+${trackingBadge.unwatchedCount}集"
+                trackingBadge != null && trackingBadge.hasNewUpdate -> "新更"
+                trackingBadge != null && trackingBadge.unwatchedCount > 0 -> "未看${trackingBadge.unwatchedCount}"
+                else -> null
+            }
+            if (topBadgeText != null) {
+                Box(
+                    Modifier.align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                        .background(Theme.Colors.Accent)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    AppText(topBadgeText, style = Theme.Type.NumericMicro, color = Theme.Colors.OnAccent, maxLines = 1)
+                }
+            }
+            val bottomTag = trackingBadge?.label?.takeIf { it.length <= 10 } ?: statusLabel ?: movie.status
+            if (bottomTag.isNotBlank()) {
+                AppText(
+                    bottomTag,
+                    style = Theme.Type.Micro,
+                    color = Color.White.copy(alpha = 0.90f),
+                    maxLines = 1,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 7.dp, vertical = 5.dp),
+                )
+            }
+        }
+        WallpaperText(movie.title, style = Theme.Type.Caption, color = Theme.Colors.Text, maxLines = 1)
     }
 }
 

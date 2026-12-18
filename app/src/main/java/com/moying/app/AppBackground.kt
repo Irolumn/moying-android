@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -210,7 +211,9 @@ private fun BackgroundReadabilityScrim(
         else -> .34f
     }
     val soft = wallpaperSoftness.coerceIn(0f, 1f)
-    val softnessFloor = soft * if (darkTheme) .30f else .14f
+    // Android 12 以下 Modifier.blur 不生效，适当增强柔化遮罩与径向暗角以保障低版本壁纸可读性。
+    val legacyBlurFallbackBoost = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) 1.38f else 1f
+    val softnessFloor = (soft * (if (darkTheme) .30f else .14f) * legacyBlurFallbackBoost).coerceAtMost(if (darkTheme) .48f else .26f)
     val baseAlpha = maxOf(
         softnessFloor,
         backgroundScrimAlpha(tone, bodyTarget, scrimTone, 0f, maxBodyAlpha),
@@ -219,7 +222,9 @@ private fun BackgroundReadabilityScrim(
         baseAlpha,
         backgroundScrimAlpha(topTone, headerTarget, scrimTone, baseAlpha, maxHeaderAlpha),
     )
-    val vignetteAlpha = if (soft > 0.02f) soft * (if (darkTheme) .36f else .18f) else 0f
+    val vignetteAlpha = if (soft > 0.02f) {
+        (soft * (if (darkTheme) .36f else .18f) * legacyBlurFallbackBoost).coerceAtMost(if (darkTheme) .54f else .30f)
+    } else 0f
     if (headerAlpha == 0f && vignetteAlpha == 0f) return
 
     // One cached gradient carries the total opacity, plus an optional radial corner vignette when softness > 0.

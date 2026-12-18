@@ -1,6 +1,7 @@
 package com.moying.app
 
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -24,6 +25,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -32,6 +36,82 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToLong
+
+/** 全站统一的分段胶囊选择器（固定 44dp 高度、统一阻尼弹簧滑块与触觉反馈，支持减弱动画降级）。 */
+@Composable
+internal fun <T> MoyingSegmentedControl(
+    options: List<T>,
+    selected: T,
+    labelOf: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    role: Role = Role.RadioButton,
+) {
+    if (options.isEmpty()) return
+    val feedback = LocalInteractionHaptics.current
+    val reducedMotion = LocalReducedMotion.current
+    val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
+    val pill = RoundedCornerShape(Theme.Radius.Pill)
+    val inset = 3.dp
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(pill)
+            .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.42f else 0.56f))
+            .padding(inset)
+            .selectableGroup(),
+    ) {
+        val segmentWidth = maxWidth / options.size
+        val indicatorOffset by animateDpAsState(
+            targetValue = segmentWidth * selectedIndex,
+            animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.86f, stiffness = 440f),
+            label = "moying-segmented-thumb",
+        )
+        AmbientGlassSurface(
+            modifier = Modifier
+                .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
+                .width(segmentWidth)
+                .fillMaxHeight(),
+            shape = pill,
+            tint = Theme.Colors.AccentSurface,
+            lightResponse = false,
+            style = CatalogGlassStyle.OSHIN_CONTROL,
+        ) {
+            Box(Modifier.fillMaxSize().background(Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.24f else 0.30f)))
+        }
+        Row(Modifier.fillMaxSize()) {
+            options.forEach { option ->
+                val active = option == selected
+                Box(
+                    Modifier.weight(1f)
+                        .fillMaxHeight()
+                        .clip(pill)
+                        .selectable(
+                            selected = active,
+                            role = role,
+                            interactionSource = null,
+                            indication = null,
+                        ) {
+                            if (!active) {
+                                feedback.detent()
+                                onSelect(option)
+                            }
+                        }
+                        .padding(horizontal = Theme.Space.XSmall),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText(
+                        labelOf(option),
+                        style = Theme.Type.Label,
+                        color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun SliderAndIconSkinPanel(appearance: AppAppearanceState) {
@@ -147,36 +227,12 @@ internal fun SliderAndIconSkinPanel(appearance: AppAppearanceState) {
 
         Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
             AppText("全应用图标风格", style = Theme.Type.Label, color = Theme.Colors.Secondary)
-            Row(
-                Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(Theme.Radius.Pill))
-                    .background(Theme.Colors.Elevated.copy(alpha = 0.68f))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                IconPack.entries.forEach { pack ->
-                    val active = appearance.iconPack == pack
-                    Box(
-                        Modifier.weight(1f)
-                            .heightIn(min = 38.dp)
-                            .clip(RoundedCornerShape(Theme.Radius.Pill))
-                            .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
-                            .hapticClickable(pressScale = false) {
-                                if (!active) feedback.detent()
-                                appearance.setIconPack(pack)
-                            }
-                            .padding(horizontal = Theme.Space.Small),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AppText(
-                            pack.label,
-                            style = Theme.Type.Caption,
-                            color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
+            MoyingSegmentedControl(
+                options = IconPack.entries,
+                selected = appearance.iconPack,
+                labelOf = { it.label },
+                onSelect = appearance::setIconPack,
+            )
         }
     }
 }
@@ -213,129 +269,54 @@ internal fun DownloadConcurrencySelector(
     selected: DownloadConcurrencyMode,
     onSelect: (DownloadConcurrencyMode) -> Unit,
 ) {
-    val feedback = LocalInteractionHaptics.current
     Column(
         Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
     ) {
         AppText("离线并行加速（IDM 多分段 + HLS 并行）", style = Theme.Type.Body)
         AppText(selected.subtitle, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-        Row(
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(Theme.Radius.Pill))
-                .background(Theme.Colors.Elevated.copy(alpha = .7f))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            DownloadConcurrencyMode.entries.forEach { mode ->
-                val active = selected == mode
-                Box(
-                    Modifier.weight(1f)
-                        .heightIn(min = 38.dp)
-                        .clip(RoundedCornerShape(Theme.Radius.Pill))
-                        .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
-                        .hapticClickable(pressScale = false) {
-                            if (!active) feedback.detent()
-                            onSelect(mode)
-                        }
-                        .padding(horizontal = Theme.Space.Small),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AppText(
-                        mode.label,
-                        style = Theme.Type.Caption,
-                        color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
+        MoyingSegmentedControl(
+            options = DownloadConcurrencyMode.entries,
+            selected = selected,
+            labelOf = { it.label },
+            onSelect = onSelect,
+        )
     }
 }
 
 @Composable
 internal fun PlaybackEngineSelector(selected: PlaybackEngine, onSelect: (PlaybackEngine) -> Unit) {
-    val feedback = LocalInteractionHaptics.current
     Column(
         Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
     ) {
         AppText("播放内核（支持热切换并保留当前进度）", style = Theme.Type.Body)
         AppText(selected.subtitle, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-        Row(
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(Theme.Radius.Pill))
-                .background(Theme.Colors.Elevated.copy(alpha = .7f))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            PlaybackEngine.entries.forEach { engine ->
-                val active = selected == engine
-                Box(
-                    Modifier.weight(1f)
-                        .heightIn(min = 38.dp)
-                        .clip(RoundedCornerShape(Theme.Radius.Pill))
-                        .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
-                        .hapticClickable(pressScale = false) {
-                            if (!active) feedback.detent()
-                            onSelect(engine)
-                        }
-                        .padding(horizontal = Theme.Space.Small),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AppText(
-                        engine.label,
-                        style = Theme.Type.Label,
-                        color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
+        MoyingSegmentedControl(
+            options = PlaybackEngine.entries,
+            selected = selected,
+            labelOf = { it.label },
+            onSelect = onSelect,
+        )
     }
 }
 
 @Composable
 internal fun HoldSpeedSelector(selected: Float, onSelect: (Float) -> Unit) {
-    val feedback = LocalInteractionHaptics.current
     Column(
         Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            AppText("长按画面临时倍速", style = Theme.Type.Body)
-            AppText("按住播放区右侧或空白处临时加速，部分设备 2× 音频更稳", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+            AppText("长按画面默认倍速", style = Theme.Type.Body)
+            AppText("长按播放区临时加速，按住左右滑动可随时切 2×/3×/4×，上滑可锁档", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
         }
-        Row(
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(Theme.Radius.Pill))
-                .background(Theme.Colors.Elevated.copy(alpha = .7f))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Playback.HoldSpeedOptions.forEach { speed ->
-                val active = selected == speed
-                Box(
-                    Modifier.weight(1f)
-                        .heightIn(min = 38.dp)
-                        .clip(RoundedCornerShape(Theme.Radius.Pill))
-                        .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
-                        .hapticClickable(pressScale = false) {
-                            if (!active) feedback.detent()
-                            onSelect(speed)
-                        }
-                        .padding(horizontal = Theme.Space.Small),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AppText(
-                        "${speed.toInt()}×",
-                        style = Theme.Type.Label,
-                        color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
+        MoyingSegmentedControl(
+            options = Playback.HoldSpeedOptions,
+            selected = selected,
+            labelOf = { "${it.toInt()}×" },
+            onSelect = onSelect,
+        )
     }
 }
 
@@ -434,22 +415,37 @@ private fun AppearancePreview(
         ) {
             if (dynamicMotif != null) {
                 val reduced = LocalReducedMotion.current
+                val density = LocalDensity.current
+                val config = LocalConfiguration.current
+                val viewportWidthPx = with(density) { config.screenWidthDp.dp.toPx() }
+                val viewportHeightPx = with(density) { config.screenHeightDp.dp.toPx() }
+                var visibleInViewport by remember { mutableStateOf(true) }
                 var previewSeconds by remember(dynamicMotif, reduced) { mutableFloatStateOf(0f) }
-                LaunchedEffect(dynamicMotif, reduced) {
-                    if (reduced) return@LaunchedEffect
+                // 仅在预览卡位于屏幕视口内时才驱动 16Hz 动态光影渲染，滚出视口即自动休眠降功耗。
+                LaunchedEffect(dynamicMotif, reduced, visibleInViewport) {
+                    if (reduced || !visibleInViewport) return@LaunchedEffect
                     var start = 0L
                     var last = 0L
                     while (true) {
                         val now = withFrameNanos { it }
                         if (start == 0L) start = now
-                        if (now - last >= 50_000_000L) {
+                        if (now - last >= 62_000_000L) {
                             last = now
                             previewSeconds = (now - start) / 1_000_000_000f
                         }
                     }
                 }
                 val (baseBg, previewAccent, previewSurface) = dynamicPreviewColors.getValue(dynamicMotif)
-                Canvas(Modifier.matchParentSize().background(baseBg)) {
+                Canvas(
+                    Modifier.matchParentSize()
+                        .onGloballyPositioned { coords ->
+                            val rect = coords.boundsInWindow()
+                            visibleInViewport = rect.width > 0f && rect.height > 0f &&
+                                rect.bottom > 0f && rect.top < viewportHeightPx &&
+                                rect.right > 0f && rect.left < viewportWidthPx
+                        }
+                        .background(baseBg),
+                ) {
                     drawDynamicLightBackdrop(dynamicMotif, previewSeconds, isDark = true, accent = previewAccent, accentSurface = previewSurface)
                     drawAmbientMotifParticles(dynamicMotif, previewSeconds, isDark = true, accent = previewAccent)
                 }
@@ -514,44 +510,13 @@ private fun AppearancePreview(
 
 @Composable
 internal fun ThemeSelector(selected: AppThemeMode, onSelect: (AppThemeMode) -> Unit) {
-    val modes = AppThemeMode.entries
-    val feedback = LocalInteractionHaptics.current
-    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup().padding(Theme.Space.XSmall)) {
-        val tabWidth = maxWidth / modes.size
-        val indicatorOffset = animateDpAsState(
-            tabWidth * selected.ordinal, spring(dampingRatio = .86f, stiffness = 440f),
-            label = "theme-selection",
+    Box(Modifier.fillMaxWidth().padding(Theme.Space.Small)) {
+        MoyingSegmentedControl(
+            options = AppThemeMode.entries,
+            selected = selected,
+            labelOf = { it.label },
+            onSelect = onSelect,
         )
-        Box(
-            Modifier.matchParentSize(),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            AmbientGlassSurface(
-                modifier = Modifier.offset { IntOffset(indicatorOffset.value.roundToPx(), 0) }
-                    .width(tabWidth).fillMaxHeight(),
-                shape = RoundedCornerShape(Theme.Radius.Pill),
-                tint = Theme.Colors.AccentSurface,
-                lightResponse = false,
-                style = CatalogGlassStyle.OSHIN_CONTROL,
-            ) {
-                Box(Modifier.fillMaxSize().background(Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.22f else 0.28f)))
-            }
-        }
-        Row(Modifier.fillMaxWidth()) {
-            for (mode in modes) {
-                val active = mode == selected
-                Box(
-                    Modifier.weight(1f).heightIn(min = Theme.Appearance.OptionHeight)
-                        .selectable(active, role = Role.RadioButton, interactionSource = null, indication = null) {
-                            if (!active) feedback.detent()
-                            onSelect(mode)
-                        }.padding(horizontal = Theme.Space.XSmall, vertical = Theme.Space.Small),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AppText(mode.label, style = Theme.Type.Label, color = if (active) Theme.Colors.Accent else Theme.Colors.Text)
-                }
-            }
-        }
     }
 }
 

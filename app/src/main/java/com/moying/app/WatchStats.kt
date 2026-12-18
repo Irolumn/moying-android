@@ -1,12 +1,22 @@
 package com.moying.app
 
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -23,17 +33,45 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Calendar
 import java.util.Locale
 
 internal const val WATCH_STATS_STORE = "moying-watch-stats"
+internal const val WatchStatsSummaryMinimumSeconds = 600L
+
+/** 新用户累计观影不足 10 分钟时隐藏片库汇总卡，避免空数据打扰。 */
+internal fun shouldShowWatchStatsSummary(totalSeconds: Long): Boolean =
+    totalSeconds >= WatchStatsSummaryMinimumSeconds
+
+internal enum class WatchReportRange(val label: String, val days: Int?) {
+    DAYS_7("近 7 天", 7),
+    DAYS_30("近 30 天", 30),
+    ALL("近 90 天", null),
+}
+
+@Immutable
+internal data class WatchReportScope(
+    val range: WatchReportRange,
+    val seconds: Long,
+    val activeDays: Int,
+    val favoriteGenres: List<GenreWatchStat>,
+    val topMovies: List<MovieWatchStat>,
+    val personaTitle: String,
+    val personaSubtitle: String,
+)
 
 @Immutable
 internal data class DailyWatchBucket(
@@ -76,7 +114,18 @@ internal data class WatchReport(
     val topMovies: List<MovieWatchStat>,
     val personaTitle: String,
     val personaSubtitle: String,
-)
+    val scopes: Map<WatchReportRange, WatchReportScope> = emptyMap(),
+) {
+    fun scopeFor(range: WatchReportRange): WatchReportScope = scopes[range] ?: WatchReportScope(
+        range = range,
+        seconds = if (range == WatchReportRange.DAYS_7) weeklySeconds else totalSeconds,
+        activeDays = if (range == WatchReportRange.DAYS_7) weeklyActiveDays else totalActiveDays,
+        favoriteGenres = favoriteGenres,
+        topMovies = topMovies,
+        personaTitle = personaTitle,
+        personaSubtitle = personaSubtitle,
+    )
+}
 
 /**
  * 纯 Kotlin 观影统计引擎（零网络依赖，完全支持 JVM 单元测试与备份恢复）：
@@ -163,59 +212,72 @@ internal object WatchStatsEngine {
     ): WatchReport {
         val weekDays = recentDayKeys(nowMillis, 7)
         val weekKeySet = weekDays.mapTo(hashSetOf()) { it.first }
-        var weeklySeconds = 0L
-        var totalSeconds = 0L
-        var weeklyActiveDays = 0
-        var totalActiveDays = 0
-        val genreTotals = LinkedHashMap<String, Long>()
-        val movieTotals = LinkedHashMap<String, Long>()
+        val monthKeySet = recentDayKeys(nowMillis, 30).mapTo(hashSetOf()) { it.first }
 
-        buckets.values.forEach { bucket ->
-            if (bucket.seconds <= 0L) return@forEach
-            totalSeconds += bucket.seconds
-            totalActiveDays++
-            if (bucket.dayKey in weekKeySet) {
-                weeklySeconds += bucket.seconds
-                weeklyActiveDays++
+        fun buildScope(range: WatchReportRange, allowedKeys: Set<String>?): WatchReportScope {
+            var scopeSeconds = 0L
+            var scopeActiveDays = 0
+            val genreTotals = LinkedHashMap<String, Long>()
+            val movieTotals = LinkedHashMap<String, Long>()
+            buckets.values.forEach { bucket ->
+                if (bucket.seconds <= 0L) return@forEach
+                if (allowedKeys != null && bucket.dayKey !in allowedKeys) return@forEach
+                scopeSeconds += bucket.seconds
+                scopeActiveDays++
+                bucket.genres.forEach { (g, sec) -> genreTotals[g] = (genreTotals[g] ?: 0L) + sec }
+                bucket.movies.forEach { (id, sec) -> movieTotals[id] = (movieTotals[id] ?: 0L) + sec }
             }
-            bucket.genres.forEach { (g, sec) -> genreTotals[g] = (genreTotals[g] ?: 0L) + sec }
-            bucket.movies.forEach { (id, sec) -> movieTotals[id] = (movieTotals[id] ?: 0L) + sec }
+            val totalGenreSec = genreTotals.values.sum().coerceAtLeast(1L)
+            val favGenres = genreTotals.entries
+                .sortedByDescending { it.value }
+                .take(5)
+                .map { (genre, sec) -> GenreWatchStat(genre, sec, (sec.toFloat() / totalGenreSec).coerceIn(0f, 1f)) }
+            val movies = movieTotals.entries
+                .sortedByDescending { it.value }
+                .take(3)
+                .mapNotNull { (id, sec) ->
+                    val title = titleForMovie(id)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    MovieWatchStat(id, title, sec)
+                }
+            val (pTitle, pSub) = resolvePersona(scopeSeconds, scopeActiveDays, favGenres.firstOrNull()?.genre, range.label)
+            return WatchReportScope(
+                range = range,
+                seconds = scopeSeconds,
+                activeDays = scopeActiveDays,
+                favoriteGenres = favGenres,
+                topMovies = movies,
+                personaTitle = pTitle,
+                personaSubtitle = pSub,
+            )
         }
+
+        val scope7 = buildScope(WatchReportRange.DAYS_7, weekKeySet)
+        val scope30 = buildScope(WatchReportRange.DAYS_30, monthKeySet)
+        val scopeAll = buildScope(WatchReportRange.ALL, null)
 
         // 计算连续观影天数（含今日或昨日起连续有记录的天数）。
         val streakDays = computeStreakDays(buckets, nowMillis)
-        val totalGenreSec = genreTotals.values.sum().coerceAtLeast(1L)
-        val favoriteGenres = genreTotals.entries
-            .sortedByDescending { it.value }
-            .take(5)
-            .map { (genre, sec) -> GenreWatchStat(genre, sec, (sec.toFloat() / totalGenreSec).coerceIn(0f, 1f)) }
-
         val last7Days = weekDays.map { (dayKey, shortLabel) ->
             val sec = buckets[dayKey]?.seconds ?: 0L
             DailyWatchPoint(dayKey, shortLabel, (sec + 29L) / 60L)
         }
-        val topMovies = movieTotals.entries
-            .sortedByDescending { it.value }
-            .take(3)
-            .mapNotNull { (id, sec) ->
-                val title = titleForMovie(id)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                MovieWatchStat(id, title, sec)
-            }
-
-        val topGenre = favoriteGenres.firstOrNull()?.genre
-        val (personaTitle, personaSubtitle) = resolvePersona(weeklySeconds, weeklyActiveDays, topGenre)
 
         return WatchReport(
-            weeklySeconds = weeklySeconds,
-            totalSeconds = totalSeconds,
-            weeklyActiveDays = weeklyActiveDays,
-            totalActiveDays = totalActiveDays,
+            weeklySeconds = scope7.seconds,
+            totalSeconds = scopeAll.seconds,
+            weeklyActiveDays = scope7.activeDays,
+            totalActiveDays = scopeAll.activeDays,
             currentStreakDays = streakDays,
-            favoriteGenres = favoriteGenres,
+            favoriteGenres = scopeAll.favoriteGenres,
             last7Days = last7Days,
-            topMovies = topMovies,
-            personaTitle = personaTitle,
-            personaSubtitle = personaSubtitle,
+            topMovies = scopeAll.topMovies,
+            personaTitle = scope7.personaTitle,
+            personaSubtitle = scope7.personaSubtitle,
+            scopes = mapOf(
+                WatchReportRange.DAYS_7 to scope7,
+                WatchReportRange.DAYS_30 to scope30,
+                WatchReportRange.ALL to scopeAll,
+            ),
         )
     }
 
@@ -243,23 +305,40 @@ internal object WatchStatsEngine {
         return streak
     }
 
-    private fun resolvePersona(weeklySeconds: Long, weeklyDays: Int, topGenre: String?): Pair<String, String> {
-        val hours = weeklySeconds / 3600f
+    private fun resolvePersona(
+        scopeSeconds: Long,
+        scopeDays: Int,
+        topGenre: String?,
+        rangeLabel: String = "近 7 天",
+    ): Pair<String, String> {
+        val hours = scopeSeconds / 3600f
         return when {
-            weeklySeconds < 60L -> "光影启程者" to "播放任意影片即可自动生成你的个人观影报告"
+            scopeSeconds < 60L -> "光影启程者" to "${rangeLabel}暂无观影记录，播放任意影片即可自动生成报告"
             topGenre != null && (topGenre.contains("科幻") || topGenre.contains("奇幻")) ->
-                "星际造梦家" to "本周偏爱「$topGenre」，在银幕里探索另一个宇宙"
+                "星际造梦家" to "${rangeLabel}偏爱「$topGenre」，在银幕里探索另一个宇宙"
             topGenre != null && (topGenre.contains("悬疑") || topGenre.contains("犯罪") || topGenre.contains("惊悚")) ->
-                "细节侦探" to "本周沉迷「$topGenre」，每一个伏笔都不放过"
+                "细节侦探" to "${rangeLabel}沉迷「$topGenre」，每一个伏笔都不放过"
             topGenre != null && (topGenre.contains("动漫") || topGenre.contains("动画") || topGenre.contains("番")) ->
-                "次元追番党" to "本周沉浸「$topGenre」，热血与治愈全都要"
+                "次元追番党" to "${rangeLabel}沉浸「$topGenre」，热血与治愈全都要"
             topGenre != null && (topGenre.contains("喜剧") || topGenre.contains("爱情")) ->
-                "轻松治愈派" to "本周偏爱「$topGenre」，好心情从一部好片开始"
-            hours >= 10f || weeklyDays >= 5 ->
-                "银幕常驻影迷" to "本周打卡 $weeklyDays 天，沉浸式追剧节奏拉满"
+                "轻松治愈派" to "${rangeLabel}偏爱「$topGenre」，好心情从一部好片开始"
+            hours >= 10f || scopeDays >= 5 ->
+                "银幕常驻影迷" to "${rangeLabel}活跃 $scopeDays 天，沉浸式追剧节奏拉满"
             else ->
-                "光影鉴赏家" to if (topGenre != null) "本周最偏爱「$topGenre」题材" else "保持自己的观影节奏，好片值得慢慢看"
+                "光影鉴赏家" to if (topGenre != null) "${rangeLabel}最偏爱「$topGenre」题材" else "保持自己的观影节奏，好片值得慢慢看"
         }
+    }
+
+    /** 将观看秒数拆分为「主数值 + 单位」，确保窄屏指标卡大字等宽排版永不截断。 */
+    fun splitDurationParts(seconds: Long): Pair<String, String> {
+        val safe = seconds.coerceAtLeast(0L)
+        if (safe in 1L..59L) return safe.toString() to "秒"
+        if (safe >= 3_600L) {
+            val hours = safe / 3600.0
+            val formatted = String.format(Locale.US, "%.1f", hours).removeSuffix(".0")
+            return formatted to "小时"
+        }
+        return (safe / 60L).toString() to "分钟"
     }
 
     fun formatDurationZh(seconds: Long): String {
@@ -433,13 +512,16 @@ internal class WatchStatsStore private constructor(context: Context) {
     }
 }
 
-/** 片库历史页顶部轻盈本周观影摘要卡片，一键展开完整个人观影报告。 */
+/** 片库历史页顶部紧凑观影摘要卡：带迷你 7 日柱状微图 Sparkline，一键展开完整多维度报告。 */
 @Composable
 internal fun WatchStatsSummaryCard(
     report: WatchReport,
     motion: ScrollGlassMotion,
     onOpenReport: () -> Unit,
 ) {
+    val weekScope = report.scopeFor(WatchReportRange.DAYS_7)
+    val accent = Theme.Colors.Accent
+    val track = Theme.Colors.Border.copy(alpha = if (Theme.isDark) 0.42f else 0.52f)
     ScrollGlassContainer(Modifier.fillMaxWidth(), motion = motion) {
         Row(
             Modifier.fillMaxWidth()
@@ -450,26 +532,53 @@ internal fun WatchStatsSummaryCard(
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 WallpaperText(
-                    "近 7 天观影 · ${WatchStatsEngine.formatDurationZh(report.weeklySeconds)}",
+                    "近 7 天观影 · ${WatchStatsEngine.formatDurationZh(weekScope.seconds)}",
                     style = Theme.Type.NumericLabel,
                     color = Theme.Colors.Text,
                     maxLines = 1,
                 )
-                val topGenre = report.favoriteGenres.firstOrNull()?.genre
+                val topGenre = weekScope.favoriteGenres.firstOrNull()?.genre
                 val sub = buildList {
-                    add("活跃 ${report.weeklyActiveDays} 天")
+                    add("活跃 ${weekScope.activeDays} 天")
                     if (report.currentStreakDays >= 2) add("连续 ${report.currentStreakDays} 天")
                     if (topGenre != null) add("偏爱 $topGenre")
                 }.joinToString(" · ")
                 WallpaperText(sub, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
             }
-            AppText("观影报告", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+            // 迷你 7 日观影柱状 Sparkline
+            val maxMin = (report.last7Days.maxOfOrNull { it.minutes } ?: 0L).coerceAtLeast(15L)
+            Canvas(Modifier.width(52.dp).height(26.dp)) {
+                val count = report.last7Days.size.coerceAtLeast(1)
+                val slotW = size.width / count
+                val barW = (slotW * 0.56f).coerceIn(3.dp.toPx(), 6.dp.toPx())
+                val radius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                report.last7Days.forEachIndexed { idx, point ->
+                    val left = slotW * idx + (slotW - barW) * 0.5f
+                    if (point.minutes > 0L) {
+                        val h = (size.height * (point.minutes.toFloat() / maxMin.toFloat())).coerceIn(4.dp.toPx(), size.height)
+                        drawRoundRect(
+                            color = if (idx == count - 1) accent else accent.copy(alpha = 0.65f),
+                            topLeft = Offset(left, size.height - h),
+                            size = Size(barW, h),
+                            cornerRadius = radius,
+                        )
+                    } else {
+                        val h = 3.dp.toPx()
+                        drawRoundRect(
+                            color = track,
+                            topLeft = Offset(left, size.height - h),
+                            size = Size(barW, h),
+                            cornerRadius = radius,
+                        )
+                    }
+                }
+            }
             AppIcon(Theme.IconPaths.Chevron, Modifier.size(16.dp), tint = Theme.Colors.Accent)
         }
     }
 }
 
-/** 完整个人观影报告液态玻璃弹窗：本周时长、天数、连续打卡、7 日趋势图与偏爱题材。 */
+/** 完整个人观影报告液态玻璃弹窗：支持近 7 天 / 近 30 天 / 近 90 天口径切换、分级数字排版与精美长图分享。 */
 @Composable
 internal fun WatchReportOverlay(
     visible: Boolean,
@@ -479,16 +588,23 @@ internal fun WatchReportOverlay(
     onDismiss: () -> Unit,
     onOpenMovieId: ((String) -> Unit)? = null,
     onClearStats: (() -> Unit)? = null,
+    onNotice: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(enabled = visible, onBack = onDismiss)
     var confirmClear by remember { mutableStateOf(false) }
+    var selectedRange by remember(visible) { mutableStateOf(WatchReportRange.DAYS_7) }
+    var sharingCard by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
         enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
         exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
     ) {
+        val activeScope = report.scopeFor(selectedRange)
+        val (durationNumber, durationUnit) = WatchStatsEngine.splitDurationParts(activeScope.seconds)
         val scrimInteraction = remember { MutableInteractionSource() }
         val cardInteraction = remember { MutableInteractionSource() }
         val shape = RoundedCornerShape(Theme.Appearance.PanelRadius)
@@ -514,7 +630,7 @@ internal fun WatchReportOverlay(
                 ) {
                     Column(
                         Modifier.fillMaxWidth()
-                            .heightIn(max = 620.dp)
+                            .heightIn(max = 640.dp)
                             .verticalScroll(rememberScrollState())
                             .padding(Theme.Space.XLarge),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
@@ -522,22 +638,49 @@ internal fun WatchReportOverlay(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 AppText("个人观影报告", style = Theme.Type.PageTitle)
-                                AppText(report.personaTitle, style = Theme.Type.Label, color = accent)
+                                AppText(activeScope.personaTitle, style = Theme.Type.Label, color = accent)
                             }
                             IconAction("关闭观影报告", Theme.IconPaths.Close, onDismiss)
                         }
-                        AppText(report.personaSubtitle, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                        // 口径明确分段切换：近 7 天 / 近 30 天 / 近 90 天
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.44f else 0.56f))
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            WatchReportRange.entries.forEach { range ->
+                                val active = selectedRange == range
+                                Box(
+                                    Modifier.weight(1f)
+                                        .heightIn(min = 38.dp)
+                                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                        .background(if (active) Theme.Colors.AccentSurface else Color.Transparent)
+                                        .hapticClickable(pressScale = false) { selectedRange = range },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    AppText(
+                                        range.label,
+                                        style = Theme.Type.Caption,
+                                        color = if (active) accent else Theme.Colors.Secondary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        AppText(activeScope.personaSubtitle, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
 
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                            StatMetricCard("近 7 天时长", WatchStatsEngine.formatDurationZh(report.weeklySeconds), Modifier.weight(1f))
-                            StatMetricCard("近 7 天活跃", "${report.weeklyActiveDays} 天", Modifier.weight(1f))
-                            StatMetricCard("连续观影", "${report.currentStreakDays} 天", Modifier.weight(1f))
+                            StatMetricCard("${selectedRange.label}时长", durationNumber, durationUnit, Modifier.weight(1f))
+                            StatMetricCard("${selectedRange.label}活跃", activeScope.activeDays.toString(), "天", Modifier.weight(1f))
+                            StatMetricCard("连续打卡", report.currentStreakDays.toString(), "天", Modifier.weight(1f))
                         }
 
                         Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 AppText("近 7 天观看趋势", style = Theme.Type.Label)
-                                AppText("累计 ${WatchStatsEngine.formatDurationZh(report.totalSeconds)}", style = Theme.Type.NumericCaption, color = Theme.Colors.Muted)
+                                AppText("近 90 天累计 ${WatchStatsEngine.formatDurationZh(report.totalSeconds)}", style = Theme.Type.NumericCaption, color = Theme.Colors.Muted)
                             }
                             val maxMinutes = (report.last7Days.maxOfOrNull { it.minutes } ?: 0L).coerceAtLeast(15L)
                             Column(
@@ -588,10 +731,10 @@ internal fun WatchReportOverlay(
                             }
                         }
 
-                        if (report.favoriteGenres.isNotEmpty()) {
+                        if (activeScope.favoriteGenres.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                                AppText("近 90 天偏爱类型", style = Theme.Type.Label)
-                                report.favoriteGenres.forEach { item ->
+                                AppText("${selectedRange.label}偏爱类型", style = Theme.Type.Label)
+                                activeScope.favoriteGenres.forEach { item ->
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                             AppText(item.genre, style = Theme.Type.Caption, color = Theme.Colors.Text)
@@ -618,12 +761,13 @@ internal fun WatchReportOverlay(
                             }
                         }
 
-                        if (report.topMovies.isNotEmpty()) {
+                        if (activeScope.topMovies.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                                AppText("近 90 天最常观看", style = Theme.Type.Label)
-                                report.topMovies.forEachIndexed { idx, item ->
+                                AppText("${selectedRange.label}最常观看", style = Theme.Type.Label)
+                                activeScope.topMovies.forEachIndexed { idx, item ->
                                     Row(
                                         Modifier.fillMaxWidth()
+                                            .heightIn(min = 44.dp)
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.30f else 0.44f))
                                             .then(
@@ -639,12 +783,46 @@ internal fun WatchReportOverlay(
                                         AppText("${idx + 1}", style = Theme.Type.NumericLabel, color = accent)
                                         AppText(item.title, style = Theme.Type.Caption, modifier = Modifier.weight(1f), maxLines = 1)
                                         AppText(WatchStatsEngine.formatDurationZh(item.seconds), style = Theme.Type.NumericMicro, color = Theme.Colors.Secondary)
+                                        if (onOpenMovieId != null) {
+                                            AppIcon(Theme.IconPaths.Chevron, Modifier.size(14.dp), tint = Theme.Colors.Muted)
+                                        }
                                     }
                                 }
                             }
                         }
-                        if (onClearStats != null && report.totalSeconds > 0L) {
-                            ActionButton("清空观影统计", { confirmClear = true }, Modifier.fillMaxWidth(), primary = false)
+                        if (report.totalSeconds > 0L) {
+                            val accentArgb = accent.toArgb()
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                                ActionButton(
+                                    label = if (sharingCard) "生成中…" else "分享观影长图",
+                                    onClick = {
+                                        if (sharingCard) return@ActionButton
+                                        sharingCard = true
+                                        scope.launch {
+                                            val ok = WatchReportCardRenderer.renderAndShare(
+                                                context = context,
+                                                report = report,
+                                                range = selectedRange,
+                                                accentArgb = accentArgb,
+                                            )
+                                            sharingCard = false
+                                            if (!ok) onNotice?.invoke("生成分享长图失败")
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    primary = true,
+                                    enabled = !sharingCard,
+                                )
+                                if (onClearStats != null) {
+                                    ActionButton(
+                                        label = "清空统计",
+                                        onClick = { confirmClear = true },
+                                        modifier = Modifier.weight(1f),
+                                        primary = false,
+                                        destructive = true,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -667,16 +845,198 @@ internal fun WatchReportOverlay(
 }
 
 @Composable
-private fun StatMetricCard(label: String, value: String, modifier: Modifier = Modifier) {
+private fun StatMetricCard(label: String, value: String, unit: String, modifier: Modifier = Modifier) {
     Column(
         modifier
             .clip(RoundedCornerShape(18.dp))
             .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.36f else 0.50f))
             .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.Medium),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        AppText(value, style = Theme.Type.NumericCaption, color = Theme.Colors.Accent, maxLines = 2)
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            AppText(value, style = Theme.Type.Title.copy(fontFeatureSettings = "tnum"), color = Theme.Colors.Accent, maxLines = 1)
+            AppText(unit, style = Theme.Type.Micro, color = Theme.Colors.Accent.copy(alpha = 0.85f), maxLines = 1, modifier = Modifier.padding(bottom = 2.dp))
+        }
         AppText(label, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1)
+    }
+}
+
+/** 原生 Canvas 高清观影报告长图渲染与系统分享（零三方库依赖）。 */
+internal object WatchReportCardRenderer {
+    suspend fun renderAndShare(
+        context: Context,
+        report: WatchReport,
+        range: WatchReportRange,
+        accentArgb: Int,
+    ): Boolean {
+        val file = withContext(Dispatchers.IO) {
+            runCatching {
+                val bmp = renderBitmap(report, range, accentArgb)
+                val dir = File(context.cacheDir, "shares").apply { mkdirs() }
+                val outFile = File(dir, "moying-watch-report.png")
+                FileOutputStream(outFile).use { stream ->
+                    bmp.compress(Bitmap.CompressFormat.PNG, 96, stream)
+                }
+                bmp.recycle()
+                outFile
+            }.getOrNull()
+        } ?: return false
+
+        return runCatching {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, "我的墨映观影报告 · ${report.scopeFor(range).personaTitle}")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(shareIntent, "分享个人观影报告").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
+    }
+
+    internal fun renderBitmap(report: WatchReport, range: WatchReportRange, accentArgb: Int): Bitmap {
+        val w = 1080
+        val h = 1520
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = AndroidCanvas(bmp)
+        val scope = report.scopeFor(range)
+
+        // 1. 曜石墨韵暗底 + 主题强调光晕
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, 0f, h.toFloat(), 0xFF0A0F1A.toInt(), 0xFF131B2E.toInt(), Shader.TileMode.CLAMP)
+        }
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
+
+        val glowColor = (0x44 shl 24) or (accentArgb and 0x00FFFFFF)
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(w * 0.82f, 220f, 560f, glowColor, 0x00000000, Shader.TileMode.CLAMP)
+        }
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), glowPaint)
+
+        val cardFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x26FFFFFF }
+        val cardStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            color = 0x38FFFFFF
+        }
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFF5F8FF.toInt()
+            textSize = 60f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentArgb
+            textSize = 36f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xB8DDE6F5.toInt()
+            textSize = 30f
+        }
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFF5F8FF.toInt()
+            textSize = 34f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x99C8D4E6.toInt()
+            textSize = 26f
+        }
+
+        // 2. 顶部影票标题区
+        canvas.drawText("MOYING · 个人观影报告", 72f, 118f, mutedPaint)
+        canvas.drawText(scope.personaTitle, 72f, 198f, titlePaint)
+        canvas.drawText("${range.label}统计口径", 72f, 250f, accentPaint)
+        canvas.drawText(scope.personaSubtitle.take(30), 72f, 300f, subPaint)
+
+        // 3. 三项核心分级大数字卡片
+        val (durNum, durUnit) = WatchStatsEngine.splitDurationParts(scope.seconds)
+        val metrics = listOf(
+            Triple(durNum, durUnit, "${range.label}观影"),
+            Triple(scope.activeDays.toString(), "天", "活跃天数"),
+            Triple(report.currentStreakDays.toString(), "天", "连续打卡"),
+        )
+        val cardW = (w - 144f - 48f) / 3f
+        val metricTop = 348f
+        val metricBottom = 516f
+        val bigNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentArgb
+            textSize = 56f
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+        }
+        val centerMutedPaint = Paint(mutedPaint).apply { textAlign = Paint.Align.CENTER }
+        metrics.forEachIndexed { idx, (num, unit, lbl) ->
+            val left = 72f + idx * (cardW + 24f)
+            val rect = RectF(left, metricTop, left + cardW, metricBottom)
+            canvas.drawRoundRect(rect, 32f, 32f, cardFill)
+            canvas.drawRoundRect(rect, 32f, 32f, cardStroke)
+            val cx = rect.centerX()
+            canvas.drawText("$num $unit", cx, metricTop + 88f, bigNumPaint)
+            canvas.drawText(lbl, cx, metricTop + 138f, centerMutedPaint)
+        }
+
+        // 4. 近 7 天趋势柱状图
+        val chartRect = RectF(72f, 558f, w - 72f, 860f)
+        canvas.drawRoundRect(chartRect, 36f, 36f, cardFill)
+        canvas.drawRoundRect(chartRect, 36f, 36f, cardStroke)
+        canvas.drawText("近 7 天观影趋势", 108f, 618f, labelPaint)
+        val barAreaLeft = 112f
+        val barAreaRight = w - 112f
+        val barBottom = 796f
+        val barMaxH = 140f
+        val maxMinutes = (report.last7Days.maxOfOrNull { it.minutes } ?: 0L).coerceAtLeast(15L)
+        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x2EFFFFFF }
+        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentArgb }
+        val slotW = (barAreaRight - barAreaLeft) / report.last7Days.size.coerceAtLeast(1)
+        val barW = 42f
+        report.last7Days.forEachIndexed { idx, point ->
+            val cx = barAreaLeft + slotW * idx + slotW * 0.5f
+            canvas.drawRoundRect(RectF(cx - barW * 0.5f, barBottom - barMaxH, cx + barW * 0.5f, barBottom), 14f, 14f, trackPaint)
+            if (point.minutes > 0L) {
+                val barH = (barMaxH * (point.minutes.toFloat() / maxMinutes.toFloat())).coerceIn(18f, barMaxH)
+                canvas.drawRoundRect(RectF(cx - barW * 0.5f, barBottom - barH, cx + barW * 0.5f, barBottom), 14f, 14f, barPaint)
+            }
+            canvas.drawText(point.shortLabel, cx, 836f, centerMutedPaint)
+        }
+
+        // 5. 偏爱类型 & 最常观看
+        var cursorY = 928f
+        if (scope.favoriteGenres.isNotEmpty()) {
+            canvas.drawText("${range.label}偏爱类型", 72f, cursorY, labelPaint)
+            cursorY += 46f
+            scope.favoriteGenres.take(3).forEach { g ->
+                canvas.drawText("${g.genre}  ·  ${WatchStatsEngine.formatDurationZh(g.seconds)} (${(g.share * 100).toInt()}%)", 72f, cursorY, subPaint)
+                cursorY += 18f
+                val trackRect = RectF(72f, cursorY, w - 72f, cursorY + 14f)
+                canvas.drawRoundRect(trackRect, 7f, 7f, trackPaint)
+                val fillW = (w - 144f) * g.share.coerceIn(0.06f, 1f)
+                canvas.drawRoundRect(RectF(72f, cursorY, 72f + fillW, cursorY + 14f), 7f, 7f, barPaint)
+                cursorY += 54f
+            }
+        }
+        if (scope.topMovies.isNotEmpty()) {
+            cursorY += 16f
+            canvas.drawText("${range.label}最常观看", 72f, cursorY, labelPaint)
+            cursorY += 48f
+            scope.topMovies.take(3).forEachIndexed { idx, m ->
+                canvas.drawText("${idx + 1}. ${m.title.take(22)}  ·  ${WatchStatsEngine.formatDurationZh(m.seconds)}", 72f, cursorY, subPaint)
+                cursorY += 52f
+            }
+        }
+
+        // 6. 底部品牌水印
+        canvas.drawText("墨映 · 液态玻璃旗舰影院", 72f, h - 68f, mutedPaint)
+        val rightMuted = Paint(mutedPaint).apply { textAlign = Paint.Align.RIGHT }
+        canvas.drawText("累计观影 ${WatchStatsEngine.formatDurationZh(report.totalSeconds)}", w - 72f, h - 68f, rightMuted)
+        return bmp
     }
 }

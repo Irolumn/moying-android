@@ -44,10 +44,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-private enum class SettingsTab(val label: String) {
+internal enum class SettingsTab(val label: String) {
     APPEARANCE("外观"),
     PLAYBACK("播放"),
-    NETWORK_STORAGE("网络与存储"),
+    SOURCES_NETWORK("片源"),
+    STORAGE_ABOUT("存储"),
 }
 
 private enum class SettingsSubpage(val title: String) {
@@ -56,9 +57,10 @@ private enum class SettingsSubpage(val title: String) {
     SKIN("滑块与图标"),
     GLASS("液态玻璃"),
     PROXY("网络加速"),
+    UPDATE_MIRRORS("高级下载源"),
 }
 
-/** 分栏式设置面板：顶部「外观｜播放｜网络与存储」固定胶囊导航 + 最多一层子页渐进披露，清晰易找。 */
+/** 4 大清晰分组设置面板：外观｜播放｜片源｜存储，独立保留各 Tab 滚动位并支持单层子页渐进披露。 */
 @Composable
 fun AppearancePanelContent(
     appearance: AppAppearanceState,
@@ -73,6 +75,7 @@ fun AppearancePanelContent(
     onRequestNotificationPermission: (() -> Unit)? = null,
     onClearNotInterested: (() -> Unit)? = null,
     notInterestedCount: Int = 0,
+    onOpenSources: (() -> Unit)? = null,
     ready: Boolean = true,
 ) {
     var activeTab by rememberSaveable { mutableStateOf(SettingsTab.APPEARANCE) }
@@ -80,6 +83,7 @@ fun AppearancePanelContent(
     var confirmReset by remember { mutableStateOf(false) }
     val appearanceScroll = rememberScrollState()
     val playbackScroll = rememberScrollState()
+    val networkScroll = rememberScrollState()
     val storageScroll = rememberScrollState()
     val reducedMotion = LocalReducedMotion.current
     // 将临时缓存统计与清理任务提升至整个设置面板生命周期，切换 Tab 时不会取消正在执行的清理或丢失释放提示。
@@ -90,7 +94,7 @@ fun AppearancePanelContent(
     var clearingCache by remember { mutableStateOf(false) }
     var clearNotice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(appContext, activeTab) {
-        if (activeTab == SettingsTab.NETWORK_STORAGE && !clearingCache) {
+        if (activeTab == SettingsTab.STORAGE_ABOUT && !clearingCache) {
             cacheUsage = withContext(Dispatchers.IO) { AppStorageCleaner.measure(appContext) }
         }
     }
@@ -166,6 +170,7 @@ fun AppearancePanelContent(
                 SettingsSubpage.BACKGROUND -> BackgroundSubpage(appearance, onChooseImage)
                 SettingsSubpage.SKIN -> SkinSubpage(appearance)
                 SettingsSubpage.PROXY -> ProxySettingsSubpage(proxyManager)
+                SettingsSubpage.UPDATE_MIRRORS -> updateController?.let { UpdateMirrorsSubpage(it) }
             }
             return@Column
         }
@@ -173,7 +178,6 @@ fun AppearancePanelContent(
         SettingsTabBar(
             selected = activeTab,
             onSelect = { activeTab = it },
-            reducedMotion = reducedMotion,
             modifier = Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
         )
 
@@ -200,7 +204,14 @@ fun AppearancePanelContent(
                     onClearNotInterested = onClearNotInterested,
                     notInterestedCount = notInterestedCount,
                 )
-                SettingsTab.NETWORK_STORAGE -> NetworkStorageTabBody(
+                SettingsTab.SOURCES_NETWORK -> SourcesNetworkTabBody(
+                    appearance = appearance,
+                    scrollState = networkScroll,
+                    proxyBadge = proxyManager.badgeLabel(),
+                    onOpenProxy = { subpage = SettingsSubpage.PROXY },
+                    onOpenSources = onOpenSources,
+                )
+                SettingsTab.STORAGE_ABOUT -> StorageAboutTabBody(
                     appearance = appearance,
                     scrollState = storageScroll,
                     cacheUsage = cacheUsage,
@@ -208,12 +219,11 @@ fun AppearancePanelContent(
                     clearNotice = clearNotice,
                     onClearCache = ::triggerClearCache,
                     onSelectCacheLimit = ::applyCacheLimitMb,
-                    proxyBadge = proxyManager.badgeLabel(),
-                    onOpenProxy = { subpage = SettingsSubpage.PROXY },
                     onExportBackup = onExportBackup,
                     onImportBackup = onImportBackup,
                     backupStatus = backupStatus,
                     updateController = updateController,
+                    onOpenUpdateMirrors = { subpage = SettingsSubpage.UPDATE_MIRRORS },
                 )
             }
         }
@@ -237,75 +247,16 @@ fun AppearancePanelContent(
 private fun SettingsTabBar(
     selected: SettingsTab,
     onSelect: (SettingsTab) -> Unit,
-    reducedMotion: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val feedback = LocalInteractionHaptics.current
-    val pill = RoundedCornerShape(Theme.Radius.Pill)
-    val trackHeight = 40.dp
-    val trackInset = 3.dp
-    BoxWithConstraints(
-        modifier.fillMaxWidth().height(48.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        val count = SettingsTab.entries.size
-        val segmentWidth = (maxWidth - trackInset * 2) / count
-        val thumbOffset by animateDpAsState(
-            targetValue = trackInset + segmentWidth * selected.ordinal,
-            animationSpec = if (reducedMotion) tween(0) else tween(180),
-            label = "settings-tab-thumb",
-        )
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(trackHeight)
-                .clip(pill)
-                .background(Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.30f else 0.24f)),
-        )
-        AmbientGlassSurface(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .offset(x = thumbOffset)
-                .width(segmentWidth)
-                .height(trackHeight - trackInset * 2),
-            shape = pill,
-            tint = Theme.Colors.AccentSurface,
-            lightResponse = false,
-            style = CatalogGlassStyle.OSHIN_CONTROL,
-        ) {
-            Box(Modifier.fillMaxSize().background(Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.22f else 0.26f)))
-        }
-        Row(Modifier.fillMaxSize().padding(horizontal = trackInset).selectableGroup()) {
-            SettingsTab.entries.forEach { tab ->
-                val active = tab == selected
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(pill)
-                        .selectable(
-                            selected = active,
-                            role = Role.Tab,
-                            interactionSource = null,
-                            indication = null,
-                        ) {
-                            if (!active) {
-                                feedback.detent()
-                                onSelect(tab)
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AppText(
-                        tab.label,
-                        style = Theme.Type.Label,
-                        color = if (active) Theme.Colors.Accent else Theme.Colors.Secondary,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
+    MoyingSegmentedControl(
+        options = SettingsTab.entries,
+        selected = selected,
+        labelOf = { it.label },
+        onSelect = onSelect,
+        modifier = modifier,
+        role = Role.Tab,
+    )
 }
 
 @Composable
@@ -512,25 +463,27 @@ private fun PlaybackTabBody(
 }
 
 @Composable
-private fun NetworkStorageTabBody(
+private fun SourcesNetworkTabBody(
     appearance: AppAppearanceState,
     scrollState: androidx.compose.foundation.ScrollState,
-    cacheUsage: AppCacheUsage?,
-    clearingCache: Boolean,
-    clearNotice: String?,
-    onClearCache: () -> Unit,
-    onSelectCacheLimit: (Int) -> Unit,
     proxyBadge: String,
     onOpenProxy: () -> Unit,
-    onExportBackup: (() -> Unit)? = null,
-    onImportBackup: (() -> Unit)? = null,
-    backupStatus: String? = null,
-    updateController: AppUpdateController? = null,
+    onOpenSources: (() -> Unit)? = null,
 ) {
     Column(
         Modifier.fillMaxWidth().verticalScroll(scrollState).padding(Theme.Space.Large),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
     ) {
+        if (onOpenSources != null) {
+            AppearanceSection("片源管理") {
+                SettingsNavigationRow(
+                    title = "订阅片源与可用性管理",
+                    subtitle = "导入 TVBox 多仓订阅、切换站源、测速筛源或直链秒播",
+                    value = "打开片源",
+                    onClick = onOpenSources,
+                )
+            }
+        }
         AppearanceSection("网络加速") {
             SettingsNavigationRow(
                 title = "网络加速（Hosts / Clash）",
@@ -539,6 +492,53 @@ private fun NetworkStorageTabBody(
                 onClick = onOpenProxy,
             )
         }
+        AppearanceSection("在线播放预缓") {
+            MoyingSwitch(
+                label = "仅 Wi-Fi 预缓存",
+                subtitle = "移动数据下仅按当前播放进度缓存",
+                checked = appearance.wifiOnlyPrecache,
+                onCheckedChange = appearance::setWifiOnlyPrecache,
+            )
+            SettingsDivider()
+            MoyingSwitch(
+                label = "多路并行缓冲",
+                subtitle = "Wi-Fi 播放时 6 路并发预缓冲，减少卡顿与拖进度等待",
+                checked = appearance.multiStreamBuffer,
+                onCheckedChange = appearance::setMultiStreamBuffer,
+            )
+            SettingsDivider()
+            MoyingSwitch(
+                label = "下一集预取",
+                subtitle = "Wi-Fi 且当前集缓冲充足时提前准备下一集",
+                checked = appearance.nextEpisodePrefetch,
+                onCheckedChange = appearance::setNextEpisodePrefetch,
+            )
+        }
+        AppearanceSection("离线下载并发") {
+            DownloadConcurrencySelector(appearance.downloadConcurrency, appearance::setDownloadConcurrency)
+        }
+    }
+}
+
+@Composable
+private fun StorageAboutTabBody(
+    appearance: AppAppearanceState,
+    scrollState: androidx.compose.foundation.ScrollState,
+    cacheUsage: AppCacheUsage?,
+    clearingCache: Boolean,
+    clearNotice: String?,
+    onClearCache: () -> Unit,
+    onSelectCacheLimit: (Int) -> Unit,
+    onExportBackup: (() -> Unit)? = null,
+    onImportBackup: (() -> Unit)? = null,
+    backupStatus: String? = null,
+    updateController: AppUpdateController? = null,
+    onOpenUpdateMirrors: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(scrollState).padding(Theme.Space.Large),
+        verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+    ) {
         AppearanceSection("存储与缓存") {
             val usage = cacheUsage
             val limitMb = appearance.cacheLimitMb
@@ -650,43 +650,18 @@ private fun NetworkStorageTabBody(
                 onCommitLimitMb = onSelectCacheLimit,
             )
         }
-        AppearanceSection("在线播放") {
-            MoyingSwitch(
-                label = "仅 Wi-Fi 预缓存",
-                subtitle = "移动数据下仅按当前播放进度缓存",
-                checked = appearance.wifiOnlyPrecache,
-                onCheckedChange = appearance::setWifiOnlyPrecache,
-            )
-            SettingsDivider()
-            MoyingSwitch(
-                label = "多路并行缓冲",
-                subtitle = "Wi-Fi 播放时 6 路并发预缓冲，减少卡顿与拖进度等待",
-                checked = appearance.multiStreamBuffer,
-                onCheckedChange = appearance::setMultiStreamBuffer,
-            )
-            SettingsDivider()
-            MoyingSwitch(
-                label = "下一集预取",
-                subtitle = "Wi-Fi 且当前集缓冲充足时提前准备下一集",
-                checked = appearance.nextEpisodePrefetch,
-                onCheckedChange = appearance::setNextEpisodePrefetch,
-            )
-        }
-        AppearanceSection("离线下载") {
-            DownloadConcurrencySelector(appearance.downloadConcurrency, appearance::setDownloadConcurrency)
-        }
         if (onExportBackup != null && onImportBackup != null) {
             AppearanceSection("数据备份与迁移") {
                 SettingsNavigationRow(
                     title = "导出完整备份",
-                    subtitle = "包含片源、观看历史、收藏与片单、书签、统计、弹幕、代理与外观播放设置",
+                    subtitle = "覆盖全部 10 项：片源、历史、收藏与自定义片单、精彩书签、观影统计、片头设置、弹幕、网络代理、外观与播控（相册自定义壁纸需在新机重选）",
                     value = "JSON",
                     onClick = onExportBackup,
                 )
                 SettingsDivider()
                 SettingsNavigationRow(
                     title = "从备份文件恢复",
-                    subtitle = "导入先前导出的 JSON，支持换机与重装一键还原",
+                    subtitle = "导入先前导出的 JSON，支持换机与重装一键还原（不影响离线剧集文件）",
                     value = null,
                     onClick = onImportBackup,
                 )
@@ -702,7 +677,27 @@ private fun NetworkStorageTabBody(
             }
         }
         if (updateController != null) {
-            AppUpdateSettingsSection(updateController)
+            AppUpdateSettingsSection(
+                controller = updateController,
+                onOpenAdvancedMirrors = onOpenUpdateMirrors,
+            )
+        }
+        AppearanceSection("关于墨映") {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+                verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny),
+            ) {
+                val ver = updateController?.let { "v${it.currentVersionName} (${it.currentVersionCode})" } ?: "墨映 3.0"
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    AppText("墨映 · Moying", style = Theme.Type.Body)
+                    AppText(ver, style = Theme.Type.NumericCaption, color = Theme.Colors.Secondary)
+                }
+                AppText(
+                    "无广告、零遥测的本地优先液态玻璃影院播放器，所有片源与观影数据仅保存在本机。",
+                    style = Theme.Type.Caption,
+                    color = Theme.Colors.Muted,
+                )
+            }
         }
     }
 }

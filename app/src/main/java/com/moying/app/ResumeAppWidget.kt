@@ -13,12 +13,16 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
+import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
+import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -28,90 +32,126 @@ internal data class ResumeWidgetState(
     val movieId: String,
     val title: String,
     val subtitle: String,
+    val compactTag: String,
     val progressPercent: Int,
     val posterUrl: String,
     val hasHistory: Boolean,
 )
 
+/** 判断桌面小组件在给定高度下是否切换为 4×2 多剧封面墙模式。 */
+internal fun resolveWidgetUsesExpandedLayout(minHeightDp: Int, recentCount: Int): Boolean =
+    minHeightDp >= 118 && recentCount >= 2
+
+/** 桌面小组件统一完播/续播文案生成：准确区分「本集已看完·续播下集」与「全剧已看完」。 */
+internal fun formatWidgetResumeSubtitle(
+    episode: Int,
+    episodeCount: Int,
+    positionMillis: Long,
+    durationMillis: Long,
+    display: HistoryDisplayState,
+): Pair<String, String> {
+    val epLabel = if (episodeCount > 1) "第 $episode 集" else "正片"
+    val fullSubtitle = buildString {
+        append(epLabel)
+        when {
+            display.seriesFinished -> append(" · 已看完")
+            display.episodeFinished && episodeCount > episode -> append("已看完 · 续播第 ${episode + 1} 集")
+            display.episodeFinished -> append(" · 本集已看完")
+            positionMillis > 0L -> {
+                append(" · 已看 ")
+                append(formatTime(positionMillis))
+                if (durationMillis > positionMillis) {
+                    append(" / ")
+                    append(formatTime(durationMillis))
+                }
+            }
+            else -> append(" · 点击继续播放")
+        }
+    }
+    val pct = (display.visualProgress * 100f).roundToInt().coerceIn(0, 100)
+    val shortTag = when {
+        display.seriesFinished -> "已看完"
+        display.episodeFinished && episodeCount > episode -> "续播第${episode + 1}集"
+        display.episodeFinished -> "本集已完"
+        episodeCount > 1 -> "第${episode}集 · ${pct}%"
+        else -> "已看 ${pct}%"
+    }
+    return fullSubtitle to shortTag
+}
+
 /**
- * 原生轻量桌面小组件（零 Jetpack Glance 依赖，包体增量 < 15 KB）：
- * 直接读取持久化最近观看记录 + 增量进度，在桌面展示封面、标题与续播进度条，点击直达续播。
+ * 原生轻量响应式桌面小组件（零 Jetpack Glance 依赖，包体增量极小）：
+ * - 4×1 紧凑条：单部最近观看封面 + 进度条 + 36dp 显性播放圆钮，杜绝低高度裁切；
+ * - 4×2 封面墙：展示最近 3 部在追剧横向封面墙，各自独立点击直达续播；
+ * - Android 12+ 自动适配 Material You 系统动态取色，Android 8–11 自动响应日夜模式。
  */
 internal object ResumeWidgetStateReader {
-    fun readLatest(context: Context): ResumeWidgetState {
+    fun readLatest(context: Context): ResumeWidgetState =
+        readRecent(context, maxCount = 1).firstOrNull() ?: emptyState()
+
+    fun readRecent(context: Context, maxCount: Int = 3): List<ResumeWidgetState> {
         val app = context.applicationContext
         val prefs = app.getSharedPreferences("moying_tvbox_v1", Context.MODE_PRIVATE)
         val progressPrefs = app.getSharedPreferences(PROGRESS_STORE, Context.MODE_PRIVATE)
-        val historyArr = runCatching { JSONArray(prefs.getString("history", "[]")) }.getOrNull()
-        val head = historyArr?.optJSONObject(0) ?: return emptyState()
-        val movieId = head.optString("movieId").trim()
-        if (movieId.isEmpty()) return emptyState()
-
-        var episode = head.optInt("episode", Playback.FirstEpisode)
-        var position = head.optLong("position", 0L)
-        var duration = head.optLong("duration", 0L)
-        val watchedAt = head.optLong("watchedAt", 0L)
-        if (progressPrefs.getString("movieId", null) == movieId &&
-            progressPrefs.getLong("base", -1L) == watchedAt
-        ) {
-            episode = progressPrefs.getInt("episode", episode)
-            position = progressPrefs.getLong("position", position)
-            duration = progressPrefs.getLong("duration", duration)
-        }
-
+        val historyArr = runCatching { JSONArray(prefs.getString("history", "[]")) }.getOrNull() ?: return emptyList()
         val watchedArr = runCatching { JSONArray(prefs.getString("watchedMovies", "[]")) }.getOrNull()
-        var title = ""
-        var poster = ""
-        var episodeCount = 1
+        val movieMap = LinkedHashMap<String, JSONObject>()
         if (watchedArr != null) {
             for (i in 0 until watchedArr.length()) {
                 val row = watchedArr.optJSONObject(i) ?: continue
-                if (row.optString("id") == movieId) {
-                    title = row.optString("title").trim()
-                    poster = row.optString("poster").trim()
-                    episodeCount = row.optJSONArray("episodes")?.length()?.coerceAtLeast(1) ?: 1
-                    break
-                }
+                val id = row.optString("id").trim()
+                if (id.isNotEmpty()) movieMap[id] = row
             }
         }
-        if (title.isBlank()) return emptyState()
+        val progressMovieId = progressPrefs.getString("movieId", null)
+        val progressBase = progressPrefs.getLong("base", -1L)
 
-        val epLabel = if (episodeCount > 1) "第 $episode 集" else "正片"
-        val display = resolveHistoryDisplayState(
-            WatchHistory(movieId, episode, position, duration, watchedAt),
-            episodeCount,
-        )
-        val pct = (display.visualProgress * 100f).roundToInt().coerceIn(0, 100)
-        val subtitle = buildString {
-            append(epLabel)
-            when {
-                display.seriesFinished -> append(" · 已看完")
-                display.episodeFinished -> append(" · 本集已看完")
-                position > 0L -> {
-                    append(" · 已看 ")
-                    append(formatTime(position))
-                    if (duration > position) {
-                        append(" / ")
-                        append(formatTime(duration))
-                    }
-                }
-                else -> append(" · 点击继续播放")
+        val results = mutableListOf<ResumeWidgetState>()
+        val seen = hashSetOf<String>()
+        for (i in 0 until historyArr.length()) {
+            if (results.size >= maxCount) break
+            val head = historyArr.optJSONObject(i) ?: continue
+            val movieId = head.optString("movieId").trim()
+            if (movieId.isEmpty() || !seen.add(movieId)) continue
+            val movieRow = movieMap[movieId] ?: continue
+            val title = movieRow.optString("title").trim()
+            if (title.isBlank()) continue
+            val poster = movieRow.optString("poster").trim()
+            val episodeCount = movieRow.optJSONArray("episodes")?.length()?.coerceAtLeast(1) ?: 1
+
+            var episode = head.optInt("episode", Playback.FirstEpisode)
+            var position = head.optLong("position", 0L)
+            var duration = head.optLong("duration", 0L)
+            val watchedAt = head.optLong("watchedAt", 0L)
+            if (progressMovieId == movieId && progressBase == watchedAt) {
+                episode = progressPrefs.getInt("episode", episode)
+                position = progressPrefs.getLong("position", position)
+                duration = progressPrefs.getLong("duration", duration)
             }
+            val display = resolveHistoryDisplayState(
+                WatchHistory(movieId, episode, position, duration, watchedAt),
+                episodeCount,
+            )
+            val pct = (display.visualProgress * 100f).roundToInt().coerceIn(0, 100)
+            val (subtitle, shortTag) = formatWidgetResumeSubtitle(episode, episodeCount, position, duration, display)
+            results += ResumeWidgetState(
+                movieId = movieId,
+                title = title,
+                subtitle = subtitle,
+                compactTag = shortTag,
+                progressPercent = pct,
+                posterUrl = poster,
+                hasHistory = true,
+            )
         }
-        return ResumeWidgetState(
-            movieId = movieId,
-            title = title,
-            subtitle = subtitle,
-            progressPercent = pct,
-            posterUrl = poster,
-            hasHistory = true,
-        )
+        return results
     }
 
-    private fun emptyState() = ResumeWidgetState(
+    internal fun emptyState() = ResumeWidgetState(
         movieId = "",
         title = "墨映 · 最近观看",
         subtitle = "打开墨映观看影片后，这里将显示续播进度",
+        compactTag = "待观看",
         progressPercent = 0,
         posterUrl = "",
         hasHistory = false,
@@ -148,8 +188,31 @@ internal object ResumeWidgetUpdater {
     }
 
     internal fun pushUpdate(context: Context, manager: AppWidgetManager, widgetIds: IntArray) {
-        val state = ResumeWidgetStateReader.readLatest(context)
-        val posterBitmap = loadThumbnailBitmap(context, state.posterUrl)
+        val recent = ResumeWidgetStateReader.readRecent(context, maxCount = 3)
+        val primary = recent.firstOrNull() ?: ResumeWidgetStateReader.emptyState()
+        val bitmaps = recent.map { loadThumbnailBitmap(context, it.posterUrl) }
+        val compactViews = buildCompactViews(context, primary, bitmaps.firstOrNull())
+        val expandedViews = if (recent.size >= 2) buildExpandedViews(context, recent, bitmaps) else compactViews
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val responsive = RemoteViews(
+                mapOf(
+                    SizeF(250f, 68f) to compactViews,
+                    SizeF(250f, 124f) to expandedViews,
+                ),
+            )
+            manager.updateAppWidget(widgetIds, responsive)
+        } else {
+            widgetIds.forEach { widgetId ->
+                val minHeightDp = manager.getAppWidgetOptions(widgetId)
+                    ?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
+                val selected = if (resolveWidgetUsesExpandedLayout(minHeightDp, recent.size)) expandedViews else compactViews
+                manager.updateAppWidget(widgetId, selected)
+            }
+        }
+    }
+
+    private fun buildCompactViews(context: Context, state: ResumeWidgetState, posterBitmap: Bitmap?): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_resume)
         views.setTextViewText(R.id.widget_title, state.title)
         views.setTextViewText(R.id.widget_subtitle, state.subtitle)
@@ -159,25 +222,60 @@ internal object ResumeWidgetUpdater {
         views.setViewVisibility(R.id.widget_play_badge, if (state.hasHistory) View.VISIBLE else View.GONE)
         if (posterBitmap != null) {
             views.setImageViewBitmap(R.id.widget_poster, posterBitmap)
-            views.setViewVisibility(R.id.widget_poster, View.VISIBLE)
         } else {
             views.setImageViewResource(R.id.widget_poster, R.mipmap.ic_launcher_round)
-            views.setViewVisibility(R.id.widget_poster, View.VISIBLE)
         }
+        views.setOnClickPendingIntent(R.id.widget_root, createMoviePendingIntent(context, state.movieId, state.hasHistory, 4201))
+        return views
+    }
+
+    private fun buildExpandedViews(
+        context: Context,
+        recent: List<ResumeWidgetState>,
+        bitmaps: List<Bitmap?>,
+    ): RemoteViews {
+        val views = RemoteViews(context.packageName, R.layout.widget_resume_expanded)
+        views.setOnClickPendingIntent(R.id.widget_expanded_header, createMoviePendingIntent(context, "", false, 4200))
+        val slotIds = intArrayOf(R.id.widget_slot_0, R.id.widget_slot_1, R.id.widget_slot_2)
+        val posterIds = intArrayOf(R.id.widget_slot_poster_0, R.id.widget_slot_poster_1, R.id.widget_slot_poster_2)
+        val titleIds = intArrayOf(R.id.widget_slot_title_0, R.id.widget_slot_title_1, R.id.widget_slot_title_2)
+        val subIds = intArrayOf(R.id.widget_slot_sub_0, R.id.widget_slot_sub_1, R.id.widget_slot_sub_2)
+        val progressIds = intArrayOf(R.id.widget_slot_progress_0, R.id.widget_slot_progress_1, R.id.widget_slot_progress_2)
+
+        for (i in 0 until 3) {
+            val item = recent.getOrNull(i)
+            if (item == null) {
+                views.setViewVisibility(slotIds[i], View.INVISIBLE)
+                continue
+            }
+            views.setViewVisibility(slotIds[i], View.VISIBLE)
+            views.setTextViewText(titleIds[i], item.title)
+            views.setTextViewText(subIds[i], item.compactTag)
+            views.setProgressBar(progressIds[i], 100, item.progressPercent, false)
+            val bmp = bitmaps.getOrNull(i)
+            if (bmp != null) {
+                views.setImageViewBitmap(posterIds[i], bmp)
+            } else {
+                views.setImageViewResource(posterIds[i], R.mipmap.ic_launcher_round)
+            }
+            views.setOnClickPendingIntent(slotIds[i], createMoviePendingIntent(context, item.movieId, true, 4210 + i))
+        }
+        return views
+    }
+
+    private fun createMoviePendingIntent(context: Context, movieId: String, hasHistory: Boolean, requestCode: Int): PendingIntent {
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            if (state.hasHistory) {
-                putExtra(ExtraOpenMovieId, state.movieId)
+            if (hasHistory && movieId.isNotBlank()) {
+                putExtra(ExtraOpenMovieId, movieId)
                 putExtra(ExtraOpenMovieAutoPlay, true)
             }
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val pending = PendingIntent.getActivity(context, 4201, launchIntent, flags)
-        views.setOnClickPendingIntent(R.id.widget_root, pending)
-        manager.updateAppWidget(widgetIds, views)
+        return PendingIntent.getActivity(context, requestCode, launchIntent, flags)
     }
 
-    /** 严控 RemoteViews Bitmap 尺寸（<= 160x220）以防触发系统跨进程内存上限。 */
+    /** 严控 RemoteViews Bitmap 尺寸（<= 132x184）以防触发系统跨进程内存上限。 */
     private fun loadThumbnailBitmap(context: Context, url: String): Bitmap? {
         if (url.isBlank()) return null
         val bytes: ByteArray? = when {
@@ -246,5 +344,21 @@ class ResumeAppWidgetProvider : AppWidgetProvider() {
                 pending.finish()
             }
         }, "Moying-WidgetUpdate").start()
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle?,
+    ) {
+        val pending = goAsync()
+        Thread({
+            try {
+                ResumeWidgetUpdater.pushUpdate(context.applicationContext, appWidgetManager, intArrayOf(appWidgetId))
+            } finally {
+                pending.finish()
+            }
+        }, "Moying-WidgetResize").start()
     }
 }
