@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,6 +24,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -730,6 +732,10 @@ internal object MoyingProxySelector : ProxySelector() {
         listeners.addIfAbsent(listener)
     }
 
+    fun removeRouteChangeListener(listener: () -> Unit) {
+        listeners.remove(listener)
+    }
+
     fun updateRoute(proxy: Proxy, scope: ProxyScope) {
         activeProxy = proxy
         activeScope = scope
@@ -744,7 +750,13 @@ internal object MoyingProxySelector : ProxySelector() {
 
     override fun select(uri: URI?): List<Proxy> {
         val current = activeProxy
-        if (current == Proxy.NO_PROXY || uri == null) return listOf(Proxy.NO_PROXY)
+        if (uri == null) return listOf(Proxy.NO_PROXY)
+        if (current == Proxy.NO_PROXY) {
+            return runCatching { originalSystemSelector?.select(uri) }
+                .getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+                ?: listOf(Proxy.NO_PROXY)
+        }
         val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
         if (scheme != "http" && scheme != "https" && scheme != "socket") return listOf(Proxy.NO_PROXY)
         if (ClashConfigBuilder.shouldBypass(uri.host, activeScope)) return listOf(Proxy.NO_PROXY)
@@ -784,6 +796,8 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     private val operationMutex = Mutex()
     private val operationGeneration = AtomicLong(0L)
     @Volatile private var activeOperationJob: Job? = null
+    @Volatile private var initialStartupGate: CompletableDeferred<Unit> =
+        CompletableDeferred<Unit>().apply { complete(Unit) }
 
     private val processLock = Any()
     @Volatile private var coreProcess: Process? = null
@@ -820,8 +834,50 @@ internal class ProxyAcceleratorManager private constructor(private val appContex
     fun restoreIfEnabled() {
         val current = ProxyPreferences.read(appContext)
         config = current
-        if (current.enabled) {
-            enqueueOperation { gen -> startInternal(current, forceRefreshSub = false, gen = gen) }
+        if (!current.enabled) return
+        // 同步预热零阻塞路由（Hosts/DoH 缓存与外部代理），消除首屏请求抢跑裸连报错。
+        when (current.mode) {
+            ProxyMode.EXTERNAL_HTTP, ProxyMode.EXTERNAL_SOCKS -> {
+                if (current.externalHost.isNotBlank() && current.externalPort in 1..65535) {
+                    applyActiveRoute(current, 0)
+                }
+            }
+            ProxyMode.HOSTS_DOH -> {
+                val subUrl = current.hostsSubscriptionUrl.trim()
+                val cachedRemote = if (subUrl.isNotEmpty()) {
+                    val cacheKey = ClashConfigBuilder.subscriptionCacheKey(subUrl)
+                    val cachedFile = File(hostsDir, "remote-$cacheKey.hosts")
+                    if (cachedFile.isFile && cachedFile.length() > 0L) {
+                        runCatching { cachedFile.readText(Charsets.UTF_8) }.getOrDefault("")
+                    } else ""
+                } else ""
+                if (current.dohEnabled || current.customHostsText.isNotBlank() || cachedRemote.isNotBlank()) {
+                    MoyingHostsDns.configure(
+                        enabled = true,
+                        useDoh = current.dohEnabled,
+                        customHostsRaw = current.customHostsText,
+                        remoteHostsRaw = cachedRemote,
+                    )
+                }
+            }
+            ProxyMode.BUILTIN_CLASH -> Unit
+        }
+        val gate = CompletableDeferred<Unit>()
+        initialStartupGate = gate
+        enqueueOperation { gen ->
+            try {
+                startInternal(current, forceRefreshSub = false, gen = gen)
+            } finally {
+                gate.complete(Unit)
+            }
+        }
+    }
+
+    /** 冷启动首屏请求等待异步网络加速就绪（有界上限，不阻塞未开启加速或已就绪场景）。 */
+    suspend fun awaitInitialStartup(maxWaitMillis: Long = 3_800L) {
+        val gate = initialStartupGate
+        if (!gate.isCompleted) {
+            withTimeoutOrNull(maxWaitMillis) { gate.await() }
         }
     }
 

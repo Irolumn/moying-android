@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 /** 由 Main 常驻持有；页面离开 Composition 时仍保留片单、分页和滚动位置。 */
 @Stable
@@ -491,18 +492,55 @@ class HomeState internal constructor(
     }
 }
 
+/** 判断是否属于冷启动网络抖动/超时/断连等可瞬时重试的 IO 异常。 */
+internal fun isTransientLoadError(error: Throwable): Boolean =
+    error is IOException || error.cause is IOException
+
+/** 首屏冷启动瞬时网络异常自动静默重试一次，避免用户每次冷启动都要手动点「点击重试」。 */
+internal suspend fun <T> runWithTransientRetry(
+    allowRetry: Boolean,
+    retryDelayMillis: Long = 550L,
+    block: suspend () -> T,
+): T {
+    try {
+        return block()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (firstError: Exception) {
+        if (!allowRetry || !isTransientLoadError(firstError)) throw firstError
+        delay(retryDelayMillis)
+        return block()
+    }
+}
+
 /** 加载工作也常驻 Main；回到首页时已完成的页不会再请求，更不会清空首屏。 */
 @Composable
 fun rememberHomeState(repository: MovieRepository): HomeState {
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val appContext = LocalContext.current.applicationContext
+    val proxyManager = remember(appContext) { ProxyAcceleratorManager.get(appContext) }
     val tvBox = repository as? TvBoxMovieRepository
     val state = remember(repository, gridState, scope, appContext) {
         val directory = if (tvBox == null) {
             SourceCatalog(repository.categories.map { CatalogChannel(it, it) })
         } else SourceCatalog.Recommendation
         HomeState(tvBox?.selectedSourceId.orEmpty(), directory.channels.first().id, directory, gridState, scope, appContext)
+    }
+    var routeRevision by remember { mutableIntStateOf(0) }
+    DisposableEffect(scope) {
+        val onRouteChanged: () -> Unit = { scope.launch { routeRevision++ } }
+        MoyingProxySelector.addRouteChangeListener(onRouteChanged)
+        MoyingHostsDns.addChangeListener(onRouteChanged)
+        onDispose {
+            MoyingProxySelector.removeRouteChangeListener(onRouteChanged)
+            MoyingHostsDns.removeChangeListener(onRouteChanged)
+        }
+    }
+    LaunchedEffect(routeRevision) {
+        if (routeRevision > 0 && state.movies.isEmpty() && state.loadError != null && !state.loading) {
+            state.retryLoad()
+        }
     }
     val sourceRevision = tvBox?.sourceRevision ?: 0
     LaunchedEffect(sourceRevision) { state.sourceChanged(sourceRevision, tvBox?.selectedSourceId.orEmpty()) }
@@ -512,7 +550,9 @@ fun rememberHomeState(repository: MovieRepository): HomeState {
     LaunchedEffect(sourceId, revision, discoveryReady, state.catalogRetry) {
         if (!discoveryReady) return@LaunchedEffect
         try {
-            val directory = if (tvBox == null) state.catalog else SourceRequests.run { tvBox.getSourceCatalog(sourceId) }
+            val directory = if (tvBox == null) state.catalog else runWithTransientRetry(allowRetry = true) {
+                SourceRequests.run { tvBox.getSourceCatalog(sourceId) }
+            }
             if (state.sourceId == sourceId && state.catalogKey.revision == revision) state.acceptCatalog(directory)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -531,9 +571,15 @@ fun rememberHomeState(repository: MovieRepository): HomeState {
         state.loadError = null
         try {
             if (key.query.isNotEmpty()) delay(Theme.Motion.SearchDebounceMillis)
-            val chunk = SourceRequests.run {
-                if (tvBox == null) repository.getMovies(requestedPage, key.category, key.query)
-                else tvBox.getCatalogMovies(key.sourceId, requestedPage, key.category, key.query, key.filters, refresh)
+            if (requestedPage == Catalog.FirstPage && !refresh) {
+                proxyManager.awaitInitialStartup()
+            }
+            val allowTransientRetry = requestedPage == Catalog.FirstPage && state.movies.isEmpty() && !refresh
+            val chunk = runWithTransientRetry(allowRetry = allowTransientRetry) {
+                SourceRequests.run {
+                    if (tvBox == null) repository.getMovies(requestedPage, key.category, key.query)
+                    else tvBox.getCatalogMovies(key.sourceId, requestedPage, key.category, key.query, key.filters, refresh)
+                }
             }
             if (state.catalogKey == key) state.accept(chunk, requestedPage)
         } catch (cancelled: CancellationException) {

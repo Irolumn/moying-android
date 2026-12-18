@@ -316,10 +316,20 @@ internal fun HomeScreen(
                     CatalogBrowseHeader(state, Modifier.padding(top = Theme.Space.Large))
                 }
                 val showRecommendations = state.catalogKey.isRecommendation
-                val spotlight = if (cinemaHome && showRecommendations)
-                    displayedMovies.asSequence()
+                val spotlight = if (cinemaHome && showRecommendations) {
+                    val learnedPreference = recent.map { it.first } + (tvBox?.favorites.orEmpty())
+                    val prefersVariety = learnedPreference.any { it.isDailyChatterCategory() }
+                    val prefersHkTw = learnedPreference.any { it.isHkTwDramaOrVariety() }
+                    val spotlightCandidates = displayedMovies.asSequence()
                         .filter { !feedbackSnapshot.isDismissed(it) && (it.poster.isNotBlank() || it.backdrop.isNotBlank()) }
-                        .distinctBy { it.id }.take(5).toList() else emptyList()
+                        .distinctBy { it.id }
+                        .toList()
+                    val (preferredSpotlight, fallbackSpotlight) = spotlightCandidates.partition { film ->
+                        (prefersVariety || !film.isDailyChatterCategory()) &&
+                            (prefersHkTw || !film.isHkTwDramaOrVariety())
+                    }
+                    (preferredSpotlight + fallbackSpotlight).take(5)
+                } else emptyList()
                 val showRecentRow = recent.isNotEmpty() && showRecommendations && panels.active != HomePanel.SEARCH
                 if (sideBySideHero && spotlight.isNotEmpty() && showRecentRow) {
                     // 宽屏影院首页：将聚光灯与续播卡同排 1.6 : 1 并列，多剧续播支持右侧直接横滑切换。

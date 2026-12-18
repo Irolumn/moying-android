@@ -181,6 +181,10 @@ internal object MoyingHostsDns : Dns {
         changeListeners.addIfAbsent(listener)
     }
 
+    fun removeChangeListener(listener: () -> Unit) {
+        changeListeners.remove(listener)
+    }
+
     fun configure(
         enabled: Boolean,
         useDoh: Boolean,

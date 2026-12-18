@@ -62,21 +62,27 @@ internal class HomeFeed {
     }
 }
 
+private val PrimarySupplementChannels = setOf("电影", "剧集", "动漫", "纪录片")
+
 internal fun supplementalChannels(channels: List<CatalogChannel>, batch: Int, top: List<Movie>): List<CatalogChannel> {
     val groups = channels.filter { it.id != CatalogRecommend && standardChannel(it.label) != null }
         .distinctBy { standardChannel(it.label) }
     if (groups.isEmpty()) return emptyList()
-    val shift = batch % groups.size
+    // 优先从电影/剧集/动漫/纪录片等主力影视频道补充首页候选，避免主动拉取整页综艺/短剧冲刷推荐流。
+    val primary = groups.filter { standardChannel(it.label) in PrimarySupplementChannels }
+    val activeGroups = if (primary.size >= 2) primary else groups
+    val shift = batch % activeGroups.size
     val represented = top.take(8).mapTo(hashSetOf()) { standardChannel(it.category) }
-    return (groups.drop(shift) + groups.take(shift)).sortedBy { standardChannel(it.label) in represented }.take(2)
+    return (activeGroups.drop(shift) + activeGroups.take(shift))
+        .sortedBy { standardChannel(it.label) in represented }
+        .take(2)
 }
 
-/** 首页先显示主片单。只在非计费网络补充，分类和跨源各一轮，每轮最多两次并发请求。 */
+/** 首页先显示主片单。同源主力分类轻量补充全网络可用（仅 1~2 次极小 JSON 请求），彻底摆脱移动网络下只吃采集站原始日更流。 */
 @Composable
 private fun SupplementHome(
     repository: TvBoxMovieRepository?, state: HomeState, active: Boolean, multiSource: Boolean,
 ) {
-    val context = LocalContext.current.applicationContext
     val feed = state.feed
     val directory = state.catalog
     val ready = active && !state.catalogLoading && state.movies.isNotEmpty() && state.catalogKey.isRecommendation
@@ -88,20 +94,15 @@ private fun SupplementHome(
         val batch = feed.batch
         if (repository.sources.none { it.id == source && it.canRecommend() }) return@LaunchedEffect
         if (feed.categoryPicks != null && (!multiSource || feed.companionPicks != null)) return@LaunchedEffect
-        delay(350)
+        delay(220)
         fun current() = batch == feed.batch && source == state.sourceId &&
             repository.sourceRevision == state.catalogKey.revision
         suspend fun fetch(query: SupplementQuery): List<Movie> {
-            if (!context.hasUnmeteredConnection()) return emptyList()
-            return SourceRequests.run(timeoutMillis = 3_000L) {
+            return SourceRequests.run(timeoutMillis = 5_000L) {
                 repository.getCatalogMovies(query.sourceId, query.page, query.channelId, "", query.filters).items
             }
         }
         if (!current()) return@LaunchedEffect
-        if (!context.hasUnmeteredConnection()) {
-            feed.waitingForUnmetered = true
-            return@LaunchedEffect
-        }
         if (feed.categoryPicks == null) {
             val main = state.movies.toList()
             val queries = categoryQueries(source, directory, batch, main)
@@ -109,7 +110,7 @@ private fun SupplementHome(
             if (!current()) return@LaunchedEffect
             feed.categoryPicks = local
         }
-        if (multiSource && feed.companionPicks == null && context.hasUnmeteredConnection()) {
+        if (multiSource && feed.companionPicks == null) {
             val queries = repository.recommendationQueries(source, batch)
             val existing = state.movies.toList() + feed.categoryPicks.orEmpty()
             val remote = withContext(Dispatchers.Default) { loadSupplements(queries, existing, 12, ::fetch) }

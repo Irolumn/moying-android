@@ -43,13 +43,21 @@ internal data class SupplementQuery(
     val filters: Map<String, String> = emptyMap(),
 )
 
+private fun CatalogOption.isSecondarySupplementSubtype(): Boolean {
+    val name = label.trim()
+    return name.contains("港") || name.contains("台") || name.contains("澳") ||
+        name.contains("综艺") || name.contains("短剧") || name.contains("伦理") || name.contains("福利")
+}
+
 internal fun categoryQueries(
     source: String, directory: SourceCatalog, batch: Int, top: List<Movie>,
 ): List<SupplementQuery> {
     val round = (batch - 1).coerceAtLeast(0)
     return supplementalChannels(directory.channels, round, top).map { channel ->
-        val subtypes = directory.facetsByChannel[channel.id].orEmpty()
+        val rawSubtypes = directory.facetsByChannel[channel.id].orEmpty()
             .firstOrNull { it.key == CatalogSubtype }?.options.orEmpty()
+        // 主力子分类（国产剧/欧美剧/动作片/科幻片/动漫等）优先轮询，避免无偏好时主动整页拉取港台剧/综艺子分类。
+        val subtypes = rawSubtypes.filterNot { it.isSecondarySupplementSubtype() }.ifEmpty { rawSubtypes }
         val filters = if (subtypes.isEmpty()) emptyMap() else
             mapOf(CatalogSubtype to subtypes[round % subtypes.size].value)
         val depth = round / subtypes.size.coerceAtLeast(1) % 3

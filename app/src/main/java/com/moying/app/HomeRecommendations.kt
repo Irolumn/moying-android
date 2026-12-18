@@ -184,13 +184,28 @@ internal fun rankHomePage(
     favorites: List<Movie>,
     feedback: RecommendationFeedbackSnapshot = RecommendationFeedbackSnapshot(),
     weights: Map<String, Int> = emptyMap(),
+    demoteUnsolicitedFlood: Boolean = false,
 ): List<Movie> {
     val filtered = if (feedback.dismissedMovieIds.isEmpty() && feedback.dismissedTitleKeys.isEmpty()) {
         movies
     } else {
         movies.filterNot { feedback.isDismissed(it) }
     }
-    if (filtered.size < 2 || (watched.isEmpty() && favorites.isEmpty() && feedback.dislikedGenres.isEmpty())) return filtered
+    if (filtered.size < 2) return filtered
+    val learned = watched + favorites
+    val prefersVariety = learned.any { it.isDailyChatterCategory() }
+    val prefersHkTw = learned.any { it.isHkTwDramaOrVariety() }
+    fun floodOffset(movie: Movie): Int {
+        if (!demoteUnsolicitedFlood) return 0
+        var offset = 0
+        if (!prefersVariety && movie.isDailyChatterCategory()) offset -= 6
+        if (!prefersHkTw && movie.isHkTwDramaOrVariety()) offset -= 4
+        return offset
+    }
+    if (watched.isEmpty() && favorites.isEmpty() && feedback.dislikedGenres.isEmpty()) {
+        return if (!demoteUnsolicitedFlood) filtered
+        else filtered.sortedByDescending { floodOffset(it) }
+    }
     val genres = mutableMapOf<String, Int>()
     val categories = mutableMapOf<String, Int>()
     val known = hashSetOf<Pair<String, String>>()
@@ -206,13 +221,13 @@ internal fun rankHomePage(
     }
     watched.forEachIndexed { index, movie -> learn(movie, weights[movie.id] ?: if (index < 6) 2 else 1) }
     favorites.forEach { learn(it, 5) }
-    // 只取最匹配的题材，避免堆砌标签的片名占优；并施加轻度「不感兴趣」题材降权。
+    // 只取最匹配的题材，避免堆砌标签的片名占优；并施加轻度「不感兴趣」与非偏好日更霸榜品类降权。
     return filtered.map { movie ->
         val movieGenres = metadataValues(movie.genres)
         val penalty = movieGenres.maxOfOrNull { feedback.dislikedGenres[it] ?: 0 } ?: 0
         val score = if (movie.recommendationTitleKey() in known) -1 - penalty else {
             val bestGenre = movieGenres.maxOfOrNull { genres[it] ?: 0 } ?: 0
-            bestGenre * 2 + (categories[movie.category.trim()] ?: 0) - penalty * 2
+            bestGenre * 2 + (categories[movie.category.trim()] ?: 0) - penalty * 2 + floodOffset(movie)
         }
         movie to score
     }.sortedByDescending { it.second }.map { it.first }
@@ -252,16 +267,25 @@ private fun trendingScore(
         year == currentYear - 2 -> 5f
         else -> 0f
     }
+    val isChatter = movie.isDailyChatterCategory()
+    val isHkTw = movie.isHkTwDramaOrVariety()
     val hotStatusBonus = when {
-        isOngoingStatus(movie.status) -> 9f
+        isOngoingStatus(movie.status) && !isChatter -> 9f
         else -> 0f
     }
-    val episodeBuzz = if (movie.episodeCount >= 6) 5f else 0f
+    val episodeBuzz = if (movie.episodeCount >= 6 && !isChatter) 5f else 0f
     val catFreq = (categoryCounts[movie.category.trim()] ?: 1).toFloat() / total.coerceAtLeast(1)
     val genreFreq = metadataValues(movie.genres).maxOfOrNull { (genreCounts[it] ?: 1).toFloat() / total.coerceAtLeast(1) } ?: catFreq
-    val mainstreamBonus = (catFreq * 0.5f + genreFreq * 0.5f) * 6f
+    val mainstreamBonus = if (isChatter || isHkTw) 0f else (catFreq * 0.5f + genreFreq * 0.5f) * 6f
     val freshnessBonus = ((total - index).toFloat() / total.coerceAtLeast(1)) * 4f
-    return movie.heatBonus(now) + recencyBonus + hotStatusBonus + episodeBuzz + mainstreamBonus + freshnessBonus + score * 2f
+    val breakoutHit = movie.dailyHits >= 500 || movie.weeklyHits >= 3_000 || score >= 8.2f
+    val floodDemotion = when {
+        breakoutHit -> 0f
+        isChatter -> -14f
+        isHkTw -> -9f
+        else -> 0f
+    }
+    return movie.heatBonus(now) + recencyBonus + hotStatusBonus + episodeBuzz + mainstreamBonus + freshnessBonus + score * 2f + floodDemotion
 }
 
 /**
@@ -298,9 +322,16 @@ internal fun curateRecommendations(
             feedback, now, currentYear, seed = 0, start = 0).map { it.movie }
         RecommendationMode.TRENDING -> {
             val total = visible.size
-            visible.mapIndexed { index, movie ->
+            val learned = watched + favorites
+            val scored = visible.mapIndexed { index, movie ->
                 movie to trendingScore(movie, index, total, categoryCounts, genreCounts, currentYear, now)
             }.sortedByDescending { it.second }.map { it.first }
+            enforceRecommendationDiversity(
+                items = scored,
+                prefersVariety = learned.any { it.isDailyChatterCategory() },
+                prefersHkTw = learned.any { it.isHkTwDramaOrVariety() },
+                movieOf = { it },
+            )
         }
         RecommendationMode.HIDDEN_GEMS -> {
             val total = visible.size

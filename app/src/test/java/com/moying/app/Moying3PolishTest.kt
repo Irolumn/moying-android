@@ -3,12 +3,15 @@ package com.moying.app
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.SocketTimeoutException
 
 class Moying3PolishTest {
 
@@ -752,5 +755,125 @@ class Moying3PolishTest {
         // 全剧末集已看完
         val allDone = WatchHistory(series.id, episode = 12, positionMillis = 1_440_000L, durationMillis = 1_466_000L, watchedAt = 1L)
         assertEquals("第12集 · 已看完", resolveResumeSubtitle(series, allDone))
+    }
+
+    @Test
+    fun transientColdStartRetryRecoversOnceWithoutRetryingNonIoOrCancellation() = runBlocking {
+        var ioAttempts = 0
+        val recovered = runWithTransientRetry(allowRetry = true, retryDelayMillis = 1L) {
+            ioAttempts++
+            if (ioAttempts == 1) throw SocketTimeoutException("cold handshake reset")
+            "ok"
+        }
+        assertEquals("ok", recovered)
+        assertEquals(2, ioAttempts)
+
+        var fatalAttempts = 0
+        val fatalCaught = runCatching {
+            runWithTransientRetry(allowRetry = true, retryDelayMillis = 1L) {
+                fatalAttempts++
+                throw IllegalStateException("片源已移除")
+            }
+        }
+        assertTrue(fatalCaught.isFailure)
+        assertEquals(1, fatalAttempts)
+
+        var cancelAttempts = 0
+        var cancelledCaught = false
+        try {
+            runWithTransientRetry(allowRetry = true, retryDelayMillis = 1L) {
+                cancelAttempts++
+                throw CancellationException("switched source")
+            }
+        } catch (_: CancellationException) {
+            cancelledCaught = true
+        }
+        assertTrue(cancelledCaught)
+        assertEquals(1, cancelAttempts)
+    }
+
+    @Test
+    fun recommendationsPreventVarietyAndHkTwFloodingWhilePreservingClassicFilmsAndUserTaste() {
+        val now = 1_797_500_000_000L
+        fun item(
+            id: String,
+            category: String,
+            region: String,
+            genres: String,
+            status: String = "更新至10集",
+            episodes: Int = 10,
+            score: String = "",
+            year: String = "2026",
+            updated: Long = now,
+        ) = Movie(
+            id = id, title = id, category = category, year = year, region = region, genres = genres,
+            score = score, status = status, poster = "https://img/$id.jpg", backdrop = "", synopsis = "",
+            episodeCount = episodes, durationMillis = 2_700_000L, updatedAtMillis = updated,
+        )
+
+        // 模拟真实采集站首屏被日更综艺与台湾/香港八点档霸屏的场景
+        val floodedPool = listOf(
+            item("v1", "大陆综艺", "大陆", "综艺,真人秀", "更新至20261218期", 48),
+            item("v2", "港台综艺", "台湾", "综艺,脱口秀", "更新至20261218期", 120),
+            item("v3", "大陆综艺", "大陆", "综艺", "更新至20261218期", 30),
+            item("tw1", "台湾剧", "台湾", "剧情", "更新至第312集", 312),
+            item("hk1", "香港剧", "香港", "家庭", "更新至第2400集", 2400),
+            item("tw2", "港台剧", "台湾", "爱情", "更新至第180集", 180),
+            item("s1", "短剧", "大陆", "短剧,逆袭", "全80集", 80),
+            item("m1", "科幻片", "美国", "科幻,动作", "HD", 1, score = "8.3"),
+            item("m2", "电影", "香港", "警匪,剧情", "HD", 1, score = "9.2", year = "2002"), // 经典港片电影不可误伤
+            item("d1", "国产剧", "大陆", "悬疑,犯罪", "更新至16集", 24, score = "8.1"),
+            item("a1", "日韩动漫", "日本", "热血,奇幻", "更新至12集", 24, score = "8.7"),
+            item("d2", "欧美剧", "美国", "科幻,惊悚", "全8集", 8, score = "8.4"),
+            item("doc1", "纪录片", "英国", "纪录片,自然", "全6集", 6, score = "9.0"),
+        )
+        // 经典港片电影不被判定为港台日更剧
+        val classicHkFilm = floodedPool.first { it.id == "m2" }
+        assertFalse(classicHkFilm.isHkTwDramaOrVariety())
+        assertFalse(classicHkFilm.isDailyChatterCategory())
+
+        // 1. 喜欢看动漫的用户：前 3 位绝不出现未偏好的综艺或港台剧，前 12 位严格限额不扎堆
+        val animeWatcher = ViewingProfile(
+            watched = listOf(item("w-anime", "日韩动漫", "日本", "热血,奇幻", "全12集", 12)),
+            favorites = emptyList(),
+            weights = mapOf("w-anime" to 4),
+        )
+        val picks = personalPicks(floodedPool, animeWatcher, RecommendationFeedbackSnapshot(), now, 2026, seed = 7, start = 0)
+        assertEquals(floodedPool.size, picks.size)
+        val top3 = picks.take(3).map { it.movie }
+        assertTrue("前 3 推荐位不应被综艺/港台日更剧占据: ${top3.map { it.id }}", top3.none { it.isSecondaryFloodCandidate() })
+        val top8 = picks.take(8).map { it.movie }
+        assertTrue(top8.count { it.isDailyChatterCategory() } <= 2)
+        assertTrue(top8.count { it.isHkTwDramaOrVariety() } <= 2)
+
+        // 2. 近期热门同样不应让日更综艺/台湾八点档垄断前三
+        val trendingTop3 = curateRecommendations(
+            floodedPool, RecommendationMode.TRENDING, emptyList(), emptyList(), RecommendationFeedbackSnapshot(), currentYear = 2026, now = now,
+        ).take(3)
+        assertTrue("近期热门前 3 不应被无热度日更综艺/港台肥皂剧垄断: ${trendingTop3.map { it.id }}", trendingTop3.none { it.isSecondaryFloodCandidate() })
+
+        // 3. 真正爱看综艺的用户不应被强行压制综艺
+        val varietyFan = ViewingProfile(
+            watched = listOf(item("w-var", "大陆综艺", "大陆", "综艺,真人秀", "更新至10期", 10)),
+            favorites = emptyList(),
+            weights = mapOf("w-var" to 5),
+        )
+        val fanTop3 = personalPicks(floodedPool, varietyFan, RecommendationFeedbackSnapshot(), now, 2026, seed = 7, start = 0).take(3).map { it.movie }
+        assertTrue("综艺偏好用户前 3 应包含综艺: ${fanTop3.map { it.id }}", fanTop3.any { it.isDailyChatterCategory() })
+
+        // 4. 首页补充频道优先主力影视（跳过综艺/短剧），且子分类跳过香港剧/台湾剧
+        val channels = listOf("推荐", "电影", "剧集", "动漫", "综艺", "短剧").map { CatalogChannel(it, it) }
+        val sup = supplementalChannels(channels, batch = 0, top = listOf(item("top-v", "大陆综艺", "大陆", "综艺")))
+        assertTrue(sup.none { it.label == "综艺" || it.label == "短剧" })
+
+        val dramaFacet = CatalogFacet(
+            CatalogSubtype,
+            "子分类",
+            listOf(CatalogOption("hk", "香港剧"), CatalogOption("tw", "台湾剧"), CatalogOption("cn", "国产剧"), CatalogOption("us", "欧美剧")),
+            defaultValue = "hk",
+        )
+        val dir = SourceCatalog(listOf(CatalogChannel("drama", "剧集")), mapOf("drama" to listOf(dramaFacet)))
+        val dramaQuery = categoryQueries("src", dir, batch = 1, top = emptyList()).single()
+        assertEquals("cn", dramaQuery.filters[CatalogSubtype])
     }
 }

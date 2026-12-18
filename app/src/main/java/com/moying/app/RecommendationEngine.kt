@@ -81,6 +81,100 @@ private val slots = run {
         Lane.CLASSIC, Lane.HOT, Lane.TASTE, Lane.SURPRISE, Lane.TASTE, Lane.DISCOVER, Lane.HOT, Lane.TASTE, Lane.CLASSIC, Lane.TASTE)
 }
 
+/** 识别采集站高频日更易霸榜的品类（综艺、短剧、解说/赛事等），用户未主动偏好时在推荐流中降权并限额。 */
+internal fun Movie.isDailyChatterCategory(): Boolean {
+    val cat = category.trim()
+    val std = standardChannel(cat)
+    if (std == "综艺" || std == "短剧") return true
+    val combined = "$cat $genres"
+    return combined.contains("综艺") || combined.contains("短剧") ||
+        combined.contains("真人秀") || combined.contains("脱口秀") ||
+        combined.contains("伦理") || combined.contains("福利") ||
+        combined.contains("体育") || combined.contains("赛事")
+}
+
+/** 识别港台剧/港台综艺等高频日更区域细分（不误伤经典港台电影），用户未偏好时避免扎堆占屏。 */
+internal fun Movie.isHkTwDramaOrVariety(): Boolean {
+    val cat = category.trim()
+    if (standardChannel(cat) == "电影") return false
+    val reg = region.trim()
+    val isHkTwCategory = cat.contains("港") || cat.contains("台") || cat.contains("澳")
+    val isHkTwRegion = reg.contains("香港") || reg.contains("台湾") || reg.contains("港台") || reg.contains("澳门")
+    return isHkTwCategory || isHkTwRegion
+}
+
+internal fun Movie.isSecondaryFloodCandidate(): Boolean =
+    isDailyChatterCategory() || isHkTwDramaOrVariety()
+
+internal fun Movie.diversityBucketKey(): String {
+    val cat = category.trim()
+    val std = standardChannel(cat)
+    return when {
+        cat.contains("短剧") || genres.contains("短剧") -> "short"
+        isDailyChatterCategory() -> "variety"
+        isHkTwDramaOrVariety() -> "hktw-series"
+        std != null -> "ch:$std"
+        cat.isNotBlank() && cat != "未分类" -> "raw:$cat"
+        else -> "other"
+    }
+}
+
+/**
+ * 滑动窗口 + 头部限额多样性重排（参考 LibRerank-Community 策略）：
+ * - 完整保留所有候选不丢片，仅在用户未主动偏好综艺/短剧/港台剧时，避免这些日更占榜品类挤占前 3 焦点位或连续刷屏；
+ * - 若剩余候选全属受限分桶则自动松弛约束，保证列表不截断。
+ */
+internal fun <T> enforceRecommendationDiversity(
+    items: List<T>,
+    prefersVariety: Boolean,
+    prefersHkTw: Boolean,
+    movieOf: (T) -> Movie,
+): List<T> {
+    if (items.size <= 2 || (prefersVariety && prefersHkTw)) return items
+    val remaining = ArrayList(items)
+    val result = ArrayList<T>(items.size)
+    var topVarietyCount = 0
+    var topShortCount = 0
+    var topHkTwCount = 0
+
+    fun isRestricted(movie: Movie): Boolean =
+        (!prefersVariety && movie.isDailyChatterCategory()) ||
+            (!prefersHkTw && movie.isHkTwDramaOrVariety())
+
+    fun canPlaceAt(index: Int, movie: Movie): Boolean {
+        if (!isRestricted(movie)) return true
+        // 前 3 焦点位（首行与聚光灯核心候选）优先留给主力影视（电影/剧集/动漫/纪录片）
+        if (index < 3) return false
+        val bucket = movie.diversityBucketKey()
+        if (index < 15) {
+            if (!prefersVariety && bucket == "variety" && topVarietyCount >= 1) return false
+            if (!prefersVariety && bucket == "short" && topShortCount >= 1) return false
+            if (!prefersHkTw && bucket == "hktw-series" && topHkTwCount >= 2) return false
+        }
+        val windowStart = (result.size - 5).coerceAtLeast(0)
+        for (i in windowStart until result.size) {
+            if (movieOf(result[i]).diversityBucketKey() == bucket) return false
+        }
+        return true
+    }
+
+    while (remaining.isNotEmpty()) {
+        val pos = result.size
+        val pickIndex = remaining.indexOfFirst { canPlaceAt(pos, movieOf(it)) }
+        val chosen = remaining.removeAt(if (pickIndex >= 0) pickIndex else 0)
+        val movie = movieOf(chosen)
+        if (pos < 15) {
+            when (movie.diversityBucketKey()) {
+                "variety" -> topVarietyCount++
+                "short" -> topShortCount++
+                "hktw-series" -> topHkTwCount++
+            }
+        }
+        result.add(chosen)
+    }
+    return result
+}
+
 internal fun personalPicks(
     movies: List<Movie>, profile: ViewingProfile, feedback: RecommendationFeedbackSnapshot,
     now: Long, year: Int, seed: Int, start: Int,
@@ -89,29 +183,53 @@ internal fun personalPicks(
     val watched = profile.watched
     val favorites = profile.favorites
     val learned = watched + favorites
+    val prefersVariety = learned.any { it.isDailyChatterCategory() }
+    val prefersHkTw = learned.any { it.isHkTwDramaOrVariety() }
+    fun Movie.unsolicitedFloodPenalty(): Float {
+        var penalty = 0f
+        if (!prefersVariety && isDailyChatterCategory()) penalty += 16f
+        if (!prefersHkTw && isHkTwDramaOrVariety()) penalty += 10f
+        return penalty
+    }
     val known = learned.mapTo(hashSetOf()) { it.recommendationTitleKey() }
     val watchedTopics = watched.flatMapTo(hashSetOf()) { metadataValues(it.genres) }
     val topics = watchedTopics + favorites.flatMap { metadataValues(it.genres) }
     val categories = learned.mapTo(hashSetOf()) { it.category }
     val (seen, pool) = eligible.partition { it.recommendationTitleKey() in known }
-    val taste = rankHomePage(if (learned.isEmpty()) mixHomeRecommendations(pool) else pool,
-        watched, favorites, feedback, profile.weights)
+    val taste = rankHomePage(
+        movies = if (learned.isEmpty()) mixHomeRecommendations(pool) else pool,
+        watched = watched,
+        favorites = favorites,
+        feedback = feedback,
+        weights = profile.weights,
+        demoteUnsolicitedFlood = true,
+    )
     val disliked = feedback.dislikedGenres.keys
     val neutral = pool.filter { film -> metadataValues(film.genres).none { it in disliked } }
-    val explore = neutral.filter { film ->
+    val exploreRaw = neutral.filter { film ->
         val genres = metadataValues(film.genres)
         if (genres.isEmpty()) film.category !in categories else genres.none { it in topics }
     }
+    // 「探索新题材」优先探索电影/剧集/动漫/纪录片等主力影视，避免用户没看过综艺/港台剧时反向猛推综艺和港台剧。
+    val (exploreMainstream, exploreFlood) = exploreRaw.partition { it.unsolicitedFloodPenalty() == 0f }
+    val exploreOrdered = mixHomeRecommendations(exploreMainstream) + mixHomeRecommendations(exploreFlood)
     val hot = neutral.filter { it.heatBonus(now) > 0 || parseMovieYear(it.year) in year - 1..year }
-        .sortedByDescending { it.heatBonus(now) + parseMovieScore(it.score) + if (isOngoingStatus(it.status)) 4f else 0f }
+        .sortedByDescending {
+            val ongoingBoost = if (isOngoingStatus(it.status) && !it.isSecondaryFloodCandidate()) 4f else 0f
+            it.heatBonus(now) + parseMovieScore(it.score) + ongoingBoost - it.unsolicitedFloodPenalty()
+        }
     val classic = neutral.filter { parseMovieScore(it.score) >= 7.5f && parseMovieYear(it.year) in 1900..year - 2 }
-        .sortedByDescending { parseMovieScore(it.score) }
+        .sortedByDescending { parseMovieScore(it.score) - it.unsolicitedFloodPenalty() * 0.25f }
+    val (surpriseMainstream, surpriseFlood) = neutral.shuffled(Random(seed)).partition { it.unsolicitedFloodPenalty() == 0f }
     val queues = mapOf(
-        Lane.TASTE to taste.iterator(), Lane.HOT to hot.iterator(), Lane.CLASSIC to classic.iterator(),
-        Lane.DISCOVER to mixHomeRecommendations(explore).iterator(), Lane.SURPRISE to neutral.shuffled(Random(seed)).iterator(),
+        Lane.TASTE to taste.iterator(),
+        Lane.HOT to hot.iterator(),
+        Lane.CLASSIC to classic.iterator(),
+        Lane.DISCOVER to exploreOrdered.iterator(),
+        Lane.SURPRISE to (surpriseMainstream + surpriseFlood).iterator(),
     )
     val used = HashSet<String>()
-    val result = ArrayList<FeedPick>(eligible.size)
+    val picked = ArrayList<FeedPick>(pool.size)
     fun pick(lane: Lane): Boolean {
         val queue = queues.getValue(lane)
         while (queue.hasNext()) {
@@ -126,7 +244,7 @@ internal fun personalPicks(
                     if (it in watchedTopics) "看过同类 · $it" else "收藏同类 · $it"
                 }
             }
-            result += FeedPick(movie, reason)
+            picked += FeedPick(movie, reason)
             return true
         }
         return false
@@ -135,6 +253,14 @@ internal fun personalPicks(
         val lane = slots[(start + it) % slots.size]
         if (!pick(lane)) pick(Lane.TASTE)
     }
+    val diversified = enforceRecommendationDiversity(
+        items = picked,
+        prefersVariety = prefersVariety,
+        prefersHkTw = prefersHkTw,
+        movieOf = { it.movie },
+    )
+    val result = ArrayList<FeedPick>(eligible.size)
+    result.addAll(diversified)
     seen.forEach { result += FeedPick(it) }
     return result
 }
