@@ -1477,6 +1477,10 @@ class MainActivity : ComponentActivity() {
                             } else null,
                             repository = repository,
                             onOpenLocalMovie = ::openMovie,
+                            onQuickActionMovie = { selectedMovie ->
+                                dismissPanel()
+                                quickActionMovie = selectedMovie
+                            },
                         )
                         HomePanel.APPEARANCE -> AppearancePanelContent(
                             appearance = appearance,

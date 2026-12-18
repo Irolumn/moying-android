@@ -719,6 +719,7 @@ internal fun HomeScreen(
                 CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                     CrossSourceResult(
                         group = group,
+                        sourceChecks = state.sourceChecks,
                         onLongClick = onQuickActionMovie,
                     ) { movie -> inspect(movie, historyByMovieId[movie.id]) }
                 }

@@ -2,11 +2,17 @@ package com.moying.app
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,6 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -398,47 +406,90 @@ internal fun CatalogEmptyState(state: HomeState, onSearchOtherSources: (() -> Un
 @Composable
 internal fun CrossSourceResult(
     group: HomeState.SearchGroup,
+    sourceChecks: Map<String, SourceCheckResult> = emptyMap(),
     onLongClick: ((Movie) -> Unit)? = null,
     onOpen: (Movie) -> Unit,
 ) {
     val (source, movie) = group.first
     val count = group.matches.size
     var expanded by rememberSaveable(movie.id) { mutableStateOf(false) }
+    val reducedMotion = LocalReducedMotion.current
+    val expandSpec = if (reducedMotion) snap<IntSize>() else AppleMotion.critical()
+    val statusSnippet = PosterBadgePolicy.displayPosterStatus(movie.status)
+    val scoreSnippet = PosterBadgePolicy.displayPosterScore(movie.score).takeIf { it.isNotBlank() }
     val detail = when {
-        count == 1 -> source.name
-        expanded -> "点击收起线路列表"
-        else -> "点击展开对比片源"
+        count == 1 -> listOf(source.name, statusSnippet).filter { it.isNotBlank() }.joinToString(" · ")
+        expanded -> "点击收起 $count 个片源对比"
+        else -> listOf(statusSnippet, "点击展开对比片源").filter { it.isNotBlank() }.joinToString(" · ")
     }
     Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
         SearchCandidateRow(
             title = movie.title,
             sourceName = listOf(movie.year, detail).filter { it.isNotBlank() }.joinToString(" · "),
             poster = movie.poster,
-            badge = if (count > 1) "${count} 源" else null,
+            scoreBadge = scoreSnippet,
+            badge = if (count > 1) "${count} 源可播" else null,
             trailingChevron = count > 1,
+            chevronExpanded = expanded,
             onLongClick = onLongClick?.let { handler -> { handler(movie) } },
         ) {
             if (count == 1) onOpen(movie) else expanded = !expanded
         }
-        if (expanded && count > 1) {
+        AnimatedVisibility(
+            visible = expanded && count > 1,
+            enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) + expandVertically(expandSpec),
+            exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) + shrinkVertically(expandSpec),
+        ) {
+            val containerShape = RoundedCornerShape(18.dp)
             AmbientGlassSurface(
-                Modifier.fillMaxWidth().padding(start = Theme.Space.Medium),
-                shape = RoundedCornerShape(16.dp),
+                Modifier.fillMaxWidth()
+                    .padding(start = Theme.Space.Medium)
+                    .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = if (Theme.isDark) 0.42f else 0.56f), containerShape),
+                shape = containerShape,
                 lightResponse = false,
                 style = CatalogGlassStyle.SCROLL,
             ) {
-                Column(Modifier.padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall)) {
-                    group.matches.forEach { match ->
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    group.matches.forEachIndexed { idx, match ->
+                        if (idx > 0) {
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = Theme.Space.Small)
+                                    .heightIn(min = Theme.Space.Hairline)
+                                    .background(Theme.Colors.Border.copy(alpha = if (Theme.isDark) 0.24f else 0.36f)),
+                            )
+                        }
+                        val check = sourceChecks[match.source.id]?.takeIf { it.status == SourceAvailability.AVAILABLE && it.latencyMillis > 0L }
+                        val matchStatus = PosterBadgePolicy.displayPosterStatus(match.movie.status).ifBlank { "立即播放" }
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
                                 .clip(RoundedCornerShape(12.dp))
-                                .hapticClickable { onOpen(match.movie) }.padding(horizontal = Theme.Space.Small),
+                                .hapticClickable { onOpen(match.movie) }
+                                .padding(horizontal = Theme.Space.Small),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                         ) {
                             AppText(match.source.name, Modifier.weight(1f), style = Theme.Type.Label, maxLines = 1)
-                            AppText(PosterBadgePolicy.displayPosterStatus(match.movie.status).ifBlank { "播放" }, style = Theme.Type.Caption,
-                                color = Theme.Colors.Accent, maxLines = 1, modifier = Modifier.widthIn(max = 112.dp))
+                            if (check != null) {
+                                val latencyColor = if (check.latencyMillis <= 600L) Theme.Colors.Success else Theme.Colors.Warning
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                                        .background(latencyColor.copy(alpha = 0.14f))
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                ) {
+                                    AppText("${check.latencyMillis}ms", style = Theme.Type.NumericMicro, color = latencyColor)
+                                }
+                            }
+                            AppText(
+                                matchStatus,
+                                style = Theme.Type.Caption,
+                                color = Theme.Colors.Accent,
+                                maxLines = 1,
+                                modifier = Modifier.widthIn(max = 112.dp),
+                            )
                         }
                     }
                 }
@@ -452,13 +503,25 @@ internal fun CrossSourceSearchStatus(state: HomeState, onRetry: () -> Unit) {
     val resultCount = state.crossSourceGroups.size
     val failed = state.crossSourceFailed
     val progress = "${state.crossSourceCompleted}/${state.crossSourceTotal} 个片源"
+    val reducedMotion = LocalReducedMotion.current
+    val spinState: State<Float>? = if (state.crossSourceRunning && !reducedMotion) {
+        rememberInfiniteTransition(label = "cross-source-spin").animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 880, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "cross-source-angle",
+        )
+    } else null
     val message = when {
-        state.crossSourceRunning -> "正在搜索其他片源 · $progress"
+        state.crossSourceRunning -> "正在并发搜索片源 · $progress"
         state.crossSourceStopped -> "已停止搜索 · $progress"
         failed == state.crossSourceTotal && resultCount == 0 -> "其他片源暂时无法搜索"
         resultCount == 0 && failed == 0 -> "暂未找到相关影片"
         resultCount == 0 -> "已完成的片源未找到相关影片"
-        else -> "合计 $resultCount 部影片"
+        else -> "聚合找到 $resultCount 部影片"
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
         Row(
@@ -466,10 +529,17 @@ internal fun CrossSourceSearchStatus(state: HomeState, onRetry: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
         ) {
+            if (state.crossSourceRunning) {
+                AppIcon(
+                    Theme.IconPaths.Refresh,
+                    Modifier.size(15.dp).graphicsLayer { rotationZ = spinState?.value ?: 0f },
+                    tint = Theme.Colors.Accent,
+                )
+            }
             Column(Modifier.weight(1f)) {
                 WallpaperText(message, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                 if (failed > 0) {
-                    WallpaperText("$failed 个片源搜索失败", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                    WallpaperText("$failed 个片源响应超时或失败", style = Theme.Type.Micro, color = Theme.Colors.Muted)
                 }
             }
             when {

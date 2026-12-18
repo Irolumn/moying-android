@@ -1,33 +1,110 @@
 package com.moying.app
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 
-@OptIn(ExperimentalFoundationApi::class)
+internal enum class SearchPanelTab(val label: String) {
+    CURRENT_SOURCE("当前片源"),
+    ALL_SOURCES("全源聚合"),
+}
+
+internal data class LocalSearchHit(
+    val movie: Movie,
+    val history: WatchHistory?,
+    val subtitle: String,
+)
+
+/** 从本地观看历史与收藏检索匹配的直达影片，历史优先、自动去重。 */
+internal fun resolveLocalLibrarySearchHits(
+    query: String,
+    history: List<WatchHistory>,
+    favorites: List<Movie>,
+    movieById: (String) -> Movie?,
+    limit: Int = 4,
+): List<LocalSearchHit> {
+    val keyword = query.trim()
+    if (keyword.isEmpty() || limit <= 0) return emptyList()
+    val seen = LinkedHashSet<String>()
+    val result = mutableListOf<LocalSearchHit>()
+    history.forEach { rec ->
+        val film = movieById(rec.movieId) ?: return@forEach
+        if (film.title.contains(keyword, ignoreCase = true) && seen.add(film.id)) {
+            result += LocalSearchHit(film, rec, "观看历史 · ${episodeLabel(film, rec.episode)}")
+        }
+    }
+    val historyMap = history.associateBy { it.movieId }
+    favorites.forEach { film ->
+        if (film.title.contains(keyword, ignoreCase = true) && seen.add(film.id)) {
+            result += LocalSearchHit(film, historyMap[film.id], "我的收藏")
+        }
+    }
+    return result.take(limit)
+}
+
+/** 从当前片源片单提取富媒体联想候选（前缀匹配 > 包含匹配），保留海报、评分与剧集状态。 */
+internal fun resolveCurrentSourceSearchHits(
+    movies: List<Movie>,
+    query: String,
+    limit: Int = 6,
+): List<Movie> {
+    val keyword = query.trim()
+    if (keyword.isEmpty() || movies.isEmpty() || limit <= 0) return emptyList()
+    return movies.asSequence()
+        .filter { it.title.isNotBlank() }
+        .distinctBy { it.id }
+        .sortedWith(
+            compareBy<Movie>(
+                { !it.title.trim().startsWith(keyword, ignoreCase = true) },
+                { !it.title.contains(keyword, ignoreCase = true) },
+            ),
+        )
+        .take(limit)
+        .toList()
+}
+
+/**
+ * 全局悬浮液态玻璃搜索面板内容：
+ * - 完整保留外层 `CapsulePanelHost` 的液态变形展开/收起动效与顶部输入槽几何（不动顶行高度与右侧关闭槽）；
+ * - 彻底无光标劫持（支持自由点选修改中间错字），最近搜索采用 `FlowRow` 多行排布 + 长按/管理模式防误删；
+ * - 内置「当前片源 | 全源聚合」液态玻璃滑动 Tab、片库直达、带 46×68dp 竖海报的富媒体联想与面板内实时聚合对比。
+ */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun SearchPanelContent(
     state: HomeState,
@@ -36,33 +113,47 @@ internal fun SearchPanelContent(
     onSearchOtherSources: (() -> Unit)? = null,
     repository: MovieRepository? = null,
     onOpenLocalMovie: ((Movie, WatchHistory?) -> Unit)? = null,
+    onQuickActionMovie: ((Movie) -> Unit)? = null,
 ) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val haptics = LocalInteractionHaptics.current
+    val reducedMotion = LocalReducedMotion.current
     var field by remember(state) { mutableStateOf(state.query.asSearchFieldValue()) }
     var submittedCandidate by remember(state) { mutableStateOf(false) }
     var managingHistory by remember { mutableStateOf(false) }
+    var activeTab by remember(state) { mutableStateOf(SearchPanelTab.CURRENT_SOURCE) }
     val trimmedQuery = field.text.trim()
     val tvBoxRepo = repository as? TvBoxMovieRepository
-    val localHits = remember(trimmedQuery, repository?.history?.size, tvBoxRepo?.favorites?.size) {
-        if (trimmedQuery.isEmpty() || repository == null) emptyList()
-        else {
-            val seen = LinkedHashSet<String>()
-            val result = mutableListOf<Triple<Movie, WatchHistory?, String>>()
-            repository.history.forEach { rec ->
-                val film = repository.getMovie(rec.movieId) ?: return@forEach
-                if (film.title.contains(trimmedQuery, ignoreCase = true) && seen.add(film.id)) {
-                    result += Triple(film, rec, "观看历史 · ${episodeLabel(film, rec.episode)}")
-                }
-            }
-            tvBoxRepo?.favorites?.forEach { film ->
-                if (film.title.contains(trimmedQuery, ignoreCase = true) && seen.add(film.id)) {
-                    result += Triple(film, repository.history.firstOrNull { it.movieId == film.id }, "我的收藏")
-                }
-            }
-            result.take(4)
+    val canSearchAll = onSearchOtherSources != null
+    val historyByMovieId = remember(repository?.history?.toList()) {
+        repository?.history?.associateBy { it.movieId }.orEmpty()
+    }
+    val localHits = remember(trimmedQuery, repository?.history?.toList(), tvBoxRepo?.favorites) {
+        if (repository == null) emptyList()
+        else resolveLocalLibrarySearchHits(
+            query = trimmedQuery,
+            history = repository.history,
+            favorites = tvBoxRepo?.favorites.orEmpty(),
+            movieById = repository::getMovie,
+            limit = 4,
+        )
+    }
+    val currentSourceHits = remember(trimmedQuery, state.movies.toList()) {
+        resolveCurrentSourceSearchHits(state.movies.toList(), trimmedQuery, limit = 6)
+    }
+    val currentSourceName = tvBoxRepo?.sources?.firstOrNull { it.id == state.sourceId }?.name ?: "当前片源"
+
+    fun ensureAllSourceAggregation() {
+        val keyword = field.text.trim()
+        if (keyword.isEmpty() || !canSearchAll) return
+        state.recordSearchHistory(keyword)
+        if (state.query != keyword) state.setQuery(keyword)
+        if (!state.crossSourceRunning && state.crossSourceTotal == 0) {
+            onSearchOtherSources?.invoke()
         }
     }
+
     fun commitAndDismiss(searchAll: Boolean = false) {
         val keyword = field.text.trim()
         if (keyword.isNotEmpty()) {
@@ -72,19 +163,40 @@ internal fun SearchPanelContent(
         onDismiss()
         if (searchAll && keyword.isNotEmpty()) onSearchOtherSources?.invoke()
     }
+
+    fun openMovieDirect(movie: Movie, history: WatchHistory?) {
+        submittedCandidate = true
+        state.recordSearchHistory(movie.title)
+        onDismiss()
+        if (onOpenLocalMovie != null) {
+            onOpenLocalMovie(movie, history)
+        } else {
+            state.setQuery(movie.title)
+        }
+    }
+
     LaunchedEffect(state.query) {
         val query = state.query
         if (field.text != query) field = query.asSearchFieldValue()
     }
+    LaunchedEffect(trimmedQuery) {
+        if (trimmedQuery.isEmpty()) {
+            activeTab = SearchPanelTab.CURRENT_SOURCE
+        } else if (activeTab == SearchPanelTab.ALL_SOURCES && state.crossSourceTotal == 0 && !state.crossSourceRunning) {
+            activeTab = SearchPanelTab.CURRENT_SOURCE
+        }
+    }
     LaunchedEffect(ready) {
         if (ready) {
+            // 仅在面板首次展开聚焦时置于末尾，编辑过程中绝不劫持光标位置。
             field = field.copy(selection = TextRange(field.text.length))
             focus.requestFocus()
             withFrameNanos { }
             keyboard?.show()
         }
     }
-    // The host draws the field and the separate cancel button on the same moving glass surface.
+
+    // 顶行与右侧关闭按钮仍完整挂载在 CapsulePanelHost 同一片液态变形玻璃上，保持原展开/收起动效丝滑不变。
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().height(Theme.Size.Touch)
@@ -105,10 +217,18 @@ internal fun SearchPanelContent(
                             if (edited.text != previousText) state.setQuery(edited.text)
                         }
                     },
-                    textStyle = Theme.Type.Body, singleLine = true,
+                    textStyle = Theme.Type.Body,
+                    singleLine = true,
                     cursorBrush = SolidColor(Theme.Colors.Accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { commitAndDismiss() }),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        if (activeTab == SearchPanelTab.ALL_SOURCES) {
+                            ensureAllSourceAggregation()
+                            keyboard?.hide()
+                        } else {
+                            commitAndDismiss()
+                        }
+                    }),
                     modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "搜索片名" },
                 )
             }
@@ -118,8 +238,12 @@ internal fun SearchPanelContent(
                         .hapticClickable {
                             field = "".asSearchFieldValue()
                             state.setQuery("")
+                            activeTab = SearchPanelTab.CURRENT_SOURCE
                         }
-                        .semantics { contentDescription = "清空搜索词" },
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "清空搜索词"
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     AppIcon(Theme.IconPaths.Close, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Secondary)
@@ -135,11 +259,23 @@ internal fun SearchPanelContent(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Page),
                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
             ) {
-                if (state.searchHistory.isNotEmpty()) {
+                // 1. 最近搜索（未输入或管理中优先呈现，采用 FlowRow 自动换行 + 管理模式防误删）
+                if (state.searchHistory.isNotEmpty() && (trimmedQuery.isEmpty() || managingHistory)) {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            AppText("最近搜索", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-                            Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            AppText(
+                                if (managingHistory) "轻点历史词删除" else "最近搜索",
+                                style = Theme.Type.Caption,
+                                color = if (managingHistory) Theme.Colors.Accent else Theme.Colors.Secondary,
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 if (managingHistory) {
                                     Box(
                                         Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
@@ -167,43 +303,70 @@ internal fun SearchPanelContent(
                                 }
                             }
                         }
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                            verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                         ) {
-                            state.searchHistory.forEach { term ->
+                            state.searchHistory.take(10).forEach { term ->
+                                val chipShape = RoundedCornerShape(Theme.Radius.Pill)
+                                val chipInteraction = remember { MutableInteractionSource() }
                                 Row(
-                                    Modifier.heightIn(min = 40.dp).widthIn(max = 180.dp)
-                                        .clip(RoundedCornerShape(Theme.Radius.Pill))
-                                        .background(Theme.Glass.FieldFill)
+                                    Modifier.heightIn(min = 38.dp).widthIn(max = 188.dp)
+                                        .clip(chipShape)
+                                        .background(
+                                            if (managingHistory) Theme.Colors.Danger.copy(alpha = if (Theme.isDark) 0.14f else 0.10f)
+                                            else Theme.Glass.FieldFill,
+                                        )
+                                        .border(
+                                            Theme.Space.Hairline,
+                                            if (managingHistory) Theme.Colors.Danger.copy(alpha = 0.34f)
+                                            else Theme.Colors.Border.copy(alpha = if (Theme.isDark) 0.32f else 0.44f),
+                                            chipShape,
+                                        )
                                         .combinedClickable(
+                                            interactionSource = chipInteraction,
+                                            indication = null,
                                             onClick = {
+                                                haptics.tap()
                                                 if (managingHistory) {
                                                     state.removeSearchHistory(term)
+                                                    if (state.searchHistory.isEmpty()) managingHistory = false
                                                 } else {
-                                                    submittedCandidate = true
+                                                    field = term.asSearchFieldValue()
                                                     state.recordSearchHistory(term)
                                                     state.setQuery(term)
-                                                    onDismiss()
+                                                    keyboard?.hide()
                                                 }
                                             },
-                                            onLongClick = { managingHistory = true },
+                                            onLongClick = {
+                                                haptics.hold()
+                                                managingHistory = true
+                                            },
                                         )
                                         .padding(
                                             start = Theme.Space.Medium,
-                                            end = if (managingHistory) Theme.Space.XSmall else Theme.Space.Medium,
+                                            end = if (managingHistory) Theme.Space.Small else Theme.Space.Medium,
                                         ),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Tiny),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    AppText(term, style = Theme.Type.Caption, color = Theme.Colors.Text, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                                    AppText(
+                                        term,
+                                        style = Theme.Type.Caption,
+                                        color = Theme.Colors.Text,
+                                        maxLines = 1,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
                                     if (managingHistory) {
                                         Box(
-                                            Modifier.size(28.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
+                                            Modifier.size(18.dp)
+                                                .clip(chipShape)
+                                                .background(Theme.Colors.Danger.copy(alpha = 0.16f))
                                                 .semantics { contentDescription = "删除历史 $term" },
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            AppIcon(Theme.IconPaths.Close, Modifier.size(12.dp), tint = Theme.Colors.Danger)
+                                            AppIcon(Theme.IconPaths.Close, Modifier.size(10.dp), tint = Theme.Colors.Danger)
                                         }
                                     }
                                 }
@@ -211,61 +374,246 @@ internal fun SearchPanelContent(
                         }
                     }
                 }
+
+                // 2. 片库直达（本地历史与收藏即时命中，带竖海报直点续播）
                 if (localHits.isNotEmpty() && onOpenLocalMovie != null) {
                     Column(
                         Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                     ) {
                         AppText("片库直达（历史与收藏）", style = Theme.Type.Caption, color = Theme.Colors.Accent)
-                        localHits.forEach { (film, rec, badge) ->
+                        localHits.forEach { hit ->
                             SearchCandidateRow(
-                                title = film.title,
-                                sourceName = badge,
-                                poster = film.poster,
+                                title = hit.movie.title,
+                                sourceName = hit.subtitle,
+                                poster = hit.movie.poster,
+                                scoreBadge = PosterBadgePolicy.displayPosterScore(hit.movie.score).takeIf { it.isNotBlank() },
                                 trailingChevron = true,
+                                onLongClick = onQuickActionMovie?.let { handler -> { handler(hit.movie) } },
                             ) {
-                                submittedCandidate = true
-                                state.recordSearchHistory(film.title)
-                                onDismiss()
-                                onOpenLocalMovie(film, rec)
+                                openMovieDirect(hit.movie, hit.history)
                             }
                         }
                     }
                 }
-                if (state.searchSuggestions.isNotEmpty()) {
-                    Column(
-                        Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                    ) {
-                        AppText("当前片源匹配", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-                        state.searchSuggestions.forEach { title ->
-                            SearchCandidateRow(title, trailingChevron = true) {
-                                submittedCandidate = true
-                                state.recordSearchHistory(title)
-                                state.setQuery(title)
-                                onDismiss()
+
+                // 3. 输入关键词后：面板内「当前片源 | 全源聚合」液态滑动双 Tab
+                if (trimmedQuery.isNotEmpty()) {
+                    if (canSearchAll) {
+                        val currentLabel = if (!state.loading && currentSourceHits.isNotEmpty()) {
+                            "${SearchPanelTab.CURRENT_SOURCE.label} · ${state.movies.size}"
+                        } else SearchPanelTab.CURRENT_SOURCE.label
+                        val allLabel = if (state.crossSourceGroups.isNotEmpty()) {
+                            "${SearchPanelTab.ALL_SOURCES.label} · ${state.crossSourceGroups.size}"
+                        } else SearchPanelTab.ALL_SOURCES.label
+                        val tabItems = remember(currentLabel, allLabel) {
+                            listOf(
+                                SlidingPillItem(SearchPanelTab.CURRENT_SOURCE.name, currentLabel),
+                                SlidingPillItem(SearchPanelTab.ALL_SOURCES.name, allLabel),
+                            )
+                        }
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                            AmbientGlassSurface(
+                                shape = RoundedCornerShape(Theme.Radius.Pill),
+                                lightResponse = false,
+                                style = CatalogGlassStyle.SCROLL,
+                            ) {
+                                SlidingGlassPillRow(
+                                    items = tabItems,
+                                    selectedId = activeTab.name,
+                                    onSelect = { id ->
+                                        val next = SearchPanelTab.entries.firstOrNull { it.name == id } ?: return@SlidingGlassPillRow
+                                        activeTab = next
+                                        if (next == SearchPanelTab.ALL_SOURCES) {
+                                            keyboard?.hide()
+                                            ensureAllSourceAggregation()
+                                        }
+                                    },
+                                    textStyle = Theme.Type.Label,
+                                    compactWrap = true,
+                                    itemRole = Role.Tab,
+                                    minItemHeight = 40.dp,
+                                    itemHorizontalPadding = Theme.Space.Medium,
+                                    itemSpacing = Theme.Space.XSmall,
+                                    containerHorizontalPadding = Theme.Space.XSmall,
+                                    containerVerticalPadding = 2.dp,
+                                )
                             }
                         }
                     }
-                } else if (field.text.trim().isNotEmpty()) {
-                    AppText(
-                        if (state.loading) "正在匹配当前片源…" else "当前片源暂无匹配项，可尝试搜索其他片源",
-                        style = Theme.Type.Caption,
-                        color = Theme.Colors.Muted,
+
+                    when (activeTab) {
+                        SearchPanelTab.CURRENT_SOURCE -> {
+                            Column(
+                                Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    AppText(
+                                        "$currentSourceName · 实时匹配",
+                                        style = Theme.Type.Caption,
+                                        color = Theme.Colors.Secondary,
+                                    )
+                                    if (state.loading) {
+                                        SearchLoadingBadge(reducedMotion)
+                                    }
+                                }
+                                if (currentSourceHits.isNotEmpty()) {
+                                    currentSourceHits.forEach { movie ->
+                                        val statusText = PosterBadgePolicy.displayPosterStatus(movie.status)
+                                        val meta = listOf(movie.year, movie.genres, statusText)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" · ")
+                                            .ifBlank { currentSourceName }
+                                        SearchCandidateRow(
+                                            title = movie.title,
+                                            sourceName = meta,
+                                            poster = movie.poster,
+                                            scoreBadge = PosterBadgePolicy.displayPosterScore(movie.score).takeIf { it.isNotBlank() },
+                                            trailingChevron = true,
+                                            onLongClick = onQuickActionMovie?.let { handler -> { handler(movie) } },
+                                        ) {
+                                            openMovieDirect(movie, historyByMovieId[movie.id])
+                                        }
+                                    }
+                                } else if (state.loading) {
+                                    SearchCandidateSkeletonRow()
+                                    SearchCandidateSkeletonRow()
+                                } else {
+                                    Column(
+                                        Modifier.fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(Theme.Glass.FieldFill)
+                                            .padding(Theme.Space.Large),
+                                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                                    ) {
+                                        AppText(
+                                            "「$currentSourceName」未找到《$trimmedQuery》",
+                                            style = Theme.Type.Label,
+                                            color = Theme.Colors.Secondary,
+                                        )
+                                        if (canSearchAll) {
+                                            AppText(
+                                                "可一键切换「全源聚合」跨站对比清晰度与可用线路",
+                                                style = Theme.Type.Caption,
+                                                color = Theme.Colors.Muted,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SearchPanelTab.ALL_SOURCES -> {
+                            Column(
+                                Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                            ) {
+                                CrossSourceSearchStatus(state) {
+                                    onSearchOtherSources?.invoke()
+                                }
+                                if (state.crossSourceGroups.isNotEmpty()) {
+                                    state.crossSourceGroups.take(12).forEach { group ->
+                                        CrossSourceResult(
+                                            group = group,
+                                            sourceChecks = state.sourceChecks,
+                                            onLongClick = onQuickActionMovie,
+                                        ) { selectedMovie ->
+                                            openMovieDirect(selectedMovie, historyByMovieId[selectedMovie.id])
+                                        }
+                                    }
+                                } else if (state.crossSourceRunning) {
+                                    SearchCandidateSkeletonRow()
+                                    SearchCandidateSkeletonRow()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. 固定不跳位的底部主次操作栏（清空已常驻输入框右侧，左键恒为聚合搜索/回当前源，右键恒为在首页查看）
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                    if (canSearchAll) {
+                        val onAllTab = activeTab == SearchPanelTab.ALL_SOURCES
+                        ActionButton(
+                            label = if (onAllTab) "切回当前源" else "全源聚合",
+                            onClick = {
+                                if (onAllTab) {
+                                    activeTab = SearchPanelTab.CURRENT_SOURCE
+                                } else {
+                                    activeTab = SearchPanelTab.ALL_SOURCES
+                                    keyboard?.hide()
+                                    ensureAllSourceAggregation()
+                                }
+                            },
+                            modifier = Modifier.weight(Theme.Size.Weight),
+                            primary = false,
+                            enabled = trimmedQuery.isNotEmpty(),
+                        )
+                    }
+                    ActionButton(
+                        label = if (activeTab == SearchPanelTab.ALL_SOURCES && state.crossSourceGroups.isNotEmpty()) "展开全部结果" else "查看结果",
+                        onClick = { commitAndDismiss(searchAll = false) },
+                        modifier = Modifier.weight(Theme.Size.Weight),
+                        enabled = trimmedQuery.isNotEmpty() || state.query.isNotBlank(),
                     )
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                    if (onSearchOtherSources != null) {
-                        ActionButton("搜其他源", { commitAndDismiss(searchAll = true) }, Modifier.weight(Theme.Size.Weight), primary = false, enabled = field.text.isNotBlank())
-                    } else {
-                        ActionButton("清空", {
-                            field = "".asSearchFieldValue()
-                            state.setQuery("")
-                        }, Modifier.weight(Theme.Size.Weight), primary = false, enabled = field.text.isNotEmpty())
-                    }
-                    ActionButton("查看结果", { commitAndDismiss() }, Modifier.weight(Theme.Size.Weight), enabled = field.text.isNotBlank() || state.query.isNotBlank())
-                }
             }
+        }
+    }
+}
+
+@Composable
+private fun SearchLoadingBadge(reducedMotion: Boolean) {
+    val spinState: State<Float>? = if (!reducedMotion) {
+        rememberInfiniteTransition(label = "search-loading-spin").animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 820, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "search-loading-angle",
+        )
+    } else null
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        AppIcon(
+            Theme.IconPaths.Refresh,
+            Modifier.size(13.dp).graphicsLayer { rotationZ = spinState?.value ?: 0f },
+            tint = Theme.Colors.Accent,
+        )
+        AppText("检索中", style = Theme.Type.Micro, color = Theme.Colors.Accent)
+    }
+}
+
+@Composable
+private fun SearchCandidateSkeletonRow() {
+    val baseFill = Theme.Colors.Elevated.copy(alpha = if (Theme.isDark) 0.44f else 0.56f)
+    val shimmer = Modifier.posterShimmerBackground(active = true, baseFill = baseFill)
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Theme.Glass.FieldFill)
+            .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+    ) {
+        Box(
+            Modifier.width(46.dp)
+                .aspectRatio(Theme.Size.CoverAspect)
+                .clip(RoundedCornerShape(10.dp))
+                .then(shimmer),
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.fillMaxWidth(0.68f).height(14.dp).clip(RoundedCornerShape(Theme.Radius.Tag)).then(shimmer))
+            Box(Modifier.fillMaxWidth(0.46f).height(11.dp).clip(RoundedCornerShape(Theme.Radius.Tag)).background(baseFill))
         }
     }
 }
@@ -276,18 +624,39 @@ internal fun SearchCandidateRow(
     title: String,
     sourceName: String? = null,
     poster: String? = null,
+    scoreBadge: String? = null,
     badge: String? = null,
     trailingChevron: Boolean = false,
+    chevronExpanded: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(18.dp)
+    val haptics = LocalInteractionHaptics.current
+    val reducedMotion = LocalReducedMotion.current
+    val interaction = remember { MutableInteractionSource() }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (chevronExpanded) 90f else 0f,
+        animationSpec = AppleMotion.floatSnappy(reducedMotion),
+        label = "search-row-chevron",
+    )
     AmbientGlassSurface(
         Modifier.fillMaxWidth(), shape = shape,
         tint = Theme.Glass.FieldFill, style = CatalogGlassStyle.SCROLL,
     ) {
         val clickModifier = if (onLongClick != null) {
-            Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            Modifier.combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                },
+                onLongClick = {
+                    haptics.hold()
+                    onLongClick()
+                },
+            )
         } else {
             Modifier.hapticClickable(onClick = onClick)
         }
@@ -295,21 +664,54 @@ internal fun SearchCandidateRow(
             modifier = Modifier.fillMaxWidth()
                 .clip(shape)
                 .then(clickModifier)
-                .sizeIn(minHeight = 56.dp)
-                .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+                .sizeIn(minHeight = 64.dp)
+                .padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small + 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
         ) {
             if (!poster.isNullOrBlank()) {
-                AssetImage(
-                    poster,
-                    title,
-                    Modifier.width(38.dp).aspectRatio(Theme.Size.CoverAspect).clip(RoundedCornerShape(Theme.Radius.Poster)),
-                )
+                val posterShape = RoundedCornerShape(10.dp)
+                Box(
+                    Modifier.width(46.dp)
+                        .aspectRatio(Theme.Size.CoverAspect)
+                        .clip(posterShape)
+                        .background(Theme.Colors.PosterFallback)
+                        .border(Theme.Space.Hairline, Color.White.copy(alpha = 0.22f), posterShape),
+                ) {
+                    AssetImage(
+                        poster,
+                        title,
+                        Modifier.fillMaxSize(),
+                        alignment = HeroPosterAlignment,
+                    )
+                }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny)) {
-                AppText(title, maxLines = 1)
-                sourceName?.let {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    AppText(
+                        title,
+                        style = Theme.Type.Label,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!scoreBadge.isNullOrBlank()) {
+                        Box(
+                            Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                                .background(Color(0x28FFD166))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        ) {
+                            AppText(
+                                "★ $scoreBadge",
+                                style = Theme.Type.NumericMicro,
+                                color = if (Theme.isDark) Color(0xFFFFD166) else Color(0xFFB57700),
+                            )
+                        }
+                    }
+                }
+                sourceName?.takeIf { it.isNotBlank() }?.let {
                     AppText(it, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 1)
                 }
             }
@@ -317,13 +719,18 @@ internal fun SearchCandidateRow(
                 Box(
                     Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
                         .background(Theme.Colors.AccentSurface)
-                        .padding(horizontal = Theme.Space.Small, vertical = 2.dp),
+                        .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.30f), RoundedCornerShape(Theme.Radius.Pill))
+                        .padding(horizontal = Theme.Space.Small, vertical = 3.dp),
                 ) {
                     AppText(badge, style = Theme.Type.Micro, color = Theme.Colors.Accent, maxLines = 1)
                 }
             }
             if (trailingChevron) {
-                AppIcon(Theme.IconPaths.Chevron, Modifier.size(16.dp), tint = Theme.Colors.Muted)
+                AppIcon(
+                    Theme.IconPaths.Chevron,
+                    Modifier.size(16.dp).rotate(chevronRotation),
+                    tint = if (chevronExpanded) Theme.Colors.Accent else Theme.Colors.Muted,
+                )
             }
         }
     }

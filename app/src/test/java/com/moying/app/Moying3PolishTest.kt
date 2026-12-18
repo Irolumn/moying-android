@@ -894,4 +894,35 @@ class Moying3PolishTest {
         assertEquals(126L, computePosterStaggerMillis(localIndex = 7, columns = 6))
         assertEquals(0L, computePosterStaggerMillis(localIndex = 8, columns = 6))
     }
+
+    @Test
+    fun searchPanelLocalLibraryAndCurrentSourceHitsRankAndDeduplicateCleanly() {
+        fun m(id: String, title: String) = Movie(
+            id = id, title = title, category = "动漫", year = "2024", region = "日本", genres = "热血",
+            score = "8.9", status = "全12集", poster = "https://img/$id.jpg", backdrop = "", synopsis = "",
+            episodeCount = 12, durationMillis = 1_440_000L,
+        )
+        val a = m("m1", "鬼灭之刃 柱训练篇")
+        val b = m("m2", "新鬼灭外传")
+        val c = m("m3", "东京食尸鬼")
+        val d = m("m4", "鬼灭之刃 无限列车篇")
+
+        // 本地片库直达：历史优先、收藏去重、忽略大小写
+        val history = listOf(WatchHistory("m1", episode = 5, positionMillis = 60_000L, durationMillis = 1_440_000L, watchedAt = 2L))
+        val lookup = mapOf("m1" to a, "m2" to b, "m3" to c, "m4" to d)
+        val localHits = resolveLocalLibrarySearchHits(
+            query = "鬼灭",
+            history = history,
+            favorites = listOf(a, d, c),
+            movieById = lookup::get,
+        )
+        assertEquals(listOf("m1", "m4"), localHits.map { it.movie.id })
+        assertTrue(localHits.first().subtitle.startsWith("观看历史"))
+        assertEquals("我的收藏", localHits.last().subtitle)
+
+        // 当前片源富媒体联想：前缀匹配排在中间包含前，且保留完整 Movie 对象供海报渲染
+        val currentHits = resolveCurrentSourceSearchHits(listOf(c, b, a, d, a), "鬼灭")
+        assertEquals(listOf("m1", "m4", "m2", "m3"), currentHits.map { it.id })
+        assertTrue(resolveCurrentSourceSearchHits(listOf(a), "   ").isEmpty())
+    }
 }
