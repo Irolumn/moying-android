@@ -1,9 +1,9 @@
 {
-    "versionName":  "2.4.0",
-    "versionCode":  172,
-    "apkSize":  19450312,
-    "apkSha256":  "fafed22ce8731bddd61bb373ecadafe2cc442b60e07ab8365e4d2af36db1b4b3",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.4.0/moying-2.4.0.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.4.0",
-    "notes":  "## 墨映 Moying v2.4.0（旗舰导航架构升级与沉浸播放解耦）\n\n### 核心架构升级（对照优化方案第 1 条旗舰推荐方案）\n1. **2 页悬浮液态玻璃底栏（`首页 | 片库`）+ 右侧独立圆形液态玻璃搜索钮**：移除夹在中间的「播放」页签，彻底消除「首页 ↔ 片库」拖动经过黑屏播放页的视觉割裂；右下角拇指热区常驻实时折射搜索圆钮，支持任意浏览页随手即搜并自动上滑避让软键盘，同时首页顶栏精简为 `[片源 | 设置]`。\n2. **底栏/侧轨上方悬浮液态玻璃迷你播控胶囊（`LiquidMiniPlayerBar`）**：从播放页返回时自动浮出 `54dp` 液态玻璃迷你播控条，呈现海报、片名、集数与实时进度细轨，支持直接内联播/停、一键关闭或点击无缝重开沉浸舞台。\n3. **独立全出血沉浸式播放舞台（与底部导航彻底解耦）**：播放页脱离浏览 `HorizontalPager` 与悬浮导航栏，手机竖屏额外释放约 `88dp` 剧集/简介空间，平板横屏隐藏侧轨释放完整影院画布，且观影期间免录 `PageBackdrop` 节省 GPU 带宽；竖屏左上角液态玻璃返回圆钮在缓冲/暂停/出错/点触时清晰显现。\n\n### 版本信息\n- `versionCode`: 172\n- 提交：`f6fa8c9a47e2d14d489dcae42d2b6c2a49107956`\n- APK 大小：`19450312` bytes\n- APK SHA-256：`fafed22ce8731bddd61bb373ecadafe2cc442b60e07ab8365e4d2af36db1b4b3`"
+    "versionName":  "2.4.1",
+    "versionCode":  173,
+    "apkSize":  19453668,
+    "apkSha256":  "9944a022dd2161bd24cf4295b42e8be85b8b80a4ba053a750993e01ce21bdcfa",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v2.4.1/moying-2.4.1.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v2.4.1",
+    "notes":  "## 墨映 Moying v2.4.1（修复共享元素跨页飞离 + 落地第 2 条平板/折叠屏导航与响应式架构）\n\n### 缺陷修复与细节打磨\n1. **修复首页聚光灯下方「继续观看」返回时视频向右飞离屏幕**：`HeroTransitionState` 新增视口边界守卫过滤 `HorizontalPager` 两侧离屏锚点；为 `CompactResume`、平板「最近观看」与 `CinemaSpotlight` 补齐真实 `heroPosterAnchor`，展开与返回精准锚定原封面位置。\n2. **悬浮迷你播控胶囊精修**：手机端左右边距与底栏对齐至 `28dp`，新增自适应阅读薄纱提升亮/暗主题高对比海报上的清晰度。\n\n### 架构升级（第 2 条：平板/折叠屏侧边导航轨与响应式断点）\n1. **统一 `WindowLayout` 唯一响应式断点源**：引入 `WindowWidthTier` / `WindowHeightTier` 并区分 `useTabletSideRail`（平板横竖屏 + 折叠屏展开态）、`useSplitPlayerLayout`（大屏横屏/宽窗分栏播放）、`contentWidthDp`（扣除 `100dp` 侧轨后真实净宽）、`useSideBySideHomeHero`、`useCompactLibraryHeader`、`useTwoColumnCards` 与 `useCompactRailSpacing`，清除全部遗留硬编码宽度断点。\n2. **升级 `TabletNavigationRail` 与横屏安全区**：`80dp` 宽 + `CatalogGlassStyle.BOTTOM_TABS` 厚玻璃光学；修复纵向拖拽松手速度采样与 1 帧回跳（`0.72 / 340` 阻尼）；底部「搜索」「设置」双双接入真实 `capsuleAnchor`，平板态首页/片库自动去重重复 Logo 与设置钮；手机横屏全页面补齐左右 `safeDrawing` 避让。\n\n### 版本信息\n- `versionCode`: 173\n- 提交：`f62229b354b3acc46ff8a474e6f7d16f1dea99ca`\n- APK 大小：`19453668` bytes\n- APK SHA-256：`9944a022dd2161bd24cf4295b42e8be85b8b80a4ba053a750993e01ce21bdcfa`"
 }
