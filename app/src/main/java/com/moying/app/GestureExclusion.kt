@@ -19,6 +19,9 @@ private object GestureExclusionTuning {
     const val MinimumBottomDp = 12f
 }
 
+internal fun isSystemSideEdge(x: Float, width: Int, left: Float, right: Float): Boolean =
+    x <= left || x >= width - right
+
 /**
  * 输入：视频触摸层的窗口边界、局部起手点；输出：本次触摸是否必须完整让给系统。
  * 每次 DOWN 只读现有 root insets，不发起 Insets 请求，也不注册系统手势排除区域。
@@ -46,7 +49,7 @@ internal fun isSystemGestureStart(view: View, layerBoundsInWindow: Rect, localPo
     val windowPoint = layerBoundsInWindow.topLeft + localPoint
     val x = windowPoint.x - rootLocation[0]
     val y = windowPoint.y - rootLocation[1]
-    return y <= top || y >= root.height - bottom || x <= left || x >= root.width - right
+    return y <= top || y >= root.height - bottom || isSystemSideEdge(x, root.width, left, right)
 }
 
 /** 窗口被通知栏接管时直接取消 PointerInput 协程，保证静止长按也立即走 finally 还速。 */

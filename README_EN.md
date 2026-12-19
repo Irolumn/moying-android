@@ -42,6 +42,8 @@
 
 ## Screenshots
 
+[**2.7.0 playback changes and test results (Chinese)**](docs/experience-review/playback-2.7.0.md) · Gesture guide, bilingual subtitles, timed comments and glass sampling
+
 [2.6.0 design review (Chinese)](docs/experience-review/README.md) · [Before and after](docs/experience-review/validation.md) · [64 task walkthroughs](docs/experience-review/walkthrough.md) · [Component index](docs/experience-review/inventory.md)
 
 | Cinema home | Search | Library | Offline |

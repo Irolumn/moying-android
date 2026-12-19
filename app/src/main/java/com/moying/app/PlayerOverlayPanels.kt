@@ -60,6 +60,7 @@ internal fun BoxScope.PlayerDrawerOverlay(
     cutoutTop: Dp,
     panelWidth: Dp,
     panelMaxHeight: Dp,
+    measuredDockHeight: Dp,
     canToggleEpisodeOrder: Boolean,
     reverseEpisodes: Boolean,
     reducedMotion: Boolean,
@@ -70,8 +71,8 @@ internal fun BoxScope.PlayerDrawerOverlay(
     content: @Composable ColumnScope.(compactPanel: Boolean) -> Unit,
 ) {
     val panelControlsClearance = if (fullscreen) {
-        Theme.Size.PlayerControlsHeight + Theme.Space.Small + Theme.Space.Small + Theme.Space.Small +
-            if (compactFullscreenDock) 40.dp else Theme.Space.None
+        if (measuredDockHeight > 0.dp) measuredDockHeight + 4.dp
+        else Theme.Size.PlayerControlsHeight + Theme.Space.Small * 3 + if (compactFullscreenDock) 40.dp else Theme.Space.None
     } else Theme.Space.Small
     if (visible) {
         Box(
@@ -386,6 +387,7 @@ internal fun ColumnScope.RouteAndSourceDrawerPanelContent(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ColumnScope.MoreSettingsPanelContent(
+    appearance: AppAppearanceState?,
     scaleMode: VideoScaleMode,
     muted: Boolean,
     currentEngine: PlaybackEngine,
@@ -406,6 +408,7 @@ internal fun ColumnScope.MoreSettingsPanelContent(
         Modifier.weight(Theme.Size.Weight).fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.XSmall),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
     ) {
+        if (appearance != null) PlayerGestureGuide(appearance, onMedia)
         Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
             AppText("画面比例", style = Theme.Type.Caption, color = secondaryText)
             FlowRow(

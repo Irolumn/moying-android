@@ -104,7 +104,7 @@ fun PlayerGestures(
     onPinchZoom: ((Boolean) -> Unit)? = null,
     onHoldSpeedChanged: (Boolean) -> Unit = {},
     onLockedTap: ((tapOnRightSide: Boolean) -> Unit)? = null,
-    onDoubleTapSeekVisual: ((isForward: Boolean, stepMillis: Long) -> Unit)? = null,
+    doubleTapSeekMillis: Long = Playback.DoubleTapSeekMillis,
     onLockHoldSpeed: ((Float) -> Unit)? = null,
     nightDimAlpha: Float = 0f,
     onNightDimChange: ((Float) -> Unit)? = null,
@@ -134,7 +134,7 @@ fun PlayerGestures(
     val latestFeedback by rememberUpdatedState(onFeedback)
     val latestHoldSpeed by rememberUpdatedState(onHoldSpeedChanged)
     val latestLockedTap by rememberUpdatedState(onLockedTap)
-    val latestDoubleTapSeekVisual by rememberUpdatedState(onDoubleTapSeekVisual)
+    val latestStepMillis by rememberUpdatedState(doubleTapSeekMillis)
     val latestLockHoldSpeed by rememberUpdatedState(onLockHoldSpeed)
     val latestNightDim by rememberUpdatedState(nightDimAlpha)
     val latestNightDimChange by rememberUpdatedState(onNightDimChange)
@@ -156,7 +156,7 @@ fun PlayerGestures(
         }
     }
     Box(modifier.semantics {
-        contentDescription = "播放画面，单击显示或隐藏控制栏，双击暂停或快进快退，长按临时倍速，左侧调亮度，右侧调音量，横滑调进度上滑取消，双指缩放画面"
+        contentDescription = "播放画面，单击显示或隐藏控制栏，${if (doubleTapSeekEnabled) "双击中间暂停或播放，两侧跳转${doubleTapSeekMillis / 1000}秒" else "双击暂停或播放"}，长按临时倍速，左侧调亮度，右侧调音量，横滑调进度上滑取消，双指缩放画面"
     }.onGloballyPositioned { layerBoundsInWindow = it.boundsInWindow() }
     .onSizeChanged { gestureSize = it }.pointerInput(
         controller, window, audio, doubleTapSlop, gestureSize, hostView, windowFocus.hasFocus, windowFocus.revision,
@@ -364,7 +364,7 @@ fun PlayerGestures(
                                     val label = if (seekCancelled) "松手取消跳转"
                                     else "${if (offset >= Playback.Start) "+" else "−"}${formatTime(abs(offset))}  ·  ${formatTime(targetPosition)} / ${formatTime(duration)}"
                                     latestFeedback(GestureFeedback(label, GestureFeedbackKind.SEEK, progress = fraction, cancelled = seekCancelled))
-                                } else latestFeedback(GestureFeedback("直播暂不支持定位"))
+                                } else latestFeedback(GestureFeedback("当前视频暂时无法定位"))
                             }
                             "brightness" -> {
                                 val rawLevel = startBrightness - delta.y / size.height.coerceAtLeast(1)
@@ -436,13 +436,11 @@ fun PlayerGestures(
                                     when {
                                         start.x < size.width * GestureTuning.SideDoubleTapZone -> {
                                             haptics.detent()
-                                            seekHandler(-Playback.DoubleTapSeekMillis)
-                                            latestDoubleTapSeekVisual?.invoke(false, Playback.DoubleTapSeekMillis)
+                                            seekHandler(-latestStepMillis)
                                         }
                                         start.x > size.width * (1f - GestureTuning.SideDoubleTapZone) -> {
                                             haptics.detent()
-                                            seekHandler(Playback.DoubleTapSeekMillis)
-                                            latestDoubleTapSeekVisual?.invoke(true, Playback.DoubleTapSeekMillis)
+                                            seekHandler(latestStepMillis)
                                         }
                                         else -> doubleTap()
                                     }

@@ -47,6 +47,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -270,17 +273,19 @@ internal fun BoxScope.PlayerTopStageBadges(
 @Composable
 internal fun BoxScope.PlayerCenterPausePlayButton(
     visible: Boolean,
+    lift: Dp,
     reducedMotion: Boolean,
     onClick: () -> Unit,
 ) {
     AnimatedVisibility(
         visible = visible,
-        modifier = Modifier.align(Alignment.Center),
+        modifier = Modifier.align(Alignment.Center).offset(y = -lift),
         enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) + scaleIn(initialScale = 0.80f, animationSpec = AppleMotion.floatBouncy(reducedMotion)),
         exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) + scaleOut(targetScale = 0.86f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
     ) {
         GlassSurface(
             Modifier.size(Theme.Size.CenterPlayButton),
+            surfaceOverlay = { outline -> drawOutline(outline, Color.Black.copy(alpha = .34f)) },
             shape = RoundedCornerShape(Theme.Radius.Pill),
             tint = Theme.Glass.VideoGlassTint,
             style = CatalogGlassStyle.SCROLL,
@@ -500,6 +505,7 @@ internal fun BoxScope.PlayerFullscreenTopBar(
 @Composable
 internal fun BoxScope.PlayerFullscreenBottomDock(
     visible: Boolean,
+    onDockMeasured: (Int) -> Unit,
     moveExtrasToTop: Boolean,
     showSeriesActions: Boolean,
     playbackKey: String,
@@ -538,6 +544,7 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .onSizeChanged { onDockMeasured(it.height) }
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
             .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
@@ -558,7 +565,7 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
         ) {
             PlaybackControls(
                 // 在玻璃采样层之上加衬底，避免明亮帧被再次采样后淹没白色按钮。
-                modifier = Modifier.background(Color.Black.copy(alpha = 0.60f), dockShape),
+                modifier = Modifier.graphicsLayer().background(Color.Black.copy(alpha = 0.60f), dockShape),
                 fullscreen = true,
                 playbackKey = playbackKey,
                 position = position,
@@ -763,6 +770,7 @@ internal fun BoxScope.PlayerSpeedPickerOverlay(
 internal fun BoxScope.PlayerGestureFeedbackOverlay(
     visible: Boolean,
     hud: GestureFeedback?,
+    gestureActive: Boolean,
     holdSpeedActive: Boolean,
     fullscreen: Boolean,
     cutoutTop: Dp,
@@ -791,6 +799,7 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
                 tint = Theme.Glass.VideoGlassTint,
                 lightResponse = false,
                 style = CatalogGlassStyle.OSHIN_CONTROL,
+                surfaceOverlay = { outline -> drawOutline(outline, VideoOverlayTokens.DrawerScrim) },
             ) {
                 if (isTopIsland) {
                     // 顶部灵动岛紧凑横向条：图标 + 丝滑细进度条 + 等宽数值，不遮挡中央画面。
@@ -854,7 +863,7 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
                                         .background(barColor),
                                 )
                             }
-                            if (activeHud.kind == GestureFeedbackKind.SEEK && !activeHud.cancelled) {
+                            if (gestureActive && activeHud.kind == GestureFeedbackKind.SEEK && !activeHud.cancelled) {
                                 AppText("上滑可取消定位", style = Theme.Type.Micro, color = Theme.Colors.MediaSecondary)
                             }
                         }
@@ -865,16 +874,17 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
     }
 }
 
-/** 左右双击快退/快进侧边叠加涟漪（连点叠加 ±10s / ±20s / ±30s，不挡中央画面）。 */
+/** 左右双击快退/快进侧边叠加涟漪（显示实际累计时长和落点）。 */
 @Composable
 internal fun BoxScope.DoubleTapSeekRippleOverlay(
     visible: Boolean,
     isForward: Boolean,
-    accumulatedSeconds: Int,
+    accumulatedMillis: Long,
+    targetMillis: Long,
     reducedMotion: Boolean,
 ) {
     AnimatedVisibility(
-        visible = visible && accumulatedSeconds > 0,
+        visible = visible && accumulatedMillis > 0,
         modifier = Modifier.align(if (isForward) Alignment.CenterEnd else Alignment.CenterStart)
             .fillMaxHeight()
             .fillMaxWidth(0.36f),
@@ -899,17 +909,20 @@ internal fun BoxScope.DoubleTapSeekRippleOverlay(
             contentAlignment = Alignment.Center,
         ) {
             Column(
+                Modifier.background(VideoOverlayTokens.DrawerScrim, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                val label = PlayerSeekPolicy.durationLabel(accumulatedMillis)
                 AppText(
-                    if (isForward) "${accumulatedSeconds}s »" else "« ${accumulatedSeconds}s",
+                    if (isForward) "+$label" else "−$label",
                     style = Theme.Type.Title,
                     color = Theme.Colors.OnMedia,
                     maxLines = 1,
                 )
                 AppText(
-                    if (isForward) "快进" else "快退",
+                    formatTime(targetMillis),
                     style = Theme.Type.Micro,
                     color = Theme.Colors.MediaSecondary,
                     maxLines = 1,

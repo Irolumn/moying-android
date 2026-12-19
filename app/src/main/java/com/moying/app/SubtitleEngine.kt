@@ -3,9 +3,6 @@ package com.moying.app
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -31,16 +27,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
@@ -67,36 +56,37 @@ internal data class SubtitleTrack(
     val name: String,
     val cues: List<SubtitleCue>,
 ) {
-    /** O(log N) 二分定位当前播放时刻命中的字幕文本（支持正负时间偏移与多行重叠字幕）。 */
-    fun activeTextAt(positionMillis: Long, offsetMillis: Long = 0L): String? {
-        if (cues.isEmpty()) return null
+    // 记录此前最晚结束时刻，避免长字幕跨过多条短字幕后被固定回溯窗口漏掉。
+    private val latestEnd = LongArray(cues.size).also { ends ->
+        for (i in cues.indices) ends[i] = maxOf(if (i == 0) 0L else ends[i - 1], cues[i].endMillis)
+    }
+
+    fun activeTextAt(positionMillis: Long, offsetMillis: Long = 0L): String? =
+        sampleAt(positionMillis, offsetMillis).text
+
+    fun sampleAt(positionMillis: Long, offsetMillis: Long = 0L): SubtitleSample {
         val target = positionMillis + offsetMillis
-        if (target < 0L) return null
         var low = 0
-        var high = cues.lastIndex
-        var upperBound = -1
-        while (low <= high) {
+        var high = cues.size
+        while (low < high) {
             val mid = (low + high) ushr 1
-            if (cues[mid].startMillis <= target) {
-                upperBound = mid
-                low = mid + 1
-            } else {
-                high = mid - 1
-            }
+            if (cues[mid].startMillis <= target) low = mid + 1 else high = mid
         }
-        if (upperBound < 0) return null
-        val active = ArrayList<String>(2)
-        // 向前回溯最多 8 条覆盖重叠字幕，同时保持毫秒级 O(1) 渲染开销。
-        val scanStart = (upperBound - 8).coerceAtLeast(0)
-        for (idx in scanStart..upperBound) {
+        var next = cues.getOrNull(low)?.startMillis ?: Long.MAX_VALUE
+        var first = low
+        while (first > 0 && latestEnd[first - 1] > target) first--
+        var text: String? = null
+        for (idx in first until low) {
             val cue = cues[idx]
-            if (target in cue.startMillis..cue.endMillis && cue.text.isNotBlank()) {
-                active += cue.text
-            }
+            if (cue.endMillis <= target || cue.text.isBlank()) continue
+            next = minOf(next, cue.endMillis)
+            text = text?.let { it + "\n" + cue.text } ?: cue.text
         }
-        return if (active.isEmpty()) null else active.joinToString("\n")
+        return SubtitleSample(text, if (next == Long.MAX_VALUE) null else next - target)
     }
 }
+
+internal data class SubtitleSample(val text: String?, val untilChangeMillis: Long?)
 
 /** 纯 Kotlin 台词检索引擎：在主/副字幕时间轴中做多词模糊搜索并按时间排序，支持一键定位跳转。 */
 internal object SubtitleSearchEngine {
@@ -427,99 +417,27 @@ internal fun resolveDualSubtitleTexts(
 ): Pair<String?, String?> {
     val primary = primaryExternal?.activeTextAt(positionMillis, style.offsetMillis)
     val secondaryExt = secondaryExternal?.activeTextAt(positionMillis, style.secondaryOffsetMillis)
-    val embedded = embeddedCueText?.takeIf { it.isNotBlank() }
-    return when {
-        primaryExternal != null && secondaryExternal != null -> primary to secondaryExt
-        primaryExternal != null && style.dualWithEmbedded && embedded != null -> primary to embedded
-        primaryExternal != null -> primary to null
-        secondaryExternal != null && embedded != null -> embedded to secondaryExt
-        secondaryExternal != null -> secondaryExt to null
-        else -> embedded to null
-    }
+    return combineSubtitleTexts(primaryExternal != null, secondaryExternal != null, primary, secondaryExt, embeddedCueText, style)
 }
 
-/** 叠加在视频画布上的自定义样式字幕层（支持单语与上下双语同屏渲染）。 */
-@Composable
-internal fun SubtitleOverlay(
-    text: String?,
+internal fun combineSubtitleTexts(
+    hasPrimary: Boolean,
+    hasSecondary: Boolean,
+    primary: String?,
+    secondaryExt: String?,
+    embeddedCueText: String?,
     style: SubtitleStyleConfig,
-    controlsVisible: Boolean,
-    fullscreen: Boolean,
-    modifier: Modifier = Modifier,
-    secondaryText: String? = null,
-    extraBottomClearance: Dp = 0.dp,
-) {
-    // 竖屏下控制条位于视频外侧而非画布内，因此仅全屏显示底部玻璃控制坞时上抬字幕，杜绝竖屏单击造成字幕上下跳动。
-    val liftDp = if (fullscreen && controlsVisible) {
-        Theme.Size.PlayerControlsHeight + 16.dp + extraBottomClearance
-    } else 0.dp
-    val hasPrimary = !text.isNullOrBlank()
-    val hasSecondary = !secondaryText.isNullOrBlank()
-    val anyVisible = hasPrimary || hasSecondary
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(
-                start = Theme.Space.Page,
-                end = Theme.Space.Page,
-                bottom = style.bottomMarginDp.dp + liftDp,
-            ),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        AnimatedVisibility(
-            visible = anyVisible,
-            enter = fadeIn(AppleMotion.floatSnappy(LocalReducedMotion.current)),
-            exit = fadeOut(AppleMotion.floatSnappy(LocalReducedMotion.current)),
-        ) {
-            val pillShape = RoundedCornerShape(8.dp)
-            val outlineShadow = if (style.outlineEnabled) {
-                Shadow(Color.Black.copy(alpha = 0.92f), offset = Offset(0f, 1.5f), blurRadius = 4f)
-            } else null
-            Box(
-                Modifier
-                    .then(
-                        if (style.backgroundAlpha > 0.01f) {
-                            Modifier.clip(pillShape).background(Color.Black.copy(alpha = style.backgroundAlpha))
-                        } else Modifier,
-                    )
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    if (hasPrimary) {
-                        BasicText(
-                            text = text.orEmpty(),
-                            style = TextStyle(
-                                color = style.textColor,
-                                fontSize = style.fontSizeSp.sp,
-                                lineHeight = (style.fontSizeSp * 1.32f).sp,
-                                fontWeight = FontWeight.Medium,
-                                textAlign = TextAlign.Center,
-                                shadow = outlineShadow,
-                            ),
-                        )
-                    }
-                    if (hasSecondary) {
-                        val subSp = (style.fontSizeSp * style.secondaryScale).coerceIn(11f, 28f)
-                        BasicText(
-                            text = secondaryText.orEmpty(),
-                            style = TextStyle(
-                                color = style.secondaryTextColor,
-                                fontSize = subSp.sp,
-                                lineHeight = (subSp * 1.28f).sp,
-                                fontWeight = FontWeight.Normal,
-                                textAlign = TextAlign.Center,
-                                shadow = outlineShadow,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
+): Pair<String?, String?> {
+    val embedded = embeddedCueText?.takeIf { it.isNotBlank() }
+    val pair = when {
+        hasPrimary && hasSecondary -> primary to secondaryExt
+        hasPrimary && style.dualWithEmbedded && embedded != null -> primary to embedded
+        hasPrimary -> primary to null
+        hasSecondary && embedded != null && style.dualWithEmbedded -> embedded to secondaryExt
+        hasSecondary -> secondaryExt to null
+        else -> embedded to null
     }
+    return if (pair.first != null && pair.first?.trim() == pair.second?.trim()) pair.first to null else pair
 }
 
 private enum class SubtitlePanelTab(val label: String) {
@@ -775,39 +693,39 @@ internal fun SubtitleAndTracksPanelContent(
 
                 SubtitlePanelTab.STYLE -> {
                     Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                        AppText("字幕样式", style = Theme.Type.Label)
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            AppText("字号", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f))
+                        SubtitleStylePreview(style)
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            AppText("字号", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 6.dp))
                             SubtitleStyleConfig.FontSizeOptions.forEach { (spVal, label) ->
                                 PlayerChip(label, { onStyleChange(style.copy(fontSizeSp = spVal)) }, selected = style.fontSizeSp == spVal)
                             }
                         }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            AppText("主色", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f))
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            AppText("主色", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 6.dp))
                             SubtitleStyleConfig.ColorOptions.forEach { (argb, label) ->
                                 PlayerChip(label, { onStyleChange(style.copy(textColorArgb = argb)) }, selected = style.textColorArgb == argb)
                             }
                         }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            AppText("副色", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f))
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            AppText("副色", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 6.dp))
                             SubtitleStyleConfig.ColorOptions.forEach { (argb, label) ->
                                 PlayerChip(label, { onStyleChange(style.copy(secondaryColorArgb = argb)) }, selected = style.secondaryColorArgb == argb)
                             }
                         }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            AppText("副字号", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f))
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            AppText("副字号", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 6.dp))
                             SubtitleStyleConfig.SecondaryScaleOptions.forEach { (ratio, label) ->
                                 PlayerChip(label, { onStyleChange(style.copy(secondaryScale = ratio)) }, selected = kotlin.math.abs(style.secondaryScale - ratio) < 0.02f)
                             }
                         }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            AppText("底框", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f))
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            AppText("底框", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 6.dp))
                             SubtitleStyleConfig.BackgroundOptions.forEach { (alphaVal, label) ->
                                 PlayerChip(label, { onStyleChange(style.copy(backgroundAlpha = alphaVal)) }, selected = style.backgroundAlpha == alphaVal)
                             }
                         }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            AppText("位置", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f))
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            AppText("位置", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 6.dp))
                             SubtitleStyleConfig.MarginOptions.forEach { (dpVal, label) ->
                                 PlayerChip(label, { onStyleChange(style.copy(bottomMarginDp = dpVal)) }, selected = style.bottomMarginDp == dpVal)
                             }
@@ -833,38 +751,6 @@ private fun SubtitleOffsetRow(
     offsetMillis: Long,
     onChange: (Long) -> Unit,
 ) {
-    val onMedia = LocalVideoBackdrop.current != null
-    val labelColor = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            AppText(label, style = Theme.Type.Caption, color = labelColor)
-            PlayerChip(
-                String.format(Locale.ROOT, "%+.1fs（点此归零）", offsetMillis / 1000f),
-                { onChange(0L) },
-                selected = offsetMillis != 0L,
-            )
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
-        ) {
-            PlayerChip("-0.5s", {
-                onChange((offsetMillis - SubtitleStyleConfig.OffsetStepMillis).coerceAtLeast(-SubtitleStyleConfig.MaxAbsOffsetMillis))
-            }, modifier = Modifier.weight(1f))
-            PlayerChip("-0.1s", {
-                onChange((offsetMillis - SubtitleStyleConfig.FineOffsetStepMillis).coerceAtLeast(-SubtitleStyleConfig.MaxAbsOffsetMillis))
-            }, modifier = Modifier.weight(1f))
-            PlayerChip("+0.1s", {
-                onChange((offsetMillis + SubtitleStyleConfig.FineOffsetStepMillis).coerceAtMost(SubtitleStyleConfig.MaxAbsOffsetMillis))
-            }, modifier = Modifier.weight(1f))
-            PlayerChip("+0.5s", {
-                onChange((offsetMillis + SubtitleStyleConfig.OffsetStepMillis).coerceAtMost(SubtitleStyleConfig.MaxAbsOffsetMillis))
-            }, modifier = Modifier.weight(1f))
-        }
-    }
+    SyncOffsetControl(label, offsetMillis, SubtitleStyleConfig.MaxAbsOffsetMillis,
+        SubtitleStyleConfig.FineOffsetStepMillis, SubtitleStyleConfig.OffsetStepMillis, onChange)
 }

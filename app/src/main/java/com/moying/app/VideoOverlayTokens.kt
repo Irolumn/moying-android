@@ -9,7 +9,7 @@ import androidx.compose.ui.graphics.Color
  * 统一使用本色板避免浅色模式的白底输入框或暗主色泄漏进深色抽屉导致低对比度。
  */
 internal object VideoOverlayTokens {
-    val DrawerScrim = Color(0x52000000)
+    val DrawerScrim = Color(0xCF080E18)
     val CardSurface = Color(0x30FFFFFF)
     val CardSurfaceSubtle = Color(0x1EFFFFFF)
     val SelectedSurface = Color(0x424B8BFF)

@@ -60,6 +60,7 @@ class SourceDeletionInstrumentation : Instrumentation() {
             "scroll-frames" -> { runSuite { ScrollFrameRegression.run(this, suiteArguments) }; return }
             "playback-recovery", "native-player" -> { runSuite { NativePlayerRegression.run(this, suiteArguments) }; return }
             "glass-idle" -> { runSuite { GlassIdleRegression.run(this, suiteArguments) }; return }
+            "caption-stage" -> { runSuite { CaptionStageRegression.run(this) }; return }
             "danmaku-lanes" -> { runSuite { DanmakuLaneRegression.run(this) }; return }
             "offline-playback" -> { runSuite { OfflinePlaybackRegression.run() }; return }
             "offline-cache" -> { OfflineCacheRegression.run(this, suiteArguments); return }

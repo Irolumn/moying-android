@@ -187,12 +187,13 @@ fun PlayerScreen(
     var nightDimAlpha by remember { mutableFloatStateOf(0f) }
     var lockedHoldSpeed by remember(movie.id) { mutableStateOf<Float?>(null) }
     var doubleTapRippleForward by remember { mutableStateOf(true) }
-    var doubleTapRippleSeconds by remember { mutableIntStateOf(0) }
+    var doubleTapRippleMillis by remember(movie.id, routeId, episode) { mutableLongStateOf(0L) }
+    var doubleTapDestination by remember { mutableLongStateOf(0L) }
     var doubleTapRippleVersion by remember { mutableIntStateOf(0) }
     LaunchedEffect(doubleTapRippleVersion) {
         if (doubleTapRippleVersion > 0) {
             delay(760L)
-            doubleTapRippleSeconds = 0
+            doubleTapRippleMillis = 0L
         }
     }
     val context = LocalContext.current
@@ -268,12 +269,20 @@ fun PlayerScreen(
     var secondarySubtitle by remember(playbackKey) { mutableStateOf<SubtitleTrack?>(null) }
     var subtitleNotice by remember(playbackKey) { mutableStateOf<String?>(null) }
     var subtitleStyle by remember(context) { mutableStateOf(SubtitleStylePreferences.read(context)) }
+    val attachmentScope = key(playbackKey) { rememberCoroutineScope() }
+    var pendingAttachment by remember(playbackKey) { mutableStateOf<String?>(null) }
+    var primaryImport by remember(playbackKey) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var secondaryImport by remember(playbackKey) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (pendingAttachment != "primary") return@rememberLauncherForActivityResult
+        pendingAttachment = null
         if (uri != null) {
-            scope.launch {
+            primaryImport?.cancel()
+            primaryImport = attachmentScope.launch {
                 val loaded = runCatching {
                     withContext(Dispatchers.IO) { SubtitleParser.loadFromUri(context, uri) }
                 }
+                ensureActive()
                 loaded.onSuccess { track ->
                     externalSubtitle = track
                     subtitleNotice = null
@@ -285,11 +294,15 @@ fun PlayerScreen(
         }
     }
     val secondarySubtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (pendingAttachment != "secondary") return@rememberLauncherForActivityResult
+        pendingAttachment = null
         if (uri != null) {
-            scope.launch {
+            secondaryImport?.cancel()
+            secondaryImport = attachmentScope.launch {
                 val loaded = runCatching {
                     withContext(Dispatchers.IO) { SubtitleParser.loadFromUri(context, uri) }
                 }
+                ensureActive()
                 loaded.onSuccess { track ->
                     secondarySubtitle = track
                     subtitleNotice = null
@@ -308,7 +321,7 @@ fun PlayerScreen(
     val danmakuLookup = remember(playbackKey) { DanmakuLookup(danmakuScope) }
     fun showDanmaku(track: DanmakuTrack) {
         danmakuTrack = track
-        danmakuAutoRelayActive = true
+        danmakuAutoRelayActive = !movie.id.isDeviceMovieId()
         if (!danmakuConfig.enabled) {
             danmakuConfig = danmakuConfig.copy(enabled = true)
             DanmakuPreferences.write(context, danmakuConfig)
@@ -341,9 +354,15 @@ fun PlayerScreen(
         }
     }
     val danmakuPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (pendingAttachment != "danmaku") return@rememberLauncherForActivityResult
+        pendingAttachment = null
         if (uri != null) {
             danmakuLookup.reset()
-            danmakuLookup.select(::showDanmaku) { DanmakuParser.loadFromUri(context, uri) }
+            danmakuAutoRelayActive = false
+            danmakuLookup.select({ track ->
+                showDanmaku(track)
+                danmakuAutoRelayActive = false
+            }) { DanmakuParser.loadFromUri(context, uri) }
         }
     }
     val hasActiveSubtitle = externalSubtitle != null || secondarySubtitle != null || controller.embeddedSubtitleTracks.any { it.selected }
@@ -448,7 +467,7 @@ fun PlayerScreen(
         controller.nextBufferedBytes > Playback.Start -> "下一集已缓存 ${formatCacheSize(controller.nextBufferedBytes)}"
         else -> controller.nextPreloadMessage ?: "下一集等待预缓冲"
     }
-    // 精准分级门控视频采样：全屏完整 HUD/抽屉/缓冲期维持 30fps，仅存在「跳过片头」或投屏微胶囊时自动切 10fps / 320px 低功耗档，省电 75%+。
+    // 玻璃按可见状态调度，播放请求、暂停和缓冲本身都不代表视频帧在推进。
     val hasHighRateGlassConsumer = (fullscreen && controlsVisible) ||
         panel != null ||
         feedback != null ||
@@ -470,13 +489,15 @@ fun PlayerScreen(
             keepBackdropAlive = false
         }
     }
+    val reducedMotion = LocalReducedMotion.current
+    val ambientVideo = surfaceVisible && active && !fullscreen && !pipMode && controller.isPlaying && !controller.isBuffering && windowFocused
     val backdrop = rememberVideoBackdrop(
         enabled = surfaceVisible && !pipMode && (hasVideoGlassConsumer || keepBackdropAlive),
-        ambientEnabled = surfaceVisible && active && !fullscreen && !pipMode && controller.isPlaying,
-        livePlayback = controller.isPlaying || controller.isBuffering || controller.playbackRequested,
-        refreshToken = position,
+        ambientEnabled = ambientVideo,
+        livePlayback = liveVideoGlass(controller.isPlaying, controller.isBuffering, active && hasVideoGlassConsumer, ambientVideo && !keepBackdropAlive, windowFocused),
+        refreshToken = if (controller.isPlaying || controller.isBuffering) 0L else position,
         frameCommitVersion = controller.frameCommitVersion,
-        lowPowerRate = !hasHighRateGlassConsumer && (showIntroSkip || castDevice != null),
+        lowPowerRate = reducedMotion || LocalGlassPerformanceMode.current || (!hasHighRateGlassConsumer && (showIntroSkip || castDevice != null)),
     )
     DisposableEffect(backdrop, onRegisterClosingSnapshot) {
         onRegisterClosingSnapshot { backdrop.snapshotCopy() }
@@ -488,7 +509,6 @@ fun PlayerScreen(
             posterGlowSeed = PosterColorExtractor.extract(context.applicationContext, movie.poster)
         }
     }
-    val reducedMotion = LocalReducedMotion.current
     val fallbackGlow = posterGlowSeed ?: Theme.Colors.Accent
     val rawTopGlow = backdrop.ambientColors?.first ?: fallbackGlow
     val rawBottomGlow = backdrop.ambientColors?.second ?: fallbackGlow
@@ -654,16 +674,24 @@ fun PlayerScreen(
         if (!activeNow.value || loadedPlaybackKey != latestPlaybackKey ||
             loadedPlaybackKey != playbackSession.selection?.key) return
         refreshProgress()
-        if (knownDuration <= Playback.Start) return
-        val target = (position + deltaMillis).coerceIn(Playback.Start, knownDuration)
+        val delta = PlayerSeekPolicy.move(position, knownDuration, deltaMillis)
+        if (delta == 0L) {
+            doubleTapRippleMillis = 0L
+            feedback = GestureFeedback(when {
+                knownDuration <= 0L -> "当前视频暂时无法定位"
+                deltaMillis < 0L -> "已到开头"
+                else -> "已到结尾"
+            })
+            return
+        }
+        val target = position.coerceIn(0L, knownDuration) + delta
         seekTo(target)
-        val seconds = kotlin.math.abs(deltaMillis) / Playback.MillisPerSecond
-        val progress = (target.toFloat() / knownDuration.toFloat()).coerceIn(0f, 1f)
-        feedback = GestureFeedback(
-            text = if (deltaMillis >= 0L) "快进 ${seconds} 秒 · ${formatTime(target)}" else "快退 ${seconds} 秒 · ${formatTime(target)}",
-            kind = GestureFeedbackKind.SEEK,
-            progress = progress,
-        )
+        val forward = delta > 0
+        doubleTapRippleMillis = (if (forward == doubleTapRippleForward) doubleTapRippleMillis else 0L) + kotlin.math.abs(delta)
+        doubleTapDestination = target
+        doubleTapRippleForward = forward
+        doubleTapRippleVersion++
+        feedback = null
     }
     fun updateIntroRule(rule: IntroSkipRule) {
         introPreferences.write(rule)
@@ -1368,13 +1396,15 @@ fun PlayerScreen(
                 audioTracks = controller.audioTracks,
                 embeddedSubtitles = controller.embeddedSubtitleTracks,
                 style = subtitleStyle,
-                onImportExternal = { subtitlePicker.launch(arrayOf("*/*")) },
+                onImportExternal = { pendingAttachment = "primary"; subtitlePicker.launch(arrayOf("*/*")) },
                 onClearExternal = {
+                    primaryImport?.cancel()
                     externalSubtitle = null
                     subtitleNotice = null
                 },
-                onImportSecondary = { secondarySubtitlePicker.launch(arrayOf("*/*")) },
+                onImportSecondary = { pendingAttachment = "secondary"; secondarySubtitlePicker.launch(arrayOf("*/*")) },
                 onClearSecondary = {
+                    secondaryImport?.cancel()
                     secondarySubtitle = null
                     subtitleNotice = null
                 },
@@ -1412,7 +1442,7 @@ fun PlayerScreen(
                     danmakuConfig = updated
                     DanmakuPreferences.write(context, updated)
                 },
-                onImportLocal = { danmakuPicker.launch(arrayOf("*/*")) },
+                onImportLocal = { pendingAttachment = "danmaku"; danmakuPicker.launch(arrayOf("*/*")) },
                 onClearTrack = {
                     danmakuTrack = null
                     danmakuAutoRelayActive = false
@@ -1444,6 +1474,7 @@ fun PlayerScreen(
                     else -> "片头片尾设置"
                 }
                 MoreSettingsPanelContent(
+                    appearance = appearance,
                     scaleMode = scaleMode,
                     muted = controller.isMuted,
                     currentEngine = controller.engine,
@@ -1903,16 +1934,7 @@ fun PlayerScreen(
                 onFeedback = { feedback = it },
                 onHoldSpeedChanged = { holdSpeedActive = it },
                 onLockHoldSpeed = { speed -> lockedHoldSpeed = speed },
-                onDoubleTapSeekVisual = { isForward, stepMs ->
-                    val stepSec = (stepMs / Playback.MillisPerSecond).toInt().coerceAtLeast(1)
-                    if (doubleTapRippleSeconds > 0 && doubleTapRippleForward == isForward) {
-                        doubleTapRippleSeconds += stepSec
-                    } else {
-                        doubleTapRippleForward = isForward
-                        doubleTapRippleSeconds = stepSec
-                    }
-                    doubleTapRippleVersion++
-                },
+                doubleTapSeekMillis = (appearance?.doubleTapStepSeconds ?: 10) * 1_000L,
                 nightDimAlpha = nightDimAlpha,
                 onNightDimChange = { nightDimAlpha = it },
                 modifier = Modifier.matchParentSize(),
@@ -1931,37 +1953,30 @@ fun PlayerScreen(
                     }
                 } else null,
             )
-            val (activePrimarySubtitle, activeSecondarySubtitle) = resolveDualSubtitleTexts(
-                primaryExternal = externalSubtitle,
-                secondaryExternal = secondarySubtitle,
-                embeddedCueText = controller.activeEmbeddedCueText,
-                positionMillis = position,
-                style = subtitleStyle,
-            )
-            if (!heroOpeningActive && !pipMode) {
-                DanmakuOverlay(
-                    track = danmakuTrack,
-                    config = danmakuConfig,
-                    positionMillis = position,
-                    isPlaying = controller.isPlaying && !controller.isBuffering,
-                    active = active,
-                    modifier = Modifier.matchParentSize(),
-                    playbackSpeed = controller.speed,
-                    hasSubtitle = !activePrimarySubtitle.isNullOrBlank() || !activeSecondarySubtitle.isNullOrBlank(),
-                )
-            }
-            if (!heroOpeningActive && !pipMode) {
-                SubtitleOverlay(
-                    text = activePrimarySubtitle,
-                    secondaryText = activeSecondarySubtitle,
-                    style = subtitleStyle,
-                    controlsVisible = fullscreen && playbackControlsVisible,
-                    fullscreen = fullscreen,
-                    extraBottomClearance = if (compactFullscreenDock) 40.dp else 0.dp,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
-            }
+            var measuredDockHeight by remember(maxWidth, maxHeight, playerDensity.fontScale) { mutableIntStateOf(0) }
+            val textFootprint = remember(playbackKey, maxWidth, maxHeight, playerDensity.fontScale) { mutableIntStateOf(0) }
+            val drawerVisible = !portraitBelowVideoDrawer && active && !locked && panel != null
+            val drawerSpan = minOf(maxWidth * Theme.Size.PlayerPanelFraction, drawerPanelWidth) + Theme.Space.Small
+            val drawerSpace = if (drawerVisible && maxWidth - drawerSpan >= 240.dp) drawerSpan else 0.dp
             val error = effectiveResolutionError ?: controller.errorMessage.takeUnless { resolving }
+            val showCenterPausePlay = active && !locked && !controller.playbackRequested && !controller.isBuffering &&
+                !resolving && error == null && currentUrl.isNotBlank() && panel == null &&
+                !showSpeed && feedback == null && autoNextCountdown == null
+            val occupied = with(playerDensity) { textFootprint.intValue.toDp() }
+            val lift = (occupied + Theme.Size.CenterPlayButton / 2 + 8.dp - maxHeight / 2).coerceAtLeast(0.dp)
+            val hasButtonRoom = maxHeight / 2 - lift >= Theme.Size.CenterPlayButton / 2 + 4.dp
+            val centerButtonVisible = showCenterPausePlay && hasButtonRoom
+            if (!heroOpeningActive && !pipMode) {
+                val dockHeight = when {
+                    !fullscreen || !playbackControlsVisible -> 0.dp
+                    measuredDockHeight > 0 -> with(playerDensity) { measuredDockHeight.toDp() }
+                    else -> Theme.Size.PlayerControlsHeight + if (compactFullscreenDock) 56.dp else 16.dp
+                }
+                key(playbackKey) {
+                    VideoTextLayers(controller, position, active, externalSubtitle, secondarySubtitle, subtitleStyle,
+                        danmakuTrack, danmakuConfig, dockHeight, drawerSpace, lift.takeIf { centerButtonVisible }, textFootprint)
+                }
+            }
             val bottomRightSlot = resolveBottomRightOverlay(
                 hasError = error != null || (currentUrl.isBlank() && !resolving),
                 showAutoNext = active && !locked && autoNextCountdown != null && nextEpisode != null && panel == null,
@@ -2044,11 +2059,9 @@ fun PlayerScreen(
                 onOpenMoreSettings = { togglePanel(MoreSettingsPanel) },
                 videoPlaying = controller.isPlaying,
             )
-            val showCenterPausePlay = active && !locked && !controller.playbackRequested && !controller.isBuffering &&
-                !resolving && error == null && currentUrl.isNotBlank() && panel == null &&
-                !showSpeed && feedback == null && autoNextCountdown == null
             PlayerCenterPausePlayButton(
-                visible = showCenterPausePlay,
+                visible = centerButtonVisible,
+                lift = lift,
                 reducedMotion = reducedMotion,
                 onClick = ::playOrRetry,
             )
@@ -2096,6 +2109,7 @@ fun PlayerScreen(
             )
             PlayerFullscreenBottomDock(
                 visible = fullscreen && playbackControlsVisible,
+                onDockMeasured = { measuredDockHeight = it },
                 moveExtrasToTop = windowLayout.isLandscape,
                 showSeriesActions = !movie.id.isDeviceMovieId(),
                 playbackKey = playbackKey,
@@ -2179,9 +2193,10 @@ fun PlayerScreen(
                 compactFullscreenDock = compactFullscreenDock,
             )
             DoubleTapSeekRippleOverlay(
-                visible = active && !locked && doubleTapRippleSeconds > 0,
+                visible = active && !locked && doubleTapRippleMillis > 0,
                 isForward = doubleTapRippleForward,
-                accumulatedSeconds = doubleTapRippleSeconds,
+                accumulatedMillis = doubleTapRippleMillis,
+                targetMillis = doubleTapDestination,
                 reducedMotion = reducedMotion,
             )
             androidx.compose.animation.AnimatedVisibility(
@@ -2216,6 +2231,7 @@ fun PlayerScreen(
                 visible = active && feedback != null,
                 hud = displayedFeedback,
                 holdSpeedActive = holdSpeedActive,
+                gestureActive = gestureActive,
                 fullscreen = fullscreen,
                 cutoutTop = cutoutTop,
                 reducedMotion = reducedMotion,
@@ -2231,7 +2247,8 @@ fun PlayerScreen(
             }
             if (!portraitBelowVideoDrawer) {
                 PlayerDrawerOverlay(
-                    visible = active && !locked && panel != null,
+                    visible = drawerVisible,
+                    measuredDockHeight = with(playerDensity) { measuredDockHeight.toDp() },
                     activePanelName = activePanelName,
                     fullscreen = fullscreen,
                     stageMaxWidth = maxWidth,

@@ -198,6 +198,7 @@ internal object PlaybackNetworkPreferences {
     private const val AutoPlayNextKey = "auto-play-next"
     private const val HoldSpeedKey = "hold-speed"
     private const val DoubleTapSeekKey = "double-tap-seek"
+    private const val DoubleTapStepKey = "double-tap-step-seconds"
     private const val AutoPipOnLeaveKey = "auto-pip-on-leave"
     private const val PlaybackEngineKey = "playback-engine"
     private const val DownloadConcurrencyKey = "download-concurrency"
@@ -236,6 +237,15 @@ internal object PlaybackNetworkPreferences {
     fun writeHoldSpeed(context: Context, value: Float) {
         val safe = value.takeIf { it in Playback.HoldSpeedOptions } ?: Playback.HoldSpeed
         context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putFloat(HoldSpeedKey, safe).apply()
+    }
+
+    fun readDoubleTapStep(context: Context): Int = PlayerSeekPolicy.normalize(
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).getInt(DoubleTapStepKey, 10)
+    )
+
+    fun writeDoubleTapStep(context: Context, value: Int) {
+        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit()
+            .putInt(DoubleTapStepKey, PlayerSeekPolicy.normalize(value)).apply()
     }
 
     fun readDoubleTapSeek(context: Context): Boolean =
@@ -478,6 +488,13 @@ class AppAppearanceState internal constructor(private val context: Context) {
     val holdSpeed: Float get() = selectedHoldSpeed
     private var selectedDoubleTapSeek by mutableStateOf(PlaybackNetworkPreferences.readDoubleTapSeek(context))
     val doubleTapSeekEnabled: Boolean get() = selectedDoubleTapSeek
+    private var selectedDoubleTapStep by mutableStateOf(PlaybackNetworkPreferences.readDoubleTapStep(context))
+    val doubleTapStepSeconds: Int get() = selectedDoubleTapStep
+
+    fun setDoubleTapStep(seconds: Int) {
+        selectedDoubleTapStep = PlayerSeekPolicy.normalize(seconds)
+        PlaybackNetworkPreferences.writeDoubleTapStep(context, selectedDoubleTapStep)
+    }
     private var selectedAutoPipOnLeave by mutableStateOf(PlaybackNetworkPreferences.readAutoPipOnLeave(context))
     val autoPipOnLeave: Boolean get() = selectedAutoPipOnLeave
     private var selectedPlaybackEngine by mutableStateOf(PlaybackNetworkPreferences.readPlaybackEngine(context))
@@ -712,6 +729,7 @@ class AppAppearanceState internal constructor(private val context: Context) {
         selectedAutoPlayNext = PlaybackNetworkPreferences.readAutoPlayNext(context)
         selectedHoldSpeed = PlaybackNetworkPreferences.readHoldSpeed(context)
         selectedDoubleTapSeek = PlaybackNetworkPreferences.readDoubleTapSeek(context)
+        selectedDoubleTapStep = PlaybackNetworkPreferences.readDoubleTapStep(context)
         selectedAutoPipOnLeave = PlaybackNetworkPreferences.readAutoPipOnLeave(context)
         selectedPlaybackEngine = PlaybackNetworkPreferences.readPlaybackEngine(context)
         selectedDownloadConcurrency = PlaybackNetworkPreferences.readDownloadConcurrency(context)

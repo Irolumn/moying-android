@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -1246,6 +1247,9 @@ internal fun DanmakuOverlay(
     modifier: Modifier = Modifier,
     playbackSpeed: Float = 1f,
     hasSubtitle: Boolean = false,
+    reservedTopPx: Float = 0f,
+    reservedBottomPx: Float = 0f,
+    playButtonLiftPx: Float? = null,
 ) {
     if (track == null || !config.enabled || track.items.isEmpty()) return
     val reducedMotion = LocalReducedMotion.current
@@ -1259,22 +1263,28 @@ internal fun DanmakuOverlay(
     var renderTimeMillis by remember(track) { mutableLongStateOf(positionMillis) }
     val latestSpeed by rememberUpdatedState(playbackSpeed)
 
-    LaunchedEffect(positionMillis, isPlaying) {
+    LaunchedEffect(positionMillis, isPlaying, playbackSpeed, active) {
         anchorPos = positionMillis
         anchorFrameNs = System.nanoTime()
         if (!isPlaying) renderTimeMillis = positionMillis
     }
 
-    LaunchedEffect(track, isPlaying, active, config.enabled, reducedMotion) {
-        if (!isPlaying || !active || !config.enabled) {
-            renderTimeMillis = anchorPos
+    LaunchedEffect(track, isPlaying, active, config.offsetMillis, reducedMotion, scrollDurationMs, positionMillis, playbackSpeed) {
+        if (!isPlaying || !active) {
+            renderTimeMillis = positionMillis
             return@LaunchedEffect
+        }
+        val wait = danmakuIdleMillis(track.items, positionMillis + config.offsetMillis, scrollDurationMs, playbackSpeed)
+        if (wait > 0L) {
+            renderTimeMillis = positionMillis
+            delay(wait)
         }
         while (true) {
             withFrameNanos { frameNs ->
                 val elapsedMs = (frameNs - anchorFrameNs) / 1_000_000L
                 renderTimeMillis = DanmakuPlaybackClock.advancePosition(anchorPos, elapsedMs, latestSpeed)
             }
+            if (reducedMotion) delay(48L)
         }
     }
 
@@ -1296,7 +1306,9 @@ internal fun DanmakuOverlay(
     val strokePx = with(density) { 2.2.dp.toPx() }
     val rowPaddingPx = with(density) { 6.dp.toPx() }
     val topMarginPx = with(density) { 10.dp.toPx() }
-    val subtitleReservePx = with(density) { if (hasSubtitle) 64.dp.toPx() else 12.dp.toPx() }
+    val bottomMarginPx = with(density) { 10.dp.toPx() }
+    val bottomReservePx = if (reservedBottomPx > 0f) reservedBottomPx else with(density) { if (hasSubtitle) 64.dp.toPx() else bottomMarginPx }
+    val maxScale = remember(track) { track.items.maxOfOrNull { it.fontScale }?.coerceIn(1f, 1.3f) ?: 1f }
 
     val layout = remember(track, scrollDurationMs, config.showTopBottom, blockWords, config.maxVisible, textSizePx) {
         DanmakuLayout(track.items, scrollDurationMs, config.showTopBottom, blockWords, config.maxVisible) { item ->
@@ -1306,27 +1318,32 @@ internal fun DanmakuOverlay(
     }
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        val lineHeight = textSizePx + rowPaddingPx
-        val usableHeight = (size.height * config.displayAreaFraction).coerceAtLeast(lineHeight)
-        val laneCount = (usableHeight / lineHeight).toInt().coerceIn(2, 16)
+        // 以整个视频区域绑定轨道。控制条和字幕只遮蔽被占用的行，不重排仍在运动的弹幕。
+        val lineHeight = textSizePx * maxScale * 1.15f + rowPaddingPx
+        val rows = ((size.height - topMarginPx - bottomMarginPx) / lineHeight).toInt().coerceAtLeast(1)
+        val laneCount = ((size.height * config.displayAreaFraction) / lineHeight).toInt().coerceIn(1, minOf(16, rows))
+        val first = kotlin.math.ceil((reservedTopPx - topMarginPx) / lineHeight).toInt().coerceAtLeast(0)
+        val end = ((size.height - topMarginPx - bottomReservePx) / lineHeight).toInt().coerceIn(0, rows)
+        val mask = playButtonLiftPx?.let { lift ->
+            val radius = (Theme.Size.CenterPlayButton / 2 + 4.dp).toPx()
+            val y = size.height / 2 - lift - topMarginPx
+            DanmakuMask(kotlin.math.floor((y - radius) / lineHeight).toInt(),
+                kotlin.math.ceil((y + radius) / lineHeight).toInt(), size.width / 2 - radius, size.width / 2 + radius)
+        }
         val alphaInt = (config.opacity * 255f).toInt().coerceIn(32, 255)
         strokePaint.color = (config.opacity * 220f).toInt().coerceIn(28, 220) shl 24
         strokePaint.strokeWidth = strokePx
 
         drawIntoCanvas { canvas ->
             val native = canvas.nativeCanvas
-            val adjustedTime = (renderTimeMillis + config.offsetMillis).coerceAtLeast(0L)
-            layout.forEachVisible(adjustedTime, size.width, laneCount) { item, lane, x ->
-                val baselineY = if (item.mode == DanmakuMode.BOTTOM) {
-                    val bottom = size.height - subtitleReservePx - lane * lineHeight - rowPaddingPx
-                    if (bottom < lineHeight) return@forEachVisible
-                    bottom
-                } else {
-                    topMarginPx + (lane + 1) * lineHeight - rowPaddingPx * 0.5f
-                }
+            val adjustedTime = renderTimeMillis + config.offsetMillis
+            if (adjustedTime < 0L) return@drawIntoCanvas
+            layout.forEachVisible(adjustedTime, size.width, laneCount, rows, first, end, mask) { item, lane, x ->
+                val row = if (item.mode == DanmakuMode.BOTTOM) rows - 1 - lane else lane
                 val scaledTextPx = textSizePx * item.fontScale
                 fillPaint.textSize = scaledTextPx
                 strokePaint.textSize = scaledTextPx
+                val baselineY = topMarginPx + (row + .5f) * lineHeight - (fillPaint.ascent() + fillPaint.descent()) * .5f
                 fillPaint.color = (item.colorArgb and 0x00FFFFFF) or (alphaInt shl 24)
                 native.drawText(item.text, x, baselineY, strokePaint)
                 native.drawText(item.text, x, baselineY, fillPaint)
@@ -1340,6 +1357,7 @@ private enum class DanmakuPanelTab(val label: String) {
     STYLE("显示设置"),
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DanmakuPanelContent(
     movieTitle: String,
@@ -1392,14 +1410,18 @@ internal fun DanmakuPanelContent(
                 DanmakuPanelTab.SOURCE -> {
                     MoyingSwitch(
                         label = "显示弹幕",
-                        subtitle = if (track != null) "已加载「${track.title}」· ${track.items.size} 条（${track.sourceLabel}）" else "已内置公开弹幕源，点击一键匹配即可载入",
+                        subtitle = if (track != null) "已加载「${track.title}」· ${track.items.size} 条（${track.sourceLabel}）" else "可导入本地文件，或在线匹配本集",
                         checked = config.enabled,
                         onCheckedChange = { onConfigChange(config.copy(enabled = it)) },
                         horizontalPadding = Theme.Space.None,
                         verticalPadding = Theme.Space.XSmall,
                     )
 
-                    AppText("弹幕源选择", style = Theme.Type.Label)
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PlayerChip(if (track == null) "导入本地弹幕" else "更换本地弹幕", onImportLocal)
+                        if (track != null) PlayerChip("清空弹幕", onClearTrack)
+                    }
+                    AppText("在线弹幕源", style = Theme.Type.Label)
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
@@ -1522,69 +1544,35 @@ internal fun DanmakuPanelContent(
                         }
                     }
 
-                    SettingsDivider()
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                        ActionButton("导入本地弹幕", onImportLocal, Modifier.weight(1f), primary = false)
-                        if (track != null) {
-                            ActionButton("清空", onClearTrack, Modifier.weight(0.55f), primary = false)
-                        }
-                    }
                 }
 
                 DanmakuPanelTab.STYLE -> {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        AppText("透明度", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f))
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AppText("透明度", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 6.dp))
                         DanmakuConfig.OpacityOptions.forEach { (value, label) ->
                             PlayerChip(label, { onConfigChange(config.copy(opacity = value)) }, selected = abs(config.opacity - value) < 0.03f)
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        AppText("字号", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f))
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AppText("字号", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 6.dp))
                         DanmakuConfig.SizeOptions.forEach { (value, label) ->
                             PlayerChip(label, { onConfigChange(config.copy(fontSizeSp = value)) }, selected = abs(config.fontSizeSp - value) < 0.5f)
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        AppText("速度", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f))
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AppText("速度", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 6.dp))
                         DanmakuConfig.SpeedOptions.forEach { (value, label) ->
                             PlayerChip(label, { onConfigChange(config.copy(speedMultiplier = value)) }, selected = abs(config.speedMultiplier - value) < 0.05f)
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        AppText("区域", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.weight(1f))
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AppText("区域", style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 6.dp))
                         DanmakuConfig.AreaOptions.forEach { (value, label) ->
                             PlayerChip(label, { onConfigChange(config.copy(displayAreaFraction = value)) }, selected = abs(config.displayAreaFraction - value) < 0.05f)
                         }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            AppText("时间偏移（适配不同片头剪辑）", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-                            PlayerChip(
-                                String.format(Locale.ROOT, "%+.1fs（归零）", config.offsetMillis / 1000f),
-                                { onConfigChange(config.copy(offsetMillis = 0L)) },
-                                selected = config.offsetMillis != 0L,
-                            )
-                        }
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
-                        ) {
-                            listOf(-2_000L to "-2s", -500L to "-0.5s", 500L to "+0.5s", 2_000L to "+2s").forEach { (delta, label) ->
-                                PlayerChip(
-                                    label,
-                                    {
-                                        val next = (config.offsetMillis + delta)
-                                            .coerceIn(-DanmakuConfig.MaxAbsOffsetMillis, DanmakuConfig.MaxAbsOffsetMillis)
-                                        onConfigChange(config.copy(offsetMillis = next))
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
+                    SyncOffsetControl("弹幕时间", config.offsetMillis, DanmakuConfig.MaxAbsOffsetMillis, 500L, 2_000L) {
+                        onConfigChange(config.copy(offsetMillis = it))
                     }
                     MoyingSwitch(
                         label = "显示顶部 / 底部固定弹幕",

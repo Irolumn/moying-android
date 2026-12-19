@@ -220,14 +220,12 @@ fun LiquidSlider(
             return@LaunchedEffect
         }
         var startNanos = 0L
-        var lastPublish = 0L
         while (true) {
             val now = withFrameNanos { it }
             if (startNanos == 0L) startNanos = now
-            if (now - lastPublish >= 50_000_000L) {
-                lastPublish = now
-                flowSeconds = (now - startNanos) / 1_000_000_000f
-            }
+            flowSeconds = (now - startNanos) / 1_000_000_000f
+            // 装饰微粒按约 20Hz 更新，拖动和滑块位置仍使用独立的逐帧动画。
+            kotlinx.coroutines.delay(40L)
         }
     }
     LaunchedEffect(tracking, targetFraction, expanded) {

@@ -31,7 +31,6 @@ data class VideoBackdropFrame(val bitmap: Bitmap, val videoBounds: Rect, val ver
 
 /** 采样领域的资源和时序限制；视觉强度仍由玻璃主题管理。 */
 private object VideoBackdropTuning {
-    const val FrameIntervalMillis = 33L
     const val LowPowerFrameIntervalMillis = 100L
     const val SeekBurstIntervalMillis = 65L
     const val SeekBurstWindowMillis = 650L
@@ -83,6 +82,8 @@ class VideoBackdrop internal constructor() {
         val surfaceWidth: Int,
         val surfaceHeight: Int,
         val ambientOnly: Boolean,
+        val startedAt: Long,
+        val adaptive: Boolean,
     )
 
     var frame: VideoBackdropFrame? by mutableStateOf(null)
@@ -115,6 +116,7 @@ class VideoBackdrop internal constructor() {
     private var generation = 0L
     private var version = 0L
     private var inFlight: Capture? = null
+    private val cadence = VideoGlassCadence()
     private var nextCaptureAt = 0L
     private var lastAmbientSampleAt = 0L
     private val pool = ArrayList<Bitmap>(VideoBackdropTuning.PoolSize)
@@ -165,6 +167,7 @@ class VideoBackdrop internal constructor() {
     }
 
     internal fun setLowPowerRate(value: Boolean) {
+        if (lowPowerRate != value) cadence.reset()
         lowPowerRate = value
     }
 
@@ -175,6 +178,7 @@ class VideoBackdrop internal constructor() {
         enabled = next
         handler.removeCallbacks(sample)
         if (next) {
+            cadence.reset()
             pausedNoFrameRetries = 0
             nextCaptureAt = 0L
             schedule(0L)
@@ -202,6 +206,7 @@ class VideoBackdrop internal constructor() {
         lastRefreshToken = refreshToken
         lastFrameCommitVersion = frameCommitVersion
         val resumed = live && !livePlayback
+        val stopped = !live && livePlayback
         livePlayback = live
         if (disposed) return
         if (resumed) {
@@ -209,7 +214,7 @@ class VideoBackdrop internal constructor() {
             pausedNoFrameRetries = 0
             handler.removeCallbacks(sample)
             schedule(0L)
-        } else if (triggerChanged && !live && enabled) {
+        } else if ((stopped || triggerChanged) && !live && enabled) {
             refreshGeneration++
             pausedNoFrameRetries = 0
             seekBurstUntilMs = SystemClock.uptimeMillis() + VideoBackdropTuning.SeekBurstWindowMillis
@@ -282,7 +287,7 @@ class VideoBackdrop internal constructor() {
         handler.postDelayed(sample, delayMillis.coerceAtLeast(0L))
     }
 
-    /** 输入：当前有效 Surface 和根坐标；输出：最多一个异步拷贝，折射约 24fps，纯环境光仅 1.4fps / 64px。 */
+    /** 输入：当前有效 Surface 和根坐标；输出：最多一个异步拷贝，折射自适应 15–30fps，纯环境光仅 1.4fps / 64px。 */
     private fun capture() {
         val source = view ?: return
         if (inFlight != null || !canCapture(source)) return
@@ -301,16 +306,17 @@ class VideoBackdrop internal constructor() {
             return
         }
         val surfaceFrame = source.holder.surfaceFrame
+        val startedAt = SystemClock.uptimeMillis()
         val request = Capture(source, destination, bounds, generation, refreshGeneration, source.width, source.height,
-            surfaceFrame.width(), surfaceFrame.height(), ambientOnly)
+            surfaceFrame.width(), surfaceFrame.height(), ambientOnly, startedAt, !ambientOnly && !lowPowerRate && livePlayback)
         inFlight = request
         val interval = when {
             ambientOnly -> VideoBackdropTuning.AmbientOnlyIntervalMillis
             !livePlayback && SystemClock.uptimeMillis() < seekBurstUntilMs -> VideoBackdropTuning.SeekBurstIntervalMillis
             lowPowerRate -> VideoBackdropTuning.LowPowerFrameIntervalMillis
-            else -> VideoBackdropTuning.FrameIntervalMillis
+            else -> cadence.intervalMillis
         }
-        nextCaptureAt = SystemClock.uptimeMillis() + interval
+        nextCaptureAt = startedAt + interval
         try {
             PixelCopy.request(source, destination, { result -> finishCapture(request, result) }, handler)
         } catch (_: IllegalArgumentException) {
@@ -329,13 +335,18 @@ class VideoBackdrop internal constructor() {
         val source = view
         val currentSurface = source?.holder?.surfaceFrame
         val matches = source === request.view && generation == request.generation &&
-            bounds == request.bounds && source != null && canCapture(source) &&
+            bounds == request.bounds && canCapture(source) &&
             source.width == request.viewWidth && source.height == request.viewHeight &&
             currentSurface != null && currentSurface.width() == request.surfaceWidth &&
             currentSurface.height() == request.surfaceHeight
         val now = SystemClock.uptimeMillis()
         val staleRefresh = !request.ambientOnly && request.refreshGeneration != refreshGeneration
         if (result == PixelCopy.SUCCESS && matches) {
+            if (request.adaptive && livePlayback && enabled && !lowPowerRate && !staleRefresh) {
+                cadence.observe(now - request.startedAt)
+                // 回调晚到时让出一段主线程时间，避免连续补采已错过的帧。
+                nextCaptureAt = maxOf(request.startedAt + cadence.intervalMillis, now + 5L)
+            }
             pausedNoFrameRetries = 0
             if (ambientEnabled && (request.ambientOnly || now - lastAmbientSampleAt >= VideoBackdropTuning.AmbientSampleThrottleMillis)) {
                 lastAmbientSampleAt = now

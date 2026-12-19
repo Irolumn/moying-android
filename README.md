@@ -47,6 +47,8 @@
 
 ## 界面演示
 
+[**2.7.0 播放器实测与改版记录**](docs/experience-review/playback-2.7.0.md) · 手势指南、双语字幕、弹幕避让和液态玻璃取样
+
 **[墨映 2.6.0 体验评审与改版记录](docs/experience-review/README.md)** · [新旧对照](docs/experience-review/validation.md) · [64 项操作走查](docs/experience-review/walkthrough.md) · [组件索引](docs/experience-review/inventory.md)
 
 | 影院首页 | 搜索与推荐 | 片库 | 离线空间 |
