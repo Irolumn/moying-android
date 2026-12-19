@@ -70,6 +70,16 @@ class PlaybackExperienceTest {
         assertFalse(liveVideoGlass(false, false, true, false, true))
         assertFalse(liveVideoGlass(true, false, true, false, false))
     }
+    @Test fun onlyLargeFrostedVideoSurfacesGetASmallerFilterLayer() {
+        fun scale(width: Float, height: Float, density: Float = 2.5f, blur: Float = .24f) =
+            videoGlassRenderScale(width, height, density, blur)
+        assertEquals(1f, scale(160f, 160f))
+        assertEquals(1f, scale(3000f, 68f))
+        assertEquals(1f, scale(1900f, 180f, blur = 0f))
+        assertEquals(1f, scale(1900f, 180f, density = 1f))
+        assertEquals(.625f, scale(1900f, 180f, density = 2f))
+        assertEquals(.5f, scale(1900f, 180f))
+    }
     @Test fun adaptiveSamplingDegradesOnlyOnRepeatedPressure() {
         val c = VideoGlassCadence()
         repeat(2) { c.observe(100) }
