@@ -59,6 +59,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -323,6 +324,13 @@ class MainActivity : ComponentActivity() {
             val uri = intent.data ?: return
             val scheme = uri.scheme?.lowercase().orEmpty()
             if (scheme !in setOf("content", "file", "http", "https")) return
+            if (scheme == "content" && checkUriPermission(
+                    uri, android.os.Process.myPid(), android.os.Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                android.widget.Toast.makeText(this, "请从文件管理器授权读取视频后重试", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
             val displayName = resolveExternalUriTitle(uri)
             pendingExternalMediaUri = displayName to uri.toString()
         }
@@ -1053,6 +1061,9 @@ class MainActivity : ComponentActivity() {
             pendingExternalMediaUri = null
             val added = repository.addExternalMediaUri(extTitle, extUri)
             if (added != null) {
+                details = null
+                quickActionMovie = null
+                collectionPickerMovie = null
                 openMovie(added, repository.history.firstOrNull { it.movieId == added.id })
                 toastHost.show("已打开「${added.title}」")
             } else {
@@ -1257,6 +1268,11 @@ class MainActivity : ComponentActivity() {
         Box(
             Modifier.fillMaxSize()
                 .background(windowColor)
+                .onPreviewKeyEvent { event ->
+                    // 输入法可能在提交搜索后继续派发同一个回车。退场时不能让它按到底层刚获得焦点的按钮。
+                    panels.presented == HomePanel.SEARCH && panels.active == null &&
+                        event.nativeKeyEvent.keyCode.let { it == KeyEvent.KEYCODE_ENTER || it == KeyEvent.KEYCODE_NUMPAD_ENTER }
+                }
                 .onSizeChanged { heroTransition.updateViewportSize(Size(it.width.toFloat(), it.height.toFloat())) },
         ) {
             PageBackdropHost(pageBackdrop, Modifier.fillMaxSize().then(depthBlurModifier).nestedScroll(scrollNavigation.connection)
@@ -1315,6 +1331,11 @@ class MainActivity : ComponentActivity() {
                                     repository = repository,
                                     onOpenMovie = ::openMovie,
                                     bottomPadding = pageBottomPadding + Theme.Space.Page,
+                                    onBrowse = { navigateToPage(Theme.PagerMotion.HomePage) },
+                                    isLibraryActive = pageNavigation.activePage == index && !playerOpen && !inPipMode &&
+                                        panels.active == null && quickActionMovie == null && details == null &&
+                                        collectionPickerMovie == null && collectionEditorState == null &&
+                                        !watchReportVisible && confirmDialogHost.active == null,
                                     listState = historyGridState,
                                     sectionPager = libraryPager,
                                     favoritesGridState = favoritesGridState,
@@ -1414,10 +1435,10 @@ class MainActivity : ComponentActivity() {
                                         offlineCache.routesFor(selected.id).sortedBy { if (it.id == offlineRouteId) 0 else 1 }
                                     } else null,
                                     isFavorite = repository.isFavorite(selected.id),
-                                    onToggleFavorite = if (repository.getPlaybackRoutes(selected.id).isNotEmpty() || selected.id.startsWith("xbpq:")) {
+                                    onToggleFavorite = if (!selected.id.isDeviceMovieId() && (repository.getPlaybackRoutes(selected.id).isNotEmpty() || selected.id.startsWith("xbpq:"))) {
                                         { repository.setFavorite(repository.getMovie(selected.id) ?: selected, !repository.isFavorite(selected.id)) }
                                     } else null,
-                                    onManageCollections = if (repository.getPlaybackRoutes(selected.id).isNotEmpty() || selected.id.startsWith("xbpq:")) {
+                                    onManageCollections = if (!selected.id.isDeviceMovieId() && (repository.getPlaybackRoutes(selected.id).isNotEmpty() || selected.id.startsWith("xbpq:"))) {
                                         { collectionPickerMovie = repository.getMovie(selected.id) ?: selected }
                                     } else null,
                                     appearance = appearance,
@@ -1610,6 +1631,13 @@ class MainActivity : ComponentActivity() {
                         HomePanel.SOURCES -> SourceImportPanel(repository, homeState, appearance, ::openMovie, onDismiss = dismissPanel)
                         HomePanel.SEARCH -> SearchPanelContent(
                             state = homeState,
+                            onViewResults = {
+                                // 搜索从片库或侧轨唤起时，也要把结果交给实际承载它的首页。
+                                if (pageNavigation.activePage != Theme.PagerMotion.HomePage) {
+                                    navigateToPage(Theme.PagerMotion.HomePage)
+                                }
+                                scope.launch { homeState.gridState.scrollToItem(0) }
+                            },
                             ready = ready,
                             onDismiss = dismissPanel,
                             onSearchOtherSources = if (repository.sources.any { it.id != homeState.sourceId }) {

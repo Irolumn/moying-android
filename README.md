@@ -47,6 +47,14 @@
 
 ## 界面演示
 
+**[墨映 2.6.0 体验评审与改版记录](docs/experience-review/README.md)** · [新旧对照](docs/experience-review/validation.md) · [64 项操作走查](docs/experience-review/walkthrough.md) · [组件索引](docs/experience-review/inventory.md)
+
+| 影院首页 | 搜索与推荐 | 片库 | 离线空间 |
+| :---: | :---: | :---: | :---: |
+| ![影院首页](docs/experience-review/images/home.png) | ![搜索](docs/experience-review/images/search.png) | ![片库](docs/experience-review/images/library.png) | ![离线空间](docs/experience-review/images/offline.png) |
+
+### 历史版本
+
 以下截图来自 Android 13 模拟器上运行的墨映 v2.2.20，使用浅色「樱漫物语」主题和全局「清透」玻璃预设。
 
 | 首页与底栏液态玻璃 | 视频播放与控制 | 片库与观看进度 | 主题与外观设置 |

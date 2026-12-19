@@ -94,6 +94,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     private var activeLookups by mutableIntStateOf(0)
     internal val catalogBusy: Boolean get() = activeLookups != 0
     private val records = mutableStateListOf<WatchHistory>()
+    private var historyEpoch = 0L
     private val favoriteEntries = mutableStateOf<List<Entry>>(emptyList())
     internal var newEpisodes by mutableStateOf<Set<String>>(emptySet())
         private set
@@ -171,6 +172,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     /** 备份恢复后无需重启，热重载片源、观看历史与收藏列表并刷新界面。 */
     @Synchronized
     fun reloadFromPreferences(bumpRevision: Boolean = true) {
+        historyEpoch++
         deletedSourceKeys.clear()
         deletedSourceKeys.addAll(preferences.getStringSet("deletedSourceKeys", emptySet()).orEmpty())
         library.clear()
@@ -274,6 +276,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     /** Keeps a playable copy of a favorite independently of source and watch history. */
     @Synchronized
     fun setFavorite(movie: Movie, favorite: Boolean): Boolean {
+        if (movie.id.isDeviceMovieId()) return false
         val current = favoriteEntries.value
         if (current.any { it.movie.id == movie.id } == favorite) return true
 
@@ -845,6 +848,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     /** 最多并发三个站点查询，同名且年份不冲突才视为候选，不更改当前片源。 */
     override suspend fun findAlternatives(movieId: String, onMatches: (List<Movie>) -> Unit): Unit = duringLookup {
         synchronized(this) { alternateIds.clear() }
+        if (movieId.isDeviceMovieId()) return
         val original = getMovie(movieId) ?: return
         val title = comparableTitle(original.title)
         if (title.isBlank()) return
@@ -901,6 +905,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
 
     @Synchronized
     override fun saveHistory(record: WatchHistory) {
+        if (record.movieId.isDeviceMovieId()) return
         if (record.movieId in newEpisodes && record.positionMillis > 0L &&
             favoriteEntries.value.any { it.movie.id == record.movieId && record.episode >= it.movie.episodeCount }) {
             val remaining = newEpisodes - record.movieId
@@ -927,6 +932,36 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         persist()
         ResumeWidgetUpdater.refreshIfActive(appContext, force = true, movieKey = "${record.movieId}:${record.episode}")
     }
+    /** 单条与批量删除共用一次持久化。只在撤销提示存活期间由调用者保留快照。 */
+    @Synchronized
+    internal fun removeHistoryWithUndo(ids: Set<String>): () -> Unit {
+        val removed = records.filter { it.movieId in ids }
+        val entries = removed.mapNotNull { rec -> library[rec.movieId]?.let { rec.movieId to it } }
+        val progressByEpisode = journal.takeProgress(ids)
+        val epoch = historyEpoch
+        Snapshot.withMutableSnapshot { records.removeAll { it.movieId in ids } }
+        local.deleteHistories(ids)
+        persist()
+        ResumeWidgetUpdater.refreshIfActive(appContext, force = true)
+        var restored = false
+        return {
+            synchronized(this) {
+                if (!restored && epoch == historyEpoch) {
+                    restored = true
+                    entries.forEach { (id, entry) -> library.putIfAbsent(id, entry) }
+                    journal.restoreProgress(progressByEpisode)
+                    val merged = (records.toList() + removed).distinctBy { it.movieId }.sortedByDescending { it.watchedAt }
+                    Snapshot.withMutableSnapshot {
+                        records.clear()
+                        records.addAll(merged)
+                    }
+                    persist()
+                    ResumeWidgetUpdater.refreshIfActive(appContext, force = true)
+                }
+            }
+        }
+    }
+
     @Synchronized override fun deleteHistory(movieId: String) {
         journal.remove(movieId)
         Snapshot.withMutableSnapshot { records.removeAll { it.movieId == movieId } }
@@ -935,6 +970,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         ResumeWidgetUpdater.refreshIfActive(appContext, force = true)
     }
     @Synchronized override fun clearHistory() {
+        historyEpoch++
         journal.remove(null)
         Snapshot.withMutableSnapshot { records.clear() }
         local.clearHistory()

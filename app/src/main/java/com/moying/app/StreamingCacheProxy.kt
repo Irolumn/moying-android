@@ -402,6 +402,7 @@ internal class StreamingCacheProxy(
 
     /** 输入：当前集/续播位置与内容身份键；输出：启动当前集连续缓存，已有磁盘数据可复用。 */
     fun setCurrent(url: String, position: Long, contentKey: String, headers: Map<String, String> = emptyMap()) = synchronized(playbackSelection) {
+        if (url.isDeviceMediaUri()) return@synchronized releasePlayback()
         val entry = entry(url, contentKey, headers)
         current = entry
         positionMillis = position

@@ -11,6 +11,7 @@ class SourceMovieRepository(context: Context) : MovieRepository {
     private val preferences = context.getSharedPreferences("moying_sources_v1", Context.MODE_PRIVATE)
     private val library = linkedMapOf<String, Movie>()
     private val routes = hashMapOf<String, List<PlaybackRoute>>()
+    private var deviceMedia: DeviceMedia? = null
     private val customRows = linkedMapOf<String, JSONObject>()
     private val records = mutableStateListOf<WatchHistory>()
     override val categories = listOf("推荐", "电影", "剧集", "动漫")
@@ -91,9 +92,10 @@ class SourceMovieRepository(context: Context) : MovieRepository {
         } else movie
     }
 
-    @Synchronized override fun getMovie(id: String): Movie? = library[id]
-    @Synchronized override fun getEpisodes(id: String): List<Episode> = routes[id]?.firstOrNull()?.episodes.orEmpty()
-    @Synchronized override fun getPlaybackRoutes(id: String): List<PlaybackRoute> = routes[id].orEmpty()
+    @Synchronized override fun getMovie(id: String): Movie? = deviceMedia?.movie?.takeIf { it.id == id } ?: library[id]
+    @Synchronized override fun getEpisodes(id: String): List<Episode> = getPlaybackRoutes(id).firstOrNull()?.episodes.orEmpty()
+    @Synchronized override fun getPlaybackRoutes(id: String): List<PlaybackRoute> =
+        deviceMedia?.takeIf { it.movie.id == id }?.let { listOf(it.route) } ?: routes[id].orEmpty()
 
     /** 输入规范化片单；按媒体 URL 集合去重，新增内容和所有真实线路一起持久化。 */
     @Synchronized
@@ -135,15 +137,10 @@ class SourceMovieRepository(context: Context) : MovieRepository {
     @Synchronized
     fun addExternalMediaUri(title: String, uri: String): Movie? {
         val address = uri.trim()
-        val allowed = SourceImport.validUrl(address) ||
-            address.startsWith("content://", ignoreCase = true) ||
-            address.startsWith("file://", ignoreCase = true)
-        if (!allowed) return null
-        val existing = routes.entries.firstOrNull { (_, groups) -> groups.any { route -> route.episodes.any { it.url == address } } }?.key
-        if (existing != null) return library[existing]
-        val row = SourceImport.directMovie(title.trim().ifBlank { "本地视频" }, address)
-        importMovies(listOf(row))
-        return library[row.getString("id")]
+        if (SourceImport.validUrl(address)) return addSource(title, address)
+        val opened = DeviceMedia.open(title, address) ?: return null
+        deviceMedia = opened
+        return opened.movie
     }
 
     @Synchronized
@@ -154,7 +151,12 @@ class SourceMovieRepository(context: Context) : MovieRepository {
         }
         persistHistory()
     }
-    @Synchronized override fun deleteHistory(movieId: String) { Snapshot.withMutableSnapshot { records.removeAll { it.movieId == movieId } }; persistHistory() }
+    override fun deleteHistory(movieId: String) = deleteHistories(setOf(movieId))
+    @Synchronized internal fun deleteHistories(ids: Set<String>) {
+        if (records.none { it.movieId in ids }) return
+        Snapshot.withMutableSnapshot { records.removeAll { it.movieId in ids } }
+        persistHistory()
+    }
     @Synchronized override fun clearHistory() { Snapshot.withMutableSnapshot { records.clear() }; persistHistory() }
     private fun persistHistory() {
         val json = JSONArray()

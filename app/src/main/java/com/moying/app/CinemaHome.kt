@@ -20,6 +20,9 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -37,6 +40,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -76,13 +80,14 @@ internal fun resolveShortestCarouselDelta(
 }
 
 /** 统一生成续播副标题（含已看与剩余时长），同时服务 2.1:1 Hero 大卡与紧凑续播条。 */
-internal fun resolveResumeSubtitle(movie: Movie, record: WatchHistory): String {
+internal fun resolveResumeSubtitle(movie: Movie, record: WatchHistory, compact: Boolean = false): String {
     val display = resolveHistoryDisplayState(record, movie.episodeCount)
     val ep = episodeLabel(movie, record.episode)
     val remainingMillis = (record.durationMillis - record.positionMillis).coerceAtLeast(0L)
     return when {
         display.seriesFinished -> "$ep · 已看完"
         display.episodeFinished -> "$ep · 本集已看完"
+        compact && remainingMillis > 0L -> "$ep · 剩 ${formatTime(remainingMillis)}"
         record.durationMillis > record.positionMillis && remainingMillis > 0L ->
             "$ep · 已看 ${formatTime(record.positionMillis)} · 剩 ${formatTime(remainingMillis)}"
         else -> "$ep · 已看 ${formatTime(record.positionMillis)}"
@@ -113,13 +118,14 @@ internal fun BoxScope.CinemaCardArtwork(
     floatingPosterEndPadding: Dp = 18.dp,
     floatingPosterTiltDeg: Float = 3.0f,
 ) {
+    val reduced = LocalReducedMotion.current
     val hasDistinctBackdrop = movie.backdrop.isNotBlank() && movie.backdrop != movie.poster
     if (hasDistinctBackdrop) {
         AssetImage(
             movie.backdrop,
             movie.title,
-            Modifier.matchParentSize().graphicsLayer {
-                val offset = pageOffsetProvider().coerceIn(-1.2f, 1.2f)
+            Modifier.matchParentSize().clearAndSetSemantics { }.graphicsLayer {
+                val offset = if (reduced) 0f else pageOffsetProvider().coerceIn(-1.2f, 1.2f)
                 val baseScale = 1.07f
                 scaleX = baseScale
                 scaleY = baseScale
@@ -127,84 +133,90 @@ internal fun BoxScope.CinemaCardArtwork(
             },
             contentScale = ContentScale.Crop,
             alignment = BiasAlignment(0f, -0.18f),
+            placeholder = { CinemaStandIn(movie.id) },
             loadingDeferred = loadingDeferred,
         )
         Box(
             Modifier.matchParentSize().background(
                 Brush.horizontalGradient(
-                    0f to shade.copy(alpha = 0.76f),
-                    0.46f to shade.copy(alpha = 0.34f),
-                    0.82f to Color.Transparent,
+                    0f to Color(0xB3060A12),
+                    0.56f to Color(0x92060A12),
+                    1f to Color.Transparent,
                 ),
             ),
         )
-    } else if (movie.poster.isNotBlank()) {
-        // 底层：虚化取色氛围铺底，营造与影片同色系的影院光晕
-        val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Modifier.blur(26.dp, BlurredEdgeTreatment.Unbounded)
-        } else Modifier
-        AssetImage(
-            movie.poster,
-            movie.title,
-            Modifier.matchParentSize()
-                .then(blurMod)
-                .graphicsLayer {
-                    val offset = pageOffsetProvider().coerceIn(-1.2f, 1.2f)
-                    scaleX = 1.24f
-                    scaleY = 1.24f
-                    translationX = -offset * size.width * 0.10f
-                    alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.42f else 0.20f
-                },
-            contentScale = ContentScale.Crop,
-            loadingDeferred = loadingDeferred,
-        )
-        Box(
-            Modifier.matchParentSize().background(
-                Brush.horizontalGradient(
-                    0f to shade.copy(alpha = 0.94f),
-                    0.50f to shade.copy(alpha = 0.78f),
-                    1f to shade.copy(alpha = 0.34f),
-                ),
-            ),
-        )
-        // 右侧精致 2:3 微倾浮起圆角海报：完整保留人物构图，永不裁头
-        val posterShape = RoundedCornerShape(14.dp)
-        Box(
-            Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = floatingPosterEndPadding)
-                .fillMaxHeight(floatingPosterHeightFraction)
-                .aspectRatio(Theme.Size.CoverAspect, matchHeightConstraintsFirst = true)
-                .graphicsLayer {
-                    val offset = pageOffsetProvider().coerceIn(-1.2f, 1.2f)
-                    val focus = (1f - offset.absoluteValue * 0.10f).coerceIn(0.86f, 1f)
-                    scaleX = focus
-                    scaleY = focus
-                    rotationZ = floatingPosterTiltDeg - offset * 4.5f
-                    translationX = -offset * 26.dp.toPx()
-                }
-                .appleFloatingShadow(posterShape, elevation = 16.dp)
-                .clip(posterShape)
-                .background(Theme.Colors.PosterFallback)
-                .border(0.75.dp, Color.White.copy(alpha = 0.32f), posterShape),
-        ) {
+    } else {
+        if (movie.poster.isNotBlank()) {
+            // 底层：虚化取色氛围铺底，营造与影片同色系的影院光晕
+            val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier.blur(26.dp, BlurredEdgeTreatment.Unbounded)
+            } else Modifier
             AssetImage(
                 movie.poster,
                 movie.title,
-                Modifier.fillMaxSize(),
+                Modifier.matchParentSize().clearAndSetSemantics { }
+                    .then(blurMod)
+                    .graphicsLayer {
+                        val offset = if (reduced) 0f else pageOffsetProvider().coerceIn(-1.2f, 1.2f)
+                        scaleX = 1.24f
+                        scaleY = 1.24f
+                        translationX = -offset * size.width * 0.10f
+                        alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.42f else 0.20f
+                    },
                 contentScale = ContentScale.Crop,
-                alignment = HeroPosterAlignment,
                 loadingDeferred = loadingDeferred,
             )
+            Box(
+                Modifier.matchParentSize().background(
+                    Brush.horizontalGradient(
+                        0f to shade.copy(alpha = 0.94f),
+                        0.50f to shade.copy(alpha = 0.78f),
+                        1f to shade.copy(alpha = 0.34f),
+                    ),
+                ),
+            )
+        }
+        // 右侧限宽，避免窄屏与大字号时海报覆盖片名。
+        val posterShape = RoundedCornerShape(14.dp)
+        Box(
+            Modifier.align(Alignment.CenterEnd).fillMaxWidth(.36f)
+                .padding(end = floatingPosterEndPadding).fillMaxHeight(floatingPosterHeightFraction),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Box(
+                Modifier.aspectRatio(Theme.Size.CoverAspect, matchHeightConstraintsFirst = true)
+                    .graphicsLayer {
+                        val offset = if (reduced) 0f else pageOffsetProvider().coerceIn(-1.2f, 1.2f)
+                        val focus = (1f - offset.absoluteValue * 0.10f).coerceIn(0.86f, 1f)
+                        scaleX = focus
+                        scaleY = focus
+                        rotationZ = floatingPosterTiltDeg - offset * 4.5f
+                        translationX = -offset * 26.dp.toPx()
+                    }
+                    .appleFloatingShadow(posterShape, elevation = 16.dp)
+                    .clip(posterShape)
+                    .background(Theme.Colors.PosterFallback)
+                    .border(0.75.dp, Color.White.copy(alpha = 0.32f), posterShape),
+            ) {
+                AssetImage(
+                    movie.poster,
+                    movie.title,
+                    Modifier.fillMaxSize().clearAndSetSemantics { },
+                    contentScale = ContentScale.Crop,
+                    alignment = HeroPosterAlignment,
+                    loadingDeferred = loadingDeferred,
+                    placeholder = { CinemaStandIn(movie.id) },
+                )
+            }
         }
     }
     Box(
         Modifier.matchParentSize().background(
             Brush.verticalGradient(
-                0f to Color(0x28060A12),
-                0.42f to Color.Transparent,
-                0.76f to Color(0x8A05080F),
-                1f to Color(0xDE04070D),
+                0f to Color(0x71060A12),
+                0.38f to Color(0x06060A12),
+                0.72f to Color(0x6805080F),
+                1f to Color(0xC904070D),
             ),
         ),
     )
@@ -239,11 +251,12 @@ internal fun CinemaSpotlight(
     val currentRealIndex = resolveInfiniteCarouselIndex(pager.currentPage, films.size)
     val settledRealIndex = resolveInfiniteCarouselIndex(pager.settledPage, films.size)
     val current = films[settledRealIndex]
-    val auto = infiniteLoop && idle && !dragging && LocalPageActive.current &&
+    var paused by rememberSaveable { mutableStateOf(false) }
+    val auto = infiniteLoop && idle && !dragging && !paused && LocalPageActive.current &&
         LocalWindowInfo.current.isWindowFocused && !reduced
     val autoProgress = remember { Animatable(0f) }
 
-    LaunchedEffect(pager.settledPage, auto, films.size) {
+    LaunchedEffect(pager.settledPage, auto, films.size, current.id) {
         autoProgress.snapTo(0f)
         if (!auto) return@LaunchedEffect
         autoProgress.animateTo(1f, tween(durationMillis = 6_500, easing = LinearEasing))
@@ -256,7 +269,8 @@ internal fun CinemaSpotlight(
         }
     }
 
-    val shade by animateColorAsState(cinemaTint(current.poster), tween(if (reduced) 0 else 500), label = "cinema")
+    val shade by animateColorAsState(cinemaTint(current.poster.ifBlank { current.backdrop }), tween(if (reduced) 0 else 500), label = "cinema")
+    val fontScale = LocalDensity.current.fontScale
     val shape = RoundedCornerShape(28.dp)
     val rimBrush = Brush.verticalGradient(
         listOf(
@@ -268,7 +282,7 @@ internal fun CinemaSpotlight(
 
     Box(
         Modifier.fillMaxWidth()
-            .height(if (wide) 244.dp else 208.dp)
+            .height(if (wide) 244.dp else maxOf(208.dp, (104 + 72 * fontScale).dp))
             .appleFloatingShadow(shape, elevation = 18.dp)
             .clip(shape)
             .background(Brush.linearGradient(listOf(shade, Color(0xFF0B0E17))))
@@ -283,8 +297,8 @@ internal fun CinemaSpotlight(
             val film = films[realIndex]
             val full = film.backdrop.isNotBlank() && film.backdrop != film.poster
             val artwork = if (full) film.backdrop else film.poster
-            val pageShade = if (realIndex == settledRealIndex) shade else cinemaTint(film.poster)
-            val offsetProvider = { (pager.currentPage - page) + pager.currentPageOffsetFraction }
+            val pageShade = if (realIndex == settledRealIndex) shade else cinemaTint(film.poster.ifBlank { film.backdrop })
+            val offsetProvider = { if (reduced) 0f else (pager.currentPage - page) + pager.currentPageOffsetFraction }
             val interaction = remember { MutableInteractionSource() }
             Box(
                 Modifier.fillMaxSize()
@@ -299,6 +313,9 @@ internal fun CinemaSpotlight(
                     .combinedClickable(
                         interactionSource = interaction,
                         indication = null,
+                        role = Role.Button,
+                        onClickLabel = "查看影片详情",
+                        onLongClickLabel = if (onLongClick != null) "打开快捷菜单" else null,
                         onClick = {
                             haptics.tap()
                             heroState?.selectNextSlot("spotlight")
@@ -322,8 +339,8 @@ internal fun CinemaSpotlight(
                 )
                 Column(
                     Modifier.fillMaxHeight()
-                        .fillMaxWidth(if (full) 0.70f else 0.60f)
-                        .padding(start = 20.dp, top = 18.dp, bottom = 34.dp)
+                        .fillMaxWidth(if (full) 0.76f else 0.62f)
+                        .padding(start = 20.dp, top = 18.dp, bottom = if (infiniteLoop) 46.dp else 20.dp)
                         .graphicsLayer {
                             val offset = offsetProvider().coerceIn(-1f, 1f)
                             translationX = offset * 24.dp.toPx()
@@ -331,30 +348,33 @@ internal fun CinemaSpotlight(
                         },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    val topMeta = listOf(film.year, film.region, film.genres).filter(String::isNotBlank).joinToString(" · ")
+                    val topMeta = listOf(film.year, film.region, film.genres)
+                        .filter(String::isNotBlank).distinct().joinToString(" · ")
                     if (topMeta.isNotBlank()) {
-                        AppText(topMeta, style = Theme.Type.Caption, color = Color.White.copy(alpha = 0.84f), maxLines = 1)
+                        AppText(topMeta, style = Theme.Type.Caption, color = Theme.Colors.OnMedia, maxLines = 1)
                     }
                     Spacer(Modifier.weight(1f))
-                    AppText(film.title, style = Theme.Type.PageTitle, color = Color.White, maxLines = 2)
-                    val scoreText = PosterBadgePolicy.displayPosterScore(film.score).takeIf { it.isNotBlank() }?.let { "★ $it" }
-                    val statusText = PosterBadgePolicy.displayPosterStatus(film.status).takeIf { it.isNotBlank() }
+                    AppText(
+                        film.title,
+                        style = if (fontScale > 1.15f) Theme.Type.Title else Theme.Type.PageTitle,
+                        color = Color.White,
+                        maxLines = if (fontScale > 1.45f) 1 else 2,
+                    )
+                    val score = remember(film.score) { homePosterScore(film.score) }
+                    val status = remember(film.status) { homePosterStatus(film.status) }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                     ) {
-                        if (scoreText != null) {
-                            Box(
-                                Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
-                                    .background(Color(0x8A080C14))
-                                    .border(Theme.Space.Hairline, Color(0x66FFD166), RoundedCornerShape(Theme.Radius.Pill))
-                                    .padding(horizontal = 7.dp, vertical = 2.dp),
-                            ) {
-                                AppText(scoreText, style = Theme.Type.NumericMicro, color = Color(0xFFFFD166))
-                            }
+                        if (score.isNotEmpty() && fontScale <= 1.4f) {
+                            AppText("★ $score", style = Theme.Type.NumericLabel, color = Color(0xFFFFDB8F), maxLines = 1)
                         }
-                        if (statusText != null) {
-                            AppText(statusText, style = Theme.Type.Caption, color = Color.White.copy(alpha = 0.88f), maxLines = 1)
+                        if (status.isNotBlank()) {
+                            AppText(status, Modifier.weight(1f, fill = false), style = Theme.Type.Caption, color = Theme.Colors.MediaSecondary, maxLines = 1)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AppText("详情", style = Theme.Type.Label, color = Color.White, maxLines = 1)
+                            AppIcon(Theme.IconPaths.Chevron, Modifier.size(14.dp), tint = Color.White)
                         }
                     }
                 }
@@ -363,8 +383,8 @@ internal fun CinemaSpotlight(
         // 外置固定底部指示条：滑动过程不随页面飘走，当前项内嵌平滑自动轮播进度填充，支持轻点最短路径跳转。
         if (films.size > 1) {
             Row(
-                Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 films.indices.forEach { dot ->
@@ -374,30 +394,15 @@ internal fun CinemaSpotlight(
                         animationSpec = if (reduced) snap() else spring(Spring.DampingRatioNoBouncy, 460f),
                         label = "cinema-dot-$dot",
                     )
-                    val dotShape = RoundedCornerShape(4.dp)
                     Box(
-                        Modifier
-                            .width(dotWidth)
-                            .height(5.dp)
-                            .clip(dotShape)
-                            .background(Color.White.copy(alpha = if (active && !auto) 0.96f else 0.32f))
-                            .drawBehind {
-                                if (active && auto) {
-                                    val frac = autoProgress.value.coerceIn(0.06f, 1f)
-                                    val r = CornerRadius(size.height * 0.5f, size.height * 0.5f)
-                                    drawRoundRect(
-                                        color = Color.White.copy(alpha = 0.96f),
-                                        size = Size(size.width * frac, size.height),
-                                        cornerRadius = r,
-                                    )
-                                }
-                            }
+                        Modifier.size(32.dp, 38.dp)
                             .hapticClickable(pressScale = false) {
                                 val delta = resolveShortestCarouselDelta(currentRealIndex, dot, films.size)
                                 if (delta != 0) {
                                     val target = (pager.currentPage + delta).coerceIn(0, virtualCount - 1)
                                     scope.launch {
-                                        pager.animateScrollToPage(
+                                        if (reduced) pager.scrollToPage(target)
+                                        else pager.animateScrollToPage(
                                             page = target,
                                             animationSpec = spring(dampingRatio = 0.88f, stiffness = 320f),
                                         )
@@ -406,9 +411,43 @@ internal fun CinemaSpotlight(
                             }
                             .semantics {
                                 role = Role.Tab
-                                contentDescription = "切换到第 ${dot + 1} 部精选影片"
+                                selected = active
+                                contentDescription = "第 ${dot + 1} 部，共 ${films.size} 部，${films[dot].title}"
                             },
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier.width(dotWidth).height(5.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.White.copy(alpha = if (active && !auto) 1f else .36f))
+                                .drawBehind {
+                                    if (active && auto) {
+                                        val frac = autoProgress.value.coerceIn(0.10f, 1f)
+                                        drawRoundRect(
+                                            color = Color.White,
+                                            size = Size(size.width * frac, size.height),
+                                            cornerRadius = CornerRadius(size.height * .5f),
+                                        )
+                                    }
+                                },
+                        )
+                    }
+                }
+                if (!reduced) {
+                    Box(
+                        Modifier.size(38.dp)
+                            .hapticClickable { paused = !paused }
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = if (paused) "继续自动轮播" else "暂停自动轮播"
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppIcon(
+                            if (paused) Theme.IconPaths.Play else Theme.IconPaths.Pause,
+                            Modifier.size(17.dp), tint = Color.White, filled = paused || Theme.isAnimeIcons,
+                        )
+                    }
                 }
             }
         }
@@ -480,7 +519,9 @@ internal fun CompactResume(
     val thumbShape = RoundedCornerShape(11.dp)
     val playShape = RoundedCornerShape(Theme.Radius.Pill)
     val display = resolveHistoryDisplayState(record, movie.episodeCount)
-    val subtitle = resolveResumeSubtitle(movie, record)
+    val subtitle = resolveResumeSubtitle(
+        movie, record, compact = LocalWindowLayout.current.contentWidthDp < 390 || LocalDensity.current.fontScale > 1.15f,
+    )
     val haptics = LocalInteractionHaptics.current
     val interaction = remember { MutableInteractionSource() }
     val launchPlayback = {
@@ -516,12 +557,15 @@ internal fun CompactResume(
         ) {
             Box(
                 Modifier.size(44.dp, 58.dp)
-                    .heroPosterAnchor(heroState, movie.id, slot = "compact-resume", artwork = movie.poster, cornerRadius = 11.dp)
+                    .heroPosterAnchor(heroState, movie.id, slot = "compact-resume", artwork = movie.poster.ifBlank { movie.backdrop }, cornerRadius = 11.dp)
                     .clip(thumbShape)
                     .background(Theme.Colors.PosterFallback)
                     .border(Theme.Space.Hairline, Color.White.copy(alpha = 0.24f), thumbShape),
             ) {
-                AssetImage(movie.poster, movie.title, Modifier.fillMaxSize(), alignment = HeroPosterAlignment)
+                AssetImage(
+                    movie.poster.ifBlank { movie.backdrop }, movie.title, Modifier.fillMaxSize().clearAndSetSemantics { },
+                    alignment = HeroPosterAlignment, placeholder = { CinemaStandIn(movie.id) },
+                )
             }
             Column(
                 Modifier.weight(1f),
@@ -551,14 +595,14 @@ internal fun CompactResume(
                 }
                 WallpaperText(
                     subtitle,
-                    style = Theme.Type.NumericMicro,
+                    style = Theme.Type.NumericCaption,
                     color = Theme.Colors.Secondary,
-                    maxLines = 1,
+                    maxLines = 2,
                 )
                 ThinProgressFraction(display.visualProgress)
             }
             Box(
-                Modifier.size(40.dp)
+                Modifier.size(Theme.Size.Touch)
                     .clip(playShape)
                     .background(
                         Brush.verticalGradient(

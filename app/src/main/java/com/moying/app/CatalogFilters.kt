@@ -17,6 +17,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -378,27 +379,55 @@ private fun CatalogTextAction(label: String, onClick: () -> Unit, modifier: Modi
 }
 
 @Composable
-internal fun CatalogEmptyState(state: HomeState, onSearchOtherSources: (() -> Unit)?) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-    ) {
-        WallpaperText(
-            when {
-                state.query.isNotBlank() -> "当前片源未找到《${state.query.trim()}》"
-                state.filters.isNotEmpty() -> "没有符合筛选条件的影片"
-                else -> "当前频道暂无影片"
-            },
-            style = Theme.Type.Caption,
-            color = Theme.Colors.Muted,
-        )
-        if (onSearchOtherSources != null) {
-            ActionButton("搜索其他片源", onSearchOtherSources)
+internal fun CatalogEmptyState(
+    state: HomeState,
+    localOnly: Boolean,
+    onOpenSources: () -> Unit,
+    onSearchOtherSources: (() -> Unit)?,
+) {
+    val recovery = discoveryRecovery(
+        failed = state.loadError != null,
+        query = state.query,
+        filtered = state.filters.isNotEmpty(),
+        localOnly = localOnly,
+        canSearchOtherSources = onSearchOtherSources != null,
+    )
+    fun perform(action: DiscoveryAction) {
+        when (action) {
+            DiscoveryAction.RETRY -> state.retryLoad()
+            DiscoveryAction.REFRESH -> state.refresh()
+            DiscoveryAction.SOURCES, DiscoveryAction.ADD -> onOpenSources()
+            DiscoveryAction.RESET_FILTERS -> state.resetFilters()
+            DiscoveryAction.SEARCH_ALL -> onSearchOtherSources?.invoke()
+            DiscoveryAction.CLEAR_QUERY -> state.setQuery("")
         }
-        if (state.filters.isNotEmpty()) {
-            ActionButton("重置筛选", state::resetFilters, primary = false)
-        } else if (state.query.isNotBlank()) {
-            ActionButton("清空搜索", { state.setQuery("") }, primary = false)
+    }
+    ScrollGlassContainer(Modifier.widthIn(max = 540.dp).fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().background(Theme.Colors.Surface.copy(alpha = .68f)).padding(Theme.Space.Page),
+            verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+        ) {
+            Box(Modifier.size(76.dp, 50.dp).clip(RoundedCornerShape(14.dp))) {
+                CinemaStandIn(state.sourceId)
+            }
+            WallpaperText(recovery.title, style = Theme.Type.Title, color = Theme.Colors.Text)
+            WallpaperText(recovery.message, style = Theme.Type.Body, color = Theme.Colors.Secondary, maxLines = 4)
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(top = Theme.Space.Small)) {
+                val second = recovery.secondary
+                val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+                if (second == null || maxWidth < (200 + 88 * scale).dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                        val width = Modifier.widthIn(max = (112 + 88 * scale).dp)
+                        ActionButton(recovery.primary.label, { perform(recovery.primary) }, width)
+                        if (second != null) ActionButton(second.label, { perform(second) }, width, primary = false)
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                        ActionButton(recovery.primary.label, { perform(recovery.primary) }, Modifier.weight(1f))
+                        ActionButton(second.label, { perform(second) }, Modifier.weight(1f), primary = false)
+                    }
+                }
+            }
         }
     }
 }

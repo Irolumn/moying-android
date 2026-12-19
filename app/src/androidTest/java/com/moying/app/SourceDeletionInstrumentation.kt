@@ -66,6 +66,43 @@ class SourceDeletionInstrumentation : Instrumentation() {
         }
         maintenanceArguments?.let { SourceMaintenance.run(this, it); return }
         try {
+            testCase("external device media stays out of imports, favorites and history") { isolated ->
+                val repo = TvBoxMovieRepository(isolated)
+                val address = "content://example.invalid/document/test.mp4"
+                val opened = checkNotNull(repo.addExternalMediaUri("临时视频", address))
+                assertThat(repo.getMovie(opened.id) == opened && repo.getEpisodes(opened.id).single().url == address, "session resolves URI")
+                assertThat(SourceImport.readRoutes(SourceImport.directMovie("拒绝导入", address)).isEmpty(), "subscriptions cannot import device URIs")
+                assertThat(repo.addExternalMediaUri("", "file:///data/data/com.moying.app/files/private.mp4") == null, "private file rejected")
+                assertThat(!repo.setFavorite(opened, true), "temporary permission cannot be favorited")
+                repo.saveHistory(WatchHistory(opened.id, 1, 500L, 2000L, 1234L))
+                assertThat(repo.history.none { it.movieId == opened.id }, "no temporary history")
+                assertThat(TvBoxMovieRepository(isolated).getMovie(opened.id) == null, "no persisted device media")
+            }
+            testCase("history undo preserves per-route episodes and respects newer playback") { isolated ->
+                val repo = TvBoxMovieRepository(isolated)
+                val movie = checkNotNull(repo.addSource("示例甲", "https://example.invalid/a.mp4"))
+                val other = checkNotNull(repo.addSource("示例乙", "https://example.invalid/b.mp4"))
+                val initial = WatchHistory(movie.id, 1, 5_000, 60_000, 30, "line:1")
+                val second = initial.copy(episode = 2, positionMillis = 25_000, watchedAt = 50)
+                val extra = initial.copy(movieId = other.id, watchedAt = 60)
+                listOf(initial, second, extra).forEach(repo::saveHistory)
+                val undo = repo.removeHistoryWithUndo(setOf(movie.id, other.id))
+                assertThat(repo.history.isEmpty() && repo.journal.read(movie.id, "line:1", 1) == null, "deleted as a batch")
+                val newer = second.copy(positionMillis = 40_000, watchedAt = 70)
+                repo.saveHistory(newer)
+                undo()
+                undo()
+                val after = TvBoxMovieRepository(isolated)
+                assertThat(after.history.toList() == listOf(newer, extra),
+                    "undo keeps new playback and original sort order: ${after.history.toList()}")
+                assertThat(after.journal.read(movie.id, "line:1", 1)?.position == 5_000L, "other episodes restored")
+                assertThat(after.journal.read(movie.id, "line:1", 2)?.position == 40_000L, "new progress wins")
+                val expired = after.removeHistoryWithUndo(setOf(movie.id))
+                after.clearHistory()
+                expired()
+                assertThat(after.history.isEmpty() && after.journal.read(movie.id, "line:1", 1) == null, "clear expires pending undo")
+            }
+
             testCase("built-in deletion and unchanged selection survive restart") { isolated ->
                 val repository = TvBoxMovieRepository(isolated)
                 val network = repository.sources.filter { it.id != "local" }

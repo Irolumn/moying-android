@@ -19,6 +19,27 @@ internal data class EpisodeProgress(val position: Long, val duration: Long) {
     }
 }
 
+/** 只读取一次进度快照。影片 ID 和线路都可包含冒号，使用原始长度前缀确定 ID 的边界。 */
+internal fun highestEpisodesFromSnapshot(entries: Map<String, *>): Map<String, Int> {
+    val result = hashMapOf<String, Int>()
+    for ((key, raw) in entries) {
+        val id = episodeMovieId(key) ?: continue
+        val episode = key.substringAfterLast(':').toIntOrNull() ?: continue
+        if (episode <= 0 || EpisodeProgress.parse(raw as? String) == null) continue
+        if (episode > (result[id] ?: 0)) result[id] = episode
+    }
+    return result
+}
+
+private fun episodeMovieId(key: String): String? {
+    val start = key.indexOf(':') + 1
+    if (start <= 1) return null
+    val length = key.substring(0, start - 1).toIntOrNull() ?: return null
+    if (length !in 1..(key.length - start - 1)) return null
+    val end = start + length
+    return if (key[end] == ':' && key.lastIndexOf(':') > end) key.substring(start, end) else null
+}
+
 // 线路之间集号可能对应不同内容。只有同影片、同线路、同集才恢复。
 internal class EpisodeJournal(private val prefs: SharedPreferences) {
     private fun prefix(id: String) = "${id.length}:$id:"
@@ -26,6 +47,8 @@ internal class EpisodeJournal(private val prefs: SharedPreferences) {
 
     fun read(id: String, route: String, number: Int) =
         EpisodeProgress.parse(prefs.getString(key(id, route, number), null))
+
+    fun highestEpisodes(): Map<String, Int> = highestEpisodesFromSnapshot(prefs.all)
 
     /** 统计同一影片在任意线路下已触达的最高集号（用于自动追剧计算未看集数）。 */
     fun highestEpisode(id: String): Int {
@@ -44,6 +67,26 @@ internal class EpisodeJournal(private val prefs: SharedPreferences) {
         if (record.positionMillis <= 0 || record.durationMillis <= 0) return
         prefs.edit().putString(key(record.movieId, route, record.episode),
             "${record.positionMillis}/${record.durationMillis}").apply()
+    }
+
+    /** 删除时仅保留本次涉及的进度，撤销时让新写入的记录优先。 */
+    fun takeProgress(ids: Set<String>): Map<String, String> {
+        val removed = mutableMapOf<String, String>()
+        val edit = prefs.edit()
+        for ((key, value) in prefs.all) {
+            if (value is String && episodeMovieId(key) in ids) {
+                removed[key] = value
+                edit.remove(key)
+            }
+        }
+        edit.apply()
+        return removed
+    }
+
+    fun restoreProgress(removed: Map<String, String>) {
+        val edit = prefs.edit()
+        for ((key, value) in removed) if (!prefs.contains(key)) edit.putString(key, value)
+        edit.apply()
     }
 
     fun remove(id: String?) {

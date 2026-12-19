@@ -42,6 +42,14 @@
 
 ## Screenshots
 
+[2.6.0 design review (Chinese)](docs/experience-review/README.md) · [Before and after](docs/experience-review/validation.md) · [64 task walkthroughs](docs/experience-review/walkthrough.md) · [Component index](docs/experience-review/inventory.md)
+
+| Cinema home | Search | Library | Offline |
+| :---: | :---: | :---: | :---: |
+| ![Home](docs/experience-review/images/home.png) | ![Search](docs/experience-review/images/search.png) | ![Library](docs/experience-review/images/library.png) | ![Offline](docs/experience-review/images/offline.png) |
+
+### Previous version
+
 Captured in Moying v2.2.20 on an Android 13 emulator using the light Sakura theme and the Clear Liquid Glass preset.
 
 | Home & Floating Glass Nav | Player & Controls | Library & Watch Progress | Theme & Appearance |

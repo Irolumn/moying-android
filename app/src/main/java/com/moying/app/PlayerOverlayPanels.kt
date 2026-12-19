@@ -11,12 +11,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -94,7 +99,9 @@ internal fun BoxScope.PlayerDrawerOverlay(
         val topClearance = if (fullscreen) cutoutTop + Theme.Size.PlayerStatusHeight + Theme.Space.Small
             else Theme.Space.Small
         val panelHeight = minOf(panelMaxHeight, (stageMaxHeight - panelControlsClearance - topClearance).coerceAtLeast(Theme.Space.None))
-        val compactPanel = panelHeight < Theme.Size.PlayerPanelHeaderHeight + Theme.Size.Touch + Theme.Space.Small + Theme.Space.Small
+        val extraRangeRow = if (activePanelName == "选集") 44.dp else 0.dp
+        val compactPanel = panelHeight < Theme.Size.PlayerPanelHeaderHeight + Theme.Size.Touch +
+            Theme.Space.Small + Theme.Space.Small + extraRangeRow
         val drawerClickAbsorber = remember { MutableInteractionSource() }
         val drawerScrim = VideoOverlayTokens.DrawerScrim
         GlassSurface(
@@ -178,10 +185,13 @@ internal fun ColumnScope.EpisodeDrawerPanelContent(
     episodeRanges: List<List<Episode>>,
     selectedRangeIndex: Int,
     visibleEpisodes: List<Episode>,
+    orderedEpisodes: List<Episode>,
     currentEpisodeNumber: Int,
     panelColumns: Int,
     compactPanel: Boolean,
-    recordFor: (Episode) -> OfflineRecord?,
+    reverseEpisodes: Boolean,
+    onToggleReverse: () -> Unit,
+    downloads: Map<Int, OfflineRecord>,
     progressFor: (Episode) -> EpisodeProgress?,
     onSelectRange: (Int) -> Unit,
     onSelectEpisode: (Int) -> Unit,
@@ -191,20 +201,26 @@ internal fun ColumnScope.EpisodeDrawerPanelContent(
         AppText(it, style = Theme.Type.Micro, color = Theme.Colors.Accent, modifier = Modifier.padding(bottom = Theme.Space.XSmall))
     }
     var cachedOnly by remember { mutableStateOf(false) }
-    val cachedCount = remember(visibleEpisodes, recordFor) {
-        visibleEpisodes.count { recordFor(it)?.status == OfflineStatus.COMPLETED }
+    val cachedEpisodes = remember(orderedEpisodes, downloads) {
+        completedEpisodes(orderedEpisodes, downloads)
     }
-    val shownEpisodes = remember(visibleEpisodes, cachedOnly, cachedCount) {
-        if (cachedOnly && cachedCount > 0) visibleEpisodes.filter { recordFor(it)?.status == OfflineStatus.COMPLETED }
-        else visibleEpisodes
-    }
-    if (episodeRanges.isNotEmpty() || cachedCount > 0) {
+    // 在筛选期间最后一个缓存被清理，也不能把在线剧集悄悄混入已缓存结果。
+    val shownEpisodes = if (cachedOnly) cachedEpisodes else visibleEpisodes
+    val inlineSort = compactPanel && orderedEpisodes.size > 1
+    if (episodeRanges.isNotEmpty() || cachedEpisodes.isNotEmpty() || cachedOnly || inlineSort) {
         Row(
-            Modifier.fillMaxWidth().padding(bottom = Theme.Space.Small),
+            Modifier.fillMaxWidth().padding(bottom = Theme.Space.XSmall)
+                .heightIn(max = if (compactPanel) 36.dp else Theme.Size.Touch),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
         ) {
-            if (episodeRanges.isNotEmpty()) {
+            if (cachedOnly) {
+                PlayerChip(
+                    text = "全部",
+                    onClick = { cachedOnly = false },
+                    modifier = Modifier.weight(1f),
+                )
+            } else if (episodeRanges.isNotEmpty()) {
                 EpisodeRangeTabs(
                     ranges = episodeRanges,
                     selectedIndex = selectedRangeIndex,
@@ -212,39 +228,77 @@ internal fun ColumnScope.EpisodeDrawerPanelContent(
                     modifier = Modifier.weight(1f),
                 )
             } else {
-                Spacer(Modifier.weight(1f))
+                AppText(
+                    "共 ${orderedEpisodes.size} 集",
+                    style = Theme.Type.NumericCaption,
+                    color = Theme.Colors.Secondary,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f).padding(start = Theme.Space.Small),
+                )
             }
-            if (cachedCount > 0) {
+            if (cachedEpisodes.isNotEmpty() || cachedOnly) {
                 PlayerChip(
-                    text = "已缓存 $cachedCount",
+                    text = "已缓存 ${cachedEpisodes.size}",
                     onClick = { cachedOnly = !cachedOnly },
                     selected = cachedOnly,
                 )
             }
+            if (inlineSort) {
+                IconAction(
+                    label = if (reverseEpisodes) "切换至正序" else "切换至倒序",
+                    path = Theme.IconPaths.Sort,
+                    onClick = onToggleReverse,
+                    tint = if (reverseEpisodes) VideoOverlayTokens.Accent else VideoOverlayTokens.TextPrimary,
+                )
+            }
         }
     }
-    val visibleCurrentIndex = shownEpisodes.indexOfFirst { it.number == currentEpisodeNumber }.coerceAtLeast(0)
-    val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = visibleCurrentIndex)
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(panelColumns),
-        modifier = Modifier.weight(Theme.Size.Weight),
-        state = gridState,
-        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-    ) {
-        items(shownEpisodes, key = { it.number }) { track ->
-            EpisodeCacheTile(
-                label = track.name,
-                selected = track.number == currentEpisodeNumber,
-                available = track.url.isNotBlank(),
-                record = recordFor(track),
-                progress = progressFor(track),
-                downloadMode = false,
-                onPlay = { onSelectEpisode(track.number) },
-                onDownloadAction = { onToggleEpisodeDownload(track) },
-                modifier = if (compactPanel) Modifier.heightIn(min = Theme.Size.PlayerPanelHeaderHeight)
-                else Modifier.heightIn(min = Theme.Size.Touch),
+    if (shownEpisodes.isEmpty()) {
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            AppText(
+                if (cachedOnly) "暂无已缓存剧集" else "当前线路暂无剧集",
+                style = Theme.Type.Caption,
+                color = Theme.Colors.Secondary,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
+        }
+        return
+    }
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        val gap = Theme.Space.Small
+        val tileWidth = Theme.Layout.EpisodeChipWidth * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val columns = ((maxWidth + gap) / (tileWidth + gap)).toInt().coerceIn(1, panelColumns)
+        val anchor = remember(shownEpisodes, currentEpisodeNumber, columns) {
+            episodeGridAnchor(shownEpisodes, currentEpisodeNumber, columns)
+        }
+        val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = anchor)
+        val currentShown = remember(shownEpisodes, currentEpisodeNumber) {
+            shownEpisodes.any { it.number == currentEpisodeNumber }
+        }
+        // 手动切段、倒序、当前集刚缓存时重新定位。其他集下载完成时依靠稳定 key 保留阅读位置。
+        LaunchedEffect(orderedEpisodes, selectedRangeIndex, cachedOnly, currentEpisodeNumber, currentShown, columns) {
+            gridState.scrollToItem(anchor)
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            modifier = Modifier.fillMaxSize(),
+            state = gridState,
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            items(shownEpisodes, key = { it.number }) { track ->
+                EpisodeCacheTile(
+                    label = track.name,
+                    selected = track.number == currentEpisodeNumber,
+                    available = track.url.isNotBlank(),
+                    record = downloads[track.number],
+                    progress = progressFor(track),
+                    downloadMode = false,
+                    onPlay = { onSelectEpisode(track.number) },
+                    onDownloadAction = { onToggleEpisodeDownload(track) },
+                    modifier = Modifier.heightIn(min = if (compactPanel) Theme.Size.PlayerPanelHeaderHeight else Theme.Size.Touch),
+                )
+            }
         }
     }
 }

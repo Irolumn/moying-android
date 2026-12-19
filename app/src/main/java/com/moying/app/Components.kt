@@ -203,9 +203,9 @@ fun ActionButton(
             !primary -> Color.White.copy(alpha = 0.30f)
             else -> Color.Transparent
         }
-        val primaryTintAlpha = if (isDark) 0.84f else 0.94f
+        val primaryTintAlpha = if (destructive) 1f else .97f
         val textColor = when {
-            primary && destructive -> Color.White
+            primary && destructive -> Theme.Colors.OnDanger
             primary -> Theme.Colors.OnAccent
             media -> Theme.Colors.OnMedia
             else -> Theme.Colors.Text
@@ -257,7 +257,7 @@ fun ActionButton(
                     .padding(horizontal = Theme.Space.XLarge, vertical = Theme.Space.Medium),
                 contentAlignment = Alignment.Center,
             ) {
-                AppText(label, style = Theme.Type.Label, color = textColor, maxLines = 1)
+                AppText(label, style = Theme.Type.Label, color = textColor, maxLines = 2)
             }
         }
         return
@@ -277,7 +277,7 @@ fun ActionButton(
             .padding(horizontal = Theme.Space.XLarge, vertical = Theme.Space.Medium),
         contentAlignment = Alignment.Center,
     ) {
-        AppText(label, style = Theme.Type.Label, color = if (primary) (if (destructive) Color.White else Theme.Colors.OnAccent) else Theme.Colors.Text, maxLines = 1)
+        AppText(label, style = Theme.Type.Label, color = if (primary) (if (destructive) Theme.Colors.OnDanger else Theme.Colors.OnAccent) else Theme.Colors.Text, maxLines = 2)
     }
 }
 
@@ -289,6 +289,7 @@ fun AssetImage(
     contentScale: ContentScale = ContentScale.Crop,
     loadingDeferred: Boolean = false,
     alignment: Alignment = Alignment.Center,
+    placeholder: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current.applicationContext
     var requestedSize by remember(asset) { mutableStateOf(IntSize.Zero) }
@@ -331,10 +332,11 @@ fun AssetImage(
         if (!revealComplete) {
             Box(
                 Modifier.matchParentSize()
-                    .posterShimmerBackground(active = showLoadingShimmer, baseFill = Theme.Colors.PosterFallback),
+                    .posterShimmerBackground(active = showLoadingShimmer && placeholder == null, baseFill = Theme.Colors.PosterFallback),
                 contentAlignment = Alignment.Center,
             ) {
-                if (!showLoadingShimmer) {
+                if (placeholder != null) placeholder()
+                else if (!showLoadingShimmer) {
                     AppIcon(Theme.IconPaths.MediaPlaceholder, modifier = Modifier.size(22.dp), tint = Theme.Colors.Muted.copy(alpha = .32f), filled = false)
                 }
             }
@@ -991,6 +993,7 @@ internal fun MoyingSwitch(
                     onCheckedChange(it)
                 },
             )
+            .heightIn(min = Theme.Size.Touch)
             .padding(horizontal = horizontalPadding, vertical = verticalPadding),
         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
         verticalAlignment = Alignment.CenterVertically,

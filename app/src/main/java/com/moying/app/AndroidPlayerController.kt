@@ -425,7 +425,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         runCatching {
             configurePlayer(nextPlayer)
             nextPlayer.setVolume(0f, 0f)
-            nextPlayer.setDataSource(playableUrl(nextSource, contentKey, requestHeaders))
+            nextPlayer.openMediaSource(playableUrl(nextSource, contentKey, requestHeaders))
             nextPlayer.prepareAsync()
         }.onFailure {
             // 预加载失败不覆盖当前集的播放、缓冲、错误或尺寸状态。
@@ -458,7 +458,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         isBuffering = playRequested
         runCatching {
             configurePlayer(current)
-            current.setDataSource(playableUrl(source, sourceCacheKey, sourceHeaders))
+            current.openMediaSource(playableUrl(source, sourceCacheKey, sourceHeaders))
             current.prepareAsync()
             armNetworkWatchdog(current)
         }.onFailure { if (player === current) fail("片源连接失败，请重试或更换地址", recoverable = it is IOException) }
@@ -1106,6 +1106,11 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
 
     private fun registerCurrentCache() {
         runCatching { cache().setCurrent(source, resumePosition, sourceCacheKey, sourceHeaders) }
+    }
+
+    private fun MediaPlayer.openMediaSource(url: String) {
+        if (url.isDeviceMediaUri()) setDataSource(context, android.net.Uri.parse(url))
+        else setDataSource(url)
     }
 
     private fun playableUrl(url: String, contentKey: String, headers: Map<String, String>): String {

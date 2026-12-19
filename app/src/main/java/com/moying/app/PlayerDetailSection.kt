@@ -142,11 +142,12 @@ internal fun PlayerDetailSection(
                                         .clip(routeChipShape)
                                         .background(Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.34f else 0.56f))
                                         .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.45f), routeChipShape)
-                                        .hapticClickable(onClick = onOpenRoutes)
-                                        .semantics {
-                                            role = Role.Button
-                                            contentDescription = "当前线路 ${route.name}，点按切换线路或换源"
-                                        }
+                                        .then(if (movie.id.isDeviceMovieId()) Modifier else {
+                                            Modifier.hapticClickable(onClick = onOpenRoutes).semantics {
+                                                role = Role.Button
+                                                contentDescription = "当前线路 ${route.name}，点按切换线路或换源"
+                                            }
+                                        })
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -157,7 +158,9 @@ internal fun PlayerDetailSection(
                                         color = Theme.Colors.Text,
                                         maxLines = 1,
                                     )
-                                    AppIcon(Theme.IconPaths.Chevron, Modifier.size(11.dp), tint = Theme.Colors.Muted)
+                                    if (!movie.id.isDeviceMovieId()) {
+                                        AppIcon(Theme.IconPaths.Chevron, Modifier.size(11.dp), tint = Theme.Colors.Muted)
+                                    }
                                 }
                                 val meaningfulBuffer = nextBufferLabel?.takeIf {
                                     it.startsWith("下一集已缓冲") || it.startsWith("下一集已缓存")
@@ -198,13 +201,15 @@ internal fun PlayerDetailSection(
                                     modifier = Modifier.weight(1f),
                                 )
                             }
-                            DetailQuickActionTile(
-                                label = if (downloadMode) "缓存中" else "缓存",
-                                iconPath = Theme.IconPaths.Download,
-                                active = downloadMode,
-                                onClick = onToggleDownloadMode,
-                                modifier = Modifier.weight(1f),
-                            )
+                            if (!movie.id.isDeviceMovieId()) {
+                                DetailQuickActionTile(
+                                    label = if (downloadMode) "缓存中" else "缓存",
+                                    iconPath = Theme.IconPaths.Download,
+                                    active = downloadMode,
+                                    onClick = onToggleDownloadMode,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                             if (onOpenCast != null) {
                                 DetailQuickActionTile(
                                     label = if (castActive) "投屏中" else "投屏",
@@ -231,7 +236,7 @@ internal fun PlayerDetailSection(
                                     onClick = onManageCollections,
                                     modifier = Modifier.weight(1f),
                                 )
-                            } else {
+                            } else if (!movie.id.isDeviceMovieId()) {
                                 DetailQuickActionTile(
                                     label = "换源",
                                     iconPath = Theme.IconPaths.Refresh,
@@ -309,7 +314,7 @@ internal fun PlayerDetailSection(
                                     selected = episodesExpanded,
                                     glass = true,
                                 )
-                            } else {
+                            } else if (!movie.id.isDeviceMovieId()) {
                                 PlayerChip("缓存", onToggleDownloadMode, glass = true)
                             }
                         }

@@ -620,7 +620,10 @@ internal fun CapsulePanelHost(
                     Spacer(Modifier.drawBehind { drawLayer(contentLayer) })
                 }
                 if (search) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.background(Theme.Colors.Surface.copy(alpha = .78f), RoundedCornerShape(Theme.Radius.Pill)),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         if (isActive) IconAction("关闭搜索", Theme.IconPaths.Close, onDismiss)
                         else AppIcon(Theme.IconPaths.Close)
                     }

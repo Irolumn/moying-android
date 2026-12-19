@@ -63,8 +63,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
@@ -104,6 +106,7 @@ internal fun PlaygroundMovieCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val poster = movie.poster.ifBlank { movie.backdrop }
     val parentBackdrop = LocalAmbientBackdrop.current
     val lowPower = LocalGlassPerformanceMode.current
     val needsBackdropMargin = !lowPower && parentBackdrop != null && !parentBackdrop.flatSolid
@@ -146,7 +149,13 @@ internal fun PlaygroundMovieCard(
             .onSizeChanged { cardSize = it }
             .semantics(mergeDescendants = true) {
                 role = Role.Button
-                onClick { latestOnClick(); true }
+                if (isFavorite || (watchProgress ?: 0f) > 0f) {
+                    stateDescription = listOfNotNull(
+                        "已收藏".takeIf { isFavorite },
+                        watchProgress?.takeIf { it > 0f }?.let { "已看 ${(it * 100).toInt()}%" },
+                    ).joinToString("，")
+                }
+                onClick { heroState?.selectNextSlot("grid"); latestOnClick(); true }
                 if (latestOnLongClick != null) {
                     onLongClick(label = "快捷菜单") { latestOnLongClick?.invoke(); true }
                 }
@@ -275,8 +284,10 @@ internal fun PlaygroundMovieCard(
                         }
                     }
                 })
-                val displayScore = PosterBadgePolicy.displayPosterScore(movie.score)
-                if (displayScore.isNotBlank()) {
+                val displayScore = remember(movie.score) { homePosterScore(movie.score) }
+                // 避免大字体时评分挤到右上收藏标记。
+                val compactBadges = cardSize.width / density < 92f * LocalDensity.current.fontScale
+                if (displayScore.isNotBlank() && (!isFavorite || !compactBadges)) {
                     val numericScore = displayScore.toFloatOrNull() ?: 0f
                     val highScore = numericScore >= 7.5f
                     val starColor = if (highScore) Color(0xFFFFD166) else Theme.Colors.OnMedia
@@ -313,7 +324,7 @@ internal fun PlaygroundMovieCard(
                         AppIcon(Theme.IconPaths.Bookmark, Modifier.size(12.dp), tint = Theme.Colors.Accent, filled = true)
                     }
                 }
-                val displayStatus = PosterBadgePolicy.displayPosterStatus(movie.status)
+                val displayStatus = remember(movie.status) { homePosterStatus(movie.status) }
                 if (displayStatus.isNotBlank()) {
                     Box(
                         Modifier.align(Alignment.BottomStart).fillMaxWidth()
@@ -352,17 +363,18 @@ internal fun PlaygroundMovieCard(
         }
         Box(
             Modifier.fillMaxWidth().aspectRatio(Theme.Size.CoverAspect)
-                .heroPosterAnchor(heroState, movie.id, slot = "grid", artwork = movie.poster, cornerRadius = Theme.PlaygroundGlass.PosterRadius)
+                .heroPosterAnchor(heroState, movie.id, slot = "grid", artwork = poster, cornerRadius = Theme.PlaygroundGlass.PosterRadius)
                 .clip(RoundedCornerShape(Theme.PlaygroundGlass.PosterRadius)),
         ) {
             if (lowPower || posterBackdrop == null) {
                 // 流畅性能模式：跳过单卡离屏 Backdrop 录制与 OSHIN_POSTER 着色器，整屏海报墙立省 20+ 离屏图层。
                 AssetImage(
-                    movie.poster,
+                    poster,
                     movie.title,
-                    Modifier.fillMaxSize(),
+                    Modifier.fillMaxSize().clearAndSetSemantics { },
                     alignment = HeroPosterAlignment,
                     loadingDeferred = loadingDeferred,
+                    placeholder = { CinemaStandIn(movie.id) },
                 )
                 posterOverlay()
             } else {
@@ -392,12 +404,13 @@ internal fun PlaygroundMovieCard(
                         drawContent()
                     }) {
                         AssetImage(
-                            movie.poster,
+                            poster,
                             movie.title,
-                            Modifier.fillMaxSize().padding(Theme.PlaygroundGlass.MaskInset)
+                            Modifier.fillMaxSize().clearAndSetSemantics { }.padding(Theme.PlaygroundGlass.MaskInset)
                                 .clip(RoundedCornerShape(Theme.PlaygroundGlass.PanelRadius)),
                             alignment = HeroPosterAlignment,
                             loadingDeferred = loadingDeferred,
+                            placeholder = { CinemaStandIn(movie.id) },
                         )
                     }
                 }
@@ -417,12 +430,13 @@ internal fun PlaygroundMovieCard(
         }
         WallpaperText(
             movie.title,
-            style = Theme.Type.Label.copy(lineHeight = 17.sp),
+            style = Theme.Type.Label.copy(lineHeight = 18.sp),
             color = Theme.Colors.Text,
             maxLines = 2,
             minLines = 2,
         )
-        val subtitle = listOf(movie.year, recommendationReason ?: movie.genres).filter { it.isNotBlank() }.joinToString(" · ")
+        val subtitle = listOf(movie.year, recommendationReason?.takeIf { it.isNotBlank() } ?: movie.genres)
+            .filter { it.isNotBlank() }.distinct().joinToString(" · ")
         // 统一预留一行副标题高度，避免同行三张卡片因个别缺年份/题材而底部高低错位。
         WallpaperText(
             subtitle.ifBlank { " " },

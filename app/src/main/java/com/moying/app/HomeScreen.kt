@@ -260,7 +260,10 @@ internal fun HomeScreen(
     }) {
     val wideContent = windowLayout.isWide
     val sideBySideHero = windowLayout.useSideBySideHomeHero
-    val columns = windowLayout.posterColumnsFor(maxWidth.value)
+    val columns = if (maxWidth < 348.dp || (density.fontScale >= 1.4f && maxWidth < 480.dp)) {
+        2
+    } else windowLayout.posterColumnsFor(maxWidth.value)
+    val availableWidth = maxWidth
     val horizontalPadding = if (wideContent) Theme.Space.XXLarge else Theme.Space.Page
     val gridGap = if (wideContent) Theme.Space.Large else Theme.Space.Medium
     val batchTracker = remember(state.catalogKey) { intArrayOf(0, 0) }
@@ -289,15 +292,21 @@ internal fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(Modifier.searchNeighbors(panels), verticalAlignment = Alignment.CenterVertically,
+                    Row(Modifier.weight(1f).searchNeighbors(panels), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                         if (!windowLayout.useTabletSideRail) {
                             BrandIcon(Modifier.size(Theme.Size.Badge))
                         }
-                        WallpaperText("墨映", style = Theme.Type.Brand, color = Theme.Colors.Text)
+                        WallpaperText(
+                            "墨映",
+                            style = if (availableWidth < 360.dp || density.fontScale > 1.3f) Theme.Type.Title else Theme.Type.Brand,
+                            color = Theme.Colors.Text,
+                            maxLines = 1,
+                        )
                     }
                     CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
-                        Box(Modifier.searchNeighbors(panels, actions = true)) {
+                        val actionWidth = (availableWidth - horizontalPadding * 2 - 112.dp).coerceAtLeast(132.dp)
+                        Box(Modifier.widthIn(max = actionWidth).searchNeighbors(panels, actions = true)) {
                             HomeGlassActions(panels, currentSourceName, currentSourceStatusColor)
                         }
                     }
@@ -333,18 +342,10 @@ internal fun HomeScreen(
                 }
                 val showRecommendations = state.catalogKey.isRecommendation
                 val spotlight = if (cinemaHome && showRecommendations) {
-                    val learnedPreference = recent.map { it.first } + (tvBox?.favorites.orEmpty())
-                    val prefersVariety = learnedPreference.any { it.isDailyChatterCategory() }
-                    val prefersHkTw = learnedPreference.any { it.isHkTwDramaOrVariety() }
-                    val spotlightCandidates = displayedMovies.asSequence()
-                        .filter { !feedbackSnapshot.isDismissed(it) && (it.poster.isNotBlank() || it.backdrop.isNotBlank()) }
-                        .distinctBy { it.id }
-                        .toList()
-                    val (preferredSpotlight, fallbackSpotlight) = spotlightCandidates.partition { film ->
-                        (prefersVariety || !film.isDailyChatterCategory()) &&
-                            (prefersHkTw || !film.isHkTwDramaOrVariety())
+                    val favorites = tvBox?.favorites.orEmpty()
+                    remember(displayedMovies, recent, favorites, feedbackSnapshot) {
+                        selectSpotlightFilms(displayedMovies, recent.map { it.first } + favorites, feedbackSnapshot)
                     }
-                    (preferredSpotlight + fallbackSpotlight).take(5)
                 } else emptyList()
                 val showRecentRow = recent.isNotEmpty() && showRecommendations && panels.active != HomePanel.SEARCH
                 if (sideBySideHero && spotlight.isNotEmpty() && showRecentRow) {
@@ -552,68 +553,47 @@ internal fun HomeScreen(
                     }
                 }
                 }
-                Spacer(Modifier.height(Theme.Space.Section))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
+                if (!showRecommendations) {
+                    Spacer(Modifier.height(Theme.Space.Large))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                         SectionTitle(
                             when {
                                 state.query.isNotBlank() -> "搜索结果"
-                                showRecommendations -> recommendationMode.label
                                 state.category == CatalogRecommend -> "筛选结果"
                                 else -> state.catalog.channels.firstOrNull { it.id == state.category }?.label ?: "片库"
                             },
-                            if (state.query.isNotBlank() && state.crossSourceTotal == 0) "${state.movies.size} 部" else null,
+                            if (state.query.isNotBlank() && state.crossSourceTotal == 0 && !state.loading && state.loadError == null) "${state.movies.size} 部" else null,
                             Modifier.weight(Theme.Size.Weight),
                         )
-                    if (canSearchOtherSources) {
-                        CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
-                            AmbientGlassSurface(
-                                shape = RoundedCornerShape(Theme.Radius.Pill),
-                                style = CatalogGlassStyle.SCROLL,
-                                pressDeformation = true,
-                                pressTier = JellyPressTier.LIGHT,
-                            ) {
-                                Box(
-                                    Modifier.heightIn(min = 40.dp)
-                                        .hapticClickable {
-                                            if (state.crossSourceTotal > 0) state.resetCrossSourceSearch()
-                                            else tvBox?.let(state::searchOtherSources)
-                                        }
-                                        .padding(horizontal = Theme.Space.Medium),
-                                    contentAlignment = Alignment.Center,
+                        if (canSearchOtherSources) {
+                            CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
+                                AmbientGlassSurface(
+                                    shape = RoundedCornerShape(Theme.Radius.Pill),
+                                    style = CatalogGlassStyle.SCROLL,
+                                    pressDeformation = true,
+                                    pressTier = JellyPressTier.LIGHT,
                                 ) {
-                                    AppText(if (state.crossSourceTotal > 0) "仅当前源" else "搜其他源",
-                                        style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                                    Box(
+                                        Modifier.heightIn(min = Theme.Size.Touch)
+                                            .hapticClickable {
+                                                if (state.crossSourceTotal > 0) state.resetCrossSourceSearch()
+                                                else tvBox?.let(state::searchOtherSources)
+                                            }
+                                            .padding(horizontal = Theme.Space.Medium),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        AppText(if (state.crossSourceTotal > 0) "仅当前源" else "搜其他源",
+                                            style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                                    }
                                 }
                             }
                         }
                     }
-                    if (state.canReplaceRecommendations) {
-                        Box(
-                            Modifier.heightIn(min = Theme.Size.Touch)
-                                .hapticClickable(enabled = !state.loading, onClick = state::replaceRecommendations)
-                                .padding(horizontal = Theme.Space.XSmall),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            AppText(
-                                if (state.loading && state.replacingRecommendations) "加载中" else "换一批",
-                                style = Theme.Type.Label,
-                                color = if (state.loading) Theme.Colors.Muted else Theme.Colors.Accent,
-                                maxLines = Theme.Size.SingleLine,
-                            )
-                        }
-                    }
                 }
                 if (showRecommendations && state.movies.isNotEmpty()) {
+                    Spacer(Modifier.height(Theme.Space.Small))
                     val modeItems = remember {
-                        RecommendationMode.entries.map { mode ->
-                            val modeIcon = when (mode) {
-                                RecommendationMode.FOR_YOU -> Theme.IconPaths.Appearance
-                                RecommendationMode.TRENDING -> Theme.IconPaths.ChargingBolt
-                                RecommendationMode.HIDDEN_GEMS -> Theme.IconPaths.Bookmark
-                                RecommendationMode.SIMILAR -> Theme.IconPaths.Library
-                            }
-                            SlidingPillItem(mode.name, mode.label, iconPath = modeIcon)
-                        }
+                        RecommendationMode.entries.map { SlidingPillItem(it.name, it.label) }
                     }
                     CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                         Box(Modifier.fillMaxWidth().padding(top = Theme.Space.Small), contentAlignment = Alignment.CenterStart) {
@@ -633,8 +613,9 @@ internal fun HomeScreen(
                                     textStyle = Theme.Type.Label,
                                     compactWrap = true,
                                     itemRole = Role.Tab,
-                                    minItemHeight = 44.dp,
-                                    itemHorizontalPadding = Theme.Space.Medium,
+                                    minItemHeight = Theme.Size.Touch,
+                                    minItemWidth = ((availableWidth - horizontalPadding * 2 - 20.dp) / 4).coerceIn(60.dp, 116.dp),
+                                    itemHorizontalPadding = Theme.Space.Small,
                                     itemSpacing = Theme.Space.XSmall,
                                     containerHorizontalPadding = Theme.Space.XSmall,
                                     containerVerticalPadding = 3.dp,
@@ -643,10 +624,11 @@ internal fun HomeScreen(
                             }
                         }
                     }
+                    val compactControls = availableWidth < 380.dp || density.fontScale > 1.15f
                     Row(
-                        Modifier.fillMaxWidth().padding(top = Theme.Space.XSmall),
+                        Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
                     ) {
                         val modeHint = when (recommendationMode) {
                             RecommendationMode.SIMILAR -> when {
@@ -655,7 +637,9 @@ internal fun HomeScreen(
                                 effectiveFeed?.favoriteAnchor == true -> "因为收藏了《${similarAnchor.title}》"
                                 else -> "因为看过《${similarAnchor.title}》"
                             }
-                            else -> recommendationMode.subtitle
+                            RecommendationMode.FOR_YOU -> "按你的偏好推荐"
+                            RecommendationMode.TRENDING -> "按热度与口碑排序"
+                            RecommendationMode.HIDDEN_GEMS -> "高分小众作品"
                         }
                         AnimatedContent(
                             targetState = modeHint,
@@ -676,7 +660,11 @@ internal fun HomeScreen(
                         if (showMultiSource && recommendationFeedback != null) {
                             CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                                 PlayerChip(
-                                    text = if (multiSource) "多源推荐 · 开" else "多源推荐 · 关",
+                                    text = if (multiSource) "多源 · 开" else "多源 · 关",
+                                    modifier = Modifier.semantics {
+                                        role = Role.Switch
+                                        contentDescription = if (multiSource) "多源推荐已开启" else "多源推荐已关闭"
+                                    },
                                     selected = multiSource,
                                     onClick = recommendationFeedback::toggleMultiSource,
                                     glass = true,
@@ -685,7 +673,7 @@ internal fun HomeScreen(
                         }
                         if (recommendationMode == RecommendationMode.SIMILAR && (effectiveFeed?.anchors?.size ?: 0) > 1) {
                             Box(
-                                Modifier.heightIn(min = 44.dp)
+                                Modifier.heightIn(min = Theme.Size.Touch)
                                     .clip(RoundedCornerShape(Theme.Radius.Pill))
                                     .hapticClickable { similarAnchorIndex++ }
                                     .padding(horizontal = Theme.Space.Medium),
@@ -696,6 +684,25 @@ internal fun HomeScreen(
                                     style = Theme.Type.Label,
                                     color = Theme.Colors.Accent,
                                 )
+                            }
+                        }
+                        if (state.canReplaceRecommendations) {
+                            Row(
+                                Modifier.heightIn(min = Theme.Size.Touch).widthIn(min = Theme.Size.Touch)
+                                    .hapticClickable(enabled = !state.loading, onClick = state::replaceRecommendations)
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "换一批推荐影片"
+                                    }
+                                    .padding(horizontal = Theme.Space.Small),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall, Alignment.CenterHorizontally),
+                            ) {
+                                val tint = if (state.loading) Theme.Colors.Muted else Theme.Colors.Accent
+                                AppIcon(Theme.IconPaths.Refresh, Modifier.size(16.dp), tint = tint)
+                                if (!compactControls && recommendationMode != RecommendationMode.SIMILAR) {
+                                    AppText("换一批", style = Theme.Type.Label, color = tint, maxLines = 1)
+                                }
                             }
                         }
                     }
@@ -796,21 +803,33 @@ internal fun HomeScreen(
             }
         }
         item(key = "home-footer", contentType = "footer", span = { GridItemSpan(maxLineSpan) }) {
-            Box(Modifier.fillMaxWidth().padding(vertical = Theme.Space.Section), contentAlignment = Alignment.Center) {
-                if (state.loadError != null) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
-                    WallpaperText(state.loadError.orEmpty(), style = Theme.Type.Caption, color = Theme.Colors.Muted)
-                    ActionButton("点击重试", state::retryLoad, primary = false)
-                } else if (sparse && state.hasMore && !state.loading && displayedMovies.isNotEmpty()) {
-                    ActionButton("再找一页", state::nextPage, primary = false)
-                } else if (!showPaginationSkeletons && (state.loading || (state.movies.isEmpty() && state.hasMore))) {
-                    WallpaperText("加载中…", style = Theme.Type.Caption, color = Theme.Colors.Muted)
-                } else if (state.movies.isEmpty() && state.crossSourceTotal == 0) {
-                    val searchOtherSources = if (tvBox != null && state.query.isNotBlank() &&
-                        tvBox.sources.any { it.id != state.sourceId }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                when {
+                    state.crossSourceTotal > 0 -> Unit // 聚合进度与失败重试由 CrossSourceSearchStatus 独立呈现。
+                    state.movies.isEmpty() && !state.loading && (!state.hasMore || state.loadError != null) -> {
+                        CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
+                            CatalogEmptyState(
+                                state = state,
+                                localOnly = state.catalogKey.isRecommendation && state.sourceId == "local" && sources.size == 1,
+                                onOpenSources = { panels.open(HomePanel.SOURCES) },
+                                onSearchOtherSources = if (canSearchOtherSources) {
+                                    { state.searchOtherSources(tvBox) }
+                                } else null,
+                            )
+                        }
+                    }
+                    state.loadError != null -> Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                     ) {
-                        { state.searchOtherSources(tvBox) }
-                    } else null
-                    CatalogEmptyState(state, searchOtherSources)
+                        WallpaperText(state.loadError.orEmpty(), style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                        ActionButton("重试", state::retryLoad, Modifier.widthIn(max = 160.dp), primary = false)
+                    }
+                    sparse && state.hasMore && !state.loading && displayedMovies.isNotEmpty() ->
+                        ActionButton("再找一页", state::nextPage, Modifier.widthIn(max = 180.dp), primary = false)
+                    !showPaginationSkeletons && (state.loading || (state.movies.isEmpty() && state.hasMore)) ->
+                        WallpaperText("加载中…", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                    else -> Unit
                 }
             }
             if (mayPrefetch && state.hasMore && !state.loading && state.loadError == null) {
@@ -865,7 +884,7 @@ internal fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
                     ) {
-                        if (collapsedMetrics.showLeadingBrand) {
+                        if (collapsedMetrics.showLeadingBrand && collapsedMetrics.sourceMaxWidthDp >= 98 * density.fontScale) {
                             BrandIcon(Modifier.size(18.dp))
                         }
                         Box(
@@ -1006,7 +1025,10 @@ private fun CinemaResumeHeroCard(
     val artwork = if (hasDistinctBackdrop) movie.backdrop else movie.poster
     val display = resolveHistoryDisplayState(record, movie.episodeCount)
     val watched = display.episodeFinished
-    val subtitle = resolveResumeSubtitle(movie, record)
+    val fontScale = LocalDensity.current.fontScale
+    val subtitle = resolveResumeSubtitle(
+        movie, record, compact = LocalWindowLayout.current.contentWidthDp < 390 || fontScale > 1.15f,
+    )
     val progressFraction = display.visualProgress
     val haptics = LocalInteractionHaptics.current
     val cardInteraction = remember { MutableInteractionSource() }
@@ -1018,9 +1040,9 @@ private fun CinemaResumeHeroCard(
     val sizeModifier = if (fixedHeight != null) {
         modifier.height(fixedHeight)
     } else {
-        modifier.fillMaxWidth().aspectRatio(2.1f)
+        modifier.fillMaxWidth().heightIn(min = (90 + 74 * fontScale).dp).aspectRatio(2.1f)
     }
-    val heroTint = cinemaTint(movie.poster)
+    val heroTint = cinemaTint(movie.poster.ifBlank { movie.backdrop })
     val reducedMotion = LocalReducedMotion.current || !LocalPageActive.current || !LocalWindowInfo.current.isWindowFocused
     val pulseAlphaState: State<Float>? = if (reducedMotion) {
         null
@@ -1089,7 +1111,7 @@ private fun CinemaResumeHeroCard(
                         .clip(RoundedCornerShape(Theme.Radius.Pill))
                         .background(Theme.Colors.Accent),
                 )
-                AppText(if (watched) "继续追剧" else "续播", style = Theme.Type.Micro, color = Theme.Colors.OnMedia)
+                AppText(if (display.seriesFinished) "已看完" else if (watched) "继续追剧" else "续播", style = Theme.Type.Micro, color = Theme.Colors.OnMedia)
             }
             if (!pagerBadge.isNullOrBlank()) {
                 Box(
@@ -1118,7 +1140,7 @@ private fun CinemaResumeHeroCard(
                 Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
             ) {
-                AppText(movie.title, style = Theme.Type.Title, color = Theme.Colors.OnMedia, maxLines = 2)
+                AppText(movie.title, style = Theme.Type.Title, color = Theme.Colors.OnMedia, maxLines = if (fontScale > 1.2f) 1 else 2)
                 AppText(
                     subtitle,
                     style = Theme.Type.NumericCaption,

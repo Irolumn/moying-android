@@ -13,6 +13,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -36,8 +39,12 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected as semanticsSelected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -148,26 +155,47 @@ internal fun EpisodeRangeTabs(
     modifier: Modifier = Modifier,
 ) {
     val onMedia = LocalVideoBackdrop.current != null
-    val inactiveBg = if (onMedia) VideoOverlayTokens.CardSurface else Theme.Glass.FieldFill.copy(alpha = .55f)
+    if (ranges.isEmpty()) return
+    val selectedRange = selectedIndex.coerceIn(ranges.indices)
+    val inactiveBg = if (onMedia) VideoOverlayTokens.CardSurfaceSubtle else Theme.Glass.FieldFill.copy(alpha = .55f)
     val inactiveText = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
-    Row(
-        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = selectedRange)
+    LaunchedEffect(ranges, selectedRange) {
+        val layout = listState.layoutInfo
+        val fullyVisible = layout.visibleItemsInfo.any {
+            it.index == selectedRange && it.offset >= layout.viewportStartOffset &&
+                it.offset + it.size <= layout.viewportEndOffset
+        }
+        if (!fullyVisible) listState.scrollToItem(selectedRange)
+    }
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        state = listState,
         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
     ) {
-        ranges.forEachIndexed { index, chunk ->
+        itemsIndexed(ranges) { index, chunk ->
             val first = chunk.firstOrNull()?.number ?: (index * EpisodeRangeSize + 1)
             val last = chunk.lastOrNull()?.number ?: first
             val label = if (first == last) "$first" else "$first–$last"
-            val active = index == selectedIndex
+            val active = index == selectedRange
             Box(
-                Modifier.heightIn(min = 34.dp)
+                Modifier.heightIn(min = 36.dp)
                     .clip(RoundedCornerShape(Theme.Radius.Pill))
-                    .background(if (active) Theme.Colors.AccentSurface else inactiveBg)
+                    .background(if (active) Theme.Colors.Accent else inactiveBg)
                     .hapticClickable { onSelect(index) }
+                    .semantics {
+                        role = Role.Tab
+                        semanticsSelected = active
+                        contentDescription = if (first == last) "第${first}集" else "第${first}集到第${last}集"
+                    }
                     .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
                 contentAlignment = Alignment.Center,
             ) {
-                AppText(label, style = Theme.Type.Caption, color = if (active) Theme.Colors.Accent else inactiveText)
+                BasicText(
+                    label,
+                    style = Theme.Type.NumericLabel.copy(color = if (active) Theme.Colors.OnAccent else inactiveText),
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -261,6 +289,7 @@ internal fun PlaybackControls(
     danmakuActive: Boolean = false,
     onBookmarks: (() -> Unit)? = null,
     bookmarkCount: Int = 0,
+    showSeriesActions: Boolean = true,
     onCast: (() -> Unit)? = null,
     castActive: Boolean = false,
     muted: Boolean = false,
@@ -282,6 +311,33 @@ internal fun PlaybackControls(
         val fullscreenTwoRow = layoutMode == PlayerControlsLayoutMode.FULLSCREEN_COMPACT_TWO_ROW
         val portraitTwoRow = layoutMode == PlayerControlsLayoutMode.PORTRAIT_TWO_ROW
         val portraitWindowGap = if (controlsWidth >= 340.dp) Theme.Space.Medium else 9.dp
+        val clockSpace = 74.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val movePip = onEnterPip != null && (
+            (fullscreenTwoRow && controlsWidth < 240.dp + clockSpace) ||
+                (portraitTwoRow && controlsWidth < 194.dp + clockSpace)
+            )
+        val moveMute = fullscreenTwoRow && controlsWidth < 192.dp + clockSpace
+        // 横竖全屏共享顺序。高频入口成组放在起点，其他工具继续横滑浏览。
+        val toolStrip: @Composable RowScope.() -> Unit = {
+            if (fullscreen && showSeriesActions) {
+                FullscreenNavigationGroup(onPanel)
+                Spacer(Modifier.width(Theme.Space.XSmall))
+            }
+            val speedChanged = abs(speed - 1f) > 0.01f
+            PlayerChip(if (speedChanged) "${speed}×" else "倍速", onSpeed, selected = speedChanged, glass = wideSingleRow)
+            onSubtitle?.let { PlayerChip("字幕", it, selected = subtitleActive, glass = wideSingleRow) }
+            onDanmaku?.let { PlayerChip("弹幕", it, selected = danmakuActive, glass = wideSingleRow) }
+            if (movePip) onEnterPip?.let { PlayerChip("小窗", it) }
+            if (moveMute) onToggleMute?.let { PlayerChip(if (muted) "已静音" else "静音", it, selected = muted) }
+            onBookmarks?.let {
+                PlayerChip(if (bookmarkCount > 0) "书签 $bookmarkCount" else "书签", it, selected = bookmarkCount > 0, glass = wideSingleRow)
+            }
+            onCast?.let { PlayerChip("投屏", it, selected = castActive, glass = wideSingleRow) }
+            onIntroSettings?.let { PlayerChip("片头", it, glass = wideSingleRow) }
+            scaleModeLabel?.let { label -> onCycleScale?.let { PlayerChip(label, it, glass = wideSingleRow) } }
+            onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null, glass = wideSingleRow) }
+            if (fullscreenTwoRow) onMoreSettings?.let { PlayerChip("更多", it) }
+        }
         Column(Modifier.fillMaxWidth()) {
             key(playbackKey) {
                 SeekBar(
@@ -301,7 +357,10 @@ internal fun PlaybackControls(
                 Box(
                     Modifier.size(if (fullscreen || wideSingleRow) Theme.Size.Touch else 44.dp)
                         .dampedJellyClickable(tier = JellyPressTier.LIGHT, cancelOnDrag = false, shape = RoundedCornerShape(Theme.Radius.Pill), onClick = onPlayPause)
-                        .semantics { contentDescription = if (playing) "暂停播放" else "开始播放" },
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = if (playing) "暂停播放" else "开始播放"
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     AnimatedSymbolIcon(
@@ -318,7 +377,10 @@ internal fun PlaybackControls(
                         Modifier.size(44.dp)
                             .alpha(if (canNext) Theme.Size.FullFraction else Theme.Opacity.DisabledControl)
                             .dampedJellyClickable(tier = JellyPressTier.LIGHT, enabled = canNext, cancelOnDrag = false, shape = RoundedCornerShape(Theme.Radius.Pill), onClick = onNext)
-                            .semantics { contentDescription = "下一集" },
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "下一集"
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         AppIcon(
@@ -329,68 +391,24 @@ internal fun PlaybackControls(
                         )
                     }
                 }
-                var showRemainingTime by rememberSaveable { mutableStateOf(false) }
-                val remainingMillis = (knownDuration - position).coerceAtLeast(0L)
-                val totalOrRemaining = if (showRemainingTime && knownDuration > Playback.Start) {
-                    "-${formatTime(remainingMillis)}"
-                } else {
-                    formatTime(knownDuration)
-                }
-                val timeWidthModifier = if (fullscreenSingleRow) {
-                    Modifier.widthIn(min = 104.dp).weight(Theme.Size.Weight, fill = false)
-                } else {
-                    Modifier.weight(Theme.Size.Weight)
-                }
-                Box(
-                    timeWidthModifier
-                        .heightIn(min = Theme.Size.Touch)
-                        .clip(RoundedCornerShape(Theme.Radius.Control))
-                        .hapticClickable { showRemainingTime = !showRemainingTime }
-                        .semantics {
-                            contentDescription = if (showRemainingTime) {
-                                "已播放 ${formatTime(position)}，剩余 ${formatTime(remainingMillis)}，点按切换总时长"
-                            } else {
-                                "已播放 ${formatTime(position)}，总时长 ${formatTime(knownDuration)}，点按切换剩余时长"
-                            }
-                        },
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    AppText(
-                        "${formatTime(position)} / $totalOrRemaining",
-                        style = Theme.Type.NumericCaption,
-                        color = Theme.Colors.Secondary,
-                        maxLines = 1,
-                    )
-                }
+                PlaybackClock(
+                    position,
+                    knownDuration,
+                    if (fullscreenSingleRow || wideSingleRow) {
+                        Modifier.width(134.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.25f))
+                    } else Modifier.weight(1f),
+                )
                 if (fullscreenSingleRow || wideSingleRow) {
-                    val useGlassPills = wideSingleRow
                     val chipScroll = rememberScrollState()
                     if (fullscreenSingleRow) Spacer(Modifier.width(Theme.Space.Small))
                     Row(
-                        Modifier.weight(Theme.Size.Weight, fill = fullscreenSingleRow)
+                        Modifier.weight(1f)
                             .horizontalScrollEdgeFade(chipScroll)
                             .horizontalScroll(chipScroll),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp, if (fullscreenSingleRow) Alignment.End else Alignment.Start),
-                    ) {
-                        PlayerChip("${speed}×", onSpeed, selected = abs(speed - 1f) > 0.01f, glass = useGlassPills)
-                        onSubtitle?.let { PlayerChip("字幕", it, selected = subtitleActive, glass = useGlassPills) }
-                        onDanmaku?.let { PlayerChip("弹幕", it, selected = danmakuActive, glass = useGlassPills) }
-                        onBookmarks?.let {
-                            PlayerChip(if (bookmarkCount > 0) "书签 $bookmarkCount" else "书签", it, selected = bookmarkCount > 0, glass = useGlassPills)
-                        }
-                        onCast?.let { PlayerChip("投屏", it, selected = castActive, glass = useGlassPills) }
-                        onIntroSettings?.let { PlayerChip("片头", it, glass = useGlassPills) }
-                        if (fullscreen) {
-                            scaleModeLabel?.let { label -> onCycleScale?.let { PlayerChip(label, it) } }
-                            onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null) }
-                            PlayerChip("选集", { onPanel("选集") })
-                            PlayerChip("换源", { onPanel("换源") })
-                        } else {
-                            scaleModeLabel?.let { label -> onCycleScale?.let { PlayerChip(label, it, glass = useGlassPills) } }
-                            onSleepTimer?.let { PlayerChip(sleepTimerLabel ?: "定时", it, selected = sleepTimerLabel != null, glass = useGlassPills) }
-                        }
-                    }
+                        content = toolStrip,
+                    )
                     onToggleMute?.let { toggleMute ->
                         IconAction(
                             label = if (muted) "取消静音" else "静音",
@@ -417,8 +435,8 @@ internal fun PlaybackControls(
                         cancelOnDrag = false,
                     )
                 } else if (fullscreenTwoRow) {
-                    // 竖屏全屏（窄屏/大字号）第一行保持充裕的时间码与静音/小窗/退出全屏按钮，芯片优雅落入第二行。
-                    onToggleMute?.let { toggleMute ->
+                    // 时码空间不足时把小窗、静音移到第二排，保持退出全屏始终可见。
+                    if (!moveMute) onToggleMute?.let { toggleMute ->
                         IconAction(
                             label = if (muted) "取消静音" else "静音",
                             path = if (muted) Theme.IconPaths.VolumeMute else Theme.IconPaths.Volume,
@@ -427,7 +445,7 @@ internal fun PlaybackControls(
                             cancelOnDrag = false,
                         )
                     }
-                    onEnterPip?.let {
+                    if (!movePip) onEnterPip?.let {
                         IconAction("小窗播放", Theme.IconPaths.Pip, it, tint = Theme.Colors.OnMedia, cancelOnDrag = false)
                     }
                     IconAction(
@@ -442,7 +460,7 @@ internal fun PlaybackControls(
                     val isDark = Theme.isDark
                     val roundWash = if (isDark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.24f)
                     val accentColor = Theme.Colors.Accent
-                    onEnterPip?.let { enterPip ->
+                    if (!movePip) onEnterPip?.let { enterPip ->
                         AmbientGlassSurface(
                             Modifier.size(40.dp),
                             shape = roundPill,
@@ -520,18 +538,8 @@ internal fun PlaybackControls(
                         .horizontalScroll(compactFullscreenScroll),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    PlayerChip("${speed}×", onSpeed, selected = abs(speed - 1f) > 0.01f)
-                    onSubtitle?.let { PlayerChip("字幕", it, selected = subtitleActive) }
-                    onDanmaku?.let { PlayerChip("弹幕", it, selected = danmakuActive) }
-                    PlayerChip("选集", { onPanel("选集") })
-                    PlayerChip("换源", { onPanel("换源") })
-                    onBookmarks?.let {
-                        PlayerChip(if (bookmarkCount > 0) "书签 $bookmarkCount" else "书签", it, selected = bookmarkCount > 0)
-                    }
-                    onCast?.let { PlayerChip("投屏", it, selected = castActive) }
-                    onMoreSettings?.let { PlayerChip("更多", it) }
-                }
+                    content = toolStrip,
+                )
             }
             if (portraitTwoRow) {
                 Box(
@@ -573,6 +581,9 @@ internal fun PlaybackControls(
                             onToggle = onToggleDanmaku ?: openDanmaku,
                             onSettings = openDanmaku,
                         )
+                    }
+                    if (movePip) onEnterPip?.let { enterPip ->
+                        PortraitControlPill("小窗", Theme.IconPaths.Pip, false, enterPip)
                     }
                     onToggleMute?.let { toggleMute ->
                         PortraitControlPill(
@@ -631,6 +642,21 @@ internal fun PlaybackControls(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FullscreenNavigationGroup(onPanel: (String) -> Unit) {
+    val shape = RoundedCornerShape(Theme.Radius.Pill)
+    Row(
+        Modifier.height(34.dp).clip(shape)
+            .background(Color.Black.copy(alpha = .28f))
+            .border(Theme.Space.Hairline, VideoOverlayTokens.FieldBorder, shape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PlayerChip("选集", { onPanel("选集") })
+        Box(Modifier.width(Theme.Space.Hairline).height(14.dp).background(VideoOverlayTokens.FieldBorder))
+        PlayerChip("换源", { onPanel("换源") })
     }
 }
 
@@ -710,7 +736,7 @@ private fun SplitDanmakuControlPill(
             )
             Box(
                 Modifier.fillMaxHeight()
-                    .widthIn(min = 30.dp)
+                    .widthIn(min = 36.dp)
                     .hapticClickable(pressScale = false, onClick = onSettings)
                     .semantics { contentDescription = "弹幕设置" }
                     .padding(horizontal = 8.dp),
@@ -779,6 +805,10 @@ private fun PortraitControlPill(
         Row(
             Modifier.fillMaxHeight()
                 .hapticClickable(pressScale = false, onClick = onClick)
+                .semantics {
+                    role = Role.Button
+                    if (selected) semanticsSelected = true
+                }
                 .padding(horizontal = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -856,6 +886,10 @@ internal fun PlayerChip(
             Box(
                 Modifier.heightIn(min = 36.dp)
                     .hapticClickable(enabled = enabled, pressScale = false, onClick = onClick)
+                    .semantics {
+                        role = Role.Button
+                        if (selected) semanticsSelected = true
+                    }
                     .padding(horizontal = Theme.Space.Medium),
                 contentAlignment = Alignment.Center,
             ) {
@@ -872,10 +906,14 @@ internal fun PlayerChip(
     val onMedia = LocalVideoBackdrop.current != null
     val reducedMotion = LocalReducedMotion.current
     val chipTouch = if (jelly) rememberGlassTouchInteraction(enabled = enabled, tier = JellyPressTier.LIGHT) else null
-    val selectedFill = if (onMedia) Theme.Colors.Accent.copy(alpha = 0.24f) else Theme.Colors.AccentSurface
+    val selectedFill = if (onMedia) VideoOverlayTokens.SelectedSurface else Theme.Colors.AccentSurface
     Box(
         modifier
             .heightIn(min = Theme.Size.Touch)
+            .semantics {
+                role = Role.Button
+                if (selected) semanticsSelected = true
+            }
             .then(if (chipTouch != null && enabled) Modifier.observeGlassTouch(chipTouch, cancelOnDrag = true) else Modifier)
             .then(if (chipTouch != null && enabled && !reducedMotion) Modifier.liquidGlassJelly(chipTouch, tier = JellyPressTier.LIGHT) else Modifier)
             .clip(pill)
@@ -897,7 +935,12 @@ internal fun PlayerChip(
             AppText(
                 text,
                 style = Theme.Type.Caption,
-                color = if (selected) Theme.Colors.Accent else if (enabled) (if (onMedia) Theme.Colors.OnMedia else Theme.Colors.Secondary) else Theme.Colors.Muted,
+                color = when {
+                    !enabled -> Theme.Colors.Muted
+                    onMedia -> VideoOverlayTokens.TextPrimary
+                    selected -> Theme.Colors.Accent
+                    else -> Theme.Colors.Secondary
+                },
                 maxLines = if (enabled) 1 else 2,
             )
         }
@@ -1034,14 +1077,15 @@ internal fun EpisodeCacheTile(
         OfflineStatus.DOWNLOADING -> record.downloadPercent?.let { "$it%" } ?: "下载中"
         OfflineStatus.PAUSED -> "已暂停"
         OfflineStatus.COMPLETED -> "已缓存"
-        OfflineStatus.FAILED -> "重试"
+        OfflineStatus.FAILED -> if (downloadMode) "点按重试" else "缓存失败"
     }
     val onMedia = LocalVideoBackdrop.current != null
     val primaryText = if (onMedia) VideoOverlayTokens.TextPrimary else Theme.Colors.Text
     val secondaryText = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
     val mutedText = if (onMedia) VideoOverlayTokens.TextSecondary.copy(alpha = 0.72f) else Theme.Colors.Muted
+    val accent = if (onMedia) VideoOverlayTokens.Accent else Theme.Colors.Accent
     val statusColor = when {
-        record?.status == OfflineStatus.COMPLETED || record?.status == OfflineStatus.DOWNLOADING -> Theme.Colors.Accent
+        record?.status == OfflineStatus.COMPLETED || record?.status == OfflineStatus.DOWNLOADING -> accent
         record?.status == OfflineStatus.FAILED -> if (onMedia) VideoOverlayTokens.Danger else Theme.Colors.Danger
         preloaded && !selected && !downloadMode && record == null -> Theme.Colors.Success
         else -> mutedText
@@ -1049,20 +1093,20 @@ internal fun EpisodeCacheTile(
     val shape = RoundedCornerShape(16.dp)
     val tileBackground = when {
         downloadMode && record?.status == OfflineStatus.COMPLETED -> Theme.Colors.AccentSurface.copy(alpha = if (onMedia) 0.42f else .72f)
-        selected && !downloadMode -> if (onMedia) Theme.Colors.Accent.copy(alpha = 0.24f) else Theme.Colors.AccentSurface.copy(alpha = .82f)
-        onMedia -> VideoOverlayTokens.CardSurface
+        selected && !downloadMode -> if (onMedia) VideoOverlayTokens.SelectedSurface else Theme.Colors.AccentSurface.copy(alpha = .82f)
+        onMedia -> VideoOverlayTokens.CardSurfaceSubtle
         else -> Theme.Colors.Surface.copy(alpha = if (Theme.isDark) .24f else .38f)
     }
     val tileBorder = when {
-        selected && !downloadMode -> Theme.Colors.Accent.copy(alpha = .72f)
-        downloadMode && record != null -> Theme.Colors.Accent.copy(alpha = .50f)
+        selected && !downloadMode -> accent.copy(alpha = .84f)
+        downloadMode && record != null -> accent.copy(alpha = .50f)
         onMedia -> VideoOverlayTokens.FieldBorder
         else -> Theme.Glass.RimLight
     }
     val tileAction = if (downloadMode) onDownloadAction else onPlay
     val badgeIcon = when {
         record?.status == OfflineStatus.COMPLETED -> Theme.IconPaths.Check
-        record?.status == OfflineStatus.DOWNLOADING || record?.status == OfflineStatus.QUEUED || record?.status == OfflineStatus.WAITING -> Theme.IconPaths.Pause
+        downloadMode && (record?.status == OfflineStatus.DOWNLOADING || record?.pending == true) -> Theme.IconPaths.Pause
         downloadMode -> Theme.IconPaths.Download
         else -> null
     }
@@ -1076,17 +1120,25 @@ internal fun EpisodeCacheTile(
             .background(tileBackground)
             .border(Theme.Space.Hairline, tileBorder, shape)
             .hapticClickableWithTouch(enabled = available, touchOwner = tileTouch, onClick = tileAction)
+            .semantics {
+                role = Role.Button
+                semanticsSelected = selected && !downloadMode
+                stateDescription = when {
+                    !available -> "当前线路无播放地址"
+                    !downloadMode && selected -> if (record?.status == OfflineStatus.COMPLETED) "当前剧集，已缓存" else "当前剧集"
+                    !downloadMode -> if (record?.status == OfflineStatus.COMPLETED) "已缓存，点按播放" else "点按播放"
+                    record?.status == OfflineStatus.DOWNLOADING || record?.pending == true -> "点按暂停缓存"
+                    record?.status == OfflineStatus.PAUSED -> "点按继续缓存"
+                    else -> statusText.orEmpty()
+                }
+            }
             .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
             if (selected && !downloadMode) {
-                Box(
-                    Modifier.size(6.dp)
-                        .clip(RoundedCornerShape(Theme.Radius.Pill))
-                        .background(Theme.Colors.Accent),
-                )
+                AppIcon(Theme.IconPaths.Play, Modifier.size(12.dp), tint = accent, filled = true)
             } else if (preloaded && !downloadMode && record?.status != OfflineStatus.COMPLETED) {
                 Box(
                     Modifier.size(6.dp)
@@ -1097,26 +1149,31 @@ internal fun EpisodeCacheTile(
             AppText(
                 label,
                 style = Theme.Type.NumericCaption,
-                color = if (selected && !downloadMode) Theme.Colors.Accent else if (available) primaryText else mutedText,
+                color = if (available) primaryText else mutedText,
                 maxLines = Playback.FirstEpisode,
                 modifier = Modifier.weight(Theme.Size.Weight),
             )
-            if (badgeIcon != null) {
+            if (badgeIcon != null && (!selected || downloadMode)) {
                 AppIcon(
                     badgeIcon,
                     Modifier.size(13.dp),
-                    tint = if (record?.status == OfflineStatus.COMPLETED || record?.status == OfflineStatus.DOWNLOADING) Theme.Colors.Accent else secondaryText,
+                    tint = if (record?.status == OfflineStatus.COMPLETED || record?.status == OfflineStatus.DOWNLOADING) accent else secondaryText,
                 )
             }
         }
         if (!downloadMode && available && progress != null && progress.fraction > 0f) {
-            AppText(if (progress.watched) "已看完" else formatTime(progress.position),
-                style = Theme.Type.Micro, color = secondaryText, maxLines = 1,
-                modifier = Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                AppText(if (progress.watched) "已看完" else formatTime(progress.position),
+                    style = Theme.Type.NumericMicro, color = secondaryText, maxLines = 1,
+                    modifier = Modifier.weight(1f))
+                if (selected && record?.status == OfflineStatus.COMPLETED) {
+                    AppIcon(Theme.IconPaths.Check, Modifier.size(12.dp), tint = accent)
+                }
+            }
             Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))
-                .background(Theme.Colors.Accent.copy(alpha = .16f))) {
+                .background(accent.copy(alpha = .16f))) {
                 Box(Modifier.fillMaxWidth(if (progress.watched) 1f else progress.fraction)
-                    .fillMaxHeight().background(Theme.Colors.Accent))
+                    .fillMaxHeight().background(accent))
             }
         } else statusText?.let {
             AppText(it, style = Theme.Type.Micro, color = statusColor, maxLines = Playback.FirstEpisode, modifier = Modifier.fillMaxWidth())

@@ -29,6 +29,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -38,67 +43,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-
-internal enum class SearchPanelTab(val label: String) {
-    CURRENT_SOURCE("当前片源"),
-    ALL_SOURCES("全源聚合"),
-}
-
-internal data class LocalSearchHit(
-    val movie: Movie,
-    val history: WatchHistory?,
-    val subtitle: String,
-)
-
-/** 从本地观看历史与收藏检索匹配的直达影片，历史优先、自动去重。 */
-internal fun resolveLocalLibrarySearchHits(
-    query: String,
-    history: List<WatchHistory>,
-    favorites: List<Movie>,
-    movieById: (String) -> Movie?,
-    limit: Int = 4,
-): List<LocalSearchHit> {
-    val keyword = query.trim()
-    if (keyword.isEmpty() || limit <= 0) return emptyList()
-    val seen = LinkedHashSet<String>()
-    val result = mutableListOf<LocalSearchHit>()
-    history.forEach { rec ->
-        val film = movieById(rec.movieId) ?: return@forEach
-        if (film.matchesSearchKeyword(keyword) && seen.add(film.id)) {
-            val creditHint = film.matchedCreditSummary(keyword)
-            val subtitle = listOfNotNull(
-                "观看历史 · ${episodeLabel(film, rec.episode)}",
-                creditHint,
-            ).joinToString(" · ")
-            result += LocalSearchHit(film, rec, subtitle)
-        }
-    }
-    val historyMap = history.associateBy { it.movieId }
-    favorites.forEach { film ->
-        if (film.matchesSearchKeyword(keyword) && seen.add(film.id)) {
-            val creditHint = film.matchedCreditSummary(keyword)
-            val subtitle = listOfNotNull("我的收藏", creditHint).joinToString(" · ")
-            result += LocalSearchHit(film, historyMap[film.id], subtitle)
-        }
-    }
-    return result.sortedBy { it.movie.searchMatchRank(keyword) }.take(limit)
-}
-
-/** 从当前片源片单提取富媒体联想候选（片名前缀 > 片名包含 > 演职员精确 > 演职员包含），保留海报、评分与剧集状态。 */
-internal fun resolveCurrentSourceSearchHits(
-    movies: List<Movie>,
-    query: String,
-    limit: Int = 6,
-): List<Movie> {
-    val keyword = query.trim()
-    if (keyword.isEmpty() || movies.isEmpty() || limit <= 0) return emptyList()
-    return movies.asSequence()
-        .filter { it.title.isNotBlank() }
-        .distinctBy { it.id }
-        .sortedBy { it.searchMatchRank(keyword) }
-        .take(limit)
-        .toList()
-}
+import kotlinx.coroutines.delay
 
 /**
  * 全局悬浮液态玻璃搜索面板内容：
@@ -106,12 +51,13 @@ internal fun resolveCurrentSourceSearchHits(
  * - 彻底无光标劫持（支持自由点选修改中间错字），最近搜索采用 `FlowRow` 多行排布 + 长按/管理模式防误删；
  * - 内置「当前片源 | 全源聚合」液态玻璃滑动 Tab、片库直达、带 46×68dp 竖海报的富媒体联想与面板内实时聚合对比。
  */
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 internal fun SearchPanelContent(
     state: HomeState,
     ready: Boolean,
     onDismiss: () -> Unit,
+    onViewResults: () -> Unit,
     onSearchOtherSources: (() -> Unit)? = null,
     repository: MovieRepository? = null,
     onOpenLocalMovie: ((Movie, WatchHistory?) -> Unit)? = null,
@@ -124,25 +70,28 @@ internal fun SearchPanelContent(
     var field by remember(state) { mutableStateOf(state.query.asSearchFieldValue()) }
     var submittedCandidate by remember(state) { mutableStateOf(false) }
     var managingHistory by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    val resultsScroll = rememberScrollState()
     var activeTab by remember(state) { mutableStateOf(SearchPanelTab.CURRENT_SOURCE) }
     val trimmedQuery = field.text.trim()
     val tvBoxRepo = repository as? TvBoxMovieRepository
     val canSearchAll = onSearchOtherSources != null
-    val historyByMovieId = remember(repository?.history?.toList()) {
-        repository?.history?.associateBy { it.movieId }.orEmpty()
-    }
-    val localHits = remember(trimmedQuery, repository?.history?.toList(), tvBoxRepo?.favorites) {
+    val history = repository?.history?.toList().orEmpty()
+    val favorites = tvBoxRepo?.favorites.orEmpty()
+    val movies = state.movies.toList()
+    val historyByMovieId = remember(history) { history.associateBy { it.movieId } }
+    val localHits = remember(trimmedQuery, history, favorites) {
         if (repository == null) emptyList()
         else resolveLocalLibrarySearchHits(
             query = trimmedQuery,
-            history = repository.history,
-            favorites = tvBoxRepo?.favorites.orEmpty(),
+            history = history,
+            favorites = favorites,
             movieById = repository::getMovie,
             limit = 4,
         )
     }
-    val currentSourceHits = remember(trimmedQuery, state.movies.toList()) {
-        resolveCurrentSourceSearchHits(state.movies.toList(), trimmedQuery, limit = 6)
+    val currentSourceHits = remember(trimmedQuery, movies) {
+        resolveCurrentSourceSearchHits(movies, trimmedQuery, limit = 6)
     }
     val currentSourceName = tvBoxRepo?.sources?.firstOrNull { it.id == state.sourceId }?.name ?: "当前片源"
 
@@ -156,14 +105,23 @@ internal fun SearchPanelContent(
         }
     }
 
-    fun commitAndDismiss(searchAll: Boolean = false) {
-        val keyword = field.text.trim()
-        if (keyword.isNotEmpty()) {
-            state.recordSearchHistory(keyword)
-            if (state.query != keyword) state.setQuery(keyword)
+    fun commitAndDismiss() {
+        if (trimmedQuery.isEmpty() || submittedCandidate) return
+        submittedCandidate = true
+        if (activeTab == SearchPanelTab.ALL_SOURCES) ensureAllSourceAggregation()
+        else {
+            state.recordSearchHistory(trimmedQuery)
+            state.setQuery(trimmedQuery)
         }
         onDismiss()
-        if (searchAll && keyword.isNotEmpty()) onSearchOtherSources?.invoke()
+        onViewResults()
+    }
+
+    fun submitFromKeyboard() {
+        if (activeTab == SearchPanelTab.ALL_SOURCES) {
+            ensureAllSourceAggregation()
+            keyboard?.hide()
+        } else commitAndDismiss()
     }
 
     fun openMovieDirect(movie: Movie, history: WatchHistory?) {
@@ -177,15 +135,16 @@ internal fun SearchPanelContent(
         }
     }
 
-    LaunchedEffect(state.query) {
-        val query = state.query
-        if (field.text != query) field = query.asSearchFieldValue()
-    }
-    LaunchedEffect(trimmedQuery) {
-        if (trimmedQuery.isEmpty()) {
-            activeTab = SearchPanelTab.CURRENT_SOURCE
-        } else if (activeTab == SearchPanelTab.ALL_SOURCES && state.crossSourceTotal == 0 && !state.crossSourceRunning) {
-            activeTab = SearchPanelTab.CURRENT_SOURCE
+    // 输入框独占光标与组合区。异步目录状态不回写 TextFieldValue，避免中文输入和中间改字跳到末尾。
+    LaunchedEffect(trimmedQuery, activeTab, canSearchAll) {
+        resultsScroll.scrollTo(0)
+        if (trimmedQuery.isEmpty() || !canSearchAll) activeTab = SearchPanelTab.CURRENT_SOURCE
+        else if (activeTab == SearchPanelTab.ALL_SOURCES) {
+            // 切换到全源后继续打字，等输入稳定再检索。中间词不进入历史，也不重启手动停止的任务。
+            delay(Theme.Motion.SearchDebounceMillis + 200L)
+            if (shouldRefreshAggregation(trimmedQuery, state.query, state.crossSourceTotal, state.crossSourceRunning)) {
+                onSearchOtherSources?.invoke()
+            }
         }
     }
     LaunchedEffect(ready) {
@@ -198,48 +157,70 @@ internal fun SearchPanelContent(
         }
     }
 
+    if (confirmClear) {
+        GlassConfirmDialog(
+            title = "清空搜索记录？",
+            body = "将移除本机的最近搜索，观看历史和收藏会保留。",
+            confirmLabel = "清空记录",
+            destructive = true,
+            onDismiss = { confirmClear = false },
+            onConfirm = {
+                state.clearSearchHistory()
+                managingHistory = false
+                confirmClear = false
+            },
+        )
+    }
+
     // 顶行与右侧关闭按钮仍完整挂载在 CapsulePanelHost 同一片液态变形玻璃上，保持原展开/收起动效丝滑不变。
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().height(Theme.Size.Touch)
                 .padding(end = Theme.Size.Touch + Theme.Space.Small)
-                .padding(horizontal = Theme.Space.Large),
+                .background(Theme.Colors.Surface.copy(alpha = .82f), RoundedCornerShape(Theme.Radius.Pill))
+                .padding(start = Theme.Space.Large, end = Theme.Space.Small),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
         ) {
             AppIcon(Theme.IconPaths.Search, tint = Theme.Colors.Secondary)
             Box(Modifier.weight(Theme.Size.Weight)) {
-                if (field.text.isEmpty()) AppText("搜片名、导演或演员", color = Theme.Colors.Muted)
+                if (field.text.isEmpty()) AppText("搜片名、导演或演员", color = Theme.Colors.Secondary, maxLines = 1)
                 BasicTextField(
                     value = field,
                     onValueChange = { edited ->
                         if (!submittedCandidate) {
                             val previousText = field.text
                             field = edited
-                            if (edited.text != previousText) state.setQuery(edited.text)
+                            if (edited.text != previousText) {
+                                managingHistory = false
+                                state.setQuery(edited.text.trim())
+                            }
                         }
                     },
                     textStyle = Theme.Type.Body,
                     singleLine = true,
                     cursorBrush = SolidColor(Theme.Colors.Accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = {
-                        if (activeTab == SearchPanelTab.ALL_SOURCES) {
-                            ensureAllSourceAggregation()
-                            keyboard?.hide()
-                        } else {
-                            commitAndDismiss()
+                    keyboardActions = KeyboardActions(onSearch = { submitFromKeyboard() }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus)
+                        .onPreInterceptKeyBeforeSoftKeyboard { event ->
+                            // 成对消费物理回车，防止抬键作用到退场后重新获得焦点的设置按钮。
+                            if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && field.composition == null) {
+                                if (event.type == KeyEventType.KeyUp) submitFromKeyboard()
+                                true
+                            } else false
                         }
-                    }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "搜索片名" },
+                        .semantics { contentDescription = "搜索片名、导演或演员" },
                 )
             }
             if (field.text.isNotEmpty()) {
                 Box(
-                    Modifier.size(36.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
+                    Modifier.size(Theme.Size.Touch).clip(RoundedCornerShape(Theme.Radius.Pill))
                         .hapticClickable {
                             field = "".asSearchFieldValue()
                             state.setQuery("")
+                            focus.requestFocus()
+                            keyboard?.show()
                             activeTab = SearchPanelTab.CURRENT_SOURCE
                         }
                         .semantics {
@@ -258,7 +239,7 @@ internal fun SearchPanelContent(
             style = CatalogGlassStyle.OSHIN_PANEL, lightResponse = false,
         ) {
             Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Page),
+                Modifier.fillMaxWidth().verticalScroll(resultsScroll).padding(Theme.Space.Large),
                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
             ) {
                 // 1. 最近搜索（未输入或管理中优先呈现，采用 FlowRow 自动换行 + 管理模式防误删）
@@ -270,7 +251,7 @@ internal fun SearchPanelContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             AppText(
-                                if (managingHistory) "轻点历史词删除" else "最近搜索",
+                                if (managingHistory) "点按移除" else "最近搜索",
                                 style = Theme.Type.Caption,
                                 color = if (managingHistory) Theme.Colors.Accent else Theme.Colors.Secondary,
                             )
@@ -282,8 +263,8 @@ internal fun SearchPanelContent(
                                     Box(
                                         Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
                                             .hapticClickable {
-                                                state.clearSearchHistory()
-                                                managingHistory = false
+                                                keyboard?.hide()
+                                                confirmClear = true
                                             }
                                             .padding(horizontal = Theme.Space.Small),
                                         contentAlignment = Alignment.Center,
@@ -293,7 +274,10 @@ internal fun SearchPanelContent(
                                 }
                                 Box(
                                     Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
-                                        .hapticClickable { managingHistory = !managingHistory }
+                                        .hapticClickable {
+                                            managingHistory = !managingHistory
+                                            if (managingHistory) keyboard?.hide()
+                                        }
                                         .padding(horizontal = Theme.Space.Small),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -377,13 +361,27 @@ internal fun SearchPanelContent(
                     }
                 }
 
+                if (trimmedQuery.isEmpty() && !managingHistory) {
+                    SearchDiscovery(
+                        sourceName = currentSourceName,
+                        movies = movies,
+                        loading = state.loading,
+                        onPick = { title ->
+                            field = title.asSearchFieldValue()
+                            state.recordSearchHistory(title)
+                            state.setQuery(title)
+                            keyboard?.hide()
+                        },
+                    )
+                }
+
                 // 2. 片库直达（本地历史与收藏即时命中，带竖海报直点续播）
                 if (localHits.isNotEmpty() && onOpenLocalMovie != null) {
                     Column(
                         Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                     ) {
-                        AppText("片库直达（历史与收藏）", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                        AppText("片库直达", style = Theme.Type.Caption, color = Theme.Colors.Accent)
                         localHits.forEach { hit ->
                             SearchCandidateRow(
                                 title = hit.movie.title,
@@ -456,12 +454,24 @@ internal fun SearchPanelContent(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     AppText(
-                                        "$currentSourceName · 实时匹配",
+                                        currentSourceName,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
                                         style = Theme.Type.Caption,
                                         color = Theme.Colors.Secondary,
                                     )
                                     if (state.loading) {
                                         SearchLoadingBadge(reducedMotion)
+                                    } else if (currentSourceHits.isNotEmpty()) {
+                                        Row(
+                                            Modifier.heightIn(min = Theme.Size.Touch)
+                                                .hapticClickable(onClick = ::commitAndDismiss)
+                                                .semantics { role = Role.Button },
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            AppText("查看全部结果", style = Theme.Type.Label, color = Theme.Colors.Accent)
+                                            AppIcon(Theme.IconPaths.Chevron, Modifier.size(15.dp), tint = Theme.Colors.Accent)
+                                        }
                                     }
                                 }
                                 if (currentSourceHits.isNotEmpty()) {
@@ -473,7 +483,7 @@ internal fun SearchPanelContent(
                                             movie.year.takeIf { it.isNotBlank() },
                                             movie.genres.takeIf { it.isNotBlank() },
                                             statusText.takeIf { it.isNotBlank() },
-                                        ).joinToString(" · ")
+                                        ).distinct().joinToString(" · ")
                                             .ifBlank { currentSourceName }
                                         SearchCandidateRow(
                                             title = movie.title,
@@ -489,6 +499,9 @@ internal fun SearchPanelContent(
                                 } else if (state.loading) {
                                     SearchCandidateSkeletonRow()
                                     SearchCandidateSkeletonRow()
+                                } else if (state.loadError != null) {
+                                    AppText("当前片源连接失败", style = Theme.Type.Label)
+                                    ActionButton("重试当前片源", state::retryLoad, Modifier.fillMaxWidth(), primary = false)
                                 } else {
                                     Column(
                                         Modifier.fillMaxWidth()
@@ -504,7 +517,7 @@ internal fun SearchPanelContent(
                                         )
                                         if (canSearchAll && state.crossSourceGroups.isNotEmpty()) {
                                             ActionButton(
-                                                label = "已在其他片源找到 ${state.crossSourceGroups.size} 部相关作品，查看全源聚合",
+                                                label = "查看其他片源的 ${state.crossSourceGroups.size} 部结果",
                                                 onClick = {
                                                     activeTab = SearchPanelTab.ALL_SOURCES
                                                     keyboard?.hide()
@@ -514,8 +527,12 @@ internal fun SearchPanelContent(
                                             )
                                         } else if (canSearchAll) {
                                             AppText(
-                                                if (state.crossSourceRunning) "正在自动跨源检索其他支持演员/导演索引的片源…"
-                                                else "部分片源仅索引片名，可一键切换「全源聚合」检索演员与导演作品",
+                                                when {
+                                                    state.crossSourceRunning -> "正在查询其他片源…"
+                                                    state.crossSourceStopped -> "已停止全源搜索，可在全源聚合中重试"
+                                                    state.crossSourceTotal > 0 -> "试试更短的片名，或检查演员姓名"
+                                                    else -> "试试全源聚合，部分片源只支持片名"
+                                                },
                                                 style = Theme.Type.Caption,
                                                 color = Theme.Colors.Muted,
                                             )
@@ -530,7 +547,8 @@ internal fun SearchPanelContent(
                                 Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                             ) {
-                                CrossSourceSearchStatus(state) {
+                                if (state.crossSourceTotal == 0) SearchLoadingBadge(reducedMotion)
+                                else CrossSourceSearchStatus(state) {
                                     onSearchOtherSources?.invoke()
                                 }
                                 if (state.crossSourceGroups.isNotEmpty()) {
@@ -552,31 +570,12 @@ internal fun SearchPanelContent(
                     }
                 }
 
-                // 4. 固定不跳位的底部主次操作栏（清空已常驻输入框右侧，左键恒为聚合搜索/回当前源，右键恒为在首页查看）
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                    if (canSearchAll) {
-                        val onAllTab = activeTab == SearchPanelTab.ALL_SOURCES
-                        ActionButton(
-                            label = if (onAllTab) "切回当前源" else "全源聚合",
-                            onClick = {
-                                if (onAllTab) {
-                                    activeTab = SearchPanelTab.CURRENT_SOURCE
-                                } else {
-                                    activeTab = SearchPanelTab.ALL_SOURCES
-                                    keyboard?.hide()
-                                    ensureAllSourceAggregation()
-                                }
-                            },
-                            modifier = Modifier.weight(Theme.Size.Weight),
-                            primary = false,
-                            enabled = trimmedQuery.isNotEmpty(),
-                        )
-                    }
+                // 聚合由页签切换。仅在有输入时提供结果出口，避免空白查询出现两枚不可用的按钮。
+                if (trimmedQuery.isNotEmpty() && (activeTab == SearchPanelTab.ALL_SOURCES || currentSourceHits.isEmpty())) {
                     ActionButton(
-                        label = if (activeTab == SearchPanelTab.ALL_SOURCES && state.crossSourceGroups.isNotEmpty()) "展开全部结果" else "查看结果",
-                        onClick = { commitAndDismiss(searchAll = false) },
-                        modifier = Modifier.weight(Theme.Size.Weight),
-                        enabled = trimmedQuery.isNotEmpty() || state.query.isNotBlank(),
+                        label = "在首页查看结果",
+                        onClick = ::commitAndDismiss,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
@@ -723,7 +722,7 @@ internal fun SearchCandidateRow(
                             AppText(
                                 "★ $scoreBadge",
                                 style = Theme.Type.NumericMicro,
-                                color = if (Theme.isDark) Color(0xFFFFD166) else Color(0xFFB57700),
+                                color = if (Theme.isDark) Color(0xFFFFD166) else Color(0xFF754300),
                             )
                         }
                     }

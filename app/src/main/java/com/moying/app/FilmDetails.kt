@@ -30,6 +30,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -155,6 +157,9 @@ internal fun FilmDetails(
         }
         val activeRoute = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
         val episodes = activeRoute?.episodes.orEmpty()
+        val target = remember(routes, selectedRouteId, record) {
+            detailPlaybackTarget(routes, selectedRouteId, record)
+        }
         val offlineState = offlineCache?.state
         val isFavorite = repository.isFavorite(movie.id)
 
@@ -183,8 +188,7 @@ internal fun FilmDetails(
                 onNotice?.invoke("暂无可离线缓存的直链剧集")
                 return
             }
-            val preferredNumber = record?.episode ?: route.episodes.first().number
-            val targetEp = route.episodes.firstOrNull { it.number == preferredNumber } ?: route.episodes.first()
+            val targetEp = target?.episode ?: return
             val directUrl = targetEp.url.trim()
             if (directUrl.isBlank() || targetEp.resolver != null) {
                 onNotice?.invoke("当前线路为动态解析源，请进入播放页解析后缓存")
@@ -217,6 +221,7 @@ internal fun FilmDetails(
             Box(
                 Modifier.fillMaxWidth()
                     .height(if (wide) 388.dp else 366.dp)
+                    .clip(androidx.compose.ui.graphics.RectangleShape)
                     .graphicsLayer {
                         val scroll = scrollState.value.toFloat()
                         val collapse = computeDetailCollapseFraction(scroll, collapseRangePx)
@@ -284,36 +289,40 @@ internal fun FilmDetails(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Spacer(Modifier.height(58.dp))
-                    if (movie.poster.isNotBlank()) {
-                        Box(
-                            Modifier.width(if (wide) 168.dp else 154.dp)
-                                .aspectRatio(Theme.Size.CoverAspect)
-                                .appleFloatingShadow(posterShape, elevation = 22.dp)
-                                .clip(posterShape)
-                                .background(Theme.Colors.PosterFallback)
-                                .border(0.85.dp, Color.White.copy(alpha = 0.32f), posterShape)
-                                .heroPosterAnchor(hero, movie.id, slot = "details", artwork = movie.poster, cornerRadius = 18.dp),
-                        ) {
-                            AssetImage(
-                                movie.poster,
-                                movie.title,
-                                Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop,
-                                alignment = HeroPosterAlignment,
-                            )
-                        }
+                    Box(
+                        Modifier.width(if (wide) 168.dp else 154.dp)
+                            .aspectRatio(Theme.Size.CoverAspect)
+                            .appleFloatingShadow(posterShape, elevation = 22.dp)
+                            .clip(posterShape)
+                            .background(Theme.Colors.PosterFallback)
+                            .border(0.85.dp, Color.White.copy(alpha = 0.32f), posterShape)
+                            .heroPosterAnchor(hero, movie.id, slot = "details", artwork = movie.poster, cornerRadius = 18.dp),
+                    ) {
+                        AssetImage(
+                            movie.poster,
+                            movie.title,
+                            Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                            alignment = HeroPosterAlignment,
+                            placeholder = { CinemaStandIn(movie.id) },
+                        )
                     }
                     Spacer(Modifier.height(20.dp))
                     AppText(
                         movie.title,
+                        modifier = Modifier.graphicsLayer {
+                            // 主标题靠近吸顶栏时交给紧凑标题，避免两份片名重叠。
+                            val collapse = computeDetailCollapseFraction(scrollState.value.toFloat(), collapseRangePx)
+                            alpha = ((1f - collapse) / .18f).coerceIn(0f, 1f)
+                        },
                         style = Theme.Type.PageTitle.copy(textAlign = TextAlign.Center),
                         color = Theme.Colors.Text,
                         maxLines = 3,
                     )
                     Spacer(Modifier.height(10.dp))
 
-                    val scoreText = PosterBadgePolicy.displayPosterScore(movie.score)
-                    val statusText = PosterBadgePolicy.displayPosterStatus(movie.status)
+                    val scoreText = homePosterScore(movie.score)
+                    val statusText = homePosterStatus(movie.status)
                     val baseMeta = listOf(movie.year, movie.region, statusText).filter { it.isNotBlank() }.joinToString(" · ")
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -329,7 +338,7 @@ internal fun FilmDetails(
                                 AppText(
                                     "★ $scoreText",
                                     style = Theme.Type.NumericMicro,
-                                    color = if (Theme.isDark) Color(0xFFFFD166) else Color(0xFFB57700),
+                                    color = if (Theme.isDark) Color(0xFFFFD166) else Color(0xFF754300),
                                 )
                             }
                         }
@@ -363,7 +372,10 @@ internal fun FilmDetails(
                     val playLabel = when {
                         failed -> "重新获取线路"
                         !ready -> "正在载入影片…"
-                        record != null -> "继续播放 · ${episodeLabel(movie, record.episode)} ${formatTime(record.positionMillis)}"
+                        target == null -> "此线路暂无剧集"
+                        target.resume != null && target.resume.positionMillis > 0 ->
+                            "继续播放 · ${episodeLabel(movie, target.episode.number)} ${formatTime(target.resume.positionMillis)}"
+                        episodes.size > 1 -> "播放 · ${target.episode.name.ifBlank { "第${target.episode.number}集" }}"
                         else -> "立即播放"
                     }
                     val onPrimaryPlay: () -> Unit = {
@@ -371,11 +383,14 @@ internal fun FilmDetails(
                             retry++
                         } else {
                             hero.selectNextSlot("details")
-                            play(movie)
+                            if (target != null && playEpisode != null && target.resume == null) {
+                                playEpisode(movie, target.episode.number, target.route.id)
+                            } else {
+                                play(movie)
+                            }
                         }
                     }
-                    val targetDownloadEp = activeRoute?.episodes?.firstOrNull { it.number == (record?.episode ?: 1) }
-                        ?: activeRoute?.episodes?.firstOrNull()
+                    val targetDownloadEp = target?.episode
                     val downloadState = if (activeRoute != null && targetDownloadEp != null) {
                         offlineState?.recordFor(ContentCacheKey.root(movie.id, activeRoute.id, targetDownloadEp.number))
                     } else null
@@ -389,13 +404,13 @@ internal fun FilmDetails(
                             label = playLabel,
                             onClick = onPrimaryPlay,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                            enabled = ready || failed,
+                            enabled = (ready && target != null) || failed,
                         )
                         if (ready) {
-                            Row(
+                            FlowRow(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.Top,
+                                verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                             ) {
                                 DetailGlassCircleAction(
                                     label = if (isFavorite) "已收藏" else "收藏",
@@ -450,7 +465,7 @@ internal fun FilmDetails(
                     }
 
                     // 横向「选集速览」（支持多线路切换 + 直接挑任意集起播 + 缓存绿点标识）
-                    if (ready && episodes.size > 1) {
+                    if (ready && (episodes.size > 1 || routes.size > 1)) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
                                 Modifier.fillMaxWidth(),
@@ -461,7 +476,7 @@ internal fun FilmDetails(
                                 AppText(
                                     buildString {
                                         append("共 ${episodes.size} 集")
-                                        if (record != null) append(" · 上次 ${episodeLabel(movie, record.episode)}")
+                                        target?.resume?.let { append(" · 上次 ${episodeLabel(movie, it.episode)}") }
                                     },
                                     style = Theme.Type.Caption,
                                     color = Theme.Colors.Secondary,
@@ -481,20 +496,16 @@ internal fun FilmDetails(
                                             onSelect = { selectedRouteId = it },
                                             textStyle = Theme.Type.Caption,
                                             compactWrap = true,
-                                            minItemHeight = 36.dp,
+                                            minItemHeight = Theme.Size.Touch,
                                             itemHorizontalPadding = Theme.Space.Medium,
                                         )
                                     }
                                 }
                             }
                             val episodeListState = rememberLazyListState()
-                            LaunchedEffect(activeRoute?.id, record?.episode) {
-                                val currentIdx = record?.episode?.let { epNum ->
-                                    episodes.indexOfFirst { it.number == epNum }
-                                } ?: -1
-                                if (currentIdx > 2) {
-                                    episodeListState.scrollToItem((currentIdx - 1).coerceAtLeast(0))
-                                }
+                            LaunchedEffect(activeRoute?.id, target?.episode?.number) {
+                                val currentIdx = episodes.indexOfFirst { it.number == target?.episode?.number }
+                                if (episodes.isNotEmpty()) episodeListState.scrollToItem((currentIdx - 1).coerceAtLeast(0))
                             }
                             LazyRow(
                                 state = episodeListState,
@@ -502,7 +513,7 @@ internal fun FilmDetails(
                                 contentPadding = PaddingValues(vertical = 2.dp),
                             ) {
                                 items(episodes, key = { "${activeRoute?.id}:${it.number}" }) { ep ->
-                                    val isCurrentEp = record?.episode == ep.number
+                                    val isCurrentEp = target?.episode?.number == ep.number
                                     val epCache = activeRoute?.let { r ->
                                         offlineState?.recordFor(ContentCacheKey.root(movie.id, r.id, ep.number))
                                     }
@@ -518,7 +529,7 @@ internal fun FilmDetails(
                                     ) {
                                         Box(
                                             Modifier.widthIn(min = 68.dp, max = 128.dp)
-                                                .heightIn(min = 42.dp)
+                                                .heightIn(min = Theme.Size.Touch)
                                                 .clip(epShape)
                                                 .then(
                                                     if (isCurrentEp) {
@@ -532,6 +543,11 @@ internal fun FilmDetails(
                                                     } else {
                                                         play(movie)
                                                     }
+                                                }
+                                                .semantics {
+                                                    role = Role.Button
+                                                    selected = isCurrentEp
+                                                    if (epCached) stateDescription = "已缓存"
                                                 }
                                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                                             contentAlignment = Alignment.Center,
@@ -683,9 +699,9 @@ internal fun FilmDetails(
                         }
                         .background(
                             Brush.verticalGradient(
-                                0f to base.copy(alpha = 0.94f),
-                                0.80f to base.copy(alpha = 0.86f),
-                                1f to Color.Transparent,
+                                0f to base,
+                                0.88f to base,
+                                1f to base.copy(alpha = .96f),
                             ),
                         ),
                 )
@@ -775,7 +791,7 @@ private fun DetailGlassCircleAction(
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         AmbientGlassSurface(
-            Modifier.size(46.dp)
+            Modifier.size(Theme.Size.Touch)
                 .border(
                     Theme.Space.Hairline,
                     when {

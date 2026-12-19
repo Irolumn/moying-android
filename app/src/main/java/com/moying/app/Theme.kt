@@ -37,7 +37,11 @@ object Theme {
         val muted: Color,
         val accent: Color,
         val accentSurface: Color,
-    )
+    ) {
+        val readableMuted = ThemeContrast.readable(muted, background, surface, elevated)
+        val readableAccent = ThemeContrast.readable(accent, background, surface, elevated)
+        val onAccent = ThemeContrast.foreground(readableAccent)
+    }
 
     private val originalDark = Palette(
         Color(0xFF0D1016), Color(0xFF181D26), Color(0xFF252D3A), Color(0xFF303A48),
@@ -348,11 +352,12 @@ object Theme {
         val Border get() = palette.border
         val Text get() = palette.text
         val Secondary get() = palette.secondary
-        val Muted get() = palette.muted
-        val Accent get() = palette.accent
+        val Muted get() = palette.readableMuted
+        val Accent get() = palette.readableAccent
         val AccentSurface get() = palette.accentSurface
         val OnMedia = Color(0xFFF7F9FF)
-        val OnAccent get() = if (isDark) palette.background else OnMedia
+        val OnAccent get() = palette.onAccent
+        val OnDanger get() = ThemeContrast.foreground(Danger)
         val MediaSecondary = Color(0xFFD3DAE5)
         val Black = Color(0xFF000000)
         val Overlay = Color(0xB3000000)
@@ -418,6 +423,8 @@ object Theme {
         val Tint get() = if (isOriginal) {
             if (isDark) Color(0xFF121212) else Color(0xFFFAFAFA)
         } else palette.surface
+        // 亮海报不应透过按钮的中心文字；外圈保留原折射与用户的玻璃参数。
+        val ReadingVeil get() = Tint.copy(alpha = if (isDark) .54f else .64f)
         val InactiveText get() = if (isOriginal) {
             if (isDark) Color(0xFFD3DDEC) else Color(0xFF4C5B70)
         } else palette.secondary

@@ -35,7 +35,13 @@ internal fun rememberHorizontalPageConnection(pager: PagerState): NestedScrollCo
     return remember(connection) { HorizontalPageConnection(connection) }
 }
 
-/** 底栏与主浏览双页（首页｜片库）共用同一份连续位置，点击与拖拽行为完全统一。 */
+/** 主页为两页，片库为三页。边界始终从当前 Pager 读取，切换、拖动和旋转恢复共用。 */
+internal fun pagerTarget(page: Int, count: Int) = page.coerceIn(0, (count - 1).coerceAtLeast(0))
+
+internal fun pagerPosition(value: Float, count: Int) =
+    value.coerceIn(0f, (count - 1).coerceAtLeast(0).toFloat())
+
+/** 底栏和片库分段各自共享对应 Pager 的连续位置。 */
 @Stable
 internal class ScreenPagerState(val pager: PagerState, private val scope: CoroutineScope) {
     val position: State<Float> = derivedStateOf { pager.currentPage + pager.currentPageOffsetFraction }
@@ -47,6 +53,7 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
     var navDragging by mutableStateOf(false)
         private set
     private var settling by mutableStateOf(false)
+    var reduceMotion = false
     private var dragOriginPage = pager.currentPage
     private var generation = 0L
     private var latestDesired = position.value
@@ -76,7 +83,7 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
     /** 输入：底栏/侧栏的连续逻辑页码；输出：同一帧移动页面，不为每个 MOVE 排协程。 */
     fun dragTo(value: Float) {
         if (!navDragging || !value.isFinite()) return
-        latestDesired = value.coerceIn(Theme.PagerMotion.HomePage.toFloat(), Theme.PagerMotion.HistoryPage.toFloat())
+        latestDesired = pagerPosition(value, pager.pageCount)
         if (beginJob?.isActive != true) applyDesiredPosition()
     }
 
@@ -96,7 +103,7 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
     fun showListPage(page: Int) = settleTo(page, Theme.Size.EmptyFraction, animate = false)
 
     private fun settleTo(page: Int, velocity: Float, animate: Boolean = true) {
-        val target = page.coerceIn(Theme.PagerMotion.HomePage, Theme.PagerMotion.HistoryPage)
+        val target = pagerTarget(page, pager.pageCount)
         val token = ++generation
         navDragging = false
         targetPage = target
@@ -105,7 +112,7 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
         settling = true
         settleJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                if (animate) {
+                if (animate && !reduceMotion) {
                     val speed = abs(velocity).takeIf { it.isFinite() }?.coerceAtMost(Theme.NavGlass.MaxSwipeVelocity) ?: 0f
                     // 弹簧控制动效，落位时再消除舍入偏差，避免留下不足一页千分之一的偏移。
                     pager.animateScrollToPage(target, animationSpec = spring(
@@ -146,6 +153,8 @@ internal class ScreenPagerState(val pager: PagerState, private val scope: Corout
 internal fun rememberScreenPagerState(pager: PagerState): ScreenPagerState {
     val scope = rememberCoroutineScope()
     val state = remember(pager, scope) { ScreenPagerState(pager, scope) }
+    val reduced = LocalReducedMotion.current
+    SideEffect { state.reduceMotion = reduced }
     LaunchedEffect(state) { state.restorePosition() }
     DisposableEffect(state) { onDispose { state.dispose() } }
     return state

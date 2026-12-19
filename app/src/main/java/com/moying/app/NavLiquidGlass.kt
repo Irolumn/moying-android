@@ -390,6 +390,9 @@ fun NavLiquidGlass(
                     scale(1f / sampleRatio, 1f / sampleRatio, pivot = Offset.Zero) { drawLayer(glassLayer) }
                 }
             }
+            if (usePageBackdrop) {
+                drawRoundRect(Theme.NavGlass.ReadingVeil, cornerRadius = CornerRadius(radius))
+            }
             val fillFade = if (effect == null) .25f else 1f
             drawRoundRect(Theme.Colors.Text.copy(alpha = Theme.NavGlass.CapsuleTintAlpha * (1f - progress * fillFade)),
                 capsule.topLeft, capsule.size, CornerRadius(lensHeight / 2f))

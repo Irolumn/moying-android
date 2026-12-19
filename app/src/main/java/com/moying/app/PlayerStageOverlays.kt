@@ -95,7 +95,7 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
     autoSwitching: Boolean = false,
     onCancelAutoSwitch: (() -> Unit)? = null,
     onRetry: () -> Unit,
-    onSwitchSource: () -> Unit,
+    onSwitchSource: (() -> Unit)?,
     onSwitchFallbackEngine: (PlaybackEngine) -> Unit,
 ) {
     if (heroOpeningActive) return
@@ -146,8 +146,8 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
         }
         if (active && (error != null || (currentUrl.isBlank() && !resolving)) && !autoSwitching) {
             Row(horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                ActionButton("智能换源", onSwitchSource)
-                ActionButton("重试线路", onRetry, primary = false)
+                if (onSwitchSource != null) ActionButton("智能换源", onSwitchSource)
+                ActionButton(if (onSwitchSource == null) "重新播放" else "重试线路", onRetry, primary = onSwitchSource == null)
             }
             if ((error != null && resolutionError == null && currentUrl.isNotBlank()) || (currentUrl.isBlank() && !resolving)) {
                 val fallbackEngine = if (currentEngine == PlaybackEngine.MEDIA3) {
@@ -410,7 +410,7 @@ internal fun BoxScope.PlayerFullscreenTopBar(
     isFavorite: Boolean,
     onToggleFavorite: (() -> Unit)?,
     castActive: Boolean,
-    onOpenCast: () -> Unit,
+    onOpenCast: (() -> Unit)?,
     onOpenMoreSettings: () -> Unit,
     onExitFullscreen: () -> Unit,
     reducedMotion: Boolean,
@@ -431,7 +431,8 @@ internal fun BoxScope.PlayerFullscreenTopBar(
             Modifier.fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.52f),
+                        0f to Color.Black.copy(alpha = 0.72f),
+                        0.68f to Color.Black.copy(alpha = 0.54f),
                         1f to Color.Transparent,
                     ),
                 )
@@ -474,7 +475,7 @@ internal fun BoxScope.PlayerFullscreenTopBar(
                 if (onToggleFavorite != null) {
                     FavoriteButton(isFavorite, onToggleFavorite, title = movieTitle)
                 }
-                if (landscape) {
+                if (landscape && onOpenCast != null) {
                     IconAction(
                         label = if (castActive) "投屏控制" else "电视投屏",
                         path = Theme.IconPaths.Cast,
@@ -500,6 +501,7 @@ internal fun BoxScope.PlayerFullscreenTopBar(
 internal fun BoxScope.PlayerFullscreenBottomDock(
     visible: Boolean,
     moveExtrasToTop: Boolean,
+    showSeriesActions: Boolean,
     playbackKey: String,
     position: Long,
     knownDuration: Long,
@@ -530,7 +532,7 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
     onOpenSubtitle: () -> Unit,
     onOpenDanmaku: (() -> Unit)? = null,
     onOpenBookmarks: (() -> Unit)? = null,
-    onOpenCast: () -> Unit,
+    onOpenCast: (() -> Unit)?,
     onOpenMoreSettings: () -> Unit,
 ) {
     AnimatedVisibility(
@@ -555,6 +557,8 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
             style = CatalogGlassStyle.SCROLL,
         ) {
             PlaybackControls(
+                // 在玻璃采样层之上加衬底，避免明亮帧被再次采样后淹没白色按钮。
+                modifier = Modifier.background(Color.Black.copy(alpha = 0.60f), dockShape),
                 fullscreen = true,
                 playbackKey = playbackKey,
                 position = position,
@@ -586,6 +590,7 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
                 danmakuActive = danmakuActive,
                 onBookmarks = if (moveExtrasToTop) null else onOpenBookmarks,
                 bookmarkCount = bookmarkCount,
+                showSeriesActions = showSeriesActions,
                 onCast = if (moveExtrasToTop) null else onOpenCast,
                 castActive = castActive,
                 muted = muted,

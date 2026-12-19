@@ -1,10 +1,9 @@
 package com.moying.app
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -20,11 +19,11 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -32,12 +31,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -45,27 +43,16 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
-import kotlin.math.roundToInt
 
 internal enum class LibrarySection(val label: String, val shortLabel: String) {
     HISTORY("观看历史", "历史"),
     FAVORITES("我的收藏", "收藏"),
     OFFLINE("离线缓存", "缓存"),
-}
-
-private enum class HistoryDateBucket(val label: String) {
-    TODAY("今天"),
-    THIS_WEEK("本周"),
-    EARLIER("更早"),
-}
-
-private fun historyBucketFor(watchedAt: Long, todayStartMillis: Long, weekStartMillis: Long): HistoryDateBucket = when {
-    watchedAt >= todayStartMillis -> HistoryDateBucket.TODAY
-    watchedAt >= weekStartMillis -> HistoryDateBucket.THIS_WEEK
-    else -> HistoryDateBucket.EARLIER
 }
 
 private fun currentCalendarDayStamp(): Int =
@@ -107,6 +94,8 @@ internal fun HistoryScreen(
     onUndoNotice: ((String, () -> Unit) -> Unit)? = null,
     downloadConcurrencyLabel: String = "",
     cacheLimitMb: Int = CacheLimitTuning.DefaultLimitMb,
+    onBrowse: (() -> Unit)? = null,
+    isLibraryActive: Boolean = true,
 ) {
     val tvBox = repository as? TvBoxMovieRepository
     val context = LocalContext.current
@@ -121,6 +110,30 @@ internal fun HistoryScreen(
     var editing by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     val selectedHistoryIds = remember { mutableStateListOf<String>() }
+    fun removeHistory(records: List<WatchHistory>, message: String) {
+        if (records.isEmpty()) return
+        val ids = records.mapTo(linkedSetOf()) { it.movieId }
+        ids.forEach { onHistoryDeleted?.invoke(it) }
+        val undo: () -> Unit = if (tvBox != null) tvBox.removeHistoryWithUndo(ids) else {
+            ids.forEach(repository::deleteHistory)
+            val restore = {
+                val current = repository.history.mapTo(hashSetOf()) { it.movieId }
+                records.sortedBy { it.watchedAt }.forEach { if (it.movieId !in current) repository.saveHistory(it) }
+            }
+            restore
+        }
+        onUndoNotice?.invoke(message, undo)
+    }
+    var query by rememberSaveable(section) { mutableStateOf<String?>(null) }
+    val searchHistory = query != null && section == LibrarySection.HISTORY
+    val searchFavorites = query != null && section == LibrarySection.FAVORITES
+    // 查找使用独立的滚动状态，退出后恢复原来的分组、浏览位置和海报锚点。
+    val visibleHistoryGrid = if (searchHistory) rememberLazyGridState() else listState
+    val visibleFavoritesGrid = if (searchFavorites) rememberLazyGridState() else favoritesGridState
+    BackHandler(enabled = isLibraryActive && !confirmClear && (query != null || editing)) {
+        query = null
+        editing = false
+    }
     LaunchedEffect(section) {
         if (section != LibrarySection.HISTORY) {
             editing = false
@@ -154,7 +167,14 @@ internal fun HistoryScreen(
             selectedHistoryIds.removeAll { it !in validIds }
         }
     }
-    val favorites = tvBox?.favorites.orEmpty()
+    val favorites by remember(tvBox) { derivedStateOf { tvBox?.favorites.orEmpty() } }
+    val updatedIds = tvBox?.newEpisodes.orEmpty()
+    var episodeHighs by remember(tvBox) { mutableStateOf(emptyMap<String, Int>()) }
+    LaunchedEffect(tvBox, history, isLibraryActive, favorites) {
+        if (tvBox != null && isLibraryActive && favorites.isNotEmpty()) {
+            episodeHighs = withContext(Dispatchers.IO) { tvBox.journal.highestEpisodes() }
+        }
+    }
     val collectionSnapshot = collectionsStore?.snapshot
     var selectedFavFilter by remember { mutableStateOf("ALL") }
     var confirmDeleteCollection by remember { mutableStateOf<CustomCollection?>(null) }
@@ -164,6 +184,17 @@ internal fun HistoryScreen(
             selectedFavFilter = "ALL"
         }
     }
+    val statuses = remember(favorites, historyByMovieId, collectionSnapshot, episodeHighs) {
+        favorites.associate { movie ->
+            movie.id to LibraryCollectionsLogic.effectiveStatus(
+                movie, historyByMovieId[movie.id], collectionSnapshot?.statusByMovie?.get(movie.id), episodeHighs[movie.id] ?: 0,
+            )
+        }
+    }
+    val favoriteQuery = if (searchFavorites) query else null
+    val displayedFavorites = remember(favorites, selectedFavFilter, favoriteQuery, updatedIds, customCollections, statuses) {
+        filterLibraryFavorites(favorites, selectedFavFilter, favoriteQuery, updatedIds, customCollections, statuses)
+    }
     val offlineRecords = offlineCache?.state?.records.orEmpty()
     val offlineCount = offlineRecords.size
     val activeDownloads = remember(offlineRecords) {
@@ -172,10 +203,10 @@ internal fun HistoryScreen(
         }
     }
     val scrollMotion = rememberScrollGlassMotion()
-    val deferHistoryPosters by remember(listState) { derivedStateOf { listState.isScrollInProgress } }
-    val deferFavoritePosters by remember(favoritesGridState) { derivedStateOf { favoritesGridState.isScrollInProgress } }
+    val deferHistoryPosters by remember(visibleHistoryGrid) { derivedStateOf { visibleHistoryGrid.isScrollInProgress } }
+    val deferFavoritePosters by remember(visibleFavoritesGrid) { derivedStateOf { visibleFavoritesGrid.isScrollInProgress } }
 
-    // 跨午夜自动刷新日期戳，确保「今天 / 本周 / 更早」分组永不过期。
+    // 跨午夜自动刷新「今天 / 近 7 天 / 更早」分组。
     var dayStamp by remember { mutableIntStateOf(currentCalendarDayStamp()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -195,12 +226,12 @@ internal fun HistoryScreen(
         cal.add(Calendar.DAY_OF_YEAR, -6)
         todayStart to cal.timeInMillis
     }
-    val groupedHistory = remember(repository, history, todayStartMillis, weekStartMillis) {
-        val pairs = history.mapNotNull { record -> repository.getMovie(record.movieId)?.let { it to record } }
-        HistoryDateBucket.entries.mapNotNull { bucket ->
-            val items = pairs.filter { (_, rec) -> historyBucketFor(rec.watchedAt, todayStartMillis, weekStartMillis) == bucket }
-            if (items.isEmpty()) null else bucket to items
-        }
+    val historyEntries = remember(repository, history) {
+        history.mapNotNull { record -> repository.getMovie(record.movieId)?.let { it to record } }
+    }
+    val historyQuery = if (searchHistory) query.orEmpty() else ""
+    val groupedHistory = remember(historyEntries, historyQuery, todayStartMillis, weekStartMillis) {
+        groupLibraryHistory(historyEntries, historyQuery, todayStartMillis, weekStartMillis)
     }
     val reducedMotion = LocalReducedMotion.current
 
@@ -208,8 +239,8 @@ internal fun HistoryScreen(
         val target = index.coerceIn(LibrarySection.entries.indices)
         if (sectionPager.currentPage == target && !sectionNavigation.isTransitioning) {
             val targetGrid = when (LibrarySection.entries[target]) {
-                LibrarySection.HISTORY -> listState
-                LibrarySection.FAVORITES -> favoritesGridState
+                LibrarySection.HISTORY -> visibleHistoryGrid
+                LibrarySection.FAVORITES -> visibleFavoritesGrid
                 LibrarySection.OFFLINE -> offlineGridState
             }
             if (targetGrid.firstVisibleItemIndex > 0 || targetGrid.firstVisibleItemScrollOffset > 0) {
@@ -222,158 +253,52 @@ internal fun HistoryScreen(
     }
 
     val windowLayout = LocalWindowLayout.current
-    val compactLandscapeHeader = windowLayout.useCompactLibraryHeader
     val horizontalInset = if (windowLayout.isWide) Theme.Space.XXLarge else Theme.ScrollGlass.PageInset
     val showBatchDock = editing && section == LibrarySection.HISTORY && selectedHistoryIds.isNotEmpty()
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        val effectiveTuning = switcherGlassTuning ?: LocalGlassTuning.current
-        if (compactLandscapeHeader) {
-            // 平板横屏单排集成顶栏：标题居左、三段玻璃切页胶囊居中、管理按钮居右，省下约 74dp 纵向空间。
-            Box(
-                Modifier.fillMaxWidth()
-                    .padding(start = horizontalInset, end = horizontalInset, top = Theme.Space.Large, bottom = Theme.Space.Small)
-                    .heightIn(min = 56.dp),
-            ) {
-                AppText("片库", style = Theme.Type.PageTitle, modifier = Modifier.align(Alignment.CenterStart))
-                CompositionLocalProvider(LocalGlassTuning provides effectiveTuning) {
-                    Box(Modifier.align(Alignment.Center).widthIn(max = 460.dp)) {
-                        LibrarySectionSwitcher(
-                            selectedIndex = section.ordinal,
-                            historyCount = history.size,
-                            favoriteCount = favorites.size,
-                            offlineCount = offlineCount,
-                            activeDownloads = activeDownloads,
-                            linkedPosition = sectionNavigation.position,
-                            onSelect = ::selectSection,
-                            onPagerDragStart = sectionNavigation::beginDrag,
-                            onPagerDragPosition = sectionNavigation::dragTo,
-                            onPagerDragEnd = { target, velocity ->
-                                if (target != LibrarySection.HISTORY.ordinal) editing = false
-                                sectionNavigation.finishDrag(target, velocity)
-                            },
-                            onPagerDragCancel = sectionNavigation::cancelDrag,
-                            glassEnabled = switcherGlassEnabled,
-                        )
-                    }
+        LibraryHeader(
+            section = section,
+            horizontalInset = horizontalInset,
+            hasEntries = when (section) {
+                LibrarySection.HISTORY -> history.isNotEmpty()
+                LibrarySection.FAVORITES -> favorites.isNotEmpty()
+                LibrarySection.OFFLINE -> false
+            },
+            editing = editing,
+            onToggleEditing = { editing = !editing; confirmClear = false },
+            onOpenSettings = onOpenSettings,
+            query = query,
+            onQueryChange = { next ->
+                if (next != null && query != null && next != query) {
+                    val grid = if (searchHistory) visibleHistoryGrid else visibleFavoritesGrid
+                    grid.requestScrollToItem(0)
                 }
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = section == LibrarySection.HISTORY && history.isNotEmpty(),
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                    enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
-                        scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-                    exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-                        scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RollingNumericText(
-                            value = history.size,
-                            suffix = " 部",
-                            style = Theme.Type.NumericCaption,
-                            color = Theme.Colors.Muted,
-                            modifier = Modifier.padding(end = Theme.Space.Small),
-                        )
-                        AmbientGlassSurface(
-                            shape = RoundedCornerShape(Theme.Radius.Pill),
-                            style = CatalogGlassStyle.SCROLL,
-                            pressDeformation = true,
-                            pressTier = JellyPressTier.LIGHT,
-                        ) {
-                            Box(
-                                Modifier.height(Theme.Size.Touch)
-                                    .hapticClickable { editing = !editing; confirmClear = false }
-                                    .padding(horizontal = Theme.Space.Large),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                AppText(if (editing) "完成" else "管理", style = Theme.Type.Label, color = Theme.Colors.Secondary)
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-        Column(
-            Modifier.fillMaxWidth()
-                .padding(
-                    start = horizontalInset,
-                    end = horizontalInset,
-                    top = Theme.ScrollGlass.PageInset,
-                    bottom = Theme.Space.Small,
-                ),
-            verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                query = next
+            },
+            matchCount = if (searchFavorites) displayedFavorites.size else groupedHistory.sumOf { it.second.size },
+            active = isLibraryActive,
         ) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch),
-                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                WallpaperText("片库", style = Theme.Type.PageTitle, color = Theme.Colors.Text, modifier = Modifier.weight(Theme.Size.Weight))
-                AnimatedVisibility(
-                    visible = section == LibrarySection.HISTORY && history.isNotEmpty(),
-                    enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
-                        scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-                    exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-                        scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RollingNumericText(
-                            value = history.size,
-                            suffix = " 部",
-                            style = Theme.Type.NumericCaption,
-                            color = Theme.Colors.Muted,
-                            modifier = Modifier.padding(end = Theme.Space.Small),
-                        )
-                        AmbientGlassSurface(
-                            shape = RoundedCornerShape(Theme.Radius.Pill),
-                            style = CatalogGlassStyle.SCROLL,
-                            pressDeformation = true,
-                            pressTier = JellyPressTier.LIGHT,
-                        ) {
-                            Box(
-                                Modifier.height(Theme.Size.Touch)
-                                    .hapticClickable { editing = !editing; confirmClear = false }
-                                    .padding(horizontal = Theme.Space.Large),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                AppText(if (editing) "完成" else "管理", style = Theme.Type.Label, color = Theme.Colors.Secondary)
-                            }
-                        }
-                    }
-                }
-                if (onOpenSettings != null && !windowLayout.useTabletSideRail) {
-                    AmbientGlassSurface(
-                        shape = RoundedCornerShape(Theme.Radius.Pill),
-                        style = CatalogGlassStyle.SCROLL,
-                        pressDeformation = true,
-                        pressTier = JellyPressTier.LIGHT,
-                    ) {
-                        IconAction("设置", Theme.IconPaths.Settings, onOpenSettings, jelly = false)
-                    }
-                }
+            CompositionLocalProvider(LocalGlassTuning provides (switcherGlassTuning ?: LocalGlassTuning.current)) {
+                LibrarySectionSwitcher(
+                    selectedIndex = section.ordinal,
+                    historyCount = history.size,
+                    favoriteCount = favorites.size,
+                    offlineCount = offlineCount,
+                    activeDownloads = activeDownloads,
+                    linkedPosition = sectionNavigation.position,
+                    onSelect = ::selectSection,
+                    onPagerDragStart = sectionNavigation::beginDrag,
+                    onPagerDragPosition = sectionNavigation::dragTo,
+                    onPagerDragEnd = { target, velocity ->
+                        if (target != LibrarySection.HISTORY.ordinal) editing = false
+                        sectionNavigation.finishDrag(target, velocity)
+                    },
+                    onPagerDragCancel = sectionNavigation::cancelDrag,
+                    glassEnabled = switcherGlassEnabled,
+                )
             }
-            CompositionLocalProvider(LocalGlassTuning provides effectiveTuning) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    LibrarySectionSwitcher(
-                        selectedIndex = section.ordinal,
-                        historyCount = history.size,
-                        favoriteCount = favorites.size,
-                        offlineCount = offlineCount,
-                        activeDownloads = activeDownloads,
-                        linkedPosition = sectionNavigation.position,
-                        onSelect = ::selectSection,
-                        onPagerDragStart = sectionNavigation::beginDrag,
-                        onPagerDragPosition = sectionNavigation::dragTo,
-                        onPagerDragEnd = { target, velocity ->
-                            if (target != LibrarySection.HISTORY.ordinal) editing = false
-                            sectionNavigation.finishDrag(target, velocity)
-                        },
-                        onPagerDragCancel = sectionNavigation::cancelDrag,
-                        glassEnabled = switcherGlassEnabled,
-                    )
-                }
-            }
-        }
         }
 
         HorizontalPager(
@@ -389,7 +314,7 @@ internal fun HistoryScreen(
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(Theme.Layout.HistoryCardMinWidth),
                         Modifier.fillMaxSize().nestedScroll(scrollMotion.connection),
-                        state = listState,
+                        state = visibleHistoryGrid,
                         contentPadding = PaddingValues(
                             start = horizontalInset,
                             end = horizontalInset,
@@ -399,12 +324,12 @@ internal fun HistoryScreen(
                         horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                     ) {
-                        if (watchReport != null && shouldShowWatchStatsSummary(watchReport.totalSeconds) && onOpenWatchReport != null) {
+                        if (!searchHistory && watchReport != null && shouldShowWatchStatsSummary(watchReport.totalSeconds) && onOpenWatchReport != null) {
                             item(key = "history-watch-stats", contentType = "watch-stats", span = { GridItemSpan(maxLineSpan) }) {
                                 WatchStatsSummaryCard(watchReport, scrollMotion, onOpenWatchReport)
                             }
                         }
-                        if (editing && history.isNotEmpty()) {
+                        if (!searchHistory && editing && history.isNotEmpty()) {
                             item(key = "history-management", contentType = "management", span = { GridItemSpan(maxLineSpan) }) {
                                 val allMovieIds = groupedHistory.flatMap { (_, items) -> items.map { it.second.movieId } }
                                 val allSelected = allMovieIds.isNotEmpty() && selectedHistoryIds.size >= allMovieIds.size
@@ -481,37 +406,28 @@ internal fun HistoryScreen(
                                     editing = editing,
                                     selected = isSelected,
                                     heroState = heroState,
-                                    allowSwipeToDelete = true,
+                                    allowSwipeToDelete = !searchHistory,
                                     onOpen = { onOpenMovie(movie, record) },
                                     onToggleSelect = {
                                         if (isSelected) selectedHistoryIds.remove(record.movieId)
                                         else selectedHistoryIds.add(record.movieId)
                                     },
                                     onDelete = {
-                                        val removedMovie = movie
-                                        val removedRecord = record
-                                        selectedHistoryIds.remove(removedMovie.id)
-                                        onHistoryDeleted?.invoke(removedMovie.id)
-                                        repository.deleteHistory(removedMovie.id)
-                                        onUndoNotice?.invoke("已移除「${removedMovie.title}」记录") {
-                                            repository.saveHistory(removedRecord)
-                                        }
+                                        selectedHistoryIds.remove(movie.id)
+                                        removeHistory(listOf(record), "已移除「${movie.title}」记录")
                                     },
                                 )
                             }
                         }
-                        if (history.isEmpty()) {
+                        if (groupedHistory.isEmpty()) {
                             item(key = "history-empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                                ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
-                                    Column(
-                                        Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight)
-                                            .padding(horizontal = Theme.ScrollGlass.ContentPadding, vertical = Theme.Space.XXLarge),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Large, Alignment.CenterVertically),
-                                    ) {
-                                        AppIcon(Theme.IconPaths.History, tint = Theme.Colors.Muted)
-                                        WallpaperText("暂无观看记录", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+                                if (searchHistory && historyQuery.isNotBlank()) {
+                                    LibraryNoMatches(scrollMotion) {
+                                        visibleHistoryGrid.requestScrollToItem(0)
+                                        query = ""
                                     }
+                                } else {
+                                    LibraryEmptyState(LibrarySection.HISTORY, scrollMotion, onBrowse)
                                 }
                             }
                         }
@@ -519,13 +435,13 @@ internal fun HistoryScreen(
                 }
 
                 LibrarySection.FAVORITES -> {
-                    val updatedFavorites = remember(favorites, tvBox?.newEpisodes) {
-                        favorites.filter { tvBox?.newEpisodes?.contains(it.id) == true }
+                    val updatedFavorites = remember(favorites, updatedIds) {
+                        favorites.filter { it.id in updatedIds }
                     }
                     LazyVerticalGrid(
                         columns = if (favoritesPosterWall) GridCells.Adaptive(112.dp) else GridCells.Adaptive(Theme.Layout.HistoryCardMinWidth),
                         Modifier.fillMaxSize().nestedScroll(scrollMotion.connection),
-                        state = favoritesGridState,
+                        state = visibleFavoritesGrid,
                         contentPadding = PaddingValues(
                             start = horizontalInset,
                             end = horizontalInset,
@@ -535,7 +451,7 @@ internal fun HistoryScreen(
                         horizontalArrangement = Arrangement.spacedBy(if (favoritesPosterWall) Theme.Space.Medium else Theme.ScrollGlass.ItemSpacing),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                     ) {
-                        if (favorites.isNotEmpty() || customCollections.isNotEmpty()) {
+                        if (!searchFavorites && (favorites.isNotEmpty() || customCollections.isNotEmpty())) {
                             item(key = "check-favorites", span = { GridItemSpan(maxLineSpan) }) {
                                 Row(
                                     Modifier.fillMaxWidth(),
@@ -594,14 +510,12 @@ internal fun HistoryScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             PlayerChip("全部 ${favorites.size}", { selectedFavFilter = "ALL" }, selected = selectedFavFilter == "ALL", glass = true)
-                                            if (updatedCount > 0) {
+                                            if (updatedCount > 0 || selectedFavFilter == "UPDATED") {
                                                 PlayerChip("有更新 $updatedCount", { selectedFavFilter = "UPDATED" }, selected = selectedFavFilter == "UPDATED", glass = true)
                                             }
                                             WatchStatusGroup.entries.forEach { group ->
                                                 val key = "STATUS:${group.key}"
-                                                val cnt = favorites.count { m ->
-                                                    collectionsStore.effectiveStatus(m, historyByMovieId[m.id], tvBox?.journal?.highestEpisode(m.id) ?: 0) == group
-                                                }
+                                                val cnt = statuses.values.count { it == group }
                                                 PlayerChip("${group.label} $cnt", { selectedFavFilter = key }, selected = selectedFavFilter == key, glass = true)
                                             }
                                             customCollections.forEach { col ->
@@ -668,11 +582,11 @@ internal fun HistoryScreen(
                                         ) {
                                             lazyRowItems(updatedFavorites, key = { "upd-${it.id}" }) { updMovie ->
                                                 val rec = historyByMovieId[updMovie.id]
-                                                val highestEp = tvBox?.journal?.highestEpisode(updMovie.id) ?: 0
+                                                val highestEp = episodeHighs[updMovie.id] ?: 0
                                                 val badge = computeSeriesTrackingBadge(updMovie, rec, highestEp, hasNewUpdate = true)
                                                 val pillLabel = when {
-                                                    badge != null && badge.unwatchedCount > 0 -> "+${badge.unwatchedCount} 集新更新"
-                                                    else -> "有新更新"
+                                                    badge != null && badge.unwatchedCount > 0 -> "更新 ${badge.unwatchedCount} 集"
+                                                    else -> "有新集"
                                                 }
                                                 ScrollGlassContainer(Modifier.width(228.dp), motion = scrollMotion) {
                                                     Row(
@@ -716,48 +630,14 @@ internal fun HistoryScreen(
 
                         if (favorites.isEmpty()) {
                             item(key = "favorites-empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                                ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
-                                    Column(
-                                        Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight)
-                                            .padding(horizontal = Theme.ScrollGlass.ContentPadding, vertical = Theme.Space.XXLarge),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium, Alignment.CenterVertically),
-                                    ) {
-                                        AppIcon(Theme.IconPaths.Bookmark, tint = Theme.Colors.Muted)
-                                        WallpaperText("暂无收藏影片", style = Theme.Type.Label, color = Theme.Colors.Secondary)
-                                        WallpaperText("长按首页海报或在播放页点书签即可收藏。", style = Theme.Type.Caption, color = Theme.Colors.Muted)
-                                    }
-                                }
+                                LibraryEmptyState(LibrarySection.FAVORITES, scrollMotion, onBrowse)
                             }
                         } else {
-                            val displayedFavorites = favorites.filter { movie ->
-                                when {
-                                    selectedFavFilter == "ALL" -> true
-                                    selectedFavFilter == "UPDATED" -> tvBox?.newEpisodes?.contains(movie.id) == true
-                                    selectedFavFilter.startsWith("STATUS:") && collectionsStore != null -> {
-                                        val targetStatus = WatchStatusGroup.fromKey(selectedFavFilter.removePrefix("STATUS:"))
-                                        targetStatus == null || collectionsStore.effectiveStatus(
-                                            movie, historyByMovieId[movie.id], tvBox?.journal?.highestEpisode(movie.id) ?: 0,
-                                        ) == targetStatus
-                                    }
-                                    selectedFavFilter.startsWith("COL:") -> {
-                                        val colId = selectedFavFilter.removePrefix("COL:")
-                                        customCollections.firstOrNull { it.id == colId }?.movieIds?.contains(movie.id) == true
-                                    }
-                                    else -> true
-                                }
-                            }.sortedByDescending { tvBox?.newEpisodes?.contains(it.id) == true }
                             if (displayedFavorites.isEmpty()) {
                                 item(key = "favorites-filter-empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                                    ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
-                                        Column(
-                                            Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(Theme.Space.Large),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(Theme.Space.Small, Alignment.CenterVertically),
-                                        ) {
-                                            WallpaperText("该分组下暂无影片", style = Theme.Type.Label, color = Theme.Colors.Secondary)
-                                            WallpaperText("可在影片卡片点「分组」或长按海报将其加入此分组。", style = Theme.Type.Caption, color = Theme.Colors.Muted)
-                                        }
+                                    LibraryNoMatches(scrollMotion, filteredGroup = !searchFavorites) {
+                                        visibleFavoritesGrid.requestScrollToItem(0)
+                                        if (searchFavorites) query = "" else selectedFavFilter = "ALL"
                                     }
                                 }
                             }
@@ -767,10 +647,10 @@ internal fun HistoryScreen(
                                 contentType = { if (favoritesPosterWall) "favorite-poster" else "favorite-card" },
                             ) { movie ->
                                 val rec = historyByMovieId[movie.id]
-                                val highestEp = tvBox?.journal?.highestEpisode(movie.id) ?: 0
-                                val hasNew = tvBox?.newEpisodes?.contains(movie.id) == true
+                                val highestEp = episodeHighs[movie.id] ?: 0
+                                val hasNew = movie.id in updatedIds
                                 val trackingBadge = computeSeriesTrackingBadge(movie, rec, highestEp, hasNew)
-                                val statusGroup = collectionsStore?.effectiveStatus(movie, rec, highestEp)
+                                val statusGroup = statuses[movie.id]
                                 val movieFolders = collectionsStore?.collectionsContaining(movie.id).orEmpty()
                                 if (favoritesPosterWall) {
                                     FavoritePosterWallTile(
@@ -845,10 +725,23 @@ internal fun HistoryScreen(
                                                 FavoriteButton(
                                                     isFavorite = true,
                                                     onClick = {
+                                                        val explicit = collectionsStore?.explicitStatus(movie.id)
                                                         tvBox?.setFavorite(movie, false)
                                                         collectionsStore?.removeMovieFromAll(movie.id)
                                                         onUndoNotice?.invoke("已取消收藏「${movie.title}」") {
-                                                            tvBox?.setFavorite(movie, true)
+                                                            if (tvBox?.setFavorite(movie, true) == true) {
+                                                                collectionsStore?.let { store ->
+                                                                    if (explicit != null && store.explicitStatus(movie.id) == null) {
+                                                                        store.setWatchStatus(movie.id, explicit)
+                                                                    }
+                                                                    val folders = movieFolders.mapTo(hashSetOf()) { it.id }
+                                                                    store.snapshot.collections.forEach { folder ->
+                                                                        if (folder.id in folders && movie.id !in folder.movieIds) {
+                                                                            store.toggleMovieInCollection(folder.id, movie.id)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            } else onNotice?.invoke("片源不可用，未能恢复收藏")
                                                         }
                                                     },
                                                     title = movie.title,
@@ -897,18 +790,11 @@ internal fun HistoryScreen(
                                     downloadConcurrencyLabel = effectiveConcurrencyLabel,
                                     cacheLimitMb = cacheLimitMb,
                                     onOpenEpisode = onOpenOfflineEpisode,
+                                    onBrowse = onBrowse,
                                 )
                             } else {
                                 item(key = "library-offline-empty", contentType = "offline", span = { GridItemSpan(maxLineSpan) }) {
-                                    ScrollGlassContainer(Modifier.fillMaxWidth(), motion = scrollMotion) {
-                                        Column(
-                                            Modifier.fillMaxWidth().heightIn(min = Theme.ScrollGlass.MinHeight).padding(Theme.Space.XXLarge),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center,
-                                        ) {
-                                            WallpaperText("暂无离线缓存", style = Theme.Type.Label, color = Theme.Colors.Secondary)
-                                        }
-                                    }
+                                    LibraryEmptyState(LibrarySection.OFFLINE, scrollMotion, onBrowse)
                                 }
                             }
                         }
@@ -956,16 +842,20 @@ internal fun HistoryScreen(
                             .hapticClickable {
                                 val targetIds = selectedHistoryIds.toList()
                                 var added = 0
+                                var failed = 0
                                 targetIds.forEach { id ->
-                                    val targetMovie = repository.getMovie(id)
-                                    if (targetMovie != null) {
-                                        tvBox.setFavorite(targetMovie, true)
-                                        added++
+                                    if (!tvBox.isFavorite(id)) {
+                                        val target = repository.getMovie(id)
+                                        if (target != null && tvBox.setFavorite(target, true)) added++ else failed++
                                     }
                                 }
                                 selectedHistoryIds.clear()
                                 editing = false
-                                if (added > 0) onNotice?.invoke("已将 $added 部影片加入收藏")
+                                onNotice?.invoke(when {
+                                    failed > 0 -> "新增 $added 部收藏，$failed 部片源不可用"
+                                    added > 0 -> "已将 $added 部影片加入收藏"
+                                    else -> "所选影片已在收藏中"
+                                })
                             }
                             .padding(horizontal = Theme.Space.Large),
                         contentAlignment = Alignment.Center,
@@ -976,27 +866,18 @@ internal fun HistoryScreen(
                 Box(
                     Modifier.heightIn(min = 44.dp)
                         .clip(RoundedCornerShape(Theme.Radius.Pill))
-                        .background(Theme.Colors.Danger.copy(alpha = 0.88f))
+                        .background(Theme.Colors.Danger)
                         .hapticClickable {
                             val targetIds = selectedHistoryIds.toList()
                             val removedRecords = targetIds.mapNotNull { historyByMovieId[it] }
-                            removedRecords.forEach { rec ->
-                                onHistoryDeleted?.invoke(rec.movieId)
-                                repository.deleteHistory(rec.movieId)
-                            }
+                            removeHistory(removedRecords, "已移除 ${removedRecords.size} 条观看记录")
                             selectedHistoryIds.clear()
                             editing = false
-                            if (removedRecords.isNotEmpty()) {
-                                val removedCount = removedRecords.size
-                                onUndoNotice?.invoke("已移除 $removedCount 条观看记录") {
-                                    removedRecords.forEach { rec -> repository.saveHistory(rec) }
-                                }
-                            }
                         }
                         .padding(horizontal = Theme.Space.Large),
                     contentAlignment = Alignment.Center,
                 ) {
-                    AppText("删除 ($count)", style = Theme.Type.Label, color = Theme.Colors.OnMedia, maxLines = 1)
+                    AppText("删除 ($count)", style = Theme.Type.Label, color = Theme.Colors.OnDanger, maxLines = 1)
                 }
             }
         }
@@ -1144,6 +1025,7 @@ private fun LibrarySectionSwitcher(
     val libraryNavShape = RoundedCornerShape(Theme.Radius.Pill)
     val isDarkBar = Theme.isDark
     val lowPowerBar = LocalGlassPerformanceMode.current
+    val compactLabels = LocalDensity.current.fontScale > 1.2f || LocalWindowLayout.current.contentWidthDp < 360
     NavLiquidGlass(
         selectedIndex = selectedIndex,
         itemCount = LibrarySection.entries.size,
@@ -1165,10 +1047,15 @@ private fun LibrarySectionSwitcher(
                     LibrarySection.FAVORITES -> Theme.IconPaths.Bookmark
                     LibrarySection.OFFLINE -> Theme.IconPaths.Download
                 }
-                val text = when (item) {
+                val counted = when (item) {
                     LibrarySection.HISTORY -> if (historyCount > 0) "${item.shortLabel} $historyCount" else item.shortLabel
                     LibrarySection.FAVORITES -> if (favoriteCount > 0) "${item.shortLabel} $favoriteCount" else item.shortLabel
                     LibrarySection.OFFLINE -> formatOfflineTabLabel(offlineCount, activeDownloads)
+                }
+                val text = when {
+                    compactLabels -> item.shortLabel
+                    item == LibrarySection.OFFLINE && activeDownloads > 0 && counted.length > 9 -> "缓存 ↓$activeDownloads"
+                    else -> counted
                 }
                 Row(
                     Modifier.weight(Theme.Size.Weight).fillMaxHeight()

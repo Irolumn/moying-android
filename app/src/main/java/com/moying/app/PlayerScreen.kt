@@ -62,7 +62,6 @@ internal const val ConfirmSwitchPanel = "确认目标集数"
 internal const val MinimumIntroEndMillis = 1_000L
 internal const val MinimumOutroMillis = 5_000L
 internal const val MaximumOutroMillis = 600_000L
-private const val EpisodeRangeThreshold = 30
 
 @Composable
 private fun rememberIntroUnmeteredNetwork(enabled: Boolean): Boolean {
@@ -207,7 +206,6 @@ fun PlayerScreen(
     }
     var reverseEpisodes by rememberSaveable(movie.id) { mutableStateOf(false) }
     var downloadMode by rememberSaveable(movie.id) { mutableStateOf(false) }
-    var selectedRangeIndex by rememberSaveable(movie.id, routeId) { mutableIntStateOf(0) }
     var autoNextCountdown by remember { mutableStateOf<Int?>(null) }
     var autoNextFromOutro by remember { mutableStateOf(false) }
     var autoNextDismissedKey by remember { mutableStateOf<String?>(null) }
@@ -248,7 +246,10 @@ fun PlayerScreen(
     LaunchedEffect(movie.id, routeId, episode) {
         failoverTracker.attach(movie.id, episode, routeId)
     }
-    val offlineState = offlineCache.state
+    val offlineRecords = offlineCache.state.records
+    val episodeDownloads = remember(offlineRecords, movie.id, routeId) {
+        indexEpisodeDownloads(offlineRecords, movie.id, routeId)
+    }
     var cacheNotice by remember { mutableStateOf<String?>(null) }
     val currentIndex = episodes.indexOfFirst { it.number == episode }
     val currentEpisode = episodes.getOrNull(currentIndex)
@@ -531,15 +532,11 @@ fun PlayerScreen(
         if (reverseEpisodes) episodes.asReversed() else episodes
     }
     val episodeRanges = remember(orderedEpisodes) {
-        if (orderedEpisodes.size > EpisodeRangeThreshold) orderedEpisodes.chunked(EpisodeRangeSize) else emptyList()
+        if (orderedEpisodes.size > EpisodeRangeSize) orderedEpisodes.chunked(EpisodeRangeSize) else emptyList()
     }
-    LaunchedEffect(episode, reverseEpisodes, routeId, episodeRanges.size) {
-        if (episodeRanges.isNotEmpty()) {
-            val idx = episodeRanges.indexOfFirst { chunk -> chunk.any { it.number == episode } }
-            if (idx >= 0) selectedRangeIndex = idx
-        } else {
-            selectedRangeIndex = 0
-        }
+    // 同帧切到对应分段，避免倒序或切集后短暂展示上一个下标对应的错误区间。
+    var selectedRangeIndex by rememberSaveable(movie.id, routeId, episode, episodeRanges) {
+        mutableIntStateOf(currentEpisodeRange(episodeRanges, episode))
     }
     val visibleEpisodes = if (episodeRanges.isNotEmpty()) {
         episodeRanges[selectedRangeIndex.coerceIn(episodeRanges.indices)]
@@ -582,11 +579,17 @@ fun PlayerScreen(
     }
     fun togglePanel(name: String) {
         if (!activeNow.value) return
+        if (movie.id.isDeviceMovieId() && (name == CastPanel || name == "换源")) {
+            feedback = GestureFeedback("本机视频不支持$name")
+            return
+        }
+        if (name == "选集" && panel != name) selectedRangeIndex = currentEpisodeRange(episodeRanges, episode)
         panel = if (panel == name) null else name
         switchNotice = null
         showSpeed = false
         controlsVisible = true
     }
+    val openCast: (() -> Unit)? = if (movie.id.isDeviceMovieId()) null else ({ togglePanel(CastPanel) })
     fun toggleMuteQuick() {
         val next = !controller.isMuted
         controller.setMuted(next)
@@ -805,13 +808,13 @@ fun PlayerScreen(
         }
     }
     fun cacheEpisodes(tracks: List<Episode>) {
+        if (movie.id.isDeviceMovieId()) return
         val requests = tracks.filter { it.url.isNotBlank() }.map {
             OfflineRequest(movie, routeId, route.name, episodes.size, it, it.url)
         }
         cacheNotice = offlineCache.enqueue(requests)
     }
-    fun recordFor(track: Episode): OfflineRecord? =
-        offlineState.recordFor(ContentCacheKey.root(movie.id, routeId, track.number))
+    fun recordFor(track: Episode): OfflineRecord? = episodeDownloads[track.number]
     fun toggleEpisodeDownload(track: Episode) {
         when (recordFor(track)?.status) {
             null -> cacheEpisodes(listOf(track))
@@ -841,6 +844,7 @@ fun PlayerScreen(
         }
     }
     fun startCastTo(device: DlnaDevice) {
+        if (movie.id.isDeviceMovieId()) return
         val rawUrl = castMediaUrl
         if (rawUrl.isNullOrBlank()) {
             castStatus = "当前片源尚未解析出播放地址"
@@ -1192,7 +1196,7 @@ fun PlayerScreen(
     // source search when a local retry, pause or a connectivity change takes priority.
     val waitingForConnection = controller.waitingForConnection
     val reconnectAttempt = controller.reconnectAttempt
-    val canSwitchAfterFailure = !waitingForConnection && reconnectAttempt == 0 &&
+    val canSwitchAfterFailure = !movie.id.isDeviceMovieId() && !waitingForConnection && reconnectAttempt == 0 &&
         (effectiveResolutionError != null || controller.playbackRequested)
     suspend fun runAutoFailover(reasonLabel: String) {
         if (!canSwitchAfterFailure) return
@@ -1689,20 +1693,25 @@ fun PlayerScreen(
                     },
                 )
             }
-            "选集" -> EpisodeDrawerPanelContent(
-                switchNotice = switchNotice,
-                episodeRanges = episodeRanges,
-                selectedRangeIndex = selectedRangeIndex,
-                visibleEpisodes = visibleEpisodes,
-                currentEpisodeNumber = episode,
-                panelColumns = drawerPanelColumns,
-                compactPanel = compactPanel,
-                recordFor = ::recordFor,
-                progressFor = ::progressFor,
-                onSelectRange = { selectedRangeIndex = it },
-                onSelectEpisode = ::selectEpisode,
-                onToggleEpisodeDownload = ::toggleEpisodeDownload,
-            )
+            "选集" -> key(movie.id, routeId) {
+                EpisodeDrawerPanelContent(
+                    switchNotice = switchNotice,
+                    episodeRanges = episodeRanges,
+                    selectedRangeIndex = selectedRangeIndex,
+                    visibleEpisodes = visibleEpisodes,
+                    orderedEpisodes = orderedEpisodes,
+                    currentEpisodeNumber = episode,
+                    panelColumns = drawerPanelColumns,
+                    compactPanel = compactPanel,
+                    reverseEpisodes = reverseEpisodes,
+                    onToggleReverse = { reverseEpisodes = !reverseEpisodes },
+                    downloads = episodeDownloads,
+                    progressFor = ::progressFor,
+                    onSelectRange = { selectedRangeIndex = it },
+                    onSelectEpisode = ::selectEpisode,
+                    onToggleEpisodeDownload = ::toggleEpisodeDownload,
+                )
+            }
             else -> RouteAndSourceDrawerPanelContent(
                 currentEpisode = currentEpisode,
                 routes = routes,
@@ -1730,7 +1739,6 @@ fun PlayerScreen(
     val playerDensity = LocalDensity.current
     var portraitControlsBottomDp by remember { mutableStateOf(360.dp) }
     var portraitStageBottomPx by remember { mutableFloatStateOf(0f) }
-    val compactFullscreenDock = fullscreen && !windowLayout.isLandscape
     val sliderAnimateFlow = controller.isPlaying && !controller.isBuffering
     val nextPreloadedEpisodeNumber = nextEpisode?.number?.takeIf {
         controller.nextPreloadReady || controller.nextBufferedDuration > Playback.Start || controller.nextBufferedBytes > Playback.Start
@@ -1793,6 +1801,15 @@ fun PlayerScreen(
                     if (active && !fullscreen) onVideoStageBounds?.invoke(coordinates.boundsInRoot())
                 },
         ) {
+            val dockInsets = WindowInsets.displayCutout.asPaddingValues()
+            val controlsWidth = maxWidth - Theme.Space.Medium * 4 -
+                dockInsets.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr) -
+                dockInsets.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
+            val compactFullscreenDock = fullscreen && resolvePlayerControlsLayoutMode(
+                fullscreen = true,
+                controlsWidthDp = controlsWidth.value,
+                fontScale = playerDensity.fontScale,
+            ) == PlayerControlsLayoutMode.FULLSCREEN_COMPACT_TWO_ROW
             val stagePosterBackdrop = rememberAmbientBackdrop()
             val stageCoverVisible = surfaceVisible && !heroOpeningActive && (!active || !videoFrameReady)
             val stageFallback = remember(stagePosterBackdrop, stageCoverVisible) {
@@ -2007,7 +2024,7 @@ fun PlayerScreen(
                     feedback = GestureFeedback("已取消自动换源")
                 },
                 onRetry = ::playOrRetry,
-                onSwitchSource = { togglePanel("换源") },
+                onSwitchSource = if (movie.id.isDeviceMovieId()) null else ({ togglePanel("换源") }),
                 onSwitchFallbackEngine = { fallbackEngine ->
                     controller.switchEngine(fallbackEngine, persist = false)
                     feedback = GestureFeedback("已切至${fallbackEngine.label}内核并续播")
@@ -2072,7 +2089,7 @@ fun PlayerScreen(
                 isFavorite = isFavorite,
                 onToggleFavorite = onToggleFavorite,
                 castActive = castDevice != null,
-                onOpenCast = { togglePanel(CastPanel) },
+                onOpenCast = openCast,
                 onOpenMoreSettings = { togglePanel(MoreSettingsPanel) },
                 onExitFullscreen = onFullscreen,
                 reducedMotion = reducedMotion,
@@ -2080,6 +2097,7 @@ fun PlayerScreen(
             PlayerFullscreenBottomDock(
                 visible = fullscreen && playbackControlsVisible,
                 moveExtrasToTop = windowLayout.isLandscape,
+                showSeriesActions = !movie.id.isDeviceMovieId(),
                 playbackKey = playbackKey,
                 position = position,
                 knownDuration = knownDuration,
@@ -2110,7 +2128,7 @@ fun PlayerScreen(
                 onOpenSubtitle = { togglePanel(SubtitlePanel) },
                 onOpenDanmaku = { togglePanel(DanmakuPanel) },
                 onOpenBookmarks = { togglePanel(MomentBookmarkPanel) },
-                onOpenCast = { togglePanel(CastPanel) },
+                onOpenCast = openCast,
                 onOpenMoreSettings = { togglePanel(MoreSettingsPanel) },
             )
             PlayerAutoNextCard(
@@ -2276,7 +2294,7 @@ fun PlayerScreen(
                     danmakuActive = danmakuActive,
                     onBookmarks = { togglePanel(MomentBookmarkPanel) },
                     bookmarkCount = movieBookmarks.size,
-                    onCast = { togglePanel(CastPanel) },
+                    onCast = openCast,
                     castActive = castDevice != null,
                     muted = controller.isMuted,
                     onToggleMute = ::toggleMuteQuick,
@@ -2314,7 +2332,7 @@ fun PlayerScreen(
                 orderedEpisodes = orderedEpisodes,
                 nextPreloadedEpisodeNumber = nextPreloadedEpisodeNumber,
                 castActive = castDevice != null,
-                onOpenCast = { togglePanel(CastPanel) },
+                onOpenCast = openCast,
                 bookmarkCount = movieBookmarks.size,
                 onOpenBookmarks = { togglePanel(MomentBookmarkPanel) },
                 onSearchPerson = onSearchPerson,
@@ -2331,7 +2349,11 @@ fun PlayerScreen(
                 BoxWithConstraints(Modifier.weight(Theme.Layout.PlayerSplitMainWeight).fillMaxHeight()) {
                     val paneMaxWidth = maxWidth
                     val stageAspect = videoAspect.coerceAtLeast(Theme.Size.MinPortraitVideoAspect)
-                    val singleRowControls = paneMaxWidth >= 560.dp && LocalDensity.current.fontScale <= 1.15f
+                    val singleRowControls = resolvePlayerControlsLayoutMode(
+                        fullscreen = false,
+                        controlsWidthDp = (paneMaxWidth - Theme.Space.Medium * 4).value,
+                        fontScale = playerDensity.fontScale,
+                    ) == PlayerControlsLayoutMode.PORTRAIT_WIDE_SINGLE_ROW
                     val controlsAllowance = if (singleRowControls) Theme.Size.PlayerControlsHeight + 28.dp
                         else Theme.Size.PlayerControlsHeight + 76.dp
                     val stageHeight = (maxHeight - controlsAllowance).coerceAtLeast(Theme.Space.None)

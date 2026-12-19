@@ -39,7 +39,9 @@ internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String, sou
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = spacing) {
             for (action in headerActions) {
                 AmbientGlassSurface(
-                    Modifier.capsuleAnchor(panels, action),
+                    Modifier.then(
+                        if (!useTabletRail && action == HomePanel.SOURCES) Modifier.weight(1f, fill = false) else Modifier,
+                    ).capsuleAnchor(panels, action),
                     shape = RoundedCornerShape(Theme.Radius.Pill),
                     style = CatalogGlassStyle.SCROLL,
                     pressDeformation = true,
@@ -85,7 +87,9 @@ internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String, sou
                 val touch = touches[i]
                 val spot = remember { LiquidTouchSpotlight() }
                 Box(
-                    Modifier.onGloballyPositioned {
+                    Modifier.then(
+                        if (action == HomePanel.SOURCES) Modifier.weight(1f, fill = false) else Modifier,
+                    ).onGloballyPositioned {
                         val rect = Rect(it.positionInParent(), it.size.toSize())
                         if (bounds[i] != rect) bounds[i] = rect
                     }.capsuleAnchor(panels, action)

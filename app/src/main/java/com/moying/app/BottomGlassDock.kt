@@ -249,6 +249,7 @@ internal fun FloatingSearchGlassButton(
         Box(
             Modifier.fillMaxSize()
                 .clip(pillShape)
+                .background(Theme.NavGlass.ReadingVeil)
                 .dampedJellyClickable(tier = JellyPressTier.FULL, shape = pillShape, onClick = onClick)
                 .semantics {
                     contentDescription = "搜索影片"
