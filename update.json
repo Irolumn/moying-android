@@ -1,9 +1,9 @@
 {
-  "versionName": "2.7.0",
-  "versionCode": 178,
-  "apkSize": 19640796,
-  "apkSha256": "03f17093af861913f6a20dea988b03451d38decc980bd325da4bd3142815c13d",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.7.0/moying-2.7.0.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.7.0",
-  "notes": "## 墨映 2.7.0\n\n- 打开播放器「更多设置 → 手势指南」，可选双击跳转 5、10、15、30 秒或关闭。两侧提示显示实际移动时长和落点，靠近片头片尾也能看清跳了多远。\n- 横屏双语字幕随底栏和侧边设置面板让位，暂停按钮避开台词。样式页增加双语预览，主字幕、副字幕、弹幕可分别提前、延后或归零。\n- 密集弹幕分行时同时考虑滚动、顶部和底部文字。被字幕和控件挡住的弹幕暂时隐藏，保留原来的行。打开本机视频时，可直接导入本地 XML 弹幕。\n- 保留视频上的液态玻璃。画面停住后结束连续取样，取样变慢时降低频率，恢复后逐步提高。视频解码和手势响应不受这个取样上限控制。\n\n[查看实测界面、设计取舍和验证范围](https://github.com/Irolumn/moying-android/blob/v2.7.0/docs/experience-review/playback-2.7.0.md)"
+  "versionName": "2.8.0",
+  "versionCode": 179,
+  "apkSize": 19649364,
+  "apkSha256": "ec07ec9d92d217eac0467fbbeb2a229986b3e27bee219e5628d4bbcde5021f51",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.8.0/moying-2.8.0.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.8.0",
+  "notes": "## 墨映 2.8.0 · 统一片库\n\n- 同一作品在多个片源只显示一条收藏和一条观看历史。换源后能看到已收藏状态，收藏夹、首页续播、搜索和桌面小组件同步更新。\n- 按实际集号匹配进度，支持倒序剧集和不同线路。播放过的每一集都能单独续看。不会因为列表顺序不同就把第 3 集当作第 2 集。\n- 覆盖安装后在本机建立索引，保留原有片源记录、收藏、分集进度和离线文件。兼容旧版备份，无需重新导入。\n- 不同年份、季度和剪辑版分开保留。信息不足或目标集无法唯一确认时，不自动套用其他片源的播放时间。\n\n[查看匹配规则和备份说明](https://github.com/Irolumn/moying-android/blob/v2.8.0/docs/unified-library.md)"
 }
