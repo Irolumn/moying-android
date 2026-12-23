@@ -82,7 +82,7 @@ internal fun resolveShortestCarouselDelta(
 /** 统一生成续播副标题（含已看与剩余时长），同时服务 2.1:1 Hero 大卡与紧凑续播条。 */
 internal fun resolveResumeSubtitle(movie: Movie, record: WatchHistory, compact: Boolean = false): String {
     val display = resolveHistoryDisplayState(record, movie.episodeCount)
-    val ep = episodeLabel(movie, record.episode)
+    val ep = episodeLabel(movie, record.displayEpisode)
     val remainingMillis = (record.durationMillis - record.positionMillis).coerceAtLeast(0L)
     return when {
         display.seriesFinished -> "$ep · 已看完"

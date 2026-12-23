@@ -17,7 +17,21 @@ data class Episode(
 )
 
 /** 一条真实播放线路；剧集顺序只在该线路内部有意义。 */
-data class PlaybackRoute(val id: String, val name: String, val episodes: List<Episode>)
+data class PlaybackRoute(val id: String, val name: String, val episodes: List<Episode>) {
+    // Build once for the episode picker, even for shows with hundreds of episodes.
+    @Volatile private var transferCache: Pair<Movie, Map<String, Int>>? = null
+    internal fun transferIndex(movie: Movie): Map<String, Int> {
+        transferCache?.takeIf { it.first === movie }?.let { return it.second }
+        val result = mutableMapOf<String, Int>()
+        for (episode in episodes) {
+            val key = episode.transferKey(movie, episodes.size == 1) ?: continue
+            result[key] = if (key in result) -1 else episode.number
+        }
+        result.values.removeAll { it < 0 }
+        transferCache = movie to result
+        return result
+    }
+}
 
 /** 数据入口；网络实现可替换此接口，页面无需感知 Mock。 */
 interface MovieRepository {
@@ -27,6 +41,7 @@ interface MovieRepository {
     /** 输入：从零开始的页码、分类、关键词；输出：当前页和是否还有下一页。 */
     fun getMovies(page: Int, category: String, query: String = ""): MoviePage
     fun getMovie(id: String): Movie?
+    fun historyFor(id: String): WatchHistory? = history.firstOrNull { it.movieId == id }
 
     /** 输入：影片 id；输出：这一部片的剧集列表（含播放地址）。Mock 实现返回空。 */
     fun getEpisodes(id: String): List<Episode> = emptyList()

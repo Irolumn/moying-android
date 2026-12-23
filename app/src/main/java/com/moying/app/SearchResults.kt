@@ -18,6 +18,7 @@ internal fun resolveLocalLibrarySearchHits(
     favorites: List<Movie>,
     movieById: (String) -> Movie?,
     limit: Int = 4,
+    identity: (Movie) -> String = { it.id },
 ): List<LocalSearchHit> {
     val keyword = query.trim()
     if (keyword.isEmpty() || limit <= 0) return emptyList()
@@ -25,10 +26,10 @@ internal fun resolveLocalLibrarySearchHits(
     val result = mutableListOf<LocalSearchHit>()
     history.forEach { rec ->
         val film = movieById(rec.movieId) ?: return@forEach
-        if (film.matchesSearchKeyword(keyword) && seen.add(film.id)) {
+        if (film.matchesSearchKeyword(keyword) && seen.add(identity(film))) {
             val creditHint = film.matchedCreditSummary(keyword)
             val subtitle = listOfNotNull(
-                "观看历史 · ${episodeLabel(film, rec.episode)}",
+                "观看历史 · ${episodeLabel(film, rec.displayEpisode)}",
                 creditHint,
             ).joinToString(" · ")
             result += LocalSearchHit(film, rec, subtitle)
@@ -36,7 +37,7 @@ internal fun resolveLocalLibrarySearchHits(
     }
     val historyMap = history.associateBy { it.movieId }
     favorites.forEach { film ->
-        if (film.matchesSearchKeyword(keyword) && seen.add(film.id)) {
+        if (film.matchesSearchKeyword(keyword) && seen.add(identity(film))) {
             val creditHint = film.matchedCreditSummary(keyword)
             val subtitle = listOfNotNull("我的收藏", creditHint).joinToString(" · ")
             result += LocalSearchHit(film, historyMap[film.id], subtitle)

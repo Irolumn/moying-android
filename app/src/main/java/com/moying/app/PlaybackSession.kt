@@ -209,7 +209,7 @@ class PlaybackSession private constructor(context: Context) {
             }
         }
         val duration = controller.getDuration()
-        if (current.url.isNotBlank() && duration > Playback.Start) {
+        if (current.url.isNotBlank() && duration > Playback.Start && position > Playback.Start) {
             repository.saveHistory(WatchHistory(current.movieId, current.episode, position, duration,
                 System.currentTimeMillis(), routeId = current.routeId))
         }

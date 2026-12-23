@@ -72,7 +72,7 @@ internal object LibraryCollectionsLogic {
         if (history == null && highestWatchedEpisode <= 0) return WatchStatusGroup.WANT
         val total = movie.episodeCount.coerceAtLeast(1)
         val reachedEnd = when {
-            history != null && history.episode >= total && isHistoryWatched(history) -> true
+            history != null && history.displayEpisode >= total && isHistoryWatched(history) -> true
             highestWatchedEpisode >= total && history != null && isHistoryWatched(history) -> true
             else -> false
         }
@@ -148,6 +148,17 @@ internal object LibraryCollectionsLogic {
     }
 }
 
+internal fun TvBoxMovieRepository.unifiedCollections(raw: LibraryCollectionsSnapshot): LibraryCollectionsSnapshot {
+    val statuses = linkedMapOf<String, WatchStatusGroup>()
+    for ((id, status) in raw.statusByMovie) {
+        val representative = favoriteId(id) ?: id
+        if (id == representative || representative !in statuses) statuses[representative] = status
+    }
+    return LibraryCollectionsSnapshot(statuses, raw.collections.map { col ->
+        col.copy(movieIds = col.movieIds.map { favoriteId(it) ?: it }.distinct())
+    })
+}
+
 @Stable
 internal class LibraryCollectionsStore private constructor(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(LIBRARY_COLLECTIONS_STORE, Context.MODE_PRIVATE)
@@ -173,10 +184,11 @@ internal class LibraryCollectionsStore private constructor(context: Context) {
         LibraryCollectionsLogic.effectiveStatus(movie, history, snapshot.statusByMovie[movie.id], highestWatchedEpisode)
 
     @Synchronized
-    fun setWatchStatus(movieId: String, status: WatchStatusGroup?) {
+    fun setWatchStatus(movieId: String, status: WatchStatusGroup?, aliases: Set<String> = setOf(movieId)) {
         if (movieId.isBlank()) return
         val nextMap = LinkedHashMap(snapshot.statusByMovie)
-        if (status == null) nextMap.remove(movieId) else nextMap[movieId] = status
+        nextMap.keys.removeAll(aliases)
+        if (status != null) nextMap[movieId] = status
         commit(snapshot.copy(statusByMovie = nextMap))
     }
 
@@ -221,14 +233,14 @@ internal class LibraryCollectionsStore private constructor(context: Context) {
     }
 
     @Synchronized
-    fun toggleMovieInCollection(collectionId: String, movieId: String): Boolean {
+    fun toggleMovieInCollection(collectionId: String, movieId: String, aliases: Set<String> = setOf(movieId)): Boolean {
         if (movieId.isBlank()) return false
         var nowIncluded = false
         val updated = snapshot.collections.map { col ->
             if (col.id != collectionId) col
-            else if (movieId in col.movieIds) {
+            else if (col.movieIds.any { it in aliases }) {
                 nowIncluded = false
-                col.copy(movieIds = col.movieIds.filterNot { it == movieId })
+                col.copy(movieIds = col.movieIds.filterNot { it in aliases })
             } else {
                 nowIncluded = true
                 col.copy(movieIds = listOf(movieId) + col.movieIds)
@@ -280,9 +292,12 @@ internal fun LibraryCollectionPickerOverlay(
         exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
     ) {
         val target = movie ?: displayed ?: return@AnimatedVisibility
-        val snap = store.snapshot
-        val explicitStatus = store.explicitStatus(target.id)
-        val currentStatus = store.effectiveStatus(target, history, repository.journal.highestEpisode(target.id))
+        val aliases = repository.aliases(target.id)
+        val savedId = repository.favoriteId(target.id) ?: target.id
+        val snap = repository.unifiedCollections(store.snapshot)
+        val explicitStatus = snap.statusByMovie[savedId]
+        val currentStatus = LibraryCollectionsLogic.effectiveStatus(target, history, explicitStatus,
+            aliases.maxOfOrNull(repository.journal::highestEpisode) ?: 0)
         var newFolderName by remember(target.id) { mutableStateOf("") }
         val scrimInteraction = remember { MutableInteractionSource() }
         val cardInteraction = remember { MutableInteractionSource() }
@@ -333,7 +348,7 @@ internal fun LibraryCollectionPickerOverlay(
                                     color = Theme.Colors.Accent,
                                     modifier = Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
                                         .hapticClickable {
-                                            store.setWatchStatus(target.id, null)
+                                            store.setWatchStatus(savedId, null, aliases)
                                             onNotice("已恢复自动推断观影状态")
                                         }
                                         .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
@@ -350,7 +365,7 @@ internal fun LibraryCollectionPickerOverlay(
                                         if (!repository.isFavorite(target.id)) {
                                             repository.setFavorite(target, true)
                                         }
-                                        store.setWatchStatus(target.id, group)
+                                        store.setWatchStatus(savedId, group, aliases)
                                         onNotice("已归入「${group.label}」")
                                     },
                                     modifier = Modifier.weight(1f),
@@ -367,7 +382,7 @@ internal fun LibraryCollectionPickerOverlay(
                                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                             ) {
                                 snap.collections.forEach { col ->
-                                    val included = target.id in col.movieIds
+                                    val included = savedId in col.movieIds
                                     PlayerChip(
                                         text = if (included) "✓ ${col.name}" else col.name,
                                         selected = included,
@@ -375,7 +390,7 @@ internal fun LibraryCollectionPickerOverlay(
                                             if (!included && !repository.isFavorite(target.id)) {
                                                 repository.setFavorite(target, true)
                                             }
-                                            val added = store.toggleMovieInCollection(col.id, target.id)
+                                            val added = store.toggleMovieInCollection(col.id, savedId, aliases)
                                             onNotice(if (added) "已加入收藏夹「${col.name}」" else "已移出收藏夹「${col.name}」")
                                         },
                                     )
@@ -415,7 +430,7 @@ internal fun LibraryCollectionPickerOverlay(
                                     val created = store.createCollection(newFolderName)
                                     if (created != null) {
                                         if (!repository.isFavorite(target.id)) repository.setFavorite(target, true)
-                                        store.toggleMovieInCollection(created.id, target.id)
+                                        store.toggleMovieInCollection(created.id, savedId, aliases)
                                         newFolderName = ""
                                         onNotice("已创建并加入「${created.name}」")
                                     } else if (snap.collections.size >= LibraryCollectionsLogic.MaxCustomCollections) {

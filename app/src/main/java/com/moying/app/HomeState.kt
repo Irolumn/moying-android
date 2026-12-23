@@ -110,13 +110,13 @@ class HomeState internal constructor(
     }
     private val searchGroups = mutableStateListOf<SearchGroup>()
     internal val crossSourceGroups: List<SearchGroup> get() = searchGroups
-    private val groupIndices = hashMapOf<Pair<String, String>, Int>()
+    private val groupIndices = hashMapOf<String, Int>()
     private var searchOrigin: TvBoxSource? = null
 
     // 按首次到达的位置合并；后来的片源只补充已有行，不移动用户正在看的结果。
     private fun appendMatches(source: TvBoxSource, items: List<Movie>) {
         for (movie in items) {
-            val key = movie.catalogTitleKey()
+            val key = movie.workKey()
             val index = groupIndices.getOrPut(key) { searchGroups.size }
             val match = OtherSourceMatch(source, movie)
             if (index == searchGroups.size) {

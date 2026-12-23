@@ -431,7 +431,7 @@ fun SourceImportPanel(
                         directLinkError = null
                         state.sourceTitle = ""
                         state.sourceUrl = ""
-                        onOpenMovie(added, repository.history.find { it.movieId == added.id })
+                        onOpenMovie(added, repository.historyFor(added.id))
                     }
                 }, Modifier.fillMaxWidth(), enabled = importEnabled && state.sourceUrl.isNotBlank())
                 AppText("网络加速与预缓存策略可在「设置 → 片源」中调节。", style = Theme.Type.Micro, color = Theme.Colors.Muted)

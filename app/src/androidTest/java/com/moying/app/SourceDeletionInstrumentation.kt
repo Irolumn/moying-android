@@ -67,6 +67,9 @@ class SourceDeletionInstrumentation : Instrumentation() {
         }
         maintenanceArguments?.let { SourceMaintenance.run(this, it); return }
         try {
+            testCase("unified library upgrade, cross-source progress, undo, restart and backup") { isolated ->
+                unifiedLibraryRegression(isolated)
+            }
             testCase("external device media stays out of imports, favorites and history") { isolated ->
                 val repo = TvBoxMovieRepository(isolated)
                 val address = "content://example.invalid/document/test.mp4"

@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** 独立直链片库；导入时只保存规范化媒体数据，保留旧影片 id 和观看记录。 */
-class SourceMovieRepository(context: Context) : MovieRepository {
+class SourceMovieRepository(private val context: Context) : MovieRepository {
     private val preferences = context.getSharedPreferences("moying_sources_v1", Context.MODE_PRIVATE)
     private val library = linkedMapOf<String, Movie>()
     private val routes = hashMapOf<String, List<PlaybackRoute>>()
@@ -17,7 +17,14 @@ class SourceMovieRepository(context: Context) : MovieRepository {
     override val categories = listOf("推荐", "电影", "剧集", "动漫")
     override val history: List<WatchHistory> get() = records
 
-    init {
+    init { reload() }
+
+    @Synchronized
+    internal fun reload() {
+        library.clear()
+        routes.clear()
+        customRows.clear()
+        records.clear()
         val bundled = context.assets.open("PlaySources.json").bufferedReader().use { JSONObject(it.readText()).getJSONArray("movies") }
         readMovies(bundled)
         runCatching {

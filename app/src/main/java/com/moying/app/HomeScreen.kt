@@ -125,9 +125,6 @@ internal fun HomeScreen(
     }
     val tvBox = repository as? TvBoxMovieRepository
     val feedback = LocalInteractionHaptics.current
-    val historyByMovieId by remember(repository) {
-        derivedStateOf { repository.history.associateBy { it.movieId } }
-    }
     val recent by remember(repository) {
         derivedStateOf {
             repository.history.asSequence().mapNotNull { record ->
@@ -368,7 +365,7 @@ internal fun HomeScreen(
                                 heroState = heroState,
                                 onLongClick = onQuickActionMovie,
                             ) { film ->
-                                inspect(film, historyByMovieId[film.id])
+                                inspect(film, repository.historyFor(film.id))
                             }
                         }
                         if (recent.size > 1) {
@@ -419,7 +416,7 @@ internal fun HomeScreen(
                         heroState = heroState,
                         onLongClick = onQuickActionMovie,
                     ) { film ->
-                        inspect(film, historyByMovieId[film.id])
+                        inspect(film, repository.historyFor(film.id))
                     }
                 }
                 if (showRecentRow) {
@@ -482,7 +479,7 @@ internal fun HomeScreen(
                                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                     WallpaperText(movie.title, style = Theme.Type.Label, color = Theme.Colors.Text, maxLines = 1)
                                                     WallpaperText(
-                                                        "${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)}",
+                                                        "${episodeLabel(movie, record.displayEpisode)} · 已看 ${formatTime(record.positionMillis)}",
                                                         style = Theme.Type.Micro,
                                                         color = Theme.Colors.Secondary,
                                                         maxLines = 1,
@@ -728,7 +725,7 @@ internal fun HomeScreen(
                         group = group,
                         sourceChecks = state.sourceChecks,
                         onLongClick = onQuickActionMovie,
-                    ) { movie -> inspect(movie, historyByMovieId[movie.id]) }
+                    ) { movie -> inspect(movie, repository.historyFor(movie.id)) }
                 }
             }
         } else if ((state.loading || ranking) && displayedMovies.isEmpty()) {
@@ -766,7 +763,7 @@ internal fun HomeScreen(
             itemsIndexed(displayedMovies, key = { _, movie -> movie.id }, contentType = { _, _ -> "movie" }) { index, movie ->
                 val enterOnce = remember(state.catalogKey, movie.id) { state.markRecommendationShown(movie.id) && !deferNewPosters }
                 val localBatchIndex = (index - currentBatchStart).coerceAtLeast(0)
-                val record = historyByMovieId[movie.id]
+                val record = repository.historyFor(movie.id)
                 val watchProgress = record?.let { resolveHistoryDisplayState(it, movie.episodeCount).visualProgress }
                 CompositionLocalProvider(LocalGlassTuning provides posterGlass) {
                     PlaygroundMovieCard(

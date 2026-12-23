@@ -427,7 +427,7 @@ internal fun MovieQuickActionOverlay(
         ) {
             displayedQuickMovie?.let { target ->
                 val fav = repository.isFavorite(target.id)
-                val historyRec = repository.history.firstOrNull { it.movieId == target.id }
+                val historyRec = repository.historyFor(target.id)
                 val scoreText = PosterBadgePolicy.displayPosterScore(target.score)
                 val statusText = PosterBadgePolicy.displayPosterStatus(target.status)
                 val metaText = listOf(target.year, target.region, target.genres, statusText)
@@ -489,7 +489,7 @@ internal fun MovieQuickActionOverlay(
                                     val display = resolveHistoryDisplayState(historyRec, target.episodeCount)
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         AppText(
-                                            "上次看到 ${episodeLabel(target, historyRec.episode)} · ${formatTime(historyRec.positionMillis)}",
+                                            "上次看到 ${episodeLabel(target, historyRec.displayEpisode)} · ${formatTime(historyRec.positionMillis)}",
                                             style = Theme.Type.NumericMicro,
                                             color = Theme.Colors.Accent,
                                             maxLines = 1,
@@ -521,7 +521,7 @@ internal fun MovieQuickActionOverlay(
                     ) {
                         Column(Modifier.fillMaxWidth()) {
                             val playLabel = if (historyRec != null) {
-                                "继续播放 · ${episodeLabel(target, historyRec.episode)}"
+                                "继续播放 · ${episodeLabel(target, historyRec.displayEpisode)}"
                             } else "立即播放"
                             ContextMenuActionRow(
                                 label = playLabel,

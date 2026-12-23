@@ -400,11 +400,15 @@ fun PlayerScreen(
             if (fetched.isNotEmpty()) {
                 detailRoutes = fetched
                 repository.getMovie(movie.id)?.let { displayMovie = it }
-                val preferredRoute = fetched.firstOrNull { it.id == requestedRouteId } ?: fetched.first()
+                val resume = repository.historyFor(movie.id)
+                val preferredRoute = fetched.firstOrNull { it.id == (resume?.routeId ?: requestedRouteId) } ?: fetched.first()
                 routeId = preferredRoute.id
-                val preferredTrack = preferredRoute.episodes.firstOrNull { it.number == requestedEpisode && it.url.isNotBlank() }
+                val preferredTrack = preferredRoute.episodes.firstOrNull { it.number == (resume?.episode ?: requestedEpisode) && it.url.isNotBlank() }
                     ?: preferredRoute.episodes.firstOrNull { it.url.isNotBlank() }
-                if (preferredTrack != null) episode = preferredTrack.number
+                if (preferredTrack != null) {
+                    episode = preferredTrack.number
+                    if (resume != null && resume.episode == episode) position = resume.positionMillis
+                }
             } else {
                 detailError = "未能从该网页提取到剧集，请重试或换源"
             }
@@ -709,10 +713,10 @@ fun PlayerScreen(
             seekTo(it.endMillis)
         }
     }
-    val journal = (repository as? TvBoxMovieRepository)?.journal
+    val library = repository as? TvBoxMovieRepository
     fun progressFor(track: Episode): EpisodeProgress? =
         if (track.number == episode && position > 0L && knownDuration > 0L) EpisodeProgress(position, knownDuration)
-        else journal?.read(movie.id, routeId, track.number)
+        else library?.episodeProgress(movie.id, routeId, track.number)
 
     fun selectEpisode(number: Int) {
         if (!activeNow.value) return
@@ -722,7 +726,7 @@ fun PlayerScreen(
         if (number != episode && episodes.any { it.number == number && it.url.isNotBlank() }) {
             saveProgress()
             loadedPlaybackKey = null
-            position = journal?.read(movie.id, routeId, number)?.resumeAt ?: Playback.Start
+            position = library?.episodeProgress(movie.id, routeId, number)?.resumeAt ?: Playback.Start
             knownDuration = movie.durationMillis.coerceAtLeast(Playback.Start)
             episode = number
         }
@@ -791,7 +795,12 @@ fun PlayerScreen(
     fun selectSource(target: Movie) {
         if (!activeNow.value || onSwitchMovie == null) return
         val targetRoutes = repository.getPlaybackRoutes(target.id)
-        val match = currentEpisode?.let { matchRouteEpisode(it, targetRoutes) }
+        val match = if (movie.workKey() == target.workKey()) {
+            val mapped = projectHistory(WatchHistory(movie.id, episode, position, knownDuration, 0, routeId),
+                movie, listOf(route), target, targetRoutes)
+            val line = targetRoutes.firstOrNull { it.id == mapped?.routeId }
+            if (line != null && mapped != null) line.item(mapped.episode)?.let { RouteEpisodeMatch(line, it) } else null
+        } else currentEpisode?.let { matchRouteEpisode(it, targetRoutes) }
         if (match != null) {
             saveProgress()
             pendingSwitch = null
@@ -808,7 +817,8 @@ fun PlayerScreen(
             if (playable.size <= 1) {
                 saveProgress()
                 pendingSwitch = null
-                onSwitchMovie(target, WatchHistory(target.id, fallbackEpisode.number, Playback.Start, target.durationMillis,
+                val prior = library?.episodeProgress(target.id, fallbackRoute.id, fallbackEpisode.number)
+                onSwitchMovie(target, WatchHistory(target.id, fallbackEpisode.number, prior?.resumeAt ?: Playback.Start, target.durationMillis,
                     System.currentTimeMillis(), routeId = fallbackRoute.id))
                 return
             }

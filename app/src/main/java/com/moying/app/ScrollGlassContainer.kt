@@ -164,13 +164,13 @@ internal fun PlaybackHistoryGlassContainer(
     val progressText = when {
         display.seriesFinished && movie.episodeCount > Playback.FirstEpisode ->
             "全剧已看完 · 共${movie.episodeCount}集"
-        display.seriesFinished -> "${episodeLabel(movie, record.episode)} · 已看完"
-        watched && movie.episodeCount > record.episode ->
-            "${episodeLabel(movie, record.episode)}已看完 · 续播第${record.episode + 1}集"
-        watched -> "${episodeLabel(movie, record.episode)} · 本集已看完"
+        display.seriesFinished -> "${episodeLabel(movie, record.displayEpisode)} · 已看完"
+        watched && movie.episodeCount > record.displayEpisode ->
+            "${episodeLabel(movie, record.displayEpisode)}已看完 · 续播第${record.displayEpisode + 1}集"
+        watched -> "${episodeLabel(movie, record.displayEpisode)} · 本集已看完"
         record.durationMillis > record.positionMillis && remainingMillis > 0L ->
-            "${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)} · 剩 ${formatTime(remainingMillis)}"
-        else -> "${episodeLabel(movie, record.episode)} · 已看 ${formatTime(record.positionMillis)}"
+            "${episodeLabel(movie, record.displayEpisode)} · 已看 ${formatTime(record.positionMillis)} · 剩 ${formatTime(remainingMillis)}"
+        else -> "${episodeLabel(movie, record.displayEpisode)} · 已看 ${formatTime(record.positionMillis)}"
     }
     val density = LocalDensity.current
     val viewConfig = LocalViewConfiguration.current

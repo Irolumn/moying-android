@@ -461,6 +461,9 @@ internal object AppBackupManager {
         if ("moying_tvbox_v1" in snapshot.stores && PROGRESS_STORE !in snapshot.stores) {
             app.getSharedPreferences(PROGRESS_STORE, Context.MODE_PRIVATE).edit().clear().commit()
         }
+        if ("moying_tvbox_v1" in snapshot.stores && EPISODE_STORE !in snapshot.stores) {
+            app.getSharedPreferences(EPISODE_STORE, Context.MODE_PRIVATE).edit().clear().commit()
+        }
         for (storeName in AppBackupCodec.SUPPORTED_STORES) {
             val entries = snapshot.stores[storeName] ?: continue
             val sanitized = AppBackupCodec.sanitizeStoreForPortability(storeName, entries)

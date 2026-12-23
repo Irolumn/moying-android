@@ -112,13 +112,17 @@ internal object ResumeWidgetStateReader {
             if (results.size >= maxCount) break
             val head = historyArr.optJSONObject(i) ?: continue
             val movieId = head.optString("movieId").trim()
-            if (movieId.isEmpty() || !seen.add(movieId)) continue
+            if (movieId.isEmpty()) continue
             val movieRow = movieMap[movieId] ?: continue
             val title = movieRow.optString("title").trim()
             if (title.isBlank()) continue
             val poster = movieRow.optString("poster").trim()
-            val episodeCount = movieRow.optJSONArray("episodes")?.length()?.coerceAtLeast(1) ?: 1
+            val episodeCount = movieRow.optInt("savedEpisodeCount", movieRow.optJSONArray("episodes")?.length() ?: 1).coerceAtLeast(1)
 
+            val movie = Movie(movieId, title, movieRow.optString("category"), movieRow.optString("year"),
+                movieRow.optString("region"), movieRow.optString("genres"), "", movieRow.optString("status"),
+                poster, "", "", episodeCount, 0, director = movieRow.optString("director"), cast = movieRow.optString("cast"))
+            if (!seen.add(movie.workKey())) continue
             var episode = head.optInt("episode", Playback.FirstEpisode)
             var position = head.optLong("position", 0L)
             var duration = head.optLong("duration", 0L)
@@ -128,8 +132,13 @@ internal object ResumeWidgetStateReader {
                 position = progressPrefs.getLong("position", position)
                 duration = progressPrefs.getLong("duration", duration)
             }
+            val routeId = if (progressMovieId == movieId && progressBase == watchedAt)
+                progressPrefs.getString("route", null) else head.optString("routeId").ifBlank { null }
+            val rec = WatchHistory(movieId, episode, position, duration, watchedAt, routeId)
+                .withLabel(SourceImport.readRoutes(movieRow))
+            episode = rec.displayEpisode
             val display = resolveHistoryDisplayState(
-                WatchHistory(movieId, episode, position, duration, watchedAt),
+                rec,
                 episodeCount,
             )
             val pct = (display.visualProgress * 100f).roundToInt().coerceIn(0, 100)

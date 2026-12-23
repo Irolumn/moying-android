@@ -13,9 +13,9 @@ private fun Episode.normalizedLabel(): String =
     Normalizer.normalize(name, Normalizer.Form.NFKC).trim()
         .lowercase(Locale.ROOT).replace(episodeLabelWhitespace, " ")
 
-private data class PublishedEpisodeNumber(val season: Int?, val episode: Int)
+internal data class PublishedEpisodeNumber(val season: Int?, val episode: Int)
 
-private fun String.publishedNumber(): PublishedEpisodeNumber? {
+internal fun String.publishedNumber(): PublishedEpisodeNumber? {
     if (previewLabel.containsMatchIn(this)) return null
     seasonEpisodeLabel.matchEntire(this)?.let { match ->
         val season = match.groupValues[1].toIntOrNull() ?: return null

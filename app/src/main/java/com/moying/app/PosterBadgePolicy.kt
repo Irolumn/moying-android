@@ -47,7 +47,7 @@ internal fun resolveHistoryDisplayState(
 ): HistoryDisplayState {
     val epFinished = isHistoryWatched(record)
     val safeTotal = totalEpisodes.coerceAtLeast(1)
-    val seriesFinished = epFinished && record.episode >= safeTotal
+    val seriesFinished = epFinished && record.displayEpisode >= safeTotal
     val rawProgress = if (record.durationMillis > 0L) {
         (record.positionMillis.toFloat() / record.durationMillis.toFloat()).coerceIn(0f, 1f)
     } else 0f

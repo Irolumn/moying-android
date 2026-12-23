@@ -148,7 +148,7 @@ internal fun FilmDetails(
         val suggestions = remember(movie, candidates, favorites, feedback) {
             relatedFilms(movie, candidates.take(100) + favorites.take(32), feedback)
         }
-        val record = repository.history.firstOrNull { it.movieId == movie.id }
+        val record = repository.historyFor(movie.id)
         var selectedRouteId by remember(movie.id, routes) {
             mutableStateOf(
                 record?.routeId?.takeIf { rid -> routes.any { it.id == rid } }
@@ -158,7 +158,14 @@ internal fun FilmDetails(
         val activeRoute = routes.firstOrNull { it.id == selectedRouteId } ?: routes.firstOrNull()
         val episodes = activeRoute?.episodes.orEmpty()
         val target = remember(routes, selectedRouteId, record) {
-            detailPlaybackTarget(routes, selectedRouteId, record)
+            val resolved = detailPlaybackTarget(routes, selectedRouteId, record)
+            if (resolved != null && resolved.resume == null && activeRoute != null) {
+                val last = repository.latestFor(movie.id)
+                val mapped = last?.let { prior -> repository.getMovie(prior.movieId)?.let { original ->
+                    projectHistory(prior, original, repository.getPlaybackRoutes(original.id), movie, listOf(activeRoute))
+                } }
+                detailPlaybackTarget(routes, selectedRouteId, mapped) ?: resolved
+            } else resolved
         }
         val offlineState = offlineCache?.state
         val isFavorite = repository.isFavorite(movie.id)
@@ -374,7 +381,7 @@ internal fun FilmDetails(
                         !ready -> "正在载入影片…"
                         target == null -> "此线路暂无剧集"
                         target.resume != null && target.resume.positionMillis > 0 ->
-                            "继续播放 · ${episodeLabel(movie, target.episode.number)} ${formatTime(target.resume.positionMillis)}"
+                            "继续播放 · ${target.episode.name.ifBlank { episodeLabel(movie, target.episode.number) }} ${formatTime(target.resume.positionMillis)}"
                         episodes.size > 1 -> "播放 · ${target.episode.name.ifBlank { "第${target.episode.number}集" }}"
                         else -> "立即播放"
                     }
@@ -383,7 +390,7 @@ internal fun FilmDetails(
                             retry++
                         } else {
                             hero.selectNextSlot("details")
-                            if (target != null && playEpisode != null && target.resume == null) {
+                            if (target != null && playEpisode != null) {
                                 playEpisode(movie, target.episode.number, target.route.id)
                             } else {
                                 play(movie)
@@ -476,7 +483,7 @@ internal fun FilmDetails(
                                 AppText(
                                     buildString {
                                         append("共 ${episodes.size} 集")
-                                        target?.resume?.let { append(" · 上次 ${episodeLabel(movie, it.episode)}") }
+                                        target?.resume?.let { append(" · 上次 ${episodeLabel(movie, it.displayEpisode)}") }
                                     },
                                     style = Theme.Type.Caption,
                                     color = Theme.Colors.Secondary,

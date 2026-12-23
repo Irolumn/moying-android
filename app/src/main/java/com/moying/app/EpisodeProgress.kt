@@ -40,13 +40,16 @@ private fun episodeMovieId(key: String): String? {
     return if (key[end] == ':' && key.lastIndexOf(':') > end) key.substring(start, end) else null
 }
 
-// 线路之间集号可能对应不同内容。只有同影片、同线路、同集才恢复。
+// 兼容旧格式。附加时间戳只用于比较各线路进度，删除和撤销与原记录使用相同的 ID 前缀。
 internal class EpisodeJournal(private val prefs: SharedPreferences) {
     private fun prefix(id: String) = "${id.length}:$id:"
     private fun key(id: String, route: String, number: Int) = prefix(id) + "$route:$number"
 
     fun read(id: String, route: String, number: Int) =
         EpisodeProgress.parse(prefs.getString(key(id, route, number), null))
+
+    fun savedAt(id: String, route: String, number: Int): Long =
+        prefs.getString(key(id, route, number) + "@at", null)?.toLongOrNull() ?: 0L
 
     fun highestEpisodes(): Map<String, Int> = highestEpisodesFromSnapshot(prefs.all)
 
@@ -66,7 +69,8 @@ internal class EpisodeJournal(private val prefs: SharedPreferences) {
         val route = record.routeId ?: return
         if (record.positionMillis <= 0 || record.durationMillis <= 0) return
         prefs.edit().putString(key(record.movieId, route, record.episode),
-            "${record.positionMillis}/${record.durationMillis}").apply()
+            "${record.positionMillis}/${record.durationMillis}")
+            .putString(key(record.movieId, route, record.episode) + "@at", record.watchedAt.toString()).apply()
     }
 
     /** 删除时仅保留本次涉及的进度，撤销时让新写入的记录优先。 */

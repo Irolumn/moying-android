@@ -98,6 +98,12 @@ internal fun HistoryScreen(
     isLibraryActive: Boolean = true,
 ) {
     val tvBox = repository as? TvBoxMovieRepository
+    fun openFavorite(movie: Movie, record: WatchHistory?) {
+        // If this site lacks the latest episode, keep the last confirmed playable source.
+        val latest = if (record == null) tvBox?.latestFor(movie.id) else null
+        val alternate = latest?.let { repository.getMovie(it.movieId) }
+        if (alternate != null) onOpenMovie(alternate, latest) else onOpenMovie(movie, record)
+    }
     val context = LocalContext.current
     val effectiveConcurrencyLabel = downloadConcurrencyLabel.ifBlank {
         PlaybackNetworkPreferences.readDownloadConcurrency(context).label
@@ -113,7 +119,7 @@ internal fun HistoryScreen(
     fun removeHistory(records: List<WatchHistory>, message: String) {
         if (records.isEmpty()) return
         val ids = records.mapTo(linkedSetOf()) { it.movieId }
-        ids.forEach { onHistoryDeleted?.invoke(it) }
+        ids.flatMap { tvBox?.aliases(it) ?: setOf(it) }.distinct().forEach { onHistoryDeleted?.invoke(it) }
         val undo: () -> Unit = if (tvBox != null) tvBox.removeHistoryWithUndo(ids) else {
             ids.forEach(repository::deleteHistory)
             val restore = {
@@ -156,7 +162,6 @@ internal fun HistoryScreen(
             }
         }
     }
-    val historyByMovieId = remember(history) { history.associateBy { it.movieId } }
     LaunchedEffect(history) {
         if (history.isEmpty()) {
             editing = false
@@ -168,14 +173,19 @@ internal fun HistoryScreen(
         }
     }
     val favorites by remember(tvBox) { derivedStateOf { tvBox?.favorites.orEmpty() } }
-    val updatedIds = tvBox?.newEpisodes.orEmpty()
+    val historyByMovieId = remember(history, favorites, repository) {
+        history.associateByTo(linkedMapOf()) { it.movieId }.apply {
+            favorites.forEach { film -> repository.historyFor(film.id)?.let { put(film.id, it) } }
+        }
+    }
+    val updatedIds = tvBox?.newEpisodes.orEmpty().mapTo(hashSetOf()) { tvBox?.favoriteId(it) ?: it }
     var episodeHighs by remember(tvBox) { mutableStateOf(emptyMap<String, Int>()) }
     LaunchedEffect(tvBox, history, isLibraryActive, favorites) {
         if (tvBox != null && isLibraryActive && favorites.isNotEmpty()) {
-            episodeHighs = withContext(Dispatchers.IO) { tvBox.journal.highestEpisodes() }
+            episodeHighs = withContext(Dispatchers.IO) { tvBox.highestEpisodes() }
         }
     }
-    val collectionSnapshot = collectionsStore?.snapshot
+    val collectionSnapshot = collectionsStore?.snapshot?.let { tvBox?.unifiedCollections(it) ?: it }
     var selectedFavFilter by remember { mutableStateOf("ALL") }
     var confirmDeleteCollection by remember { mutableStateOf<CustomCollection?>(null) }
     val customCollections = collectionSnapshot?.collections.orEmpty()
@@ -593,7 +603,7 @@ internal fun HistoryScreen(
                                                         Modifier.fillMaxWidth()
                                                             .hapticClickable {
                                                                 heroState?.selectNextSlot("favorites-upd")
-                                                                onOpenMovie(updMovie, rec)
+                                                                openFavorite(updMovie, rec)
                                                             }
                                                             .padding(Theme.Space.Small),
                                                         verticalAlignment = Alignment.CenterVertically,
@@ -651,7 +661,7 @@ internal fun HistoryScreen(
                                 val hasNew = movie.id in updatedIds
                                 val trackingBadge = computeSeriesTrackingBadge(movie, rec, highestEp, hasNew)
                                 val statusGroup = statuses[movie.id]
-                                val movieFolders = collectionsStore?.collectionsContaining(movie.id).orEmpty()
+                                val movieFolders = customCollections.filter { movie.id in it.movieIds }
                                 if (favoritesPosterWall) {
                                     FavoritePosterWallTile(
                                         movie = movie,
@@ -661,7 +671,7 @@ internal fun HistoryScreen(
                                         heroState = heroState,
                                         onOpen = {
                                             heroState?.selectNextSlot("favorites")
-                                            onOpenMovie(movie, rec)
+                                            openFavorite(movie, rec)
                                         },
                                         onManageCollections = onManageMovieCollections?.let { cb -> { cb(movie) } },
                                     )
@@ -677,7 +687,7 @@ internal fun HistoryScreen(
                                                     .clip(RoundedCornerShape(Theme.Radius.Control))
                                                     .hapticClickable {
                                                         heroState?.selectNextSlot("favorites")
-                                                        onOpenMovie(movie, rec)
+                                                        openFavorite(movie, rec)
                                                     },
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
@@ -698,6 +708,11 @@ internal fun HistoryScreen(
                                                         .filter { it.isNotBlank() }.joinToString(" · ")
                                                     if (details.isNotBlank()) {
                                                         WallpaperText(details, style = Theme.Type.Micro, color = Theme.Colors.Muted, maxLines = 1)
+                                                    }
+                                                    if (rec != null && rec.positionMillis > 0 && !isHistoryWatched(rec)) {
+                                                        val ep = episodeLabel(movie, rec.displayEpisode)
+                                                        WallpaperText("续播 · $ep · ${formatTime(rec.positionMillis)}",
+                                                            style = Theme.Type.Caption, color = Theme.Colors.Accent, maxLines = 1)
                                                     }
                                                     if (trackingBadge != null) {
                                                         WallpaperText(
@@ -725,24 +740,8 @@ internal fun HistoryScreen(
                                                 FavoriteButton(
                                                     isFavorite = true,
                                                     onClick = {
-                                                        val explicit = collectionsStore?.explicitStatus(movie.id)
-                                                        tvBox?.setFavorite(movie, false)
-                                                        collectionsStore?.removeMovieFromAll(movie.id)
-                                                        onUndoNotice?.invoke("已取消收藏「${movie.title}」") {
-                                                            if (tvBox?.setFavorite(movie, true) == true) {
-                                                                collectionsStore?.let { store ->
-                                                                    if (explicit != null && store.explicitStatus(movie.id) == null) {
-                                                                        store.setWatchStatus(movie.id, explicit)
-                                                                    }
-                                                                    val folders = movieFolders.mapTo(hashSetOf()) { it.id }
-                                                                    store.snapshot.collections.forEach { folder ->
-                                                                        if (folder.id in folders && movie.id !in folder.movieIds) {
-                                                                            store.toggleMovieInCollection(folder.id, movie.id)
-                                                                        }
-                                                                    }
-                                                                }
-                                                            } else onNotice?.invoke("片源不可用，未能恢复收藏")
-                                                        }
+                                                        val undo = tvBox?.removeFavoriteWithUndo(movie)
+                                                        onUndoNotice?.invoke("已取消收藏「${movie.title}」") { undo?.invoke() }
                                                     },
                                                     title = movie.title,
                                                 )

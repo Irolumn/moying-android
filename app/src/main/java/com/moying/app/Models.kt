@@ -29,7 +29,11 @@ data class WatchHistory(
     val durationMillis: Long,
     val watchedAt: Long,
     val routeId: String? = null,
-)
+    // Optional published number for display only. Decoders and cache keys use the route-local episode.
+    val publishedEpisode: Int? = null,
+) {
+    val displayEpisode: Int get() = publishedEpisode ?: episode
+}
 
 data class MoviePage(val items: List<Movie>, val hasMore: Boolean)
 

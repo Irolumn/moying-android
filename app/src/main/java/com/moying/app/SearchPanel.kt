@@ -79,7 +79,6 @@ internal fun SearchPanelContent(
     val history = repository?.history?.toList().orEmpty()
     val favorites = tvBoxRepo?.favorites.orEmpty()
     val movies = state.movies.toList()
-    val historyByMovieId = remember(history) { history.associateBy { it.movieId } }
     val localHits = remember(trimmedQuery, history, favorites) {
         if (repository == null) emptyList()
         else resolveLocalLibrarySearchHits(
@@ -87,6 +86,7 @@ internal fun SearchPanelContent(
             history = history,
             favorites = favorites,
             movieById = repository::getMovie,
+            identity = { it.workKey() },
             limit = 4,
         )
     }
@@ -493,7 +493,7 @@ internal fun SearchPanelContent(
                                             trailingChevron = true,
                                             onLongClick = onQuickActionMovie?.let { handler -> { handler(movie) } },
                                         ) {
-                                            openMovieDirect(movie, historyByMovieId[movie.id])
+                                            openMovieDirect(movie, repository?.historyFor(movie.id))
                                         }
                                     }
                                 } else if (state.loading) {
@@ -558,7 +558,7 @@ internal fun SearchPanelContent(
                                             sourceChecks = state.sourceChecks,
                                             onLongClick = onQuickActionMovie,
                                         ) { selectedMovie ->
-                                            openMovieDirect(selectedMovie, historyByMovieId[selectedMovie.id])
+                                            openMovieDirect(selectedMovie, repository?.historyFor(selectedMovie.id))
                                         }
                                     }
                                 } else if (state.crossSourceRunning) {

@@ -39,7 +39,7 @@ internal fun computeSeriesTrackingBadge(
 ): SeriesTrackingBadge? {
     val total = movie.episodeCount
     if (total <= 1) return null
-    val furthest = maxOf(history?.episode ?: 0, highestJournalEpisode).coerceAtMost(total)
+    val furthest = maxOf(history?.displayEpisode ?: 0, highestJournalEpisode).coerceAtMost(total)
     val unwatched = if (furthest > 0) (total - furthest).coerceAtLeast(0) else total
     val label = when {
         hasNewUpdate && furthest > 0 && unwatched > 0 ->

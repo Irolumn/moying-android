@@ -544,11 +544,12 @@ class MainActivity : ComponentActivity() {
                             val updatedMovies = check.updatedIds.mapNotNull { id ->
                                 repository.favorites.firstOrNull { it.id == id } ?: repository.getMovie(id)
                             }
+                            val highs = withContext(Dispatchers.IO) { repository.highestEpisodes() }
                             SeriesUpdateNotifier.notifyUpdates(
                                 context = applicationContext,
-                                updatedMovies = updatedMovies,
-                                historyByMovieId = repository.history.associateBy { it.movieId },
-                                highestEpisodeFor = repository.journal::highestEpisode,
+                                updatedMovies = updatedMovies.distinctBy { it.workKey() },
+                                historyByMovieId = repository.favorites.mapNotNull { movie -> repository.historyFor(movie.id)?.let { movie.id to it } }.toMap(),
+                                highestEpisodeFor = { id -> highs[id] ?: 0 },
                             )
                         }
                     }
@@ -633,9 +634,9 @@ class MainActivity : ComponentActivity() {
         var movieId by rememberSaveable { mutableStateOf(playbackSession.selection?.movieId ?: repository.history.firstOrNull()?.movieId ?: "") }
         var offlineMode by rememberSaveable { mutableStateOf(false) }
         var offlineRouteId by rememberSaveable { mutableStateOf("") }
-        var initialEpisode by rememberSaveable { mutableIntStateOf(repository.history.find { it.movieId == movieId }?.episode ?: Playback.FirstEpisode) }
-        var initialRouteId by rememberSaveable { mutableStateOf(repository.history.find { it.movieId == movieId }?.routeId) }
-        var initialPosition by rememberSaveable { mutableLongStateOf(repository.history.find { it.movieId == movieId }?.positionMillis ?: Playback.Start) }
+        var initialEpisode by rememberSaveable { mutableIntStateOf(repository.historyFor(movieId)?.episode ?: Playback.FirstEpisode) }
+        var initialRouteId by rememberSaveable { mutableStateOf(repository.historyFor(movieId)?.routeId) }
+        var initialPosition by rememberSaveable { mutableLongStateOf(repository.historyFor(movieId)?.positionMillis ?: Playback.Start) }
         var playbackRequestId by rememberSaveable { mutableIntStateOf(0) }
         LaunchedEffect(windowLayout) {
             videoStageRect = null
@@ -718,22 +719,27 @@ class MainActivity : ComponentActivity() {
             hasActiveSession = miniMovie != null && (retainedSelection != null || hasEnteredPlayer),
         )
         val miniEpisodeNumber = retainedSelection?.episode
-            ?: repository.history.firstOrNull { it.movieId == miniMovie?.id }?.episode
+            ?: miniMovie?.let { repository.historyFor(it.id) }?.episode
             ?: initialEpisode
-        val miniEpisodeLabel = miniMovie?.let { episodeLabel(it, miniEpisodeNumber) }.orEmpty()
+        val miniEpisodeLabel = miniMovie?.let {
+            val route = retainedSelection?.routeId ?: repository.historyFor(it.id)?.routeId
+            val published = repository.getPlaybackRoutes(it.id).firstOrNull { line -> line.id == route }
+                ?.item(miniEpisodeNumber)?.publishedIndex()
+            episodeLabel(it, published ?: miniEpisodeNumber)
+        }.orEmpty()
         var miniPositionMillis by remember(miniMovie?.id, miniEpisodeNumber) {
             mutableLongStateOf(
                 retainedSelection?.let {
                     controller.getPosition().takeIf { pos -> pos > Playback.Start } ?: playbackSession.confirmedPositionMillis
                 }
-                    ?: repository.history.firstOrNull { it.movieId == miniMovie?.id }?.positionMillis
+                    ?: miniMovie?.let { repository.historyFor(it.id) }?.positionMillis
                     ?: initialPosition,
             )
         }
         var miniDurationMillis by remember(miniMovie?.id, miniEpisodeNumber) {
             mutableLongStateOf(
                 controller.getDuration().takeIf { retainedSelection != null && it > Playback.Start }
-                    ?: repository.history.firstOrNull { it.movieId == miniMovie?.id }?.durationMillis?.takeIf { it > Playback.Start }
+                    ?: miniMovie?.let { repository.historyFor(it.id) }?.durationMillis?.takeIf { it > Playback.Start }
                     ?: miniMovie?.durationMillis?.coerceAtLeast(Playback.Start)
                     ?: Playback.Start,
             )
@@ -751,7 +757,7 @@ class MainActivity : ComponentActivity() {
                     }
                     controller.getDuration().takeIf { it > Playback.Start }?.let { miniDurationMillis = it }
                 } else {
-                    repository.history.firstOrNull { it.movieId == miniMovie?.id }?.let { rec ->
+                    miniMovie?.let { repository.historyFor(it.id) }?.let { rec ->
                         miniPositionMillis = rec.positionMillis
                         if (rec.durationMillis > Playback.Start) miniDurationMillis = rec.durationMillis
                     }
@@ -954,7 +960,10 @@ class MainActivity : ComponentActivity() {
 
         fun openOfflineEpisode(targetMovieId: String, targetRouteId: String, targetEpisode: Int) {
             rememberPlayerOrigin()
-            val record = repository.history.find { it.movieId == targetMovieId && it.episode == targetEpisode &&
+            offlineCache.movieFor(targetMovieId)?.let {
+                repository.attachOfflineMovie(it, offlineCache.routesFor(targetMovieId))
+            }
+            val record = repository.historyFor(targetMovieId)?.takeIf { it.episode == targetEpisode &&
                 (it.routeId == null || it.routeId == targetRouteId) }
             panels.dismiss()
             focusManager.clearFocus()
@@ -965,7 +974,7 @@ class MainActivity : ComponentActivity() {
             initialRouteId = targetRouteId
             movieId = targetMovieId
             initialEpisode = targetEpisode
-            initialPosition = record?.positionMillis ?: Playback.Start
+            initialPosition = record?.positionMillis ?: repository.episodeProgress(targetMovieId, targetRouteId, targetEpisode)?.resumeAt ?: Playback.Start
             hasEnteredPlayer = true
             miniPlayerDismissed = false
             playerOpen = true
@@ -975,7 +984,7 @@ class MainActivity : ComponentActivity() {
             rememberPlayerOrigin()
             val target = resolvePlaybackPageTarget(
                 PlaybackPageRequest(movieId, offlineMode, offlineRouteId, initialEpisode, initialPosition, initialRouteId),
-                playbackSession.selection, controller.getPosition(), repository.history,
+                playbackSession.selection, controller.getPosition(), listOfNotNull(repository.historyFor(movieId)) + repository.history,
                 repository::getMovie, offlineCache::movieFor, offlineCache::routesFor, repository.fallbackMovie,
             ) ?: return
             if (movieId != target.movie.id || offlineMode != target.offline ||
@@ -1052,7 +1061,7 @@ class MainActivity : ComponentActivity() {
                 ?: repository.favorites.firstOrNull { it.id == targetId }
                 ?: offlineCache.movieFor(targetId)
             if (targetMovie != null) {
-                val rec = repository.history.firstOrNull { it.movieId == targetMovie.id }
+                val rec = repository.historyFor(targetMovie.id)
                 openMovie(targetMovie, rec)
             }
         }
@@ -1064,7 +1073,7 @@ class MainActivity : ComponentActivity() {
                 details = null
                 quickActionMovie = null
                 collectionPickerMovie = null
-                openMovie(added, repository.history.firstOrNull { it.movieId == added.id })
+                openMovie(added, repository.historyFor(added.id))
                 toastHost.show("已打开「${added.title}」")
             } else {
                 toastHost.show("暂不支持打开该视频地址")
@@ -1716,7 +1725,7 @@ class MainActivity : ComponentActivity() {
                 repository = repository,
                 homeState = homeState,
                 onDismiss = { quickActionMovie = null },
-                onPlay = { target -> openMovie(target, repository.history.find { it.movieId == target.id }) },
+                onPlay = { target -> openMovie(target, repository.historyFor(target.id)) },
                 onDetails = { target -> details = target },
                 onManageCollections = { target -> collectionPickerMovie = target },
                 onNotInterested = if (homeState.catalogKey.isRecommendation) ::dismissRecommendation else null,
@@ -1731,11 +1740,11 @@ class MainActivity : ComponentActivity() {
                     dismiss = { details = null },
                     play = { film ->
                         details = null
-                        openMovie(film, repository.history.find { it.movieId == film.id })
+                        openMovie(film, repository.historyFor(film.id))
                     },
                     playEpisode = { film, episodeNumber, routeId ->
                         details = null
-                        val existing = repository.history.find { it.movieId == film.id }
+                        val existing = repository.historyFor(film.id)
                         val targetHistory = if (existing != null && existing.episode == episodeNumber &&
                             (routeId == null || existing.routeId == routeId)
                         ) {
@@ -1744,7 +1753,7 @@ class MainActivity : ComponentActivity() {
                             WatchHistory(
                                 movieId = film.id,
                                 episode = episodeNumber,
-                                positionMillis = Playback.Start,
+                                positionMillis = routeId?.let { repository.episodeProgress(film.id, it, episodeNumber)?.resumeAt } ?: Playback.Start,
                                 durationMillis = film.durationMillis,
                                 watchedAt = System.currentTimeMillis(),
                                 routeId = routeId,
@@ -1775,7 +1784,7 @@ class MainActivity : ComponentActivity() {
             }
             LibraryCollectionPickerOverlay(
                 movie = collectionPickerMovie,
-                history = collectionPickerMovie?.let { target -> repository.history.firstOrNull { it.movieId == target.id } },
+                history = collectionPickerMovie?.let { target -> repository.historyFor(target.id) },
                 store = collectionsStore,
                 repository = repository,
                 appearance = appearance,
@@ -1858,6 +1867,7 @@ class MainActivity : ComponentActivity() {
                         pendingRestoreBackup = null
                         scope.launch {
                             runCatching {
+                                playbackSession.suppressHistoryForDeleted(null)
                                 withContext(Dispatchers.IO) {
                                     AppBackupManager.restoreToPreferences(applicationContext, snapshot)
                                 }
