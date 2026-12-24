@@ -73,6 +73,27 @@ class PlaybackSession private constructor(context: Context) {
     private var active = false
     private var resumeRequested = false
     private var suppressedHistoryKey: String? = null
+    internal val tickets by lazy { ScreeningTickets(appContext) }
+    private var ticketCheckedKey: String? = null
+
+    internal fun onScreeningEnd(movie: Movie, route: PlaybackRoute): ScreeningTicket? {
+        val current = selection ?: return null
+        if (!controller.isCompleted || current.key == suppressedHistoryKey || current.key == ticketCheckedKey ||
+            current.movieId != movie.id || current.routeId != route.id) return null
+        val ep = route.item(current.episode) ?: return null
+        ticketCheckedKey = current.key
+        return tickets.issue(movie, ep, route)
+    }
+
+    internal fun onBackgroundEnd(repository: MovieRepository) {
+        val current = selection ?: return
+        if (!controller.isCompleted || ticketCheckedKey == current.key) return
+        val item = repository.getMovie(current.movieId) ?: OfflineCacheManager.get(appContext).movieFor(current.movieId) ?: return
+        val line = repository.getPlaybackRoutes(item.id).firstOrNull { it.id == current.routeId }
+            ?: OfflineCacheManager.get(appContext).routesFor(item.id).firstOrNull { it.id == current.routeId }
+            ?: return
+        onScreeningEnd(item, line)
+    }
     private var preloadBlockedUntil = 0L
     private val releaseNext = Runnable {
         if (!active) controller.trimRetainedResources(false)
@@ -169,6 +190,7 @@ class PlaybackSession private constructor(context: Context) {
         suppressedHistoryKey = null
         // 地址或请求头变化需要重新回源，解析完成前的空地址保留画布和待续播位置。
         if (selection == media) { updateActivity(); return }
+        ticketCheckedKey = null
         selection = media
         confirmedPositionMillis = startMillis.coerceAtLeast(Playback.Start)
         pendingSeekMillis = startMillis.takeIf { it > Playback.Start }

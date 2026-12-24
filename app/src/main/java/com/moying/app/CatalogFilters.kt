@@ -95,7 +95,7 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
         ) {
             val tabsRadius by animateDpAsState(
-                targetValue = if (subtype == null) 26.dp else 22.dp,
+                targetValue = if (Theme.stylePack.isSignature) Theme.Radius.Card else if (subtype == null) 26.dp else 22.dp,
                 animationSpec = if (reducedMotion) snap() else spring(Spring.DampingRatioNoBouncy, 440f),
                 label = "catalog-tabs-radius",
             )

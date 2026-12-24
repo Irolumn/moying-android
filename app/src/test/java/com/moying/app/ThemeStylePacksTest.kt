@@ -25,6 +25,9 @@ class ThemeStylePacksTest {
     @Test
     fun allPacksKeepTheirNamesAndDefaults() {
         val expected = mapOf(
+            DARKROOM to Defaults("暗场", LIQUID_GLASS, MINIMAL, NONE),
+            JOURNAL to Defaults("场刊", LIQUID_GLASS, MINIMAL, NONE),
+            ADMISSION to Defaults("票根", FILM_REEL, MINIMAL, NONE),
             ORIGINAL to Defaults("原版", LIQUID_GLASS, MINIMAL, NONE),
             OBSIDIAN to Defaults("汽水", STAR_COMET, MINIMAL, AURORA_BUBBLES),
             WARM_PAPER to Defaults("蜜桃", LIQUID_GLASS, MINIMAL, SUNSET_ORBS),
@@ -53,6 +56,9 @@ class ThemeStylePacksTest {
     fun appliesBothModesAndThemeDefaults() {
         // 时间主题取午夜锚点。影院取色依赖 Android 的 RGBToHSV。
         val backgrounds = mapOf(
+            DARKROOM to (Color(0xFF0D0E10) to Color(0xFFF6F5F2)),
+            JOURNAL to (Color(0xFF201B17) to Color(0xFFF4EFE3)),
+            ADMISSION to (Color(0xFF092829) to Color(0xFFE2EEE2)),
             ORIGINAL to (Color(0xFF0D1016) to Color(0xFFF2F4F7)),
             OBSIDIAN to (Color(0xFF08131E) to Color(0xFFE8FBF8)),
             WARM_PAPER to (Color(0xFF1B101E) to Color(0xFFFFF3EE)),

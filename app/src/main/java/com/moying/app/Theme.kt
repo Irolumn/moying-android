@@ -43,6 +43,38 @@ object Theme {
         val onAccent = ThemeContrast.foreground(readableAccent)
     }
 
+    private val darkroomDark = Palette(
+        Color(0xFF0D0E10), Color(0xFF18191C), Color(0xFF28292D), Color(0xFF3D3C3B),
+        Color(0xFFFAF9F6), Color(0xFFBCBFC5), Color(0xFF96999E), Color(0xFFF1C492), Color(0xFF453424),
+    )
+    private val darkroomLight = Palette(
+        Color(0xFFF6F5F2), Color(0xFFFFFFFF), Color(0xFFE9E6E1), Color(0xFFCFCBC4),
+        Color(0xFF19191A), Color(0xFF514F4D), Color(0xFF66625F), Color(0xFF8C4518), Color(0xFFF2DCC6),
+    )
+    private val journalDark = Palette(
+        Color(0xFF201B17), Color(0xFF2B2520), Color(0xFF382E28), Color(0xFF685246),
+        Color(0xFFF9F0DD), Color(0xFFD4C5B3), Color(0xFFB2A491), Color(0xFFFF9D83), Color(0xFF593026),
+    )
+    private val journalLight = Palette(
+        Color(0xFFF4EFE3), Color(0xFFFFFAEF), Color(0xFFE9E1D0), Color(0xFFB8A790),
+        Color(0xFF221E1A), Color(0xFF5D5146), Color(0xFF706456), Color(0xFFA42D20), Color(0xFFF0D3C5),
+    )
+    private val admissionDark = Palette(
+        Color(0xFF092829), Color(0xFF103436), Color(0xFF194345), Color(0xFF366061),
+        Color(0xFFF1F7ED), Color(0xFFBBD7CE), Color(0xFF98BDB5), Color(0xFFD3F99B), Color(0xFF264F3F),
+    )
+    private val admissionLight = Palette(
+        Color(0xFFE2EEE2), Color(0xFFF6FBF4), Color(0xFFD0E6D7), Color(0xFF89B6A3),
+        Color(0xFF123334), Color(0xFF35524D), Color(0xFF45655D), Color(0xFF095747), Color(0xFFBADBB8),
+    )
+
+    private fun darkroom(dark: Boolean, seed: Color?): Palette {
+        val base = if (dark) darkroomDark else darkroomLight
+        if (seed == null) return base
+        val tint = lerp(seed, if (dark) Color.White else Color.Black, if (dark) .39f else .36f)
+        return base.copy(accent = tint, accentSurface = lerp(base.surface, tint, .21f))
+    }
+
     private val originalDark = Palette(
         Color(0xFF0D1016), Color(0xFF181D26), Color(0xFF252D3A), Color(0xFF303A48),
         Color(0xFFF5F7FB), Color(0xFFB0BAC9), Color(0xFF8B98AB), Color(0xFF7EAEFF), Color(0xFF253954),
@@ -261,6 +293,9 @@ object Theme {
     val isAnimeIcons: Boolean get() = appearance.iconPack == IconPack.ANIME
     private val isOriginal: Boolean get() = appearance.stylePack == AppStylePack.ORIGINAL
     private val targetPalette: Palette get() = when (appearance.stylePack) {
+        AppStylePack.DARKROOM -> appearance.cinemaPalette ?: darkroom(isDark, null)
+        AppStylePack.JOURNAL -> if (isDark) journalDark else journalLight
+        AppStylePack.ADMISSION -> if (isDark) admissionDark else admissionLight
         AppStylePack.INK_BAMBOO -> if (isDark) inkBambooDark else inkBambooLight
         AppStylePack.ABYSS_JELLY -> if (isDark) abyssJellyDark else abyssJellyLight
         AppStylePack.VINYL_FILM -> if (isDark) vinylFilmDark else vinylFilmLight
@@ -307,7 +342,14 @@ object Theme {
         val lightAccent: Color,
     )
 
+    private fun signatureSwatch(dark: Palette, light: Palette) = PackPreviewSwatch(
+        dark.background, dark.surface, dark.accent, light.background, light.surface, light.accent,
+    )
+
     internal fun previewSwatchFor(pack: AppStylePack): PackPreviewSwatch? = when (pack) {
+        AppStylePack.DARKROOM -> signatureSwatch(darkroomDark, darkroomLight)
+        AppStylePack.JOURNAL -> signatureSwatch(journalDark, journalLight)
+        AppStylePack.ADMISSION -> signatureSwatch(admissionDark, admissionLight)
         AppStylePack.ORIGINAL -> PackPreviewSwatch(
             originalDark.background, originalDark.surface, originalDark.accent,
             originalLight.background, originalLight.surface, originalLight.accent,
@@ -333,7 +375,7 @@ object Theme {
         iconPack: IconPack = stylePack.defaultIconPack,
     ) {
         val minute = if (stylePack == AppStylePack.TIME) Math.floorMod(minuteOfDay, 24 * 60) else 0
-        val seed = if (stylePack == AppStylePack.CINEMA) cinemaSeed else null
+        val seed = if (stylePack.tracksPoster) cinemaSeed else null
         val resolvedSlider = if (sliderSkin == SliderSkin.FOLLOW_THEME) stylePack.defaultSliderSkin else sliderSkin
         val resolvedIcons = if (iconPack == IconPack.FOLLOW_THEME) stylePack.defaultIconPack else iconPack
         if (appearance.dark == dark && appearance.stylePack == stylePack &&
@@ -341,7 +383,11 @@ object Theme {
             appearance.sliderSkin == resolvedSlider && appearance.iconPack == resolvedIcons
         ) return
         val timePalette = if (stylePack == AppStylePack.TIME) paletteAtTime(dark, minute) else null
-        val dynamic = if (stylePack == AppStylePack.CINEMA) cinemaPalette(dark, seed) else null
+        val dynamic = when (stylePack) {
+            AppStylePack.CINEMA -> cinemaPalette(dark, seed)
+            AppStylePack.DARKROOM -> darkroom(dark, seed)
+            else -> null
+        }
         appearance = AppliedAppearance(dark, stylePack, minute, timePalette, seed, dynamic, resolvedSlider, resolvedIcons)
     }
 
@@ -547,7 +593,7 @@ object Theme {
         const val VelocityResetMillis = 64L
     }
     object ScrollGlass {
-        val Radius = 32.dp
+        val Radius get() = if (stylePack.isSignature) Theme.Radius.Card else 32.dp
         val MinHeight = 160.dp
         val CompactHistoryHeight = 88.dp
         val PageInset = 16.dp
@@ -563,7 +609,12 @@ object Theme {
     }
     object PlaygroundGlass {
         val MaskInset = 4.dp
-        val PosterRadius = 18.dp
+        val PosterRadius get() = when (stylePack) {
+            AppStylePack.JOURNAL -> 2.dp
+            AppStylePack.ADMISSION -> 6.dp
+            AppStylePack.DARKROOM -> 10.dp
+            else -> 18.dp
+        }
         val PanelRadius = 14.dp
         val PanelInset = 5.dp
         val LabelInset = 12.dp
@@ -638,9 +689,14 @@ object Theme {
     }
     object Radius {
         val Tag = 4.dp
-        val Poster = 6.dp
+        val Poster get() = when (stylePack) { AppStylePack.JOURNAL -> 2.dp; AppStylePack.ADMISSION -> 4.dp; else -> 6.dp }
         val Control = 8.dp
-        val Card = 20.dp
+        val Card get() = when (stylePack) { AppStylePack.JOURNAL -> 3.dp; AppStylePack.ADMISSION -> 12.dp; else -> 20.dp }
+        val Dock get() = when (stylePack) {
+            AppStylePack.JOURNAL -> 5.dp
+            AppStylePack.ADMISSION -> 17.dp
+            else -> Pill
+        }
         val Navigation = 22.dp
         val Pill = 50.dp
         val StatusBattery = 2.dp
@@ -721,10 +777,11 @@ object Theme {
     }
     object Type {
         private val Base get() = TextStyle(fontFamily = FontFamily.SansSerif, color = Colors.Text)
-        val Brand get() = Base.copy(fontSize = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-        val PageTitle get() = Base.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.35).sp)
-        val Title get() = Base.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
-        val Section get() = Base.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.15).sp)
+        private val Heading get() = if (stylePack == AppStylePack.JOURNAL) Base.copy(fontFamily = FontFamily.Serif) else Base
+        val Brand get() = Heading.copy(fontSize = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+        val PageTitle get() = Heading.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.35).sp)
+        val Title get() = Heading.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
+        val Section get() = Heading.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.15).sp)
         val Body get() = Base.copy(fontSize = 14.sp, lineHeight = 22.sp)
         val Label get() = Base.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium)
         val NumericLabel get() = Label.copy(fontFeatureSettings = "tnum")
@@ -733,7 +790,7 @@ object Theme {
         val NumericCaption get() = Caption.copy(fontFeatureSettings = "tnum")
         val Micro get() = Base.copy(fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = 0.2.sp)
         val NumericMicro get() = Micro.copy(fontFeatureSettings = "tnum")
-        val Hero get() = Base.copy(fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
+        val Hero get() = Heading.copy(fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
     }
     object PanelMotion {
         val MaxWidth = 640.dp

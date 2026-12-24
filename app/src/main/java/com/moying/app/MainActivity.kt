@@ -562,6 +562,9 @@ class MainActivity : ComponentActivity() {
         var collectionPickerMovie by remember { mutableStateOf<Movie?>(null) }
         var collectionEditorState by remember { mutableStateOf<Pair<CustomCollection?, (String) -> Unit>?>(null) }
         var watchReportVisible by remember { mutableStateOf(false) }
+        val tickets = playbackSession.tickets
+        var ticketVisible by rememberSaveable { mutableStateOf(false) }
+        var newTicketWork by rememberSaveable { mutableStateOf<String?>(null) }
         var lastBackPressAt by remember { mutableLongStateOf(0L) }
         val sleepTimer = rememberSaveable(saver = SleepTimerState.Saver) { SleepTimerState() }
 
@@ -744,6 +747,9 @@ class MainActivity : ComponentActivity() {
                     ?: Playback.Start,
             )
         }
+        LaunchedEffect(miniPlayerVisible, controller.isCompleted, retainedSelection?.key) {
+            if (miniPlayerVisible && controller.isCompleted) playbackSession.onBackgroundEnd(repository)
+        }
         LaunchedEffect(miniPlayerVisible, controller.isPlaying, retainedSelection?.key, miniMovie?.id) {
             if (!miniPlayerVisible) return@LaunchedEffect
             fun syncMiniProgress() {
@@ -774,8 +780,8 @@ class MainActivity : ComponentActivity() {
         val seedPoster = movie?.poster?.takeIf { it.isNotBlank() }
             ?: repository.history.firstOrNull()?.let { repository.getMovie(it.movieId)?.poster }.orEmpty()
         var cinemaSeed by remember(seedPoster) { mutableStateOf(PosterColorExtractor.peek(seedPoster)) }
-        LaunchedEffect(cinemaTheme, seedPoster) {
-            if (cinemaTheme && seedPoster.isNotBlank()) {
+        LaunchedEffect(stylePack.tracksPoster, seedPoster) {
+            if (stylePack.tracksPoster && seedPoster.isNotBlank()) {
                 cinemaSeed = PosterColorExtractor.extract(applicationContext, seedPoster)
             }
         }
@@ -1321,7 +1327,7 @@ class MainActivity : ComponentActivity() {
                         Theme.PagerMotion.HomePage -> Box(Modifier.fillMaxSize().statusBarsPadding().then(landscapeSideInset)) {
                             CompositionLocalProvider(
                                 LocalGlassTuning provides appearance.glassTuningState(GlassArea.CONTINUE),
-                                LocalPageActive provides (pageNavigation.activePage == index && !playerOpen && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && collectionEditorState == null && !watchReportVisible),
+                                LocalPageActive provides (pageNavigation.activePage == index && !playerOpen && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && collectionEditorState == null && !watchReportVisible && !ticketVisible),
                             ) {
                                 HomeScreen(repository, homeState, ::openMovie, panels,
                                     cinemaHome = appearance.cinemaHome,
@@ -1360,6 +1366,8 @@ class MainActivity : ComponentActivity() {
                                     collectionsStore = collectionsStore,
                                     watchReport = watchReport,
                                     onOpenWatchReport = { watchReportVisible = true },
+                                    ticketCount = tickets.items.size,
+                                    onOpenTickets = { newTicketWork = null; ticketVisible = true },
                                     onManageMovieCollections = { collectionPickerMovie = it },
                                     onEditCollection = { editing, onCreated -> collectionEditorState = editing to onCreated },
                                     onOpenSettings = { panels.open(HomePanel.APPEARANCE) },
@@ -1457,6 +1465,7 @@ class MainActivity : ComponentActivity() {
                                     sleepTimerLabel = sleepTimer.label,
                                     onSelectSleepTimer = ::selectSleepTimer,
                                     onEpisodeCompletedForTimer = sleepTimer::clear,
+                                    onTicket = { newTicketWork = it; ticketVisible = true },
                                     onVideoStageBounds = { bounds ->
                                         videoStageRect = bounds
                                         heroTransition.updateVideoStageBounds(bounds)
@@ -1662,6 +1671,8 @@ class MainActivity : ComponentActivity() {
                         HomePanel.APPEARANCE -> AppearancePanelContent(
                             appearance = appearance,
                             message = appearanceMessage,
+                            previewMovie = miniMovie ?: repository.history.firstOrNull()?.let { repository.getMovie(it.movieId) }
+                                ?: repository.favorites.firstOrNull() ?: homeState.movies.firstOrNull(),
                             ready = ready,
                             onDismiss = dismissPanel,
                             onChooseImage = {
@@ -1693,8 +1704,7 @@ class MainActivity : ComponentActivity() {
                             onOpenSources = { panels.open(HomePanel.SOURCES) },
                             onReset = {
                                 appearance.chooseCinemaHome(true)
-                                appearance.setThemeMode(AppThemeMode.DARK)
-                                appearance.setStylePack(AppStylePack.ORIGINAL)
+                                appearance.resetStylePack()
                                 appearance.setSliderSkin(SliderSkin.FOLLOW_THEME)
                                 appearance.setIconPack(IconPack.FOLLOW_THEME)
                                 appearance.setNavigationGlassEnabled(true)
@@ -1808,6 +1818,9 @@ class MainActivity : ComponentActivity() {
                 onNotice = toastHost::show,
                 modifier = Modifier.matchParentSize(),
             )
+            if (ticketVisible && !inPipMode) {
+                TicketDialog(tickets, newTicketWork) { ticketVisible = false; newTicketWork = null }
+            }
             watchReport?.let { report -> WatchReportOverlay(
                 visible = watchReportVisible && !fullscreen && !inPipMode,
                 report = report,
@@ -1876,6 +1889,7 @@ class MainActivity : ComponentActivity() {
                                 collectionsStore.reloadFromPreferences()
                                 recommendationFeedback.reloadFromPreferences()
                                 momentBookmarksStore.reloadFromPreferences()
+                                tickets.reload()
                                 ProxyAcceleratorManager.get(applicationContext).reloadFromPreferences()
                                 ResumeWidgetUpdater.refreshIfActive(applicationContext, force = true)
                                 homeState.reloadSearchHistory()

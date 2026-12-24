@@ -122,6 +122,7 @@ fun PlayerScreen(
     sleepTimerLabel: String? = null,
     onSelectSleepTimer: ((Int?) -> Unit)? = null,
     onEpisodeCompletedForTimer: (() -> Unit)? = null,
+    onTicket: ((String) -> Unit)? = null,
     onVideoStageBounds: ((Rect) -> Unit)? = null,
     heroOpeningActive: Boolean = false,
     heroStageArtwork: String? = null,
@@ -1026,6 +1027,10 @@ fun PlayerScreen(
         if (!active || loadedPlaybackKey != playbackKey) return@LaunchedEffect
         if (controller.isCompleted && handledCompletionForKey != playbackKey) {
             handledCompletionForKey = playbackKey
+            val ticket = playbackSession.onScreeningEnd(movie, route)
+            if (ticket != null && !locked && !pipMode && sleepTimerMinutes != 0 && nextEpisode == null && windowFocused) {
+                onTicket?.invoke(ticket.work)
+            }
             if (sleepTimerMinutes == 0) {
                 onEpisodeCompletedForTimer?.invoke()
                 feedback = GestureFeedback("定时关闭：本集已播完，已暂停")

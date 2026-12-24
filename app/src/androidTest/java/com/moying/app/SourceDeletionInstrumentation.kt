@@ -67,6 +67,9 @@ class SourceDeletionInstrumentation : Instrumentation() {
         }
         maintenanceArguments?.let { SourceMaintenance.run(this, it); return }
         try {
+            testCase("signature theme preferences, ticket replay, restore and removal") { isolated ->
+                screeningTicketRegression(isolated)
+            }
             testCase("unified library upgrade, cross-source progress, undo, restart and backup") { isolated ->
                 unifiedLibraryRegression(isolated)
             }

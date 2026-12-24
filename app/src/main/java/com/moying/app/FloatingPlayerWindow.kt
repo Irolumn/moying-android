@@ -1340,6 +1340,7 @@ private class FloatingWindowController(
         }
 
         val currentKey = session.selection?.key
+        if (controller.isCompleted) session.onBackgroundEnd(repository)
         if (controller.isCompleted && currentKey != null && lastAutoNextKey != currentKey &&
             PlaybackNetworkPreferences.readAutoPlayNext(context)
         ) {

@@ -77,6 +77,7 @@ fun AppearancePanelContent(
     notInterestedCount: Int = 0,
     onOpenSources: (() -> Unit)? = null,
     ready: Boolean = true,
+    previewMovie: Movie? = null,
 ) {
     var activeTab by rememberSaveable { mutableStateOf(SettingsTab.APPEARANCE) }
     var subpage by rememberSaveable { mutableStateOf<SettingsSubpage?>(null) }
@@ -166,7 +167,7 @@ fun AppearancePanelContent(
         if (currentSubpage != null) {
             when (currentSubpage) {
                 SettingsSubpage.GLASS -> GlassSettingsContent(appearance)
-                SettingsSubpage.STYLE_PACKS -> StylePacksSubpage(appearance)
+                SettingsSubpage.STYLE_PACKS -> StylePacksSubpage(appearance, previewMovie)
                 SettingsSubpage.BACKGROUND -> BackgroundSubpage(appearance, onChooseImage)
                 SettingsSubpage.SKIN -> SkinSubpage(appearance)
                 SettingsSubpage.PROXY -> ProxySettingsSubpage(proxyManager)
@@ -303,7 +304,7 @@ private fun AppearanceTabBody(
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     AppText(appearance.stylePack.label, style = Theme.Type.Body)
-                    AppText("共 ${AppStylePack.entries.size} 款套装 · 二次元、动态光影与纯色", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                    AppText("共 ${AppStylePack.entries.size} 款 · 三款新主题与经典套装", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                 }
                 AppText("更换", style = Theme.Type.Caption, color = Theme.Colors.Accent)
                 AppIcon(Theme.IconPaths.Chevron, Modifier.size(16.dp), tint = Theme.Colors.Secondary)

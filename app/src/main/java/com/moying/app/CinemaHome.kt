@@ -232,6 +232,8 @@ internal fun BoxScope.CinemaCardArtwork(
 @Composable
 internal fun CinemaSpotlight(
     films: List<Movie>,
+    library: TvBoxMovieRepository? = null,
+    onPlay: ((Movie, WatchHistory?) -> Unit)? = null,
     idle: Boolean,
     wide: Boolean,
     heroState: HeroTransitionState? = null,
@@ -271,7 +273,23 @@ internal fun CinemaSpotlight(
 
     val shade by animateColorAsState(cinemaTint(current.poster.ifBlank { current.backdrop }), tween(if (reduced) 0 else 500), label = "cinema")
     val fontScale = LocalDensity.current.fontScale
-    val shape = RoundedCornerShape(28.dp)
+    val pack = Theme.stylePack
+    val signature = pack.isSignature
+    val stub = pack == AppStylePack.ADMISSION
+    val journal = pack == AppStylePack.JOURNAL
+    val radius = pack.spotlightRadius
+    val shape = RoundedCornerShape(radius)
+    val navigationInk = when {
+        stub -> Color(0xFF123334)
+        journal -> Theme.Colors.Text
+        else -> Color.White
+    }
+    val height = when {
+        wide -> 244.dp
+        signature -> (if (pack == AppStylePack.DARKROOM) 264.dp else 306.dp) +
+            (60 * (fontScale - 1).coerceIn(0f, 1f)).dp
+        else -> maxOf(208.dp, (104 + 72 * fontScale).dp)
+    }
     val rimBrush = Brush.verticalGradient(
         listOf(
             Color.White.copy(alpha = if (Theme.isDark) 0.28f else 0.44f),
@@ -281,12 +299,14 @@ internal fun CinemaSpotlight(
     )
 
     Box(
-        Modifier.fillMaxWidth()
-            .height(if (wide) 244.dp else maxOf(208.dp, (104 + 72 * fontScale).dp))
-            .appleFloatingShadow(shape, elevation = 18.dp)
-            .clip(shape)
-            .background(Brush.linearGradient(listOf(shade, Color(0xFF0B0E17))))
-            .border(Theme.Space.Hairline, rimBrush, shape),
+        Modifier.fillMaxWidth().height(height).then(when {
+            stub -> Modifier.clip(StubShape(radius, 40.dp)).background(Color(0xFFDBEBDF))
+            journal -> Modifier.clip(shape).background(Theme.Colors.Surface).border(1.dp, Theme.Colors.Border, shape)
+            pack == AppStylePack.DARKROOM -> Modifier.clip(shape).background(Brush.linearGradient(listOf(shade, Color(0xFF0B0E10))))
+            else -> Modifier.appleFloatingShadow(shape, elevation = 18.dp).clip(shape)
+                .background(Brush.linearGradient(listOf(shade, Color(0xFF0B0E17))))
+                .border(Theme.Space.Hairline, rimBrush, shape)
+        }),
     ) {
         HorizontalPager(
             state = pager,
@@ -307,7 +327,7 @@ internal fun CinemaSpotlight(
                         movieId = film.id,
                         slot = "spotlight",
                         artwork = artwork,
-                        cornerRadius = 28.dp,
+                        cornerRadius = radius,
                         hideWhileFlying = false,
                     )
                     .combinedClickable(
@@ -328,7 +348,21 @@ internal fun CinemaSpotlight(
                             }
                         },
                     ),
-            ) {
+            ) filmCard@{
+                if (signature) {
+                    val favorite = library?.isFavorite(film.id) == true
+                    val eligible = library != null && !film.id.isDeviceMovieId() &&
+                        (film.id.startsWith("xbpq:") || library.getPlaybackRoutes(film.id).isNotEmpty())
+                    val history = if (pack == AppStylePack.DARKROOM) library?.historyFor(film.id) else null
+                    val resume = history?.takeUnless { film.episodeCount <= 1 && isHistoryWatched(it) }
+                    SignatureSpotlight(film, pageShade, realIndex + 1, favorite,
+                        if (eligible) ({ library?.setFavorite(film, !favorite); Unit }) else null,
+                        compact = wide || fontScale > 1.4f, offset = offsetProvider, resume = resume != null) {
+                        heroState?.selectNextSlot("spotlight")
+                        if (onPlay == null) open(film) else onPlay(film, resume)
+                    }
+                    return@filmCard
+                }
                 CinemaCardArtwork(
                     movie = film,
                     shade = pageShade,
@@ -380,6 +414,13 @@ internal fun CinemaSpotlight(
                 }
             }
         }
+        if (signature && fontScale < 1.6f) {
+            Row(Modifier.align(Alignment.BottomEnd).padding(end = 13.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                AppText("详情", style = Theme.Type.Caption, color = navigationInk, maxLines = 1)
+                AppIcon(Theme.IconPaths.Chevron, Modifier.size(14.dp), tint = navigationInk)
+            }
+        }
         // 外置固定底部指示条：滑动过程不随页面飘走，当前项内嵌平滑自动轮播进度填充，支持轻点最短路径跳转。
         if (films.size > 1) {
             Row(
@@ -395,7 +436,7 @@ internal fun CinemaSpotlight(
                         label = "cinema-dot-$dot",
                     )
                     Box(
-                        Modifier.size(32.dp, 38.dp)
+                        Modifier.size(if (signature) 27.dp else 32.dp, 38.dp)
                             .hapticClickable(pressScale = false) {
                                 val delta = resolveShortestCarouselDelta(currentRealIndex, dot, films.size)
                                 if (delta != 0) {
@@ -419,12 +460,12 @@ internal fun CinemaSpotlight(
                         Box(
                             Modifier.width(dotWidth).height(5.dp)
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(Color.White.copy(alpha = if (active && !auto) 1f else .36f))
+                                .background(navigationInk.copy(alpha = if (active && !auto) 1f else .36f))
                                 .drawBehind {
                                     if (active && auto) {
                                         val frac = autoProgress.value.coerceIn(0.10f, 1f)
                                         drawRoundRect(
-                                            color = Color.White,
+                                            color = navigationInk,
                                             size = Size(size.width * frac, size.height),
                                             cornerRadius = CornerRadius(size.height * .5f),
                                         )
@@ -445,7 +486,7 @@ internal fun CinemaSpotlight(
                     ) {
                         AppIcon(
                             if (paused) Theme.IconPaths.Play else Theme.IconPaths.Pause,
-                            Modifier.size(17.dp), tint = Color.White, filled = paused || Theme.isAnimeIcons,
+                            Modifier.size(17.dp), tint = navigationInk, filled = paused || Theme.isAnimeIcons,
                         )
                     }
                 }

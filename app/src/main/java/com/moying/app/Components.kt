@@ -388,7 +388,9 @@ fun BottomNavigation(
         nestedScroll.scrollable(dragState, Orientation.Vertical, reverseDirection = true)
     }
     val selectedIndex = destinations.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-    val navPillShape = RoundedCornerShape(Theme.Radius.Pill)
+    val navPillShape = RoundedCornerShape(Theme.Radius.Dock)
+    val selectedInk = if (Theme.stylePack == AppStylePack.JOURNAL || Theme.stylePack == AppStylePack.ADMISSION)
+        Theme.Colors.OnAccent else Theme.Colors.Accent
     val isDarkNav = Theme.isDark
     val lowPowerNav = LocalGlassPerformanceMode.current
     val navShadowRadius = with(LocalDensity.current) { 2.5.dp.toPx() }
@@ -472,7 +474,7 @@ fun BottomNavigation(
                                         .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
                                     alpha = proximity
                                 },
-                                tint = Theme.Colors.Accent,
+                                tint = selectedInk,
                             )
                         }
                         Box(contentAlignment = Alignment.Center) {
@@ -490,7 +492,7 @@ fun BottomNavigation(
                             AppText(
                                 label,
                                 style = labelStyle,
-                                color = Theme.Colors.Accent,
+                                color = selectedInk,
                                 modifier = Modifier.graphicsLayer {
                                     val distance = kotlin.math.abs(selectionPosition.value - index)
                                     val proximity = (Theme.Size.FullFraction - distance / Theme.NavGlass.IconInfluenceRadius)

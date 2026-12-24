@@ -87,6 +87,8 @@ internal fun HistoryScreen(
     collectionsStore: LibraryCollectionsStore? = null,
     watchReport: WatchReport? = null,
     onOpenWatchReport: (() -> Unit)? = null,
+    ticketCount: Int = 0,
+    onOpenTickets: (() -> Unit)? = null,
     onManageMovieCollections: ((Movie) -> Unit)? = null,
     onEditCollection: ((CustomCollection?, onCreated: (String) -> Unit) -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
@@ -334,6 +336,11 @@ internal fun HistoryScreen(
                         horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                     ) {
+                        if (!searchHistory && !editing && onOpenTickets != null) {
+                            item(key = "screening-tickets", contentType = "tickets", span = { GridItemSpan(maxLineSpan) }) {
+                                TicketShelfLink(ticketCount, onOpenTickets)
+                            }
+                        }
                         if (!searchHistory && watchReport != null && shouldShowWatchStatsSummary(watchReport.totalSeconds) && onOpenWatchReport != null) {
                             item(key = "history-watch-stats", contentType = "watch-stats", span = { GridItemSpan(maxLineSpan) }) {
                                 WatchStatsSummaryCard(watchReport, scrollMotion, onOpenWatchReport)

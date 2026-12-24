@@ -187,11 +187,14 @@ internal fun PlaybackHistoryGlassContainer(
     val posterWidth = if (compact) Theme.ScrollGlass.CompactPosterWidth else Theme.ScrollGlass.PosterWidth
     val contentPadding = if (compact) Theme.Space.Medium else Theme.ScrollGlass.ContentPadding
 
-    val cardShape = RoundedCornerShape(cardRadius)
+    val ticket = Theme.stylePack == AppStylePack.ADMISSION
+    val journal = Theme.stylePack == AppStylePack.JOURNAL
+    val cardShape = if (ticket) StubShape(cardRadius) else RoundedCornerShape(cardRadius)
     val isDarkCard = Theme.isDark
     val lowPowerCard = LocalGlassPerformanceMode.current
     val matteWashColor = when {
         selected -> Theme.Colors.Accent.copy(alpha = if (isDarkCard) 0.16f else 0.12f)
+        Theme.stylePack.isSignature -> Theme.Colors.Surface
         compact && isDarkCard -> Color(0xFF141A26).copy(alpha = 0.56f)
         compact -> Color.White.copy(alpha = 0.66f)
         else -> Color.Transparent
@@ -372,11 +375,11 @@ internal fun PlaybackHistoryGlassContainer(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                         WallpaperText(
                             movie.title,
-                            style = if (compact) Theme.Type.Label else Theme.Type.Body,
+                            style = if (journal) Theme.Type.Section else if (compact) Theme.Type.Label else Theme.Type.Body,
                             maxLines = 1,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        display.badgeText?.let { badge ->
+                        display.badgeText?.takeUnless { progressText.contains(it) }?.let { badge ->
                             Box(
                                 Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
                                     .background(Theme.Colors.AccentSurface)
@@ -408,7 +411,14 @@ internal fun PlaybackHistoryGlassContainer(
                 if (editing && onDelete != null) {
                     IconAction("删除${movie.title}记录", Theme.IconPaths.Trash, onDelete, tint = Theme.Colors.Danger)
                 } else if (!editing) {
-                    val playShape = RoundedCornerShape(Theme.Radius.Pill)
+                    if (ticket) {
+                        androidx.compose.foundation.Canvas(Modifier.size(1.dp, 56.dp)) {
+                            val step = size.height / 9
+                            repeat(9) { i -> drawLine(Theme.Colors.Secondary.copy(alpha = .45f),
+                                Offset(0f, step * i), Offset(0f, step * (i + .5f)), 1.dp.toPx()) }
+                        }
+                    }
+                    val playShape = RoundedCornerShape(if (journal) 2.dp else Theme.Radius.Pill)
                     Box(
                         Modifier.size(40.dp)
                             .clip(playShape)

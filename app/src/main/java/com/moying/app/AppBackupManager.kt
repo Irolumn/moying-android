@@ -62,6 +62,7 @@ internal object AppBackupCodec {
         WATCH_STATS_STORE,
         RECOMMENDATION_FEEDBACK_STORE,
         MOMENT_BOOKMARKS_STORE,
+        TICKET_STORE,
         DANMAKU_PREFS_STORE,
         PROXY_PREFS_STORE,
         "moying-appearance",

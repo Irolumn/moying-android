@@ -32,11 +32,15 @@ internal fun backgroundSummary(appearance: AppAppearanceState): String = when (a
 }
 
 @Composable
-internal fun StylePacksSubpage(appearance: AppAppearanceState) {
+internal fun StylePacksSubpage(appearance: AppAppearanceState, previewMovie: Movie?) {
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Large),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
     ) {
+        AppText("主题试映", style = Theme.Type.Title)
+        AppText("轻点即可切换。暗场、场刊和票根分别记住深浅模式。", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+        SignaturePreview(appearance, previewMovie)
+        AppText("经典主题", style = Theme.Type.Title)
         StylePackGroups.forEach { group ->
             AppearanceSection(group.title) {
                 Box(Modifier.fillMaxWidth().padding(Theme.Space.Medium)) {

@@ -234,7 +234,7 @@ internal fun FloatingSearchGlassButton(
     scrollState: ScrollNavigationState? = null,
     glassEnabled: Boolean = true,
 ) {
-    val pillShape = RoundedCornerShape(Theme.Radius.Pill)
+    val pillShape = RoundedCornerShape(Theme.Radius.Dock)
     val iconShadowColor = if (Theme.isDark) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.88f)
     PageBackdropGlassSurface(
         modifier = modifier
@@ -242,7 +242,7 @@ internal fun FloatingSearchGlassButton(
             .graphicsLayer {
                 translationY = scrollState?.offsetY ?: 0f
             },
-        cornerRadius = Theme.Radius.Pill,
+        cornerRadius = Theme.Radius.Dock,
         glassEnabled = glassEnabled,
         style = CatalogGlassStyle.BOTTOM_TABS,
     ) {

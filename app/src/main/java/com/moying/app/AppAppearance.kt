@@ -133,7 +133,15 @@ enum class AppStylePack(val label: String, val wallpaper: BuiltInWallpaper?) {
     ABYSS_JELLY("深海浮鲸", BuiltInWallpaper.ABYSS_JELLY),
     VINYL_FILM("黑胶胶片", null),
     PRISM_AURORA("琉璃极光", null),
+    DARKROOM("暗场", null),
+    JOURNAL("场刊", null),
+    ADMISSION("票根", null),
     ;
+
+    val isSignature: Boolean get() = this == DARKROOM || this == JOURNAL || this == ADMISSION
+    val tracksPoster: Boolean get() = this == DARKROOM || this == CINEMA
+    val modeKey: String get() = if (isSignature) "theme-mode-$name" else "theme-mode"
+    val preferredMode: AppThemeMode get() = if (this == JOURNAL) AppThemeMode.LIGHT else AppThemeMode.DARK
 
     val wallpaperAsset: String? get() = wallpaper?.asset
 
@@ -144,7 +152,7 @@ enum class AppStylePack(val label: String, val wallpaper: BuiltInWallpaper?) {
             NEKO_STARLIGHT, GOAT_AND_WOLF -> SliderSkin.NEKO_EARS
             INK_BAMBOO -> SliderSkin.INK_RIPPLE
             ABYSS_JELLY -> SliderSkin.JELLY_GLOW
-            VINYL_FILM -> SliderSkin.FILM_REEL
+            VINYL_FILM, ADMISSION -> SliderSkin.FILM_REEL
             OBSIDIAN, CINEMA, TIME, PRISM_AURORA -> SliderSkin.STAR_COMET
             else -> SliderSkin.LIQUID_GLASS
         }
@@ -432,13 +440,29 @@ class AppAppearanceState internal constructor(private val context: Context) {
         clearGlassOverrides()
     }
 
-    private var selectedThemeMode by mutableStateOf(runCatching {
-        AppThemeMode.valueOf(preferences.getString("theme-mode", AppThemeMode.DARK.name) ?: AppThemeMode.DARK.name)
-    }.getOrDefault(AppThemeMode.DARK))
+    private fun readPack(initial: Boolean): AppStylePack {
+        val saved = runCatching { preferences.getString("style-pack", null) }.getOrNull()
+        AppStylePack.entries.firstOrNull { it.name == saved }?.let { return it }
+        // Old installations often never touched the original pack. Never reinterpret that as an opt-in.
+        if (initial && preferences.all.isEmpty() && runCatching {
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                info.firstInstallTime == info.lastUpdateTime
+            }.getOrDefault(false)
+        ) {
+            preferences.edit().putString("style-pack", AppStylePack.DARKROOM.name).apply()
+            return AppStylePack.DARKROOM
+        }
+        return AppStylePack.ORIGINAL
+    }
+
+    private fun readMode(pack: AppStylePack): AppThemeMode {
+        val saved = runCatching { preferences.getString(pack.modeKey, null) }.getOrNull()
+        return AppThemeMode.entries.firstOrNull { it.name == saved } ?: pack.preferredMode
+    }
+
+    private var selectedStylePack by mutableStateOf(readPack(initial = true))
+    private var selectedThemeMode by mutableStateOf(readMode(selectedStylePack))
     val themeMode: AppThemeMode get() = selectedThemeMode
-    private var selectedStylePack by mutableStateOf(runCatching {
-        AppStylePack.valueOf(preferences.getString("style-pack", null).orEmpty())
-    }.getOrDefault(AppStylePack.ORIGINAL))
     val stylePack: AppStylePack get() = selectedStylePack
     private var selectedSliderSkin by mutableStateOf(runCatching {
         SliderSkin.valueOf(preferences.getString("slider-skin", null).orEmpty())
@@ -614,11 +638,19 @@ class AppAppearanceState internal constructor(private val context: Context) {
     /** 输入：深浅/系统选项；输出：立即更新 UI 并异步保存偏好。 */
     fun setThemeMode(mode: AppThemeMode) {
         selectedThemeMode = mode
-        preferences.edit().putString("theme-mode", mode.name).apply()
+        preferences.edit().putString(stylePack.modeKey, mode.name).apply()
+    }
+
+    internal fun resetStylePack() {
+        val editor = preferences.edit().remove("theme-mode")
+        AppStylePack.entries.filter { it.isSignature }.forEach { editor.remove(it.modeKey) }
+        editor.apply()
+        setStylePack(AppStylePack.DARKROOM)
     }
 
     fun setStylePack(pack: AppStylePack) {
         selectedStylePack = pack
+        selectedThemeMode = readMode(pack)
         val wallpaper = pack.wallpaper
         val editor = preferences.edit().putString("style-pack", pack.name)
         if (wallpaper != null) {
@@ -702,12 +734,8 @@ class AppAppearanceState internal constructor(private val context: Context) {
                 readGlassTuning(prefix)
             } else null
         }
-        selectedThemeMode = runCatching {
-            AppThemeMode.valueOf(preferences.getString("theme-mode", AppThemeMode.DARK.name) ?: AppThemeMode.DARK.name)
-        }.getOrDefault(AppThemeMode.DARK)
-        selectedStylePack = runCatching {
-            AppStylePack.valueOf(preferences.getString("style-pack", null).orEmpty())
-        }.getOrDefault(AppStylePack.ORIGINAL)
+        selectedStylePack = readPack(initial = false)
+        selectedThemeMode = readMode(selectedStylePack)
         selectedSliderSkin = runCatching {
             SliderSkin.valueOf(preferences.getString("slider-skin", null).orEmpty())
         }.getOrDefault(SliderSkin.FOLLOW_THEME)

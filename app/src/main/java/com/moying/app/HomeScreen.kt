@@ -291,7 +291,7 @@ internal fun HomeScreen(
                 ) {
                     Row(Modifier.weight(1f).searchNeighbors(panels), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                        if (!windowLayout.useTabletSideRail) {
+                        if (!windowLayout.useTabletSideRail && Theme.stylePack != AppStylePack.JOURNAL) {
                             BrandIcon(Modifier.size(Theme.Size.Badge))
                         }
                         WallpaperText(
@@ -360,6 +360,7 @@ internal fun HomeScreen(
                         Box(Modifier.weight(1.6f).fillMaxHeight()) {
                             CinemaSpotlight(
                                 films = spotlight,
+                                library = tvBox, onPlay = onOpenMovie,
                                 idle = atTop && !deferNewPosters,
                                 wide = wideContent,
                                 heroState = heroState,
@@ -411,6 +412,7 @@ internal fun HomeScreen(
                     }
                     CinemaSpotlight(
                         films = spotlight,
+                        library = tvBox, onPlay = onOpenMovie,
                         idle = atTop && !deferNewPosters,
                         wide = wideContent,
                         heroState = heroState,
@@ -565,7 +567,7 @@ internal fun HomeScreen(
                         if (canSearchOtherSources) {
                             CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                                 AmbientGlassSurface(
-                                    shape = RoundedCornerShape(Theme.Radius.Pill),
+                                    shape = RoundedCornerShape(Theme.Radius.Dock),
                                     style = CatalogGlassStyle.SCROLL,
                                     pressDeformation = true,
                                     pressTier = JellyPressTier.LIGHT,
@@ -595,7 +597,7 @@ internal fun HomeScreen(
                     CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                         Box(Modifier.fillMaxWidth().padding(top = Theme.Space.Small), contentAlignment = Alignment.CenterStart) {
                             AmbientGlassSurface(
-                                shape = RoundedCornerShape(Theme.Radius.Pill),
+                                shape = RoundedCornerShape(Theme.Radius.Dock),
                                 lightResponse = false,
                                 style = CatalogGlassStyle.SCROLL,
                             ) {

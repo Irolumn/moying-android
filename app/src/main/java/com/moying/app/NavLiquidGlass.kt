@@ -108,8 +108,9 @@ fun NavLiquidGlass(
     }
     val light = LocalGlassLight.current
     val lowPowerNav = LocalGlassPerformanceMode.current
-    val backdrop = if (glassEnabled && usePageBackdrop) LocalPageBackdrop.current else null
-    val ambient = if (glassEnabled) LocalAmbientBackdrop.current else null
+    val printed = usePageBackdrop && (Theme.stylePack == AppStylePack.JOURNAL || Theme.stylePack == AppStylePack.ADMISSION)
+    val backdrop = if (glassEnabled && !printed && usePageBackdrop) LocalPageBackdrop.current else null
+    val ambient = if (glassEnabled && !printed) LocalAmbientBackdrop.current else null
     val feedback = LocalInteractionHaptics.current
     val density = LocalDensity.current
     val windowFocused = LocalWindowInfo.current.isWindowFocused
@@ -325,7 +326,7 @@ fun NavLiquidGlass(
         )
         val stroke = Theme.NavGlass.CapsuleStroke.toPx()
         val outerStroke = Theme.NavGlass.OuterStroke.toPx()
-        val radius = size.height / 2f
+        val radius = if (printed) Theme.Radius.Dock.toPx() else size.height / 2f
         val outline = androidx.compose.ui.graphics.Outline.Rounded(
             androidx.compose.ui.geometry.RoundRect(Rect(Offset.Zero, size), CornerRadius(radius)))
         val outerRim = Brush.verticalGradient(listOf(Theme.NavGlass.TopRim, Theme.NavGlass.QuietRim, Theme.NavGlass.BottomRim))
@@ -335,6 +336,13 @@ fun NavLiquidGlass(
         onDrawBehind {
             val progress = lift.value.coerceIn(0f, 1f)
             val capsule = lensBounds(size)
+            if (printed) {
+                drawRoundRect(Theme.Colors.Surface, cornerRadius = CornerRadius(radius))
+                drawRoundRect(Theme.Colors.Border, cornerRadius = CornerRadius(radius), style = Stroke(2.dp.toPx()))
+                drawRoundRect(Theme.Colors.Accent, capsule.topLeft, capsule.size,
+                    CornerRadius((radius - 3.dp.toPx()).coerceAtLeast(0f)))
+                return@onDrawBehind
+            }
             val lensHeight = capsule.height
             val contact = touchInteraction.touch ?: capsule.center
             val placed = coordinates?.takeIf { it.isAttached }
@@ -412,7 +420,7 @@ fun NavLiquidGlass(
         }
       })
       Box(Modifier.fillMaxSize().zIndex(Theme.NavGlass.ForegroundZ).dockContentLens(
-          enabled = glassEnabled && features.textLens && !reducedMotion,
+          enabled = !printed && glassEnabled && features.textLens && !reducedMotion,
           amount = { lift.value * (tuningState.value.refraction / GlassTuning.Default.refraction) },
           bounds = { lensBounds(it) },
       )) {
