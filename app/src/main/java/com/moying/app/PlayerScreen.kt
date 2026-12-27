@@ -102,6 +102,28 @@ private fun rememberIntroUnmeteredNetwork(enabled: Boolean): Boolean {
 }
 
 /** 输入：影片、续播记录、数据/播放接口；输出：支持手势、预载、自动连播、锁屏、比例、定时、画中画、换源和选集的播放页。 */
+internal fun shouldShowCenterPausePlay(
+    active: Boolean,
+    locked: Boolean,
+    playbackKey: String,
+    loadedPlaybackKey: String?,
+    sessionSelectionKey: String?,
+    playbackRequested: Boolean,
+    isBuffering: Boolean,
+    resolving: Boolean,
+    hasError: Boolean,
+    hasUrl: Boolean,
+    hasOpenPanel: Boolean,
+    showSpeed: Boolean,
+    hasFeedback: Boolean,
+    hasAutoNextCountdown: Boolean,
+): Boolean = active && !locked &&
+    loadedPlaybackKey == playbackKey &&
+    sessionSelectionKey == playbackKey &&
+    !playbackRequested && !isBuffering &&
+    !resolving && !hasError && hasUrl && !hasOpenPanel &&
+    !showSpeed && !hasFeedback && !hasAutoNextCountdown
+
 @Composable
 fun PlayerScreen(
     movie: Movie, initialHistory: WatchHistory?, repository: MovieRepository,
@@ -175,6 +197,7 @@ fun PlayerScreen(
         mutableLongStateOf(resumeDuration ?: movie.durationMillis.coerceAtLeast(Playback.Start))
     }
     var loadedPlaybackKey by remember(movie.id) { mutableStateOf<String?>(null) }
+    var pendingAutoPlayKey by remember(movie.id) { mutableStateOf<String?>(null) }
     var showSpeed by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
     var controlsTouched by remember { mutableStateOf(false) }
@@ -685,7 +708,7 @@ fun PlayerScreen(
         if (track.number == episode && position > 0L && knownDuration > 0L) EpisodeProgress(position, knownDuration)
         else library?.episodeProgress(movie.id, routeId, track.number)
 
-    fun selectEpisode(number: Int) {
+    fun selectEpisode(number: Int, showControls: Boolean = true) {
         if (!activeNow.value) return
         autoNextCountdown = null
         autoNextDismissedKey = null
@@ -693,11 +716,13 @@ fun PlayerScreen(
         if (number != episode && episodes.any { it.number == number && it.url.isNotBlank() }) {
             saveProgress()
             loadedPlaybackKey = null
+            pendingAutoPlayKey = ContentCacheKey.root(movie.id, routeId, number)
             position = library?.episodeProgress(movie.id, routeId, number)?.resumeAt ?: Playback.Start
             knownDuration = movie.durationMillis.coerceAtLeast(Playback.Start)
             episode = number
         }
-        panel = null; controlsVisible = true
+        panel = null
+        if (showControls) controlsVisible = true
     }
     /** 宽容换源：精确匹配或单集影片直接切换；多集且命名不一致时保留当前播放并弹出确认选集，避免串集误切。 */
     fun selectRoute(target: PlaybackRoute) {
@@ -1004,7 +1029,7 @@ fun PlayerScreen(
             }
             if (autoPlayNextEnabled && nextEpisode != null && autoNextDismissedKey != playbackKey) {
                 if (pipMode) {
-                    selectEpisode(nextEpisode.number)
+                    selectEpisode(nextEpisode.number, showControls = false)
                 } else {
                     autoNextFromOutro = false
                     autoNextCountdown = 5
@@ -1018,7 +1043,7 @@ fun PlayerScreen(
             introRule.shouldSkipOutro(position, knownDuration)
         if (shouldSkipOutro) {
             if (pipMode) {
-                selectEpisode(nextEpisode.number)
+                selectEpisode(nextEpisode.number, showControls = false)
             } else {
                 autoNextFromOutro = true
                 autoNextCountdown = 4
@@ -1030,7 +1055,7 @@ fun PlayerScreen(
         if (!active) { autoNextCountdown = null; return@LaunchedEffect }
         if (currentCount <= 0) {
             autoNextCountdown = null
-            nextEpisode?.let { selectEpisode(it.number) }
+            nextEpisode?.let { selectEpisode(it.number, showControls = false) }
             return@LaunchedEffect
         }
         delay(1_000L)
@@ -1143,7 +1168,9 @@ fun PlayerScreen(
                 }
             }
         } else requested
-        playbackSession.ensurePlayback(resolved, movie.durationMillis, position)
+        val shouldForcePlay = pendingAutoPlayKey == playbackKey
+        playbackSession.ensurePlayback(resolved, movie.durationMillis, position, forcePlay = shouldForcePlay)
+        if (shouldForcePlay) pendingAutoPlayKey = null
         if (resolved.url.isBlank()) return@LaunchedEffect
         loadedPlaybackKey = playbackKey
         val next = nextEpisode?.takeIf { it.resolver == null }
@@ -1941,9 +1968,22 @@ fun PlayerScreen(
             val drawerSpan = minOf(maxWidth * Theme.Size.PlayerPanelFraction, drawerPanelWidth) + Theme.Space.Small
             val drawerSpace = if (drawerVisible && maxWidth - drawerSpan >= 240.dp) drawerSpan else 0.dp
             val error = effectiveResolutionError ?: controller.errorMessage.takeUnless { resolving }
-            val showCenterPausePlay = active && !locked && !controller.playbackRequested && !controller.isBuffering &&
-                !resolving && error == null && currentUrl.isNotBlank() && panel == null &&
-                !showSpeed && feedback == null && autoNextCountdown == null
+            val showCenterPausePlay = shouldShowCenterPausePlay(
+                active = active,
+                locked = locked,
+                playbackKey = playbackKey,
+                loadedPlaybackKey = loadedPlaybackKey,
+                sessionSelectionKey = playbackSession.selection?.key,
+                playbackRequested = controller.playbackRequested,
+                isBuffering = controller.isBuffering,
+                resolving = resolving,
+                hasError = error != null,
+                hasUrl = currentUrl.isNotBlank(),
+                hasOpenPanel = panel != null,
+                showSpeed = showSpeed,
+                hasFeedback = feedback != null,
+                hasAutoNextCountdown = autoNextCountdown != null,
+            )
             val occupied = with(playerDensity) { textFootprint.intValue.toDp() }
             val lift = (occupied + Theme.Size.CenterPlayButton / 2 + 8.dp - maxHeight / 2).coerceAtLeast(0.dp)
             val hasButtonRoom = maxHeight / 2 - lift >= Theme.Size.CenterPlayButton / 2 + 4.dp

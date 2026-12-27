@@ -1194,6 +1194,7 @@ private class FloatingWindowController(
             ),
             durationMillis = movieDuration,
             startMillis = Playback.Start,
+            forcePlay = true,
         )
         titleView.text = listOf(title.substringBefore(" · "), next.name).filter { it.isNotBlank() }.joinToString(" · ")
         syncPlaybackState()

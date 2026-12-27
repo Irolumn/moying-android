@@ -185,11 +185,23 @@ class PlaybackSession private constructor(context: Context) {
     }
 
     /** 输入：影片/线路/集数/地址与初始进度；输出：相同媒体直接复用，换集换源才重新准备。 */
-    fun ensurePlayback(media: RetainedPlayback, durationMillis: Long, startMillis: Long) {
+    fun ensurePlayback(media: RetainedPlayback, durationMillis: Long, startMillis: Long, forcePlay: Boolean = false) {
         // 用户再次主动进入或恢复播放时解除删除抑制，允许重新记录新的观看进度。
         suppressedHistoryKey = null
         // 地址或请求头变化需要重新回源，解析完成前的空地址保留画布和待续播位置。
-        if (selection == media) { updateActivity(); return }
+        if (selection == media) {
+            if (forcePlay && media.url.isNotBlank()) {
+                resumeRequested = true
+                if (desiredActive()) {
+                    active = true
+                    cancelIdleCleanup()
+                    controller.play()
+                    return
+                }
+            }
+            updateActivity()
+            return
+        }
         ticketCheckedKey = null
         selection = media
         confirmedPositionMillis = startMillis.coerceAtLeast(Playback.Start)

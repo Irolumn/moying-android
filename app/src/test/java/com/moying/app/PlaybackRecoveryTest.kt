@@ -1,6 +1,7 @@
 package com.moying.app
 
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.FileNotFoundException
@@ -82,5 +83,96 @@ class PlaybackRecoveryTest {
         assertFalse(clock.stalled(22000, 1000, 8000, false))
         assertFalse(clock.stalled(39000, 1010, 8000, false))
         assertFalse(clock.stalled(40000, 1010, 8000, true))
+    }
+
+    @Test fun media3ResetsNonIdleStateBeforeOpeningNextEpisode() {
+        assertFalse(shouldResetMedia3BeforeOpen(Player.STATE_IDLE))
+        assertTrue(shouldResetMedia3BeforeOpen(Player.STATE_ENDED))
+        assertTrue(shouldResetMedia3BeforeOpen(Player.STATE_READY))
+        assertTrue(shouldResetMedia3BeforeOpen(Player.STATE_BUFFERING))
+    }
+
+    @Test fun media3EnforcesPlayOnReadyOnlyWhenUnpausedAndUnsuppressed() {
+        assertTrue(
+            shouldEnforceMedia3PlayOnReady(
+                playRequested = true,
+                hasOutputSurface = true,
+                playWhenReady = false,
+                suppressionReason = Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+            ),
+        )
+        assertFalse(
+            shouldEnforceMedia3PlayOnReady(
+                playRequested = false,
+                hasOutputSurface = true,
+                playWhenReady = false,
+                suppressionReason = Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+            ),
+        )
+        assertFalse(
+            shouldEnforceMedia3PlayOnReady(
+                playRequested = true,
+                hasOutputSurface = false,
+                playWhenReady = false,
+                suppressionReason = Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+            ),
+        )
+        assertFalse(
+            shouldEnforceMedia3PlayOnReady(
+                playRequested = true,
+                hasOutputSurface = true,
+                playWhenReady = true,
+                suppressionReason = Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+            ),
+        )
+        assertFalse(
+            shouldEnforceMedia3PlayOnReady(
+                playRequested = true,
+                hasOutputSurface = true,
+                playWhenReady = false,
+                suppressionReason = Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS,
+            ),
+        )
+    }
+
+    @Test fun centerPausePlayStaysHiddenDuringAutoNextEpisodeTransition() {
+        val nextKey = ContentCacheKey.root("m1", "r1", 2)
+        val prevKey = ContentCacheKey.root("m1", "r1", 1)
+        assertFalse(
+            shouldShowCenterPausePlay(
+                active = true,
+                locked = false,
+                playbackKey = nextKey,
+                loadedPlaybackKey = null,
+                sessionSelectionKey = prevKey,
+                playbackRequested = false,
+                isBuffering = false,
+                resolving = false,
+                hasError = false,
+                hasUrl = true,
+                hasOpenPanel = false,
+                showSpeed = false,
+                hasFeedback = false,
+                hasAutoNextCountdown = false,
+            ),
+        )
+        assertTrue(
+            shouldShowCenterPausePlay(
+                active = true,
+                locked = false,
+                playbackKey = nextKey,
+                loadedPlaybackKey = nextKey,
+                sessionSelectionKey = nextKey,
+                playbackRequested = false,
+                isBuffering = false,
+                resolving = false,
+                hasError = false,
+                hasUrl = true,
+                hasOpenPanel = false,
+                showSpeed = false,
+                hasFeedback = false,
+                hasAutoNextCountdown = false,
+            ),
+        )
     }
 }

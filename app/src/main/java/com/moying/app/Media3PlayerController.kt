@@ -40,6 +40,17 @@ import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun shouldResetMedia3BeforeOpen(playbackState: Int): Boolean =
+    playbackState != Player.STATE_IDLE
+
+internal fun shouldEnforceMedia3PlayOnReady(
+    playRequested: Boolean,
+    hasOutputSurface: Boolean,
+    playWhenReady: Boolean,
+    suppressionReason: Int,
+): Boolean = playRequested && hasOutputSurface && !playWhenReady &&
+    suppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+
 private object Media3RecoveryTuning {
     const val MaxAutomaticRetries = 2
     const val RetryDelayMillis = 1_100L
@@ -186,6 +197,15 @@ class Media3PlayerController(context: Context) : PlayerController {
                     completed = false
                     isCompleted = false
                     isBuffering = false
+                    if (shouldEnforceMedia3PlayOnReady(
+                            playRequested = playRequested,
+                            hasOutputSurface = hasOutputSurface,
+                            playWhenReady = active.playWhenReady,
+                            suppressionReason = active.playbackSuppressionReason,
+                        )
+                    ) {
+                        active.playWhenReady = true
+                    }
                     isPlaying = active.isPlaying
                     livePlayingFlag = isPlaying
                     waitingForNetworkRecovery = false
@@ -203,6 +223,7 @@ class Media3PlayerController(context: Context) : PlayerController {
                     livePlayingFlag = false
                     playRequested = false
                     waitingForNetworkRecovery = false
+                    active.playWhenReady = false
                     stopWatchingProgress()
                     cancelNetworkRecovery()
                     syncCacheState()
@@ -728,8 +749,15 @@ class Media3PlayerController(context: Context) : PlayerController {
         usingHls = useHls
         val current = ensureExoPlayer()
         if (sourceGeneration != generation) return
+        val shouldPlay = playRequested && hasOutputSurface
+        // 切集（尤其从上一集 STATE_ENDED 过渡）时先停止到 STATE_IDLE 并重置 playWhenReady，
+        // 避免 ExoPlayer 沿用旧结束态跳过 prepare()/音频焦点重申请导致下集停在暂停态。
+        if (shouldResetMedia3BeforeOpen(current.playbackState)) {
+            current.stop()
+        }
+        current.playWhenReady = false
         errorMessage = null
-        isBuffering = playRequested
+        isBuffering = shouldPlay
         hasRenderedVideoFrame = false
         engineBadge = "Media3"
         val itemBuilder = MediaItem.Builder().setUri(proxiedUrl)
@@ -756,8 +784,10 @@ class Media3PlayerController(context: Context) : PlayerController {
         current.setPlaybackParameters(PlaybackParameters(playbackSpeed))
         current.volume = if (isMuted) 0f else 1f
         current.setMediaSource(mediaSource, resumePosition.coerceAtLeast(Playback.Start))
-        current.playWhenReady = playRequested && hasOutputSurface
         current.prepare()
+        if (shouldPlay) {
+            current.playWhenReady = true
+        }
         watchProgress()
     }
 
