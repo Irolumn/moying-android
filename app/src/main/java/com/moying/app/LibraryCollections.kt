@@ -21,6 +21,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -267,6 +271,39 @@ internal class LibraryCollectionsStore private constructor(context: Context) {
     }
 }
 
+@Composable
+private fun CollectionNameField(value: String, onChange: (String) -> Unit) {
+    val shape = RoundedCornerShape(Theme.Radius.Control)
+    var focused by remember { mutableStateOf(false) }
+    AppText("收藏夹名称", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+    BasicTextField(
+        value = value,
+        onValueChange = { onChange(it.take(LibraryCollectionsLogic.MaxCollectionNameLength)) },
+        singleLine = true,
+        textStyle = Theme.Type.Body.copy(color = Theme.Colors.Text),
+        cursorBrush = SolidColor(Theme.Colors.Accent),
+        modifier = Modifier.fillMaxWidth()
+            .semantics { contentDescription = "收藏夹名称" }
+            .onFocusChanged { focused = it.isFocused },
+        decorationBox = { input ->
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                    .clip(shape)
+                    .background(Theme.Colors.Surface.copy(alpha = .88f))
+                    .border(if (focused) 2.dp else 1.dp,
+                        if (focused) Theme.Colors.Accent else Theme.Colors.Secondary.copy(alpha = .55f), shape)
+                    .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.isEmpty()) {
+                    AppText("输入名称，例如「周末补番」", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                }
+                input()
+            }
+        },
+    )
+}
+
 /** 液态玻璃片库分组弹窗：一键切换「想看 / 在看 / 已看完」并管理自定义收藏夹。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -373,10 +410,8 @@ internal fun LibraryCollectionPickerOverlay(
                             }
                         }
                         SettingsDivider()
-                        AppText("自定义收藏夹", style = Theme.Type.Label, color = Theme.Colors.Secondary)
-                        if (snap.collections.isEmpty()) {
-                            AppText("还没有自定义收藏夹，在下方输入名称即可创建。", style = Theme.Type.Caption, color = Theme.Colors.Muted)
-                        } else {
+                        if (snap.collections.isNotEmpty()) {
+                            AppText("自定义收藏夹", style = Theme.Type.Label, color = Theme.Colors.Secondary)
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
@@ -397,51 +432,27 @@ internal fun LibraryCollectionPickerOverlay(
                                 }
                             }
                         }
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
-                        ) {
-                            val inputShape = RoundedCornerShape(Theme.Radius.Control)
-                            Box(
-                                Modifier.weight(1f)
-                                    .heightIn(min = 44.dp)
-                                    .clip(inputShape)
-                                    .background(Theme.Glass.FieldFill)
-                                    .border(Theme.Space.Hairline, Theme.Colors.Border, inputShape)
-                                    .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                if (newFolderName.isEmpty()) {
-                                    AppText("新建收藏夹（如：周末补番）", style = Theme.Type.Caption, color = Theme.Colors.Muted)
+                        val focusManager = LocalFocusManager.current
+                        CollectionNameField(newFolderName) { newFolderName = it }
+                        ActionButton(
+                            label = "创建并加入",
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                val created = store.createCollection(newFolderName)
+                                if (created != null) {
+                                    if (!repository.isFavorite(target.id)) repository.setFavorite(target, true)
+                                    store.toggleMovieInCollection(created.id, savedId, aliases)
+                                    newFolderName = ""
+                                    focusManager.clearFocus()
+                                    onNotice("已创建并加入「${created.name}」")
+                                } else if (snap.collections.size >= LibraryCollectionsLogic.MaxCustomCollections) {
+                                    onNotice("最多可创建 ${LibraryCollectionsLogic.MaxCustomCollections} 个自定义收藏夹")
+                                } else {
+                                    onNotice("请输入不重复的收藏夹名称")
                                 }
-                                BasicTextField(
-                                    value = newFolderName,
-                                    onValueChange = { newFolderName = it.take(LibraryCollectionsLogic.MaxCollectionNameLength) },
-                                    singleLine = true,
-                                    textStyle = Theme.Type.Body.copy(color = Theme.Colors.Text),
-                                    cursorBrush = SolidColor(Theme.Colors.Accent),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            ActionButton(
-                                label = "创建",
-                                onClick = {
-                                    val created = store.createCollection(newFolderName)
-                                    if (created != null) {
-                                        if (!repository.isFavorite(target.id)) repository.setFavorite(target, true)
-                                        store.toggleMovieInCollection(created.id, savedId, aliases)
-                                        newFolderName = ""
-                                        onNotice("已创建并加入「${created.name}」")
-                                    } else if (snap.collections.size >= LibraryCollectionsLogic.MaxCustomCollections) {
-                                        onNotice("最多可创建 ${LibraryCollectionsLogic.MaxCustomCollections} 个自定义收藏夹")
-                                    } else {
-                                        onNotice("请输入不重复的收藏夹名称")
-                                    }
-                                },
-                                enabled = newFolderName.isNotBlank(),
-                            )
-                        }
+                            },
+                            enabled = newFolderName.isNotBlank(),
+                        )
                     }
                 }
             }
@@ -493,29 +504,9 @@ internal fun CollectionEditorOverlay(
                     style = CatalogGlassStyle.OSHIN_PANEL,
                     surfaceOverlay = { outline -> drawOutline(outline, wash) },
                 ) {
-                    Column(Modifier.padding(Theme.Space.XLarge), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(Theme.Space.XLarge), verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
                         AppText(title, style = Theme.Type.Section)
-                        val inputShape = RoundedCornerShape(Theme.Radius.Control)
-                        Box(
-                            Modifier.fillMaxWidth().heightIn(min = 46.dp)
-                                .clip(inputShape)
-                                .background(Theme.Glass.FieldFill)
-                                .border(Theme.Space.Hairline, Theme.Colors.Border, inputShape)
-                                .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (draft.isEmpty()) {
-                                AppText("输入收藏夹名称（如：经典必看）", style = Theme.Type.Caption, color = Theme.Colors.Muted)
-                            }
-                            BasicTextField(
-                                value = draft,
-                                onValueChange = { draft = it.take(LibraryCollectionsLogic.MaxCollectionNameLength) },
-                                singleLine = true,
-                                textStyle = Theme.Type.Body.copy(color = Theme.Colors.Text),
-                                cursorBrush = SolidColor(Theme.Colors.Accent),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
+                        CollectionNameField(draft) { draft = it }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                             ActionButton("取消", onDismiss, Modifier.weight(1f), primary = false)
                             ActionButton(if (editingCollection != null) "保存" else "创建", {

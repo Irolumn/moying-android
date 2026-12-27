@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -364,9 +363,9 @@ fun SourceImportPanel(
             }
             AppText("网络加速与预缓存策略可在「设置 → 片源」中调节。", style = Theme.Type.Micro, color = Theme.Colors.Muted)
         } else {
-            // Tab 2：导入订阅链接 / 文件 + 直链秒播
+            // CapsulePanelHost 已提供纵向滚动。表单接收无限高度约束，不能再嵌套纵向滚动。
             Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
             ) {
                 if (tvBox != null) {
