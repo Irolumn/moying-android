@@ -1,9 +1,9 @@
 {
-  "versionName": "3.0.1",
-  "versionCode": 181,
-  "apkSize": 19668972,
-  "apkSha256": "a1f26296762aa54fa1b3fbae39dd7daccac627e61d3d9125c73bc441275527b8",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.0.1/moying-3.0.1.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.0.1",
-  "notes": "## 墨映 3.0.1 · 片源导入与收藏夹修复\n\n- 修复打开「片源与导入 → 导入与直链」时闪退的问题。订阅、文件和视频直链表单可在面板内滚动。\n- 修复「片库分组」中收藏夹名称输入框被按钮挤掉的问题。输入框单独占一行，填写后点「创建并加入」即可把当前影片收进新收藏夹。\n- 片库新建和重命名收藏夹也使用相同的名称输入框。保留原有片源、收藏夹及观看记录。"
+  "versionName": "3.0.2",
+  "versionCode": 182,
+  "apkSize": 19669168,
+  "apkSha256": "51b70120329d8be07e18adb154f0a675c63133330e6cd2e9452e02e2ea555190",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.0.2/moying-3.0.2.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.0.2",
+  "notes": "## 墨映 3.0.2 · 全屏纯黑边\n\n- 全屏播放时，视频外的区域保留纯黑底色。起播、切集时的封面和调暗遮罩只覆盖视频区域。\n- 全屏使用「暗夜柔光」时改用纯黑遮罩，避免给黑色区域叠加暖色。保留原有画面比例和亮度手势。"
 }
