@@ -1,9 +1,9 @@
 {
-  "versionName": "3.0.0",
-  "versionCode": 180,
-  "apkSize": 19668256,
-  "apkSha256": "5ad840ffc8b1981ec82f72931d7b530ae17dbcfa0f9d64b974aed6593dc36b22",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.0.0/moying-3.0.0.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.0.0",
-  "notes": "## 墨映 3.0.0 · 主题试映与散场票根\n\n- 在「设置 → 外观 → 主题套装」用自己的片库预览暗场、场刊和票根。三款主题分别记住深浅模式，原来的 13 款都在「经典主题」。\n- 暗场按海报调整配色，首页轮播支持直接播放与续看。场刊使用衬线标题、朱印收藏与纸张底色。票根使用打孔边、票号和薄荷绿存根。\n- 电影或可识别的末集播完后，自动收下一张票根。给它盖上「意犹未尽」「值得重看」或「画面绝美」。同一作品跨源重看不重复出票。\n- 在「片库 → 历史 → 散场票根」查看、改章、删除票根或关闭自动收票。票根保存在本机并随应用备份导出。删除观看历史不会删除票根。\n- 全新安装默认暗场。覆盖升级保留旧主题、收藏、播放进度和原有底栏。原来关闭了「影院首页」的用户可以在外观中重新开启轮播。\n- 播放画面左侧、中间和右侧双击均为暂停或继续，移除了两侧快退、快进及其秒数设置。单击显隐控制栏，横滑或拖动进度条仍可调整进度。"
+  "versionName": "3.0.1",
+  "versionCode": 181,
+  "apkSize": 19668972,
+  "apkSha256": "a1f26296762aa54fa1b3fbae39dd7daccac627e61d3d9125c73bc441275527b8",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.0.1/moying-3.0.1.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.0.1",
+  "notes": "## 墨映 3.0.1 · 片源导入与收藏夹修复\n\n- 修复打开「片源与导入 → 导入与直链」时闪退的问题。订阅、文件和视频直链表单可在面板内滚动。\n- 修复「片库分组」中收藏夹名称输入框被按钮挤掉的问题。输入框单独占一行，填写后点「创建并加入」即可把当前影片收进新收藏夹。\n- 片库新建和重命名收藏夹也使用相同的名称输入框。保留原有片源、收藏夹及观看记录。"
 }
