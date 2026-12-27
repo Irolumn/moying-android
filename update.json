@@ -1,9 +1,9 @@
 {
-    "versionName":  "3.0.3",
-    "versionCode":  183,
-    "apkSize":  19689964,
-    "apkSha256":  "4f89ca7844ba345b08b41d60e3903461421958bda7744f25ca118f1784872234",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.0.3/moying-3.0.3.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.0.3",
-    "notes":  "## 墨映 3.0.3 · 自动连播修复与豆瓣内置浏览器\n\n- 修复自动连播切至下一集时默认停在暂停态的问题：移除播放页顶层 `key(playbackKey)` 导致的 Compose 槽位错位，避免切集瞬间误触发页面不可见回调与 `SurfaceView` / `ExoPlayer` 重建；同时修复由此引发的播放满 3 分钟后被空闲回收定时器误暂停的问题。\n- 新增播放页下部区域内置简洁浏览器：在竖屏下方详情/选集区（或平板右侧栏）手指往左滑（或轻点「豆瓣 ›」胶囊）即可打开内置浏览器，不中断上方视频播放。\n- 滑入浏览器时自动按片名与年份匹配打开该影片的豆瓣评分官网，持久化 Cookie 支持站内登录豆瓣账号并拦截强制跳外部 App 链接；焦点在浏览器中时支持系统返回键逐级后退网页，并可通过顶栏简洁搜索栏随时切换豆瓣/必应/百度或一键快捷词搜索影片细节。"
+  "versionName": "3.0.4",
+  "versionCode": 184,
+  "apkSize": 19711112,
+  "apkSha256": "96072f471ec044dd97de493a0a24cd7854a29a770c3d5d0655d44ef75a7e3793",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.0.4/moying-3.0.4.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.0.4",
+  "notes": "## 墨映 3.0.4 · 边看边查\n\n- 播放页新增「详情 · 选集」和「影片资料」两个页签。向左滑看海报、评分和剧情简介，向右滑回选集。浏览时播放控制收成一行，点书本图标可展开阅读。\n- 「本片短评」和「豆瓣原页」直达对应条目。按片名、别名和年份匹配，同名或未匹配时可以自己选片，选定后按影片记住。\n- 搜索改为独立面板，可带入片名和当前集数，选好关键词再搜索，也可以直接打开网址。\n- 切换选集、资料或进出全屏时保留当前网页。搜索记录、网页历史和网页收藏按影片分开保存在本机，支持接着读和单独清空历史。"
 }
