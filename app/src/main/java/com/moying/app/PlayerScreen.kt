@@ -1848,11 +1848,15 @@ fun PlayerScreen(
                     }
                     VideoScaleMode.STRETCH -> maxWidth to maxHeight
                 }
+            val videoBounds = Modifier.size(videoWidth, videoHeight).align(Alignment.Center)
+            // 全屏时封面和调暗层只覆盖视频，四周保留舞台的纯黑底色。
+            val mediaOverlay = if (fullscreen) videoBounds.clipToBounds() else Modifier.matchParentSize()
             if (surfaceVisible && (active || playbackSession.selection?.movieId == movie.id)) {
-                movableVideoSurface(Modifier.size(videoWidth, videoHeight).align(Alignment.Center), backdrop)
+                movableVideoSurface(videoBounds, backdrop)
             }
             if (nightDimAlpha > 0.01f) {
-                Box(Modifier.matchParentSize().background(Color(0xFF0A0602).copy(alpha = nightDimAlpha)))
+                val dimColor = if (fullscreen) Color.Black else Color(0xFF0A0602)
+                Box(mediaOverlay.background(dimColor.copy(alpha = nightDimAlpha)))
             }
             // 海报飞入前目标区域保持黑底，避免出现两张海报重叠；落地瞬间无缝切换为舞台海报并维持至视频首帧渲染完成。
             if (heroOpeningActive) {
@@ -1860,7 +1864,7 @@ fun PlayerScreen(
             }
             androidx.compose.animation.AnimatedVisibility(
                 visible = stageCoverVisible,
-                modifier = Modifier.matchParentSize(),
+                modifier = mediaOverlay,
                 enter = EnterTransition.None,
                 exit = fadeOut(if (reducedMotion) snap() else tween(durationMillis = 280)),
             ) {
