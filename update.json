@@ -1,9 +1,9 @@
 {
-  "versionName": "2.8.0",
-  "versionCode": 179,
-  "apkSize": 19649364,
-  "apkSha256": "ec07ec9d92d217eac0467fbbeb2a229986b3e27bee219e5628d4bbcde5021f51",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v2.8.0/moying-2.8.0.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v2.8.0",
-  "notes": "## 墨映 2.8.0 · 统一片库\n\n- 同一作品在多个片源只显示一条收藏和一条观看历史。换源后能看到已收藏状态，收藏夹、首页续播、搜索和桌面小组件同步更新。\n- 按实际集号匹配进度，支持倒序剧集和不同线路。播放过的每一集都能单独续看。不会因为列表顺序不同就把第 3 集当作第 2 集。\n- 覆盖安装后在本机建立索引，保留原有片源记录、收藏、分集进度和离线文件。兼容旧版备份，无需重新导入。\n- 不同年份、季度和剪辑版分开保留。信息不足或目标集无法唯一确认时，不自动套用其他片源的播放时间。\n\n[查看匹配规则和备份说明](https://github.com/Irolumn/moying-android/blob/v2.8.0/docs/unified-library.md)"
+  "versionName": "3.0.0",
+  "versionCode": 180,
+  "apkSize": 19668256,
+  "apkSha256": "5ad840ffc8b1981ec82f72931d7b530ae17dbcfa0f9d64b974aed6593dc36b22",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.0.0/moying-3.0.0.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.0.0",
+  "notes": "## 墨映 3.0.0 · 主题试映与散场票根\n\n- 在「设置 → 外观 → 主题套装」用自己的片库预览暗场、场刊和票根。三款主题分别记住深浅模式，原来的 13 款都在「经典主题」。\n- 暗场按海报调整配色，首页轮播支持直接播放与续看。场刊使用衬线标题、朱印收藏与纸张底色。票根使用打孔边、票号和薄荷绿存根。\n- 电影或可识别的末集播完后，自动收下一张票根。给它盖上「意犹未尽」「值得重看」或「画面绝美」。同一作品跨源重看不重复出票。\n- 在「片库 → 历史 → 散场票根」查看、改章、删除票根或关闭自动收票。票根保存在本机并随应用备份导出。删除观看历史不会删除票根。\n- 全新安装默认暗场。覆盖升级保留旧主题、收藏、播放进度和原有底栏。原来关闭了「影院首页」的用户可以在外观中重新开启轮播。\n- 播放画面左侧、中间和右侧双击均为暂停或继续，移除了两侧快退、快进及其秒数设置。单击显隐控制栏，横滑或拖动进度条仍可调整进度。"
 }
