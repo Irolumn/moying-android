@@ -78,7 +78,6 @@ internal fun PlayerDetailSection(
     bookmarkCount: Int = 0,
     onOpenBookmarks: (() -> Unit)? = null,
     onSearchPerson: ((String) -> Unit)? = null,
-    onOpenBrowser: (() -> Unit)? = null,
 ) {
     var episodesExpanded by rememberSaveable(movie.id, route.id) { mutableStateOf(false) }
     val directors = remember(movie.director) { parseCreditNames(movie.director, limit = 4) }
@@ -191,31 +190,7 @@ internal fun PlayerDetailSection(
                                         }
                                     }
                                 }
-                                if (onOpenBrowser != null) {
-                                    val doubanChipShape = RoundedCornerShape(Theme.Radius.Pill)
-                                    Row(
-                                        Modifier.heightIn(min = 30.dp)
-                                            .clip(doubanChipShape)
-                                            .background(Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.34f else 0.56f))
-                                            .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.45f), doubanChipShape)
-                                            .hapticClickable(onClick = onOpenBrowser)
-                                            .semantics {
-                                                role = Role.Button
-                                                contentDescription = "左滑或点按打开豆瓣评分内置浏览器"
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        AppText(
-                                            text = "豆瓣",
-                                            style = Theme.Type.Micro,
-                                            color = Theme.Colors.Accent,
-                                            maxLines = 1,
-                                        )
-                                        AppIcon(Theme.IconPaths.Chevron, Modifier.size(11.dp), tint = Theme.Colors.Accent)
-                                    }
-                                }
+
                             }
                         }
 

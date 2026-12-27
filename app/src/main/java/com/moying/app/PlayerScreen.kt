@@ -1368,6 +1368,7 @@ fun PlayerScreen(
         controller.engineBadge
     }
 
+    val filmReader = rememberFilmReader(displayMovie)
     // 画中画小窗模式：只保留纯视频画布，不渲染任何浮层、状态栏或详情列表。
     if (pipMode) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Theme.Colors.Black).clipToBounds()) {
@@ -1789,10 +1790,59 @@ fun PlayerScreen(
     val playerDensity = LocalDensity.current
     var portraitControlsBottomDp by remember { mutableStateOf(360.dp) }
     var portraitStageBottomPx by remember { mutableFloatStateOf(0f) }
-    val sliderAnimateFlow = controller.isPlaying && !controller.isBuffering
     val nextPreloadedEpisodeNumber = nextEpisode?.number?.takeIf {
         controller.nextPreloadReady || controller.nextBufferedDuration > Playback.Start || controller.nextBufferedBytes > Playback.Start
     }
+    val readingOverlay = !fullscreen && filmReader.coverPlayer
+    val details: @Composable (Modifier) -> Unit = { detailsModifier ->
+        PlayerLowerPaneHost(
+            state = filmReader,
+            episodeNumber = if (episodes.size > 1 || displayMovie.episodeCount > 1) currentEpisode?.publishedIndex() ?: episode else null,
+            movie = displayMovie,
+            active = active,
+            hasOpenOverlay = locked || panel != null || showSpeed,
+            splitLayout = splitLayout && !readingOverlay,
+            bottomPadding = bottomPadding,
+            modifier = detailsModifier,
+        ) {
+            PlayerDetailSection(
+                movie = displayMovie,
+                route = route,
+                nextBufferLabel = nextBufferLabel,
+                episodes = episodes,
+                visibleEpisodes = visibleEpisodes,
+                episodeRanges = episodeRanges,
+                selectedRangeIndex = selectedRangeIndex,
+                currentEpisodeNumber = episode,
+                reverseEpisodes = reverseEpisodes,
+                downloadMode = downloadMode,
+                cacheNotice = cacheNotice,
+                isFavorite = isFavorite,
+                splitLayout = splitLayout,
+                bottomPadding = bottomPadding,
+                recordFor = ::recordFor,
+                progressFor = ::progressFor,
+                onToggleFavorite = onToggleFavorite,
+                onManageCollections = onManageCollections,
+                onOpenRoutes = { togglePanel("换源") },
+                onToggleReverseEpisodes = { reverseEpisodes = !reverseEpisodes },
+                onToggleDownloadMode = { downloadMode = !downloadMode },
+                onCacheAll = { cacheEpisodes(it) },
+                onSelectRange = { selectedRangeIndex = it },
+                onSelectEpisode = ::selectEpisode,
+                onToggleEpisodeDownload = ::toggleEpisodeDownload,
+                orderedEpisodes = orderedEpisodes,
+                nextPreloadedEpisodeNumber = nextPreloadedEpisodeNumber,
+                castActive = castDevice != null,
+                onOpenCast = openCast,
+                bookmarkCount = movieBookmarks.size,
+                onOpenBookmarks = { togglePanel(MomentBookmarkPanel) },
+                onSearchPerson = onSearchPerson,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+    val sliderAnimateFlow = controller.isPlaying && !controller.isBuffering
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()
         .background(if (fullscreen) Theme.Colors.Black else Theme.Colors.Transparent)
@@ -2345,53 +2395,6 @@ fun PlayerScreen(
                 )
             }
         }
-        val details: @Composable (Modifier) -> Unit = { detailsModifier ->
-            PlayerLowerPaneHost(
-                movie = displayMovie,
-                active = active,
-                hasOpenOverlay = locked || panel != null || showSpeed,
-                splitLayout = splitLayout,
-                bottomPadding = bottomPadding,
-                modifier = detailsModifier,
-            ) { onOpenBrowser ->
-                PlayerDetailSection(
-                    movie = displayMovie,
-                    route = route,
-                    nextBufferLabel = nextBufferLabel,
-                    episodes = episodes,
-                    visibleEpisodes = visibleEpisodes,
-                    episodeRanges = episodeRanges,
-                    selectedRangeIndex = selectedRangeIndex,
-                    currentEpisodeNumber = episode,
-                    reverseEpisodes = reverseEpisodes,
-                    downloadMode = downloadMode,
-                    cacheNotice = cacheNotice,
-                    isFavorite = isFavorite,
-                    splitLayout = splitLayout,
-                    bottomPadding = bottomPadding,
-                    recordFor = ::recordFor,
-                    progressFor = ::progressFor,
-                    onToggleFavorite = onToggleFavorite,
-                    onManageCollections = onManageCollections,
-                    onOpenRoutes = { togglePanel("换源") },
-                    onToggleReverseEpisodes = { reverseEpisodes = !reverseEpisodes },
-                    onToggleDownloadMode = { downloadMode = !downloadMode },
-                    onCacheAll = { cacheEpisodes(it) },
-                    onSelectRange = { selectedRangeIndex = it },
-                    onSelectEpisode = ::selectEpisode,
-                    onToggleEpisodeDownload = ::toggleEpisodeDownload,
-                    orderedEpisodes = orderedEpisodes,
-                    nextPreloadedEpisodeNumber = nextPreloadedEpisodeNumber,
-                    castActive = castDevice != null,
-                    onOpenCast = openCast,
-                    bookmarkCount = movieBookmarks.size,
-                    onOpenBookmarks = { togglePanel(MomentBookmarkPanel) },
-                    onSearchPerson = onSearchPerson,
-                    onOpenBrowser = onOpenBrowser,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
         if (splitLayout) {
             // 平板横屏分栏播放舞台：左侧圆角影院舞台 + 等宽控制栏，右侧完整高度详情与多列选集。
             Row(
@@ -2429,7 +2432,7 @@ fun PlayerScreen(
                         }
                     }
                 }
-                details(Modifier.weight(Theme.Layout.PlayerSplitSideWeight).fillMaxHeight())
+                if (!readingOverlay) details(Modifier.weight(Theme.Layout.PlayerSplitSideWeight).fillMaxHeight())
             }
         } else {
             val portraitStageModifier = when {
@@ -2447,12 +2450,26 @@ fun PlayerScreen(
                         if (bottomDp > 0.dp) portraitControlsBottomDp = bottomDp
                     },
                 ) {
-                    controlsBar()
+                    if (filmReader.browsing && !filmReader.expandedControls) {
+                        FilmCompactControls(
+                            position = position, duration = knownDuration, playing = controller.playbackRequested,
+                            onPlayPause = { if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry() },
+                            onSeek = ::seekTo, onExpand = { filmReader.expandedControls = true }, onFullscreen = onFullscreen,
+                        )
+                    } else controlsBar()
                 }
             }
-            if (!fullscreen) {
+            if (!fullscreen && !readingOverlay) {
                 details(Modifier.fillMaxWidth().weight(Theme.Size.Weight))
             }
+        }
+    }
+    // 阅读时覆盖播放器，保留同一视频画布和会话，收起时无需重新解码。
+    if (readingOverlay) {
+        Box(Modifier.matchParentSize().background(Theme.Colors.Background.copy(alpha = 1f))
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+            .padding(top = topInset)) {
+            details(Modifier.fillMaxSize())
         }
     }
     if (portraitBelowVideoDrawer) {
