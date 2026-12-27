@@ -1,9 +1,9 @@
 {
-  "versionName": "3.0.2",
-  "versionCode": 182,
-  "apkSize": 19669168,
-  "apkSha256": "51b70120329d8be07e18adb154f0a675c63133330e6cd2e9452e02e2ea555190",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.0.2/moying-3.0.2.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.0.2",
-  "notes": "## 墨映 3.0.2 · 全屏纯黑边\n\n- 全屏播放时，视频外的区域保留纯黑底色。起播、切集时的封面和调暗遮罩只覆盖视频区域。\n- 全屏使用「暗夜柔光」时改用纯黑遮罩，避免给黑色区域叠加暖色。保留原有画面比例和亮度手势。"
+    "versionName":  "3.0.3",
+    "versionCode":  183,
+    "apkSize":  19689964,
+    "apkSha256":  "4f89ca7844ba345b08b41d60e3903461421958bda7744f25ca118f1784872234",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.0.3/moying-3.0.3.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.0.3",
+    "notes":  "## 墨映 3.0.3 · 自动连播修复与豆瓣内置浏览器\n\n- 修复自动连播切至下一集时默认停在暂停态的问题：移除播放页顶层 `key(playbackKey)` 导致的 Compose 槽位错位，避免切集瞬间误触发页面不可见回调与 `SurfaceView` / `ExoPlayer` 重建；同时修复由此引发的播放满 3 分钟后被空闲回收定时器误暂停的问题。\n- 新增播放页下部区域内置简洁浏览器：在竖屏下方详情/选集区（或平板右侧栏）手指往左滑（或轻点「豆瓣 ›」胶囊）即可打开内置浏览器，不中断上方视频播放。\n- 滑入浏览器时自动按片名与年份匹配打开该影片的豆瓣评分官网，持久化 Cookie 支持站内登录豆瓣账号并拦截强制跳外部 App 链接；焦点在浏览器中时支持系统返回键逐级后退网页，并可通过顶栏简洁搜索栏随时切换豆瓣/必应/百度或一键快捷词搜索影片细节。"
 }
