@@ -274,6 +274,7 @@ fun PlayerScreen(
     val introReference = nextIntroReference
         ?: episodes.getOrNull(currentIndex - 1)?.takeIf { it.url.isNotBlank() && it.url != currentUrl }
     val playbackKey = ContentCacheKey.root(movie.id, routeId, episode)
+    val latestPlaybackKey by rememberUpdatedState(playbackKey)
     var autoSwitchingSource by remember(playbackKey) { mutableStateOf(false) }
     var autoSwitchCancelToken by remember(playbackKey) { mutableIntStateOf(0) }
     var capturingMoment by remember(playbackKey) { mutableStateOf(false) }
@@ -283,20 +284,27 @@ fun PlayerScreen(
     var secondarySubtitle by remember(playbackKey) { mutableStateOf<SubtitleTrack?>(null) }
     var subtitleNotice by remember(playbackKey) { mutableStateOf<String?>(null) }
     var subtitleStyle by remember(context) { mutableStateOf(SubtitleStylePreferences.read(context)) }
-    val attachmentScope = key(playbackKey) { rememberCoroutineScope() }
     var pendingAttachment by remember(playbackKey) { mutableStateOf<String?>(null) }
     var primaryImport by remember(playbackKey) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var secondaryImport by remember(playbackKey) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    DisposableEffect(playbackKey) {
+        onDispose {
+            primaryImport?.cancel()
+            secondaryImport?.cancel()
+        }
+    }
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (pendingAttachment != "primary") return@rememberLauncherForActivityResult
         pendingAttachment = null
         if (uri != null) {
+            val targetKey = latestPlaybackKey
             primaryImport?.cancel()
-            primaryImport = attachmentScope.launch {
+            primaryImport = scope.launch {
                 val loaded = runCatching {
                     withContext(Dispatchers.IO) { SubtitleParser.loadFromUri(context, uri) }
                 }
                 ensureActive()
+                if (latestPlaybackKey != targetKey) return@launch
                 loaded.onSuccess { track ->
                     externalSubtitle = track
                     subtitleNotice = null
@@ -311,12 +319,14 @@ fun PlayerScreen(
         if (pendingAttachment != "secondary") return@rememberLauncherForActivityResult
         pendingAttachment = null
         if (uri != null) {
+            val targetKey = latestPlaybackKey
             secondaryImport?.cancel()
-            secondaryImport = attachmentScope.launch {
+            secondaryImport = scope.launch {
                 val loaded = runCatching {
                     withContext(Dispatchers.IO) { SubtitleParser.loadFromUri(context, uri) }
                 }
                 ensureActive()
+                if (latestPlaybackKey != targetKey) return@launch
                 loaded.onSuccess { track ->
                     secondarySubtitle = track
                     subtitleNotice = null
@@ -331,8 +341,10 @@ fun PlayerScreen(
     var danmakuTrack by remember(playbackKey) { mutableStateOf<DanmakuTrack?>(null) }
     var danmakuAutoRelayActive by rememberSaveable(movie.id) { mutableStateOf(false) }
     var danmakuRelayKeyword by rememberSaveable(movie.id) { mutableStateOf("") }
-    val danmakuScope = key(playbackKey) { rememberCoroutineScope() }
-    val danmakuLookup = remember(playbackKey) { DanmakuLookup(danmakuScope) }
+    val danmakuLookup = remember(playbackKey) { DanmakuLookup(scope) }
+    DisposableEffect(danmakuLookup) {
+        onDispose { danmakuLookup.reset() }
+    }
     fun showDanmaku(track: DanmakuTrack) {
         danmakuTrack = track
         danmakuAutoRelayActive = !movie.id.isDeviceMovieId()
@@ -470,7 +482,6 @@ fun PlayerScreen(
     val canSkipIntro = if (introRule.endMillis > 0L) introRule.canSkip(position, knownDuration)
         else detectedIntro?.canSkip(position, knownDuration) == true
     val showIntroSkip = active && !pipMode && !locked && currentMediaReady && canSkipIntro
-    val latestPlaybackKey by rememberUpdatedState(playbackKey)
     val playbackControlsVisible = active && !pipMode && !locked && (controlsVisible || panel != null)
     val activeNow = rememberUpdatedState(active)
     val autoPlayNextEnabled = appearance?.autoPlayNext ?: true
@@ -2335,41 +2346,51 @@ fun PlayerScreen(
             }
         }
         val details: @Composable (Modifier) -> Unit = { detailsModifier ->
-            PlayerDetailSection(
+            PlayerLowerPaneHost(
                 movie = displayMovie,
-                route = route,
-                nextBufferLabel = nextBufferLabel,
-                episodes = episodes,
-                visibleEpisodes = visibleEpisodes,
-                episodeRanges = episodeRanges,
-                selectedRangeIndex = selectedRangeIndex,
-                currentEpisodeNumber = episode,
-                reverseEpisodes = reverseEpisodes,
-                downloadMode = downloadMode,
-                cacheNotice = cacheNotice,
-                isFavorite = isFavorite,
+                active = active,
+                hasOpenOverlay = locked || panel != null || showSpeed,
                 splitLayout = splitLayout,
                 bottomPadding = bottomPadding,
-                recordFor = ::recordFor,
-                progressFor = ::progressFor,
-                onToggleFavorite = onToggleFavorite,
-                onManageCollections = onManageCollections,
-                onOpenRoutes = { togglePanel("换源") },
-                onToggleReverseEpisodes = { reverseEpisodes = !reverseEpisodes },
-                onToggleDownloadMode = { downloadMode = !downloadMode },
-                onCacheAll = { cacheEpisodes(it) },
-                onSelectRange = { selectedRangeIndex = it },
-                onSelectEpisode = ::selectEpisode,
-                onToggleEpisodeDownload = ::toggleEpisodeDownload,
-                orderedEpisodes = orderedEpisodes,
-                nextPreloadedEpisodeNumber = nextPreloadedEpisodeNumber,
-                castActive = castDevice != null,
-                onOpenCast = openCast,
-                bookmarkCount = movieBookmarks.size,
-                onOpenBookmarks = { togglePanel(MomentBookmarkPanel) },
-                onSearchPerson = onSearchPerson,
                 modifier = detailsModifier,
-            )
+            ) { onOpenBrowser ->
+                PlayerDetailSection(
+                    movie = displayMovie,
+                    route = route,
+                    nextBufferLabel = nextBufferLabel,
+                    episodes = episodes,
+                    visibleEpisodes = visibleEpisodes,
+                    episodeRanges = episodeRanges,
+                    selectedRangeIndex = selectedRangeIndex,
+                    currentEpisodeNumber = episode,
+                    reverseEpisodes = reverseEpisodes,
+                    downloadMode = downloadMode,
+                    cacheNotice = cacheNotice,
+                    isFavorite = isFavorite,
+                    splitLayout = splitLayout,
+                    bottomPadding = bottomPadding,
+                    recordFor = ::recordFor,
+                    progressFor = ::progressFor,
+                    onToggleFavorite = onToggleFavorite,
+                    onManageCollections = onManageCollections,
+                    onOpenRoutes = { togglePanel("换源") },
+                    onToggleReverseEpisodes = { reverseEpisodes = !reverseEpisodes },
+                    onToggleDownloadMode = { downloadMode = !downloadMode },
+                    onCacheAll = { cacheEpisodes(it) },
+                    onSelectRange = { selectedRangeIndex = it },
+                    onSelectEpisode = ::selectEpisode,
+                    onToggleEpisodeDownload = ::toggleEpisodeDownload,
+                    orderedEpisodes = orderedEpisodes,
+                    nextPreloadedEpisodeNumber = nextPreloadedEpisodeNumber,
+                    castActive = castDevice != null,
+                    onOpenCast = openCast,
+                    bookmarkCount = movieBookmarks.size,
+                    onOpenBookmarks = { togglePanel(MomentBookmarkPanel) },
+                    onSearchPerson = onSearchPerson,
+                    onOpenBrowser = onOpenBrowser,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         if (splitLayout) {
             // 平板横屏分栏播放舞台：左侧圆角影院舞台 + 等宽控制栏，右侧完整高度详情与多列选集。

@@ -175,4 +175,16 @@ class PlaybackRecoveryTest {
             ),
         )
     }
+
+    @Test fun playerScreenAvoidsMidFunctionKeyAssignmentsThatDesyncComposeSlots() {
+        val playerScreenFile = listOf(
+            java.io.File("src/main/java/com/moying/app/PlayerScreen.kt"),
+            java.io.File("app/src/main/java/com/moying/app/PlayerScreen.kt"),
+        ).firstOrNull { it.isFile } ?: return
+        val source = playerScreenFile.readText()
+        assertFalse(
+            "PlayerScreen must not assign val/var from top-level key(...) blocks before remember/DisposableEffect slots",
+            Regex("""=\s*key\s*\(""").containsMatchIn(source),
+        )
+    }
 }

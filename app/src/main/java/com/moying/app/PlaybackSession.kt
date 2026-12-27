@@ -96,10 +96,10 @@ class PlaybackSession private constructor(context: Context) {
     }
     private var preloadBlockedUntil = 0L
     private val releaseNext = Runnable {
-        if (!active) controller.trimRetainedResources(false)
+        if (!active && !controller.playbackRequested) controller.trimRetainedResources(false)
     }
     private val releaseCurrent = Runnable {
-        if (!active) controller.trimRetainedResources(true)
+        if (!active && !controller.playbackRequested) controller.trimRetainedResources(true)
     }
 
     /** 输入：宿主身份和前后台状态；输出：离开时暂停，短返仅恢复先前的播放意愿。 */

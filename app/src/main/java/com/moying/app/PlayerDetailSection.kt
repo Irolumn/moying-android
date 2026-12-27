@@ -78,6 +78,7 @@ internal fun PlayerDetailSection(
     bookmarkCount: Int = 0,
     onOpenBookmarks: (() -> Unit)? = null,
     onSearchPerson: ((String) -> Unit)? = null,
+    onOpenBrowser: (() -> Unit)? = null,
 ) {
     var episodesExpanded by rememberSaveable(movie.id, route.id) { mutableStateOf(false) }
     val directors = remember(movie.director) { parseCreditNames(movie.director, limit = 4) }
@@ -136,51 +137,83 @@ internal fun PlayerDetailSection(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                             ) {
-                                val routeChipShape = RoundedCornerShape(Theme.Radius.Pill)
                                 Row(
-                                    Modifier.heightIn(min = 30.dp)
-                                        .clip(routeChipShape)
-                                        .background(Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.34f else 0.56f))
-                                        .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.45f), routeChipShape)
-                                        .then(if (movie.id.isDeviceMovieId()) Modifier else {
-                                            Modifier.hapticClickable(onClick = onOpenRoutes).semantics {
-                                                role = Role.Button
-                                                contentDescription = "当前线路 ${route.name}，点按切换线路或换源"
-                                            }
-                                        })
-                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    Modifier.weight(1f),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                                 ) {
-                                    AppText(
-                                        text = route.name.ifBlank { "默认线路" },
-                                        style = Theme.Type.Micro,
-                                        color = Theme.Colors.Text,
-                                        maxLines = 1,
-                                    )
-                                    if (!movie.id.isDeviceMovieId()) {
-                                        AppIcon(Theme.IconPaths.Chevron, Modifier.size(11.dp), tint = Theme.Colors.Muted)
-                                    }
-                                }
-                                val meaningfulBuffer = nextBufferLabel?.takeIf {
-                                    it.startsWith("下一集已缓冲") || it.startsWith("下一集已缓存")
-                                }
-                                if (meaningfulBuffer != null) {
+                                    val routeChipShape = RoundedCornerShape(Theme.Radius.Pill)
                                     Row(
+                                        Modifier.heightIn(min = 30.dp)
+                                            .clip(routeChipShape)
+                                            .background(Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.34f else 0.56f))
+                                            .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.45f), routeChipShape)
+                                            .then(if (movie.id.isDeviceMovieId()) Modifier else {
+                                                Modifier.hapticClickable(onClick = onOpenRoutes).semantics {
+                                                    role = Role.Button
+                                                    contentDescription = "当前线路 ${route.name}，点按切换线路或换源"
+                                                }
+                                            })
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
-                                        Box(
-                                            Modifier.size(6.dp)
-                                                .clip(RoundedCornerShape(Theme.Radius.Pill))
-                                                .background(Theme.Colors.Success),
-                                        )
                                         AppText(
-                                            meaningfulBuffer,
+                                            text = route.name.ifBlank { "默认线路" },
                                             style = Theme.Type.Micro,
-                                            color = Theme.Colors.Success,
+                                            color = Theme.Colors.Text,
                                             maxLines = 1,
                                         )
+                                        if (!movie.id.isDeviceMovieId()) {
+                                            AppIcon(Theme.IconPaths.Chevron, Modifier.size(11.dp), tint = Theme.Colors.Muted)
+                                        }
+                                    }
+                                    val meaningfulBuffer = nextBufferLabel?.takeIf {
+                                        it.startsWith("下一集已缓冲") || it.startsWith("下一集已缓存")
+                                    }
+                                    if (meaningfulBuffer != null) {
+                                        Row(
+                                            Modifier.weight(1f, fill = false),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Box(
+                                                Modifier.size(6.dp)
+                                                    .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                                    .background(Theme.Colors.Success),
+                                            )
+                                            AppText(
+                                                meaningfulBuffer,
+                                                style = Theme.Type.Micro,
+                                                color = Theme.Colors.Success,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (onOpenBrowser != null) {
+                                    val doubanChipShape = RoundedCornerShape(Theme.Radius.Pill)
+                                    Row(
+                                        Modifier.heightIn(min = 30.dp)
+                                            .clip(doubanChipShape)
+                                            .background(Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.34f else 0.56f))
+                                            .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.45f), doubanChipShape)
+                                            .hapticClickable(onClick = onOpenBrowser)
+                                            .semantics {
+                                                role = Role.Button
+                                                contentDescription = "左滑或点按打开豆瓣评分内置浏览器"
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        AppText(
+                                            text = "豆瓣",
+                                            style = Theme.Type.Micro,
+                                            color = Theme.Colors.Accent,
+                                            maxLines = 1,
+                                        )
+                                        AppIcon(Theme.IconPaths.Chevron, Modifier.size(11.dp), tint = Theme.Colors.Accent)
                                     }
                                 }
                             }

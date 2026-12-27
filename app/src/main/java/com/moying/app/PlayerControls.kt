@@ -339,19 +339,21 @@ internal fun PlaybackControls(
             if (fullscreenTwoRow) onMoreSettings?.let { PlayerChip("更多", it) }
         }
         Column(Modifier.fillMaxWidth()) {
-            key(playbackKey) {
-                SeekBar(
-                    position, knownDuration, onSeek,
-                    onPreview = onSeekPreview,
-                    modifier = Modifier.height(Theme.Size.PlayerSeekHeight),
-                    bufferedPosition = bufferedPosition,
-                    trackOffset = Theme.Size.PlayerSeekLowerOffset,
-                    detentFractions = detentFractions,
-                    markerFractions = markerFractions,
-                    animateFlow = animateFlow,
-                    trackMarkers = trackMarkers,
-                    onPrecisionChange = onScrubPrecisionChange,
-                )
+            Box(Modifier.fillMaxWidth()) {
+                key(playbackKey) {
+                    SeekBar(
+                        position, knownDuration, onSeek,
+                        onPreview = onSeekPreview,
+                        modifier = Modifier.height(Theme.Size.PlayerSeekHeight),
+                        bufferedPosition = bufferedPosition,
+                        trackOffset = Theme.Size.PlayerSeekLowerOffset,
+                        detentFractions = detentFractions,
+                        markerFractions = markerFractions,
+                        animateFlow = animateFlow,
+                        trackMarkers = trackMarkers,
+                        onPrecisionChange = onScrubPrecisionChange,
+                    )
+                }
             }
             Row(Modifier.fillMaxWidth().height(Theme.Size.PlayerControlsRow), verticalAlignment = Alignment.CenterVertically) {
                 Box(
