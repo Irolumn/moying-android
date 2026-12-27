@@ -874,64 +874,6 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
     }
 }
 
-/** 左右双击快退/快进侧边叠加涟漪（显示实际累计时长和落点）。 */
-@Composable
-internal fun BoxScope.DoubleTapSeekRippleOverlay(
-    visible: Boolean,
-    isForward: Boolean,
-    accumulatedMillis: Long,
-    targetMillis: Long,
-    reducedMotion: Boolean,
-) {
-    AnimatedVisibility(
-        visible = visible && accumulatedMillis > 0,
-        modifier = Modifier.align(if (isForward) Alignment.CenterEnd else Alignment.CenterStart)
-            .fillMaxHeight()
-            .fillMaxWidth(0.36f),
-        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
-            scaleIn(initialScale = 0.86f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
-    ) {
-        val curveShape = if (isForward) {
-            RoundedCornerShape(topStart = 120.dp, bottomStart = 120.dp)
-        } else {
-            RoundedCornerShape(topEnd = 120.dp, bottomEnd = 120.dp)
-        }
-        Box(
-            Modifier.fillMaxSize()
-                .clip(curveShape)
-                .background(
-                    Brush.horizontalGradient(
-                        if (isForward) listOf(Color.Transparent, Color.White.copy(alpha = 0.16f))
-                        else listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
-                    ),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                Modifier.background(VideoOverlayTokens.DrawerScrim, RoundedCornerShape(20.dp))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                val label = PlayerSeekPolicy.durationLabel(accumulatedMillis)
-                AppText(
-                    if (isForward) "+$label" else "−$label",
-                    style = Theme.Type.Title,
-                    color = Theme.Colors.OnMedia,
-                    maxLines = 1,
-                )
-                AppText(
-                    formatTime(targetMillis),
-                    style = Theme.Type.Micro,
-                    color = Theme.Colors.MediaSecondary,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
 /** DLNA 投屏专属影院遥控舞台：投屏生效时优雅接管视频画布，提供电视播放/暂停、±15s、遥控面板与退出投屏。 */
 @Composable
 internal fun BoxScope.PlayerCastRemoteStage(

@@ -39,7 +39,6 @@ private object GestureTuning {
     const val SeekWindowMillis = 120_000L
     const val FullRange = 1f
     const val HalfWidth = .5f
-    const val SideDoubleTapZone = .35f
     const val MinimumBrightness = .02f
     const val MaxNightDimAlpha = .62f
     const val HoldSpeedStepDp = 56f
@@ -87,24 +86,21 @@ private class PendingGestureTap(val position: Offset, val upTime: Long) {
 private fun formatSpeedLabel(speed: Float): String =
     if (speed % 1f == 0f) speed.toInt().toString() else speed.toString()
 
-/** 输入：播放接口及回调；输出：延迟单击、双击（支持可选左右快退快进）、可配长按倍速、亮度/音量/进度上滑取消与双指捏合铺满。 */
+/** 输入：播放接口及回调；输出：延迟单击、双击任意位置暂停或播放、可配长按倍速、亮度/音量/进度上滑取消与双指捏合铺满。 */
 @Composable
 fun PlayerGestures(
     controller: PlayerController,
     onTap: () -> Unit,
+    onDoubleTap: () -> Unit,
     onSeek: (Long) -> Unit,
     onActive: (Boolean) -> Unit,
     onFeedback: (GestureFeedback?) -> Unit,
     modifier: Modifier = Modifier,
-    onDoubleTap: (() -> Unit)? = null,
-    onDoubleTapSeek: ((Long) -> Unit)? = null,
-    doubleTapSeekEnabled: Boolean = true,
     holdSpeed: Float = Playback.HoldSpeed,
     locked: Boolean = false,
     onPinchZoom: ((Boolean) -> Unit)? = null,
     onHoldSpeedChanged: (Boolean) -> Unit = {},
     onLockedTap: ((tapOnRightSide: Boolean) -> Unit)? = null,
-    doubleTapSeekMillis: Long = Playback.DoubleTapSeekMillis,
     onLockHoldSpeed: ((Float) -> Unit)? = null,
     nightDimAlpha: Float = 0f,
     onNightDimChange: ((Float) -> Unit)? = null,
@@ -124,8 +120,6 @@ fun PlayerGestures(
     var layerBoundsInWindow by remember { mutableStateOf(Rect.Zero) }
     val latestTap by rememberUpdatedState(onTap)
     val latestDoubleTap by rememberUpdatedState(onDoubleTap)
-    val latestDoubleTapSeek by rememberUpdatedState(onDoubleTapSeek)
-    val latestDoubleTapSeekEnabled by rememberUpdatedState(doubleTapSeekEnabled)
     val latestHoldSpeedValue by rememberUpdatedState(holdSpeed)
     val latestLocked by rememberUpdatedState(locked)
     val latestPinchZoom by rememberUpdatedState(onPinchZoom)
@@ -134,7 +128,6 @@ fun PlayerGestures(
     val latestFeedback by rememberUpdatedState(onFeedback)
     val latestHoldSpeed by rememberUpdatedState(onHoldSpeedChanged)
     val latestLockedTap by rememberUpdatedState(onLockedTap)
-    val latestStepMillis by rememberUpdatedState(doubleTapSeekMillis)
     val latestLockHoldSpeed by rememberUpdatedState(onLockHoldSpeed)
     val latestNightDim by rememberUpdatedState(nightDimAlpha)
     val latestNightDimChange by rememberUpdatedState(onNightDimChange)
@@ -156,7 +149,7 @@ fun PlayerGestures(
         }
     }
     Box(modifier.semantics {
-        contentDescription = "播放画面，单击显示或隐藏控制栏，${if (doubleTapSeekEnabled) "双击中间暂停或播放，两侧跳转${doubleTapSeekMillis / 1000}秒" else "双击暂停或播放"}，长按临时倍速，左侧调亮度，右侧调音量，横滑调进度上滑取消，双指缩放画面"
+        contentDescription = "播放画面，单击显示或隐藏控制栏，双击任意位置暂停或播放，长按临时倍速，左侧调亮度，右侧调音量，横滑调进度上滑取消，双指缩放画面"
     }.onGloballyPositioned { layerBoundsInWindow = it.boundsInWindow() }
     .onSizeChanged { gestureSize = it }.pointerInput(
         controller, window, audio, doubleTapSlop, gestureSize, hostView, windowFocus.hasFocus, windowFocus.revision,
@@ -424,29 +417,13 @@ fun PlayerGestures(
                     }
                     if (released && !cancelled && !longPressLocked) {
                         if (direction == null) {
-                            val doubleTap = latestDoubleTap
-                            val matched = if (doubleTap == null) null else previousTaps.lastOrNull {
+                            val matched = previousTaps.lastOrNull {
                                 down.uptimeMillis - it.upTime in doubleTapMinTime..doubleTapTimeout &&
                                     (start - it.position).getDistance() <= doubleTapSlop
                             }
                             previousTaps.filterNot { it === matched }.forEach(::queueTap)
-                            if (matched != null && doubleTap != null) {
-                                val seekHandler = latestDoubleTapSeek
-                                if (latestDoubleTapSeekEnabled && seekHandler != null && size.width > 0) {
-                                    when {
-                                        start.x < size.width * GestureTuning.SideDoubleTapZone -> {
-                                            haptics.detent()
-                                            seekHandler(-latestStepMillis)
-                                        }
-                                        start.x > size.width * (1f - GestureTuning.SideDoubleTapZone) -> {
-                                            haptics.detent()
-                                            seekHandler(latestStepMillis)
-                                        }
-                                        else -> doubleTap()
-                                    }
-                                } else {
-                                    doubleTap()
-                                }
+                            if (matched != null) {
+                                latestDoubleTap()
                             } else queueTap(PendingGestureTap(start, upTime))
                         } else if (direction == "seek" && duration > Playback.Start) {
                             if (!seekCancelled) latestSeek(targetPosition)

@@ -187,16 +187,6 @@ fun PlayerScreen(
     var lockButtonOnRight by remember { mutableStateOf(false) }
     var nightDimAlpha by remember { mutableFloatStateOf(0f) }
     var lockedHoldSpeed by remember(movie.id) { mutableStateOf<Float?>(null) }
-    var doubleTapRippleForward by remember { mutableStateOf(true) }
-    var doubleTapRippleMillis by remember(movie.id, routeId, episode) { mutableLongStateOf(0L) }
-    var doubleTapDestination by remember { mutableLongStateOf(0L) }
-    var doubleTapRippleVersion by remember { mutableIntStateOf(0) }
-    LaunchedEffect(doubleTapRippleVersion) {
-        if (doubleTapRippleVersion > 0) {
-            delay(760L)
-            doubleTapRippleMillis = 0L
-        }
-    }
     val context = LocalContext.current
     val movieSettings = remember(context, movie.id) { MoviePlaybackSettings(context, movie.id) }
     var scaleMode by remember(movieSettings) { mutableStateOf(movieSettings.scale) }
@@ -462,7 +452,6 @@ fun PlayerScreen(
     val activeNow = rememberUpdatedState(active)
     val autoPlayNextEnabled = appearance?.autoPlayNext ?: true
     val holdSpeedPref = appearance?.holdSpeed ?: Playback.HoldSpeed
-    val doubleTapSeekEnabled = appearance?.doubleTapSeekEnabled ?: true
     val videoAspect = controller.videoAspectRatio?.takeIf { playbackSession.selection?.movieId == movie.id } ?: Theme.Size.VideoAspect
     val nextBufferLabel = when {
         nextEpisode == null -> null
@@ -674,29 +663,6 @@ fun PlayerScreen(
         controller.seek(target)
         position = target
         saveProgress()
-    }
-    fun seekByDelta(deltaMillis: Long) {
-        if (!activeNow.value || loadedPlaybackKey != latestPlaybackKey ||
-            loadedPlaybackKey != playbackSession.selection?.key) return
-        refreshProgress()
-        val delta = PlayerSeekPolicy.move(position, knownDuration, deltaMillis)
-        if (delta == 0L) {
-            doubleTapRippleMillis = 0L
-            feedback = GestureFeedback(when {
-                knownDuration <= 0L -> "当前视频暂时无法定位"
-                deltaMillis < 0L -> "已到开头"
-                else -> "已到结尾"
-            })
-            return
-        }
-        val target = position.coerceIn(0L, knownDuration) + delta
-        seekTo(target)
-        val forward = delta > 0
-        doubleTapRippleMillis = (if (forward == doubleTapRippleForward) doubleTapRippleMillis else 0L) + kotlin.math.abs(delta)
-        doubleTapDestination = target
-        doubleTapRippleForward = forward
-        doubleTapRippleVersion++
-        feedback = null
     }
     fun updateIntroRule(rule: IntroSkipRule) {
         introPreferences.write(rule)
@@ -1949,7 +1915,6 @@ fun PlayerScreen(
                 onFeedback = { feedback = it },
                 onHoldSpeedChanged = { holdSpeedActive = it },
                 onLockHoldSpeed = { speed -> lockedHoldSpeed = speed },
-                doubleTapSeekMillis = (appearance?.doubleTapStepSeconds ?: 10) * 1_000L,
                 nightDimAlpha = nightDimAlpha,
                 onNightDimChange = { nightDimAlpha = it },
                 modifier = Modifier.matchParentSize(),
@@ -1958,8 +1923,6 @@ fun PlayerScreen(
                     controlsVisible = true
                     feedback = null
                 },
-                onDoubleTapSeek = ::seekByDelta,
-                doubleTapSeekEnabled = doubleTapSeekEnabled,
                 holdSpeed = holdSpeedPref,
                 locked = fullscreen && locked,
                 onPinchZoom = if (fullscreen) {
@@ -2206,13 +2169,6 @@ fun PlayerScreen(
                     showSpeed = false
                 },
                 compactFullscreenDock = compactFullscreenDock,
-            )
-            DoubleTapSeekRippleOverlay(
-                visible = active && !locked && doubleTapRippleMillis > 0,
-                isForward = doubleTapRippleForward,
-                accumulatedMillis = doubleTapRippleMillis,
-                targetMillis = doubleTapDestination,
-                reducedMotion = reducedMotion,
             )
             androidx.compose.animation.AnimatedVisibility(
                 visible = active && !locked && lockedHoldSpeed != null && !holdSpeedActive && panel == null,

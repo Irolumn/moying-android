@@ -57,6 +57,7 @@ class SourceDeletionInstrumentation : Instrumentation() {
             "intro-audio-extractor" -> { runSuite { IntroAudioExtractorRegression.run(targetContext, suiteArguments) }; return }
             "intro-hls-playlist" -> { runSuite { IntroHlsPlaylistRegression.run() }; return }
             "intro-next-detection" -> { runSuite { introNextDetectionRegression() }; return }
+            "player-taps" -> { runSuite { PlayerTapRegression.run(this) }; return }
             "scroll-frames" -> { runSuite { ScrollFrameRegression.run(this, suiteArguments) }; return }
             "playback-recovery", "native-player" -> { runSuite { NativePlayerRegression.run(this, suiteArguments) }; return }
             "glass-idle" -> { runSuite { GlassIdleRegression.run(this, suiteArguments) }; return }

@@ -4,21 +4,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackExperienceTest {
-    @Test fun savedStepsHaveSafeDefault() {
-        for (choice in listOf(5, 10, 15, 30)) assertEquals(choice, PlayerSeekPolicy.normalize(choice))
-        assertEquals(10, PlayerSeekPolicy.normalize(-99))
-    }
-    @Test fun tapAtEitherBoundaryReportsOnlyDistanceTravelled() {
-        assertEquals(500L, PlayerSeekPolicy.move(9_500, 10_000, 5_000))
-        assertEquals(-300L, PlayerSeekPolicy.move(300, 10_000, -15_000))
-        assertEquals(0L, PlayerSeekPolicy.move(0, 0, 10_000))
-        assertEquals(0L, PlayerSeekPolicy.move(4_000, -1, -10_000))
-    }
-    @Test fun seekBadgeKeepsFractionsAtTheEndOfTheFile() {
-        assertEquals("<0.1s", PlayerSeekPolicy.durationLabel(20))
-        assertEquals("0.7s", PlayerSeekPolicy.durationLabel(750))
-        assertEquals("30s", PlayerSeekPolicy.durationLabel(30_000))
-    }
     @Test fun systemBackInsetsOnlyReserveEdgesThatExist() {
         assertTrue(isSystemSideEdge(10f, 720, 20f, 0f))
         assertTrue(isSystemSideEdge(710f, 720, 0f, 20f))

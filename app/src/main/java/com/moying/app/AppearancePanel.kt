@@ -446,23 +446,6 @@ private fun PlaybackTabBody(
         }
         AppearanceSection("手势操控") {
             HoldSpeedSelector(appearance.holdSpeed, appearance::setHoldSpeed)
-            SettingsDivider()
-            MoyingSwitch(
-                label = "双击两侧快退 / 快进",
-                subtitle = "开启后画面中间双击仍为暂停/播放",
-                checked = appearance.doubleTapSeekEnabled,
-                onCheckedChange = appearance::setDoubleTapSeekEnabled,
-            )
-            if (appearance.doubleTapSeekEnabled) {
-                Box(Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small)) {
-                    MoyingSegmentedControl(
-                        options = PlayerSeekPolicy.seconds,
-                        selected = appearance.doubleTapStepSeconds,
-                        labelOf = { "${it} 秒" },
-                        onSelect = appearance::setDoubleTapStep,
-                    )
-                }
-            }
         }
         AppearanceSection("解码与内核") {
             PlaybackEngineSelector(appearance.playbackEngine) { engine ->

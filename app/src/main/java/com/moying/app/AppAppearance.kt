@@ -205,8 +205,6 @@ internal object PlaybackNetworkPreferences {
     private const val NextEpisodeKey = "next-episode-prefetch"
     private const val AutoPlayNextKey = "auto-play-next"
     private const val HoldSpeedKey = "hold-speed"
-    private const val DoubleTapSeekKey = "double-tap-seek"
-    private const val DoubleTapStepKey = "double-tap-step-seconds"
     private const val AutoPipOnLeaveKey = "auto-pip-on-leave"
     private const val PlaybackEngineKey = "playback-engine"
     private const val DownloadConcurrencyKey = "download-concurrency"
@@ -245,22 +243,6 @@ internal object PlaybackNetworkPreferences {
     fun writeHoldSpeed(context: Context, value: Float) {
         val safe = value.takeIf { it in Playback.HoldSpeedOptions } ?: Playback.HoldSpeed
         context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putFloat(HoldSpeedKey, safe).apply()
-    }
-
-    fun readDoubleTapStep(context: Context): Int = PlayerSeekPolicy.normalize(
-        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).getInt(DoubleTapStepKey, 10)
-    )
-
-    fun writeDoubleTapStep(context: Context, value: Int) {
-        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit()
-            .putInt(DoubleTapStepKey, PlayerSeekPolicy.normalize(value)).apply()
-    }
-
-    fun readDoubleTapSeek(context: Context): Boolean =
-        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).getBoolean(DoubleTapSeekKey, true)
-
-    fun writeDoubleTapSeek(context: Context, value: Boolean) {
-        context.getSharedPreferences(FileName, Context.MODE_PRIVATE).edit().putBoolean(DoubleTapSeekKey, value).apply()
     }
 
     /** 切回桌面自动小窗默认关闭，由用户按需在设置中手动开启。 */
@@ -510,15 +492,6 @@ class AppAppearanceState internal constructor(private val context: Context) {
     val autoPlayNext: Boolean get() = selectedAutoPlayNext
     private var selectedHoldSpeed by mutableFloatStateOf(PlaybackNetworkPreferences.readHoldSpeed(context))
     val holdSpeed: Float get() = selectedHoldSpeed
-    private var selectedDoubleTapSeek by mutableStateOf(PlaybackNetworkPreferences.readDoubleTapSeek(context))
-    val doubleTapSeekEnabled: Boolean get() = selectedDoubleTapSeek
-    private var selectedDoubleTapStep by mutableStateOf(PlaybackNetworkPreferences.readDoubleTapStep(context))
-    val doubleTapStepSeconds: Int get() = selectedDoubleTapStep
-
-    fun setDoubleTapStep(seconds: Int) {
-        selectedDoubleTapStep = PlayerSeekPolicy.normalize(seconds)
-        PlaybackNetworkPreferences.writeDoubleTapStep(context, selectedDoubleTapStep)
-    }
     private var selectedAutoPipOnLeave by mutableStateOf(PlaybackNetworkPreferences.readAutoPipOnLeave(context))
     val autoPipOnLeave: Boolean get() = selectedAutoPipOnLeave
     private var selectedPlaybackEngine by mutableStateOf(PlaybackNetworkPreferences.readPlaybackEngine(context))
@@ -567,11 +540,6 @@ class AppAppearanceState internal constructor(private val context: Context) {
         val safe = speed.takeIf { it in Playback.HoldSpeedOptions } ?: Playback.HoldSpeed
         selectedHoldSpeed = safe
         PlaybackNetworkPreferences.writeHoldSpeed(context, safe)
-    }
-
-    fun setDoubleTapSeekEnabled(enabled: Boolean) {
-        selectedDoubleTapSeek = enabled
-        PlaybackNetworkPreferences.writeDoubleTapSeek(context, enabled)
     }
 
     fun setAutoPipOnLeave(enabled: Boolean) {
@@ -756,8 +724,6 @@ class AppAppearanceState internal constructor(private val context: Context) {
         selectedNextEpisodePrefetch = PlaybackNetworkPreferences.readNextEpisode(context)
         selectedAutoPlayNext = PlaybackNetworkPreferences.readAutoPlayNext(context)
         selectedHoldSpeed = PlaybackNetworkPreferences.readHoldSpeed(context)
-        selectedDoubleTapSeek = PlaybackNetworkPreferences.readDoubleTapSeek(context)
-        selectedDoubleTapStep = PlaybackNetworkPreferences.readDoubleTapStep(context)
         selectedAutoPipOnLeave = PlaybackNetworkPreferences.readAutoPipOnLeave(context)
         selectedPlaybackEngine = PlaybackNetworkPreferences.readPlaybackEngine(context)
         selectedDownloadConcurrency = PlaybackNetworkPreferences.readDownloadConcurrency(context)
