@@ -69,11 +69,12 @@ internal val AppStylePack.spotlightRadius: Dp get() = when (this) {
 @Composable
 internal fun BoxScope.SignatureSpotlight(
     film: Movie, shade: Color, position: Int, favorite: Boolean, toggle: (() -> Unit)?,
-    compact: Boolean, offset: () -> Float, history: WatchHistory?, count: Int, play: () -> Unit,
+    compact: Boolean, offset: () -> Float, history: WatchHistory?, count: Int,
+    onOpenIssue: (() -> Unit)?, play: () -> Unit,
 ) {
     val pack = Theme.stylePack
     if (pack.isEditionCover) {
-        EditionCover(pack, film, position, count, history, compact, offset, toggle, favorite, play)
+        EditionCover(pack, film, position, count, history, compact, offset, toggle, favorite, play, onOpenIssue)
         return
     }
     val stub = pack == AppStylePack.ADMISSION

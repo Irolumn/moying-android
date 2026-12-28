@@ -99,39 +99,55 @@ internal fun FilmInfoPane(state: FilmReaderState, movie: Movie, episodeNumber: I
     Column(Modifier.fillMaxSize().verticalScroll(state.infoScroll).padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         FilmIdentity(state, movie)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilmAction("本片短评", Modifier.weight(1f), primary = true, icon = ChatIcon) { state.showSubject(true) }
-            FilmAction("豆瓣原页", Modifier.weight(1f), icon = GlobeIcon) { state.showSubject(false) }
-        }
-        AppText("短评可能含剧透", Modifier.align(Alignment.CenterHorizontally),
-            style = Theme.Type.Caption, color = Theme.Colors.Muted)
+        FilmTopics(state, movie, episodeNumber, editing = false)
         state.store.history.firstOrNull()?.let { page ->
-            FilmLink(page.title, "接着读", Theme.IconPaths.History) { state.open(page.url, page.scrollY) }
+            FilmLink("上次浏览的网页", "接着读", Theme.IconPaths.History) { state.open(page.url, page.scrollY) }
         }
-        if (movie.synopsis.isNotBlank()) {
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    AppText("剧情简介", Modifier.weight(1f), style = Theme.Type.Body.copy(fontWeight = FontWeight.Bold))
-                    if (movie.synopsis.length > 60) {
-                        AppText(if (state.expandedSynopsis) "收起" else "展开全文",
-                            Modifier.hapticClickable { state.expandedSynopsis = !state.expandedSynopsis }.padding(vertical = 7.dp),
-                            style = Theme.Type.Caption, color = Theme.Colors.Accent)
-                    }
-                }
-                AppText(movie.synopsis, style = Theme.Type.Body, color = Theme.Colors.Secondary,
-                    maxLines = if (state.expandedSynopsis || movie.synopsis.length <= 60) Int.MAX_VALUE else 3)
-            }
-            FilmDivider()
+        FilmLink("豆瓣原页", "可能含剧透", GlobeIcon) { state.showSubject(false) }
+    }
+}
+
+internal fun filmTopics(series: Boolean, animation: Boolean): List<String> = buildList {
+    add("演员与角色")
+    add(if (series) "本集插曲" else "电影原声")
+    add("取景地")
+    if (animation) add("配音与主创")
+    add("幕后制作")
+}
+
+@Composable
+internal fun FilmTopics(state: FilmReaderState, movie: Movie, episode: Int?, editing: Boolean) {
+    val animation = movie.genres.contains("动画") || movie.category.contains("动漫")
+    var revealed by remember(state, episode) { mutableStateOf(false) }
+    fun ask(term: String) {
+        if (editing) state.applySearchShortcut(term)
+        else state.search(term, episode = episode)
+    }
+    Column(Modifier.fillMaxWidth()) {
+        val heading = when {
+            editing -> "常用查询"
+            episode != null -> "边看边查 · 第 $episode 集"
+            else -> "边看边查"
         }
-        Column {
-            AppText("继续探索", Modifier.padding(bottom = 4.dp), style = Theme.Type.Body.copy(fontWeight = FontWeight.Bold))
-            if (episodeNumber != null) FilmLink("第" + episodeNumber + "集剧情", "含剧透") {
-                state.search("剧情解析", episode = episodeNumber)
+        AppText(heading, style = Theme.Type.Body.copy(fontWeight = FontWeight.Bold))
+        AppText("外部网页可能包含剧透", Modifier.padding(top = 4.dp, bottom = 6.dp),
+            style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+        for (topic in filmTopics(episode != null, animation)) {
+            FilmLink(topic) { ask(if (topic == "本集插曲") "插曲 歌名" else topic) }
+        }
+        FilmAction(if (revealed) "收起剧透内容" else "短评与剧情 · 可能含剧透",
+            Modifier.fillMaxWidth().padding(top = 12.dp), icon = ChatIcon) { revealed = !revealed }
+        if (revealed) {
+            FilmLink("豆瓣短评", "原站 · 可能含剧透", ChatIcon) { state.showSubject(true) }
+            if (episode != null) {
+                FilmLink("第 $episode 集剧情", "含剧透") { ask("剧情解析") }
+                FilmLink("后续剧情", "含剧透") { ask("后续剧情") }
             }
-            val cast = if (movie.genres.contains("动画") || movie.category.contains("动漫")) "配音与主创" else "演员与主创"
-            FilmLink(cast, state.engine.label) { state.search(cast, episode = episodeNumber) }
-            FilmLink("幕后制作", state.engine.label) { state.search("幕后制作", episode = episodeNumber) }
-            FilmLink("结局解析", "含剧透") { state.search("结局解析", episode = episodeNumber) }
+            FilmLink("结局解析", "含剧透") { ask("结局解析") }
+            if (!editing && movie.synopsis.isNotBlank()) {
+                AppText("剧情简介", Modifier.padding(vertical = 10.dp), style = Theme.Type.Label)
+                AppText(movie.synopsis, style = Theme.Type.Body, color = Theme.Colors.Secondary)
+            }
         }
     }
 }

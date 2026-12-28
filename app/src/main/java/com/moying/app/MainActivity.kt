@@ -640,6 +640,7 @@ class MainActivity : ComponentActivity() {
         var playbackRequestId by rememberSaveable { mutableIntStateOf(playbackSession.selection?.requestId ?: 0) }
         var replay by rememberSaveable { mutableStateOf(playbackSession.selection?.replay == true) }
         var mealVisible by rememberSaveable { mutableStateOf(false) }
+        var issueVisible by rememberSaveable { mutableStateOf(false) }
         var mealTimer by rememberSaveable { mutableStateOf(false) }
         var pendingMealMinutes by rememberSaveable { mutableStateOf<Int?>(null) }
         var showUpdates by remember { mutableStateOf(false) }
@@ -1363,10 +1364,11 @@ class MainActivity : ComponentActivity() {
                         Theme.PagerMotion.HomePage -> Box(Modifier.fillMaxSize().statusBarsPadding().then(landscapeSideInset)) {
                             CompositionLocalProvider(
                                 LocalGlassTuning provides appearance.glassTuningState(GlassArea.CONTINUE),
-                                LocalPageActive provides (pageNavigation.activePage == index && !playerOpen && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && collectionEditorState == null && !watchReportVisible && !ticketVisible),
+                                LocalPageActive provides (pageNavigation.activePage == index && !playerOpen && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && collectionEditorState == null && !watchReportVisible && !ticketVisible && !issueVisible),
                             ) {
                                 HomeScreen(repository, homeState, ::openSearchResult, panels,
                                     onMeal = { mealVisible = true },
+                                    onOpenIssue = { issueVisible = true },
                                     onShowUpdates = {
                                         showUpdates = true
                                         navigateToPage(Theme.PagerMotion.HistoryPage)
@@ -1836,6 +1838,12 @@ class MainActivity : ComponentActivity() {
                     onNotice = toastHost::show,
                     feedback = recommendationFeedback.snapshot,
                 )
+            }
+            if (issueVisible && !inPipMode) {
+                WeeklyDialog(repository, collectionsStore, tickets, watchStatsStore, { issueVisible = false }) { row ->
+                    issueVisible = false
+                    if (row.chooseEpisode) details = row.film else openMovie(row.film, row.resume)
+                }
             }
             if (mealVisible) {
                 MealDialog(repository, collectionsStore, homeState.movies.toList(), { mealVisible = false }) { pick, minutes ->

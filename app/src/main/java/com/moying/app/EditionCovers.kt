@@ -31,13 +31,14 @@ internal val AppStylePack.isEditionCover: Boolean
 internal fun EditionCover(
     pack: AppStylePack, film: Movie, position: Int, count: Int, history: WatchHistory?,
     compact: Boolean, offset: () -> Float, toggle: (() -> Unit)?, favorite: Boolean, play: () -> Unit,
+    onOpenIssue: (() -> Unit)?,
 ) {
     val ink = Theme.Colors.Text
     val accent = Theme.Colors.Accent
     val surface = Theme.Colors.Surface
     Column(Modifier.fillMaxSize().background(surface).padding(bottom = 44.dp)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            EditionArtwork(pack, film, position, count, compact, ink, accent, surface, offset)
+            EditionArtwork(pack, film, position, count, compact, ink, accent, surface, offset, onOpenIssue)
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -69,6 +70,7 @@ internal fun EditionCover(
 internal fun EditionArtwork(
     pack: AppStylePack, film: Movie, position: Int, count: Int, compact: Boolean,
     ink: Color, accent: Color, surface: Color, offset: () -> Float = { 0f },
+    onOpenIssue: (() -> Unit)? = null,
 ) {
     val week = if (pack == AppStylePack.JOURNAL) rememberIssueMonday() else null
     val index = position.toString().padStart(2, '0')
@@ -90,9 +92,11 @@ internal fun EditionArtwork(
         if (theatre) TheatreBackdrop(accent)
         Column(Modifier.fillMaxSize().padding(horizontal = if (theatre) 24.dp else 15.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val issueLink = if (week != null && onOpenIssue != null)
+                Modifier.hapticClickable(onClick = onOpenIssue) else Modifier
+            Row(Modifier.fillMaxWidth().then(issueLink), verticalAlignment = Alignment.CenterVertically) {
                 val title = when {
-                    week != null -> issueNumber(week)
+                    week != null -> issueNumber(week) + if (onOpenIssue != null) "  ›" else ""
                     contact -> "FRAME  $index"
                     radio -> "第 $index 频道"
                     else -> "第 $index 幕"

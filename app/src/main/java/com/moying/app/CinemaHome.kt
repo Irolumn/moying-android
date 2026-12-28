@@ -234,6 +234,7 @@ internal fun CinemaSpotlight(
     films: List<Movie>,
     library: TvBoxMovieRepository? = null,
     onPlay: ((Movie, WatchHistory?) -> Unit)? = null,
+    onOpenIssue: (() -> Unit)? = null,
     idle: Boolean,
     wide: Boolean,
     heroState: HeroTransitionState? = null,
@@ -358,7 +359,8 @@ internal fun CinemaSpotlight(
                     val resume = history?.takeUnless { film.episodeCount <= 1 && isHistoryWatched(it) }
                     SignatureSpotlight(film, pageShade, realIndex + 1, favorite,
                         if (eligible) ({ library?.setFavorite(film, !favorite); Unit }) else null,
-                        compact = wide || fontScale > 1.4f, offset = offsetProvider, history = resume, count = films.size) {
+                        compact = wide || fontScale > 1.4f, offset = offsetProvider, history = resume, count = films.size,
+                        onOpenIssue = onOpenIssue) {
                         heroState?.selectNextSlot("spotlight")
                         if (onPlay == null) open(film) else onPlay(film, resume)
                     }

@@ -25,9 +25,9 @@ import androidx.compose.ui.window.DialogProperties
 @Composable
 internal fun TicketShelfLink(count: Int, open: () -> Unit, tickets: Map<String, ScreeningTicket> = emptyMap()) {
     val pack = Theme.stylePack
-    val monday = if (pack == AppStylePack.JOURNAL) rememberIssueMonday() else null
-    val weekly = remember(tickets, monday) {
-        if (monday == null) null else tickets.values.count { issueMonday(it.date) == monday }
+    val today = if (pack == AppStylePack.JOURNAL) rememberIssueDate() else null
+    val weekly = remember(tickets, today) {
+        if (today == null) null else tickets.values.count { ticketInIssue(it.date, today) }
     }
     val shape = if (pack == AppStylePack.CONTACT || pack == AppStylePack.JOURNAL)
         RoundedCornerShape(Theme.Radius.Card) else StubShape(Theme.Radius.Card)
@@ -97,11 +97,11 @@ internal fun TicketDialog(store: ScreeningTickets, initialWork: String?, dismiss
                     }
                     TicketAction("取消") { deleting = false }
                 } else if (ticket == null) {
-                    val monday = if (Theme.stylePack == AppStylePack.JOURNAL) rememberIssueMonday() else null
-                    val (ordered, thisWeek) = remember(store.items, monday) {
+                    val today = if (Theme.stylePack == AppStylePack.JOURNAL) rememberIssueDate() else null
+                    val (ordered, thisWeek) = remember(store.items, today) {
                         val byNumber = store.items.values.sortedByDescending { it.number }
-                        if (monday == null) byNumber to 0 else {
-                            val (current, previous) = byNumber.partition { issueMonday(it.date) == monday }
+                        if (today == null) byNumber to 0 else {
+                            val (current, previous) = byNumber.partition { ticketInIssue(it.date, today) }
                             (current + previous) to current.size
                         }
                     }
@@ -114,7 +114,7 @@ internal fun TicketDialog(store: ScreeningTickets, initialWork: String?, dismiss
                             AppText("这里还没有票根。", Modifier.padding(vertical = 24.dp), color = Theme.Colors.Secondary)
                         }
                         itemsIndexed(ordered, key = { _, ticket -> ticket.work }) { index, entry ->
-                            if (monday != null && (index == 0 || index == thisWeek)) {
+                            if (today != null && (index == 0 || index == thisWeek)) {
                                 val current = index < thisWeek
                                 AppText(if (current) "本周收票 · $thisWeek 张" else "往期票根",
                                     Modifier.padding(bottom = 8.dp), Theme.Type.Label, Theme.Colors.Accent)

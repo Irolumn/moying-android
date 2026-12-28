@@ -17,12 +17,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+internal fun remainingWatchMillis(movie: Movie, record: WatchHistory?): Long? {
+    val duration = record?.durationMillis?.takeIf { it > 0 }
+        ?: movie.durationMillis.takeIf { it > 0 && movie.episodeCount == 1 } ?: return null
+    return (duration - (record?.positionMillis ?: 0)).takeIf { it > 0 }
+}
+
 internal data class MealPick(val movie: Movie, val record: WatchHistory?, val replay: Boolean) {
-    val remaining: Long? get() {
-        val duration = record?.durationMillis?.takeIf { it > 0 }
-            ?: movie.durationMillis.takeIf { it > 0 && movie.episodeCount == 1 } ?: return null
-        return (duration - (record?.positionMillis ?: 0)).takeIf { it > 0 }
-    }
+    val remaining: Long? get() = remainingWatchMillis(movie, record)
     val description: String get() = listOfNotNull(
         if (replay) "重温" else if ((record?.positionMillis ?: 0) > 0) "续播" else null,
         record?.let { episodeLabel(movie, it.displayEpisode) },

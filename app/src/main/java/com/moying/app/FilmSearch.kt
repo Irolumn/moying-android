@@ -22,10 +22,23 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 
+private val explicitPart = Regex("""(?i)(?:第\s*([0-9零一二两三四五六七八九十百]+)\s*[集话期]|(?:ep|s\d+e)\s*(\d+))""")
+private val spoilerTerms = Regex("""(?i)结局|后续|大结局|剧透|剧情|短评|影评|分集|下一集|下集|反转|真凶|谁死|/comments|/reviews|spoiler|ending""")
+
+internal fun spoilerWarning(words: String, locked: Int?): String? {
+    if (locked != null) {
+        val future = explicitPart.findAll(words).mapNotNull { match ->
+            match.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.let(::chineseNumber)
+        }.firstOrNull { it > locked }
+        if (future != null) return "正在查第 $locked 集，搜索词包含第 $future 集。结果可能提前揭示后续剧情。"
+    }
+    return if (spoilerTerms.containsMatchIn(words)) "搜索结果可能包含剧情、结局或其他观众的剧透。" else null
+}
+
 internal fun filmQuery(input: String, title: String, episode: Int?, includeTitle: Boolean): String {
     val words = input.trim()
     if (!includeTitle || title.isBlank() || directFilmUrl(words) != null || words.contains(title, true)) return words
-    val part = if (episode != null && !Regex("第[0-9一二三四五六七八九十百]+集").containsMatchIn(words)) " 第" + episode + "集" else ""
+    val part = if (episode != null && !explicitPart.containsMatchIn(words)) " 第" + episode + "集" else ""
     return (title + part + " " + words).trim()
 }
 
@@ -71,19 +84,31 @@ private fun SearchInput(
 }
 
 @Composable
-internal fun FilmSearch(state: FilmReaderState) {
+internal fun FilmSearch(state: FilmReaderState, movie: Movie) {
     val focus = LocalFocusManager.current
     val lockedEpisode = state.searchEpisode
     val words = state.activeSearchQuery()
     val direct = directFilmUrl(words) != null
-    fun submit() {
-        if (words.isBlank()) return
-        focus.clearFocus()
+    val warning = spoilerWarning(words, lockedEpisode)
+    var confirm by remember(words, state.engine) { mutableStateOf(false) }
+    fun openResult() {
         if (!direct) state.store.recordSearch(words)
         state.open(resolveBrowserInputUrl(words, state.engine))
     }
+    fun submit() {
+        if (words.isBlank()) return
+        focus.clearFocus()
+        if (warning == null) openResult() else confirm = true
+    }
+    if (confirm && warning != null) {
+        GlassConfirmDialog(
+            title = "可能含剧透", body = warning, confirmLabel = if (direct) "继续打开" else "继续搜索",
+            onDismiss = { confirm = false }, onConfirm = { confirm = false; openResult() },
+            dismissLabel = "返回修改",
+        )
+    }
     Column(Modifier.fillMaxSize()) {
-        PanelTitle("搜索影片资料") { state.closePanel() }
+        PanelTitle(lockedEpisode?.let { "边看边查 · 第 $it 集" } ?: "搜索影片资料") { state.closePanel() }
         SearchInput(state.query, "输入关键词或网址", true, ::submit) { state.query = it }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
@@ -115,16 +140,14 @@ internal fun FilmSearch(state: FilmReaderState) {
                 }
                 FilmAction(actionLabel, Modifier.fillMaxWidth().padding(vertical = 10.dp),
                     primary = true, icon = Theme.IconPaths.Search, onClick = ::submit)
-                AppText("搜这部影片", Modifier.padding(top = 8.dp), style = Theme.Type.Label, color = Theme.Colors.Secondary)
-                FilmLink("本片短评", "可能含剧透", Theme.IconPaths.Chevron) { state.showSubject(true) }
-                for (term in listOf("配音与主创", "幕后制作", "背景音乐", "取景地", "结局解析")) {
-                    FilmLink(term, if (term == "结局解析") "含剧透" else "") { state.applySearchShortcut(term) }
-                }
+                FilmTopics(state, movie, lockedEpisode, editing = true)
             }
-            if (state.store.searches.isNotEmpty()) item {
+            // Keep spoiler-bearing search strings behind the explicit history entry.
+            val recent = state.store.searches.filter { spoilerWarning(it, lockedEpisode) == null }
+            if (recent.isNotEmpty()) item {
                 AppText("最近搜索", Modifier.padding(top = 18.dp), style = Theme.Type.Label, color = Theme.Colors.Secondary)
             }
-            items(state.store.searches) { query ->
+            items(recent) { query ->
                 FilmLink(query, icon = Theme.IconPaths.History) { state.applySearchShortcut(query, withTitle = false) }
             }
         }
@@ -180,6 +203,7 @@ internal fun FilmSavedPages(state: FilmReaderState, episodeNumber: Int? = null) 
         PanelTitle("本片收藏与历史") { state.closePanel() }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             item {
+                AppText("原网页和浏览记录可能含剧透", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                 AppText("网页收藏", Modifier.padding(vertical = 8.dp), style = Theme.Type.Label, color = Theme.Colors.Accent)
                 if (store.bookmarks.isEmpty()) AppText("打开网页后点书签，就能保存在这里。", color = Theme.Colors.Secondary)
             }

@@ -865,7 +865,35 @@ private fun StatMetricCard(label: String, value: String, unit: String, modifier:
     }
 }
 
-/** 原生 Canvas 高清观影报告长图渲染与系统分享（零三方库依赖）。 */
+/** Share only the supplied image and caption. Each chooser gets its own read-only file. */
+internal suspend fun shareCardImage(
+    context: Context, bitmap: Bitmap, prefix: String, description: String, chooserTitle: String,
+): Boolean {
+    val file = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.cacheDir, "shares").apply { mkdirs() }
+            val expiry = System.currentTimeMillis() - 48 * 60 * 60 * 1000L
+            dir.listFiles()?.filter { it.name.startsWith("$prefix-") && it.lastModified() < expiry }?.forEach { it.delete() }
+            val outFile = File.createTempFile("$prefix-", ".png", dir)
+            FileOutputStream(outFile).use { stream ->
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
+            }
+            outFile
+        }.getOrNull()
+    } ?: return false
+    return runCatching {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TEXT, description)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, chooserTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    }.getOrDefault(false)
+}
+
 internal object WatchReportCardRenderer {
     suspend fun renderAndShare(
         context: Context,
@@ -873,33 +901,13 @@ internal object WatchReportCardRenderer {
         range: WatchReportRange,
         accentArgb: Int,
     ): Boolean {
-        val file = withContext(Dispatchers.IO) {
-            runCatching {
-                val bmp = renderBitmap(report, range, accentArgb)
-                val dir = File(context.cacheDir, "shares").apply { mkdirs() }
-                val outFile = File(dir, "moying-watch-report.png")
-                FileOutputStream(outFile).use { stream ->
-                    bmp.compress(Bitmap.CompressFormat.PNG, 96, stream)
-                }
-                bmp.recycle()
-                outFile
-            }.getOrNull()
+        val bitmap = withContext(Dispatchers.Default) {
+            runCatching { renderBitmap(report, range, accentArgb) }.getOrNull()
         } ?: return false
-
-        return runCatching {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "image/png"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_TEXT, "我的墨映观影报告 · ${report.scopeFor(range).personaTitle}")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            val chooser = Intent.createChooser(shareIntent, "分享个人观影报告").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(chooser)
-            true
-        }.getOrDefault(false)
+        return try {
+            shareCardImage(context, bitmap, "moying-watch-report",
+                "我的墨映观影报告 · ${report.scopeFor(range).personaTitle}", "分享个人观影报告")
+        } finally { bitmap.recycle() }
     }
 
     internal fun renderBitmap(report: WatchReport, range: WatchReportRange, accentArgb: Int): Bitmap {

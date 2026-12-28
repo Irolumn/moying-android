@@ -73,7 +73,7 @@ internal fun SignaturePreview(appearance: AppAppearanceState, movie: Movie?) {
         }
         SeriesSample(pack, movie ?: previewExample, dark)
         AppText(when (pack) {
-            AppStylePack.JOURNAL -> "每周一换封面，片库里可看本周收票。"
+            AppStylePack.JOURNAL -> "点期号看追更、按时长挑片，收下本周票根。"
             AppStylePack.RADIO -> "左右滑动切换频道，刻度标记观看进度。"
             AppStylePack.CONTACT -> "底片齿孔、档案编号和等宽时间码。"
             AppStylePack.THEATRE -> "帷幕与拱形海报，金线勾勒片库海报。"

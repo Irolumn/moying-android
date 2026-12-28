@@ -121,6 +121,7 @@ internal fun HomeScreen(
     recommendationFeedback: RecommendationFeedbackStore? = null,
     onShowUpdates: () -> Unit = {},
     onMeal: () -> Unit = {},
+    onOpenIssue: () -> Unit = {},
 ) {
     fun inspect(film: Movie, history: WatchHistory?) {
         if (state.filmQuery.episode != null) return onOpenMovie(film, history)
@@ -323,7 +324,8 @@ internal fun HomeScreen(
                             BrandIcon(Modifier.size(Theme.Size.Badge))
                         }
                         if (pack.isEditionCover) {
-                            Column(Modifier.weight(1f)) {
+                            val brand = Modifier.weight(1f)
+                            Column(if (pack == AppStylePack.JOURNAL) brand.hapticClickable(onClick = onOpenIssue) else brand) {
                                 WallpaperText(
                                     if (pack == AppStylePack.JOURNAL) "墨映周刊" else "墨映",
                                     style = if (smallTitle || pack == AppStylePack.JOURNAL) Theme.Type.Title else Theme.Type.Brand,
@@ -331,8 +333,8 @@ internal fun HomeScreen(
                                 )
                                 val caption = when {
                                     pack != AppStylePack.JOURNAL -> pack.label
-                                    !cinemaHome || !state.catalogKey.isRecommendation -> issueNumber(rememberIssueMonday())
-                                    else -> ""
+                                    !cinemaHome || !state.catalogKey.isRecommendation -> issueNumber(rememberIssueMonday()) + "  ›"
+                                    else -> "本周片单  ›"
                                 }
                                 if (caption.isNotBlank()) WallpaperText(caption, style = Theme.Type.NumericMicro,
                                     color = Theme.Colors.Accent, maxLines = 1)
@@ -420,7 +422,7 @@ internal fun HomeScreen(
                         Box(Modifier.weight(1.6f).fillMaxHeight()) {
                             CinemaSpotlight(
                                 films = spotlight,
-                                library = tvBox, onPlay = onOpenMovie,
+                                library = tvBox, onPlay = onOpenMovie, onOpenIssue = onOpenIssue,
                                 idle = atTop && !deferNewPosters,
                                 wide = wideContent,
                                 heroState = heroState,
@@ -609,7 +611,7 @@ internal fun HomeScreen(
                     }
                     CinemaSpotlight(
                         films = spotlight,
-                        library = tvBox, onPlay = onOpenMovie,
+                        library = tvBox, onPlay = onOpenMovie, onOpenIssue = onOpenIssue,
                         idle = atTop && !deferNewPosters,
                         wide = wideContent,
                         heroState = heroState,

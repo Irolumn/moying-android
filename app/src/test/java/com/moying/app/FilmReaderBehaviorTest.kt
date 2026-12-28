@@ -266,6 +266,29 @@ class FilmReaderBehaviorTest {
     }
 
     @Test
+    fun safeTopicsKeepTheLockedEpisodeAndCommentsStayOutOfSuggestions() {
+        val topics = filmTopics(series = true, animation = true)
+        assertEquals(listOf("演员与角色", "本集插曲", "取景地"), topics.take(3))
+        assertTrue(topics.contains("配音与主创"))
+        assertFalse(filmTopics(false, false).contains("本集插曲"))
+        assertTrue(topics.none { spoilerWarning(it, 3) != null })
+        val reader = FilmReaderState(FilmReadingStore("work:3", MapReadingStorage()), "大王别慌张")
+        reader.search("演员与角色", episode = 3)
+        reader.applySearchShortcut("插曲 歌名")
+        assertEquals("大王别慌张 第3集 插曲 歌名", reader.activeSearchQuery())
+        assertNull(spoilerWarning(reader.activeSearchQuery(), 3))
+        reader.applySearchShortcut("第 四 集 取景地")
+        assertEquals("大王别慌张 第 四 集 取景地", reader.activeSearchQuery())
+        assertTrue(spoilerWarning(reader.activeSearchQuery(), 3)?.contains("第 4 集") == true)
+        assertNull(spoilerWarning("第2集 取景地", 3))
+        for (words in listOf("结局解析", "后续剧情", "豆瓣短评", "S02E06 配乐", "https://m.douban.com/movie/subject/1/comments")) {
+            assertTrue(spoilerWarning(words, 3) != null)
+        }
+        assertEquals(3, reader.searchEpisode)
+        assertTrue(reader.store.searches.isEmpty())
+    }
+
+    @Test
     fun clearingHistoryResetsWebSessionPreventsRewriteAndPreservesBookmarksAndOtherFilms() {
         val storage = MapReadingStorage()
         val storeA = FilmReadingStore("work:film:3:辛特尔:2010", storage)

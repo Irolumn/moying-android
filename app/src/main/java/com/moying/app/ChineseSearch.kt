@@ -21,7 +21,7 @@ internal fun sharedFilmTitle(text: String): String {
     return candidate.trim().takeUnless(::looksLikeShare).orEmpty()
 }
 
-private fun chineseNumber(raw: String): Int? {
+internal fun chineseNumber(raw: String): Int? {
     raw.toIntOrNull()?.let { return it.takeIf { n -> n in 1..9999 } }
     if (raw.isEmpty()) return null
     var result = 0

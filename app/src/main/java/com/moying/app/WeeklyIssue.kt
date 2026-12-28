@@ -40,13 +40,16 @@ internal fun <T> weeklyCovers(covers: List<T>, monday: LocalDate): List<T> {
 }
 
 @Composable
-internal fun rememberIssueMonday(): LocalDate {
+internal fun rememberIssueMonday(): LocalDate = issueMonday(rememberIssueDate())
+
+@Composable
+internal fun rememberIssueDate(): LocalDate {
     val view = LocalView.current
-    var monday by remember { mutableStateOf(issueMonday(LocalDate.now())) }
+    var today by remember { mutableStateOf(LocalDate.now()) }
     DisposableEffect(view) {
         val context = view.context.applicationContext
         val lifecycle = view.findViewTreeLifecycleOwner()?.lifecycle
-        fun refresh() { monday = issueMonday(LocalDate.now()) }
+        fun refresh() { today = LocalDate.now() }
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) refresh() }
         val changes = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) = refresh()
@@ -63,5 +66,5 @@ internal fun rememberIssueMonday(): LocalDate {
             context.unregisterReceiver(changes)
         }
     }
-    return monday
+    return today
 }

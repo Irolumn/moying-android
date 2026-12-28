@@ -58,7 +58,6 @@ internal class FilmReaderState(
     var searchEpisode by mutableStateOf<Int?>(null)
         private set
     var engine by mutableStateOf(BrowserSearchEngine.BING)
-    var expandedSynopsis by mutableStateOf(false)
 
     var lookup by mutableStateOf(if (isDeviceMedia) "" else title)
     var matches by mutableStateOf<FilmMatches?>(null)
@@ -330,7 +329,7 @@ internal fun PlayerLowerPaneHost(
                         .padding(bottom = readerBottomPadding),
                 ) {
                     when (state.panel) {
-                        FilmPanel.SEARCH -> FilmSearch(state)
+                        FilmPanel.SEARCH -> FilmSearch(state, movie)
                         FilmPanel.PICKER -> SubjectPicker(state)
                         FilmPanel.SAVED -> FilmSavedPages(state, episodeNumber)
                         null -> if (state.showingWeb) {
