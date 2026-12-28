@@ -37,7 +37,7 @@ internal fun PlayerGestureGuide(appearance: AppAppearanceState, onMedia: Boolean
         if (expanded) {
             Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                AppText("单击显示或隐藏控制栏。\n左右滑动预览进度，向上滑再松手取消。\n左侧上下滑调亮度，右侧调音量。", style = Theme.Type.Caption, color = detail)
+                AppText("单击显示或隐藏控制栏。\n左右滑动预览进度，向上滑再松手取消。\n左侧上下滑调亮度（拉到底进入暗夜护眼），右侧调音量（上滑超 100% 开启音量增强）。", style = Theme.Type.Caption, color = detail)
                 AppText("长按临时 ${appearance.holdSpeed.toInt()}×，左右滑动调档，上滑松手锁定倍速。全屏时可双指缩放。", style = Theme.Type.Caption, color = detail)
             }
         }

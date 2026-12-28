@@ -313,4 +313,53 @@ class PlaybackRecoveryTest {
             formatEngineCapsuleText("Media3 · 硬解", null, multiStreamBuffering = false, compact = true),
         )
     }
+
+    @Test fun volumeBoostMillibelsClampSafelyAndSuppressWhenMuted() {
+        assertEquals(1.0f, clampVolumeBoost(Float.NaN), 0.001f)
+        assertEquals(1.0f, clampVolumeBoost(0.2f), 0.001f)
+        assertEquals(2.0f, clampVolumeBoost(3.5f), 0.001f)
+        assertEquals(0, volumeBoostToMillibels(1.0f))
+        assertEquals(0, volumeBoostToMillibels(1.005f))
+        assertEquals(750, volumeBoostToMillibels(1.5f))
+        assertEquals(1500, volumeBoostToMillibels(2.0f))
+        assertEquals(0, volumeBoostToMillibels(2.0f, muted = true))
+        assertEquals("135%", formatVolumeBoostPercent(1.35f))
+    }
+
+    @Test fun volumeGestureGlidesAcross100PercentIntoBoostAndBackCleanly() {
+        val mid = resolveVolumeAndBoost(0.5f, maxVolume = 16, allowBoost = true)
+        assertEquals(8, mid.systemVolume)
+        assertEquals(1.0f, mid.volumeBoost, 0.001f)
+        assertFalse(mid.boosted)
+        assertEquals(0, mid.edge)
+
+        val floor = resolveVolumeAndBoost(-0.2f, maxVolume = 16, allowBoost = true)
+        assertEquals(0, floor.systemVolume)
+        assertFalse(floor.boosted)
+        assertEquals(-1, floor.edge)
+
+        val boosted = resolveVolumeAndBoost(1.45f, maxVolume = 16, allowBoost = true)
+        assertEquals(16, boosted.systemVolume)
+        assertEquals(1.45f, boosted.volumeBoost, 0.001f)
+        assertTrue(boosted.boosted)
+        assertEquals(0, boosted.edge)
+
+        val ceiling = resolveVolumeAndBoost(2.3f, maxVolume = 16, allowBoost = true)
+        assertEquals(16, ceiling.systemVolume)
+        assertEquals(2.0f, ceiling.volumeBoost, 0.001f)
+        assertTrue(ceiling.boosted)
+        assertEquals(1, ceiling.edge)
+
+        val noBoostCeiling = resolveVolumeAndBoost(1.5f, maxVolume = 16, allowBoost = false)
+        assertEquals(16, noBoostCeiling.systemVolume)
+        assertEquals(1.0f, noBoostCeiling.volumeBoost, 0.001f)
+        assertFalse(noBoostCeiling.boosted)
+        assertEquals(1, noBoostCeiling.edge)
+    }
+
+    @Test fun volumeBoostResetsAcrossDifferentMoviesButPreservesSameSeriesEpisodes() {
+        assertFalse(shouldResetVolumeBoostForMovieChange(null, "movie-a"))
+        assertFalse(shouldResetVolumeBoostForMovieChange("movie-a", "movie-a"))
+        assertTrue(shouldResetVolumeBoostForMovieChange("movie-a", "movie-b"))
+    }
 }

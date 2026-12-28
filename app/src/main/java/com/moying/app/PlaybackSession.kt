@@ -202,8 +202,12 @@ class PlaybackSession private constructor(context: Context) {
             updateActivity()
             return
         }
+        val previousMovieId = selection?.movieId
         ticketCheckedKey = null
         selection = media
+        if (shouldResetVolumeBoostForMovieChange(previousMovieId, media.movieId)) {
+            controller.setVolumeBoost(VolumeBoostSpec.Default)
+        }
         confirmedPositionMillis = startMillis.coerceAtLeast(Playback.Start)
         pendingSeekMillis = startMillis.takeIf { it > Playback.Start }
         resumeRequested = media.url.isNotBlank()

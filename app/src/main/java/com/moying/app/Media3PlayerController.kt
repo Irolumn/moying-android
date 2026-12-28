@@ -241,7 +241,10 @@ class Media3PlayerController(context: Context) : PlayerController {
 
     private var playbackSpeed by mutableFloatStateOf(Playback.DefaultSpeed)
     private var mutedState by mutableStateOf(false)
+    private var volumeBoostState by mutableFloatStateOf(VolumeBoostSpec.Default)
+    private val loudnessBooster = PlaybackLoudnessBooster()
     override val isMuted: Boolean get() = mutedState
+    override val volumeBoost: Float get() = volumeBoostState
     override val engine: PlaybackEngine = PlaybackEngine.MEDIA3
     override var engineBadge by mutableStateOf("Media3")
         private set
@@ -530,6 +533,13 @@ class Media3PlayerController(context: Context) : PlayerController {
                 codecs = format.codecs,
                 colorTransfer = format.colorInfo?.colorTransfer ?: Format.NO_VALUE,
             )
+        }
+
+        override fun onAudioSessionIdChanged(
+            eventTime: AnalyticsListener.EventTime,
+            audioSessionId: Int,
+        ) {
+            loudnessBooster.attachSession(audioSessionId)
         }
 
         override fun onAudioInputFormatChanged(
@@ -883,6 +893,8 @@ class Media3PlayerController(context: Context) : PlayerController {
         lastVideoDecoderName = null
         excludedHardwareDecoders.clear()
         streamInfo = null
+        volumeBoostState = VolumeBoostSpec.Default
+        loudnessBooster.reset()
         releaseExoPlayer()
         releasePreload()
         streamCache?.releasePlayback()
@@ -961,6 +973,14 @@ class Media3PlayerController(context: Context) : PlayerController {
     override fun setMuted(muted: Boolean) {
         mutedState = muted
         exoPlayer?.volume = if (muted) 0f else 1f
+        loudnessBooster.update(volumeBoostState, suppressed = muted)
+    }
+
+    override fun setVolumeBoost(boost: Float) {
+        val clamped = clampVolumeBoost(boost)
+        volumeBoostState = clamped
+        exoPlayer?.audioSessionId?.takeIf { it > 0 }?.let(loudnessBooster::attachSession)
+        loudnessBooster.update(clamped, suppressed = mutedState)
     }
 
     private fun createBoundedLoadErrorHandlingPolicy(): LoadErrorHandlingPolicy =
@@ -1023,6 +1043,8 @@ class Media3PlayerController(context: Context) : PlayerController {
                 created.addListener(playerListener)
                 created.addAnalyticsListener(analyticsListener)
                 created.setVideoFrameMetadataListener(videoFrameMetadataListener)
+                if (created.audioSessionId > 0) loudnessBooster.attachSession(created.audioSessionId)
+                loudnessBooster.update(volumeBoostState, suppressed = mutedState)
                 exoPlayer = created
             }
     }
@@ -1243,6 +1265,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         cancelRetry()
         val old = exoPlayer
         exoPlayer = null
+        loudnessBooster.detach()
         isPlaying = false
         livePlayingFlag = false
         isBuffering = false

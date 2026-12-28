@@ -394,6 +394,7 @@ internal fun ColumnScope.MoreSettingsPanelContent(
     appearance: AppAppearanceState?,
     scaleMode: VideoScaleMode,
     muted: Boolean,
+    volumeBoost: Float = VolumeBoostSpec.Default,
     currentEngine: PlaybackEngine,
     streamInfo: VideoStreamInfo? = null,
     sleepTimerMinutes: Int?,
@@ -402,6 +403,7 @@ internal fun ColumnScope.MoreSettingsPanelContent(
     bookmarkCount: Int,
     onSelectScale: (VideoScaleMode) -> Unit,
     onToggleMute: () -> Unit,
+    onSelectVolumeBoost: ((Float) -> Unit)? = null,
     onSwitchEngine: (PlaybackEngine) -> Unit,
     onSelectSleepTimer: ((Int?) -> Unit)?,
     onOpenIntroSettings: () -> Unit,
@@ -449,6 +451,32 @@ internal fun ColumnScope.MoreSettingsPanelContent(
                         selected = engine == currentEngine,
                         glass = !onMedia,
                     )
+                }
+            }
+            if (onSelectVolumeBoost != null) {
+                val boostActive = volumeBoost > VolumeBoostSpec.Default + VolumeBoostSpec.ActiveEpsilon
+                AppText(
+                    if (boostActive) "影院音量增强 · ${formatVolumeBoostPercent(volumeBoost)}" else "影院音量增强",
+                    style = Theme.Type.Micro,
+                    color = if (boostActive) {
+                        if (onMedia) VideoOverlayTokens.BookmarkMarker else Theme.Colors.Accent
+                    } else secondaryText,
+                    modifier = Modifier.padding(top = Theme.Space.XSmall),
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                    verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                ) {
+                    VolumeBoostSpec.Presets.forEach { preset ->
+                        val selected = kotlin.math.abs(clampVolumeBoost(volumeBoost) - preset) < 0.06f
+                        val label = if (preset <= VolumeBoostSpec.Default) "原声 100%" else formatVolumeBoostPercent(preset)
+                        PlayerChip(
+                            text = label,
+                            onClick = { onSelectVolumeBoost(preset) },
+                            selected = selected,
+                            glass = !onMedia,
+                        )
+                    }
                 }
             }
             if (streamInfo != null && streamInfo.hasDetails) {

@@ -198,7 +198,10 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         private set
     override val speed: Float get() = playbackSpeed
     private var mutedState by mutableStateOf(false)
+    private var volumeBoostState by mutableFloatStateOf(VolumeBoostSpec.Default)
+    private val loudnessBooster = PlaybackLoudnessBooster()
     override val isMuted: Boolean get() = mutedState
+    override val volumeBoost: Float get() = volumeBoostState
     override val playbackRequested: Boolean get() = playRequested
 
     private fun applyCurrentVolume(target: MediaPlayer? = player) {
@@ -208,11 +211,23 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
             else -> 1f
         }
         target?.let { if (prepared) runCatching { it.setVolume(level, level) } }
+        loudnessBooster.update(volumeBoostState, suppressed = mutedState || ducked)
     }
 
     override fun setMuted(muted: Boolean) {
         mutedState = muted
         applyCurrentVolume()
+    }
+
+    override fun setVolumeBoost(boost: Float) {
+        val clamped = clampVolumeBoost(boost)
+        volumeBoostState = clamped
+        if (prepared) {
+            player?.let { current ->
+                runCatching { current.audioSessionId }.getOrDefault(0).takeIf { it > 0 }?.let(loudnessBooster::attachSession)
+            }
+        }
+        loudnessBooster.update(clamped, suppressed = mutedState || ducked)
     }
 
     /** 输入：可用的 SurfaceHolder；输出：准备完成后绑定画布并恢复用户要求的播放。 */
@@ -677,7 +692,8 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         }
         pausedByAudioFocus = false
         runCatching {
-            current.setVolume(if (ducked) 0.25f else 1f, if (ducked) 0.25f else 1f)
+            applyCurrentVolume(current)
+            runCatching { current.audioSessionId }.getOrDefault(0).takeIf { it > 0 }?.let(loudnessBooster::attachSession)
             current.start()
             hasStarted = true
             completed = false
@@ -1024,6 +1040,7 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         cancelNetworkRecovery()
         val old = player
         player = null
+        loudnessBooster.detach()
         prepared = false
         hasStarted = false
         completed = false
@@ -1086,6 +1103,8 @@ class AndroidPlayerController(private val context: Context) : PlayerController {
         network.stop()
         waitingForNetworkRecovery = false
         automaticRetries = 0
+        volumeBoostState = VolumeBoostSpec.Default
+        loudnessBooster.reset()
         releasePlayer()
         releasePreload()
         streamCache?.releasePlayback()

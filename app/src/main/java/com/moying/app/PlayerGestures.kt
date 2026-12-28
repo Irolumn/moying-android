@@ -77,6 +77,7 @@ data class GestureFeedback(
     val kind: GestureFeedbackKind = GestureFeedbackKind.TEXT,
     val progress: Float? = null,
     val cancelled: Boolean = false,
+    val boosted: Boolean = false,
 )
 
 private class PendingGestureTap(val position: Offset, val upTime: Long) {
@@ -214,7 +215,12 @@ fun PlayerGestures(
                 val startPosition = controller.getPosition()
                 val duration = controller.getDuration()
                 val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                val startVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
+                val initialSysVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVolume)
+                val initialBoost = clampVolumeBoost(controller.volumeBoost)
+                val boostControlledByGesture = initialSysVolume >= maxVolume
+                val startVolume = initialSysVolume.toFloat() / maxVolume +
+                    if (boostControlledByGesture) (initialBoost - VolumeBoostSpec.Default) else 0f
+                var wasVolumeBoosted = boostControlledByGesture && initialBoost > VolumeBoostSpec.Default + VolumeBoostSpec.ActiveEpsilon
                 val rawStartBrightness = window?.attributes?.screenBrightness?.takeIf { it >= 0f }
                     ?: (Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, GestureTuning.DefaultSystemBrightness) / GestureTuning.SystemBrightnessMaximum)
                 val startBrightness = rawStartBrightness - latestNightDim
@@ -399,18 +405,41 @@ fun PlayerGestures(
                             }
                             "volume" -> {
                                 val rawLevel = startVolume - delta.y / size.height.coerceAtLeast(1)
-                                val level = rawLevel.coerceIn(0f, GestureTuning.FullRange)
-                                val volume = (level * maxVolume).roundToInt().coerceIn(0, maxVolume)
-                                val edge = when {
-                                    volume <= 0 -> -1
-                                    volume >= maxVolume -> 1
-                                    else -> 0
+                                val resolved = resolveVolumeAndBoost(rawLevel, maxVolume, allowBoost = true)
+                                if (resolved.boosted != wasVolumeBoosted) {
+                                    wasVolumeBoosted = resolved.boosted
+                                    haptics.detent()
                                 }
-                                if (edge != 0 && edge != boundaryHitEdge) haptics.boundary()
-                                boundaryHitEdge = edge
-                                audio.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
-                                val fraction = volume.toFloat() / maxVolume.toFloat()
-                                latestFeedback(GestureFeedback("音量  ${(fraction * GestureTuning.Percent).roundToInt()}%", GestureFeedbackKind.VOLUME, progress = fraction))
+                                if (resolved.edge != 0 && resolved.edge != boundaryHitEdge) haptics.boundary()
+                                boundaryHitEdge = resolved.edge
+                                audio.setStreamVolume(AudioManager.STREAM_MUSIC, resolved.systemVolume, 0)
+                                // 仅当系统音量本已满格或本次手势越过 100% 进入增强区时接管增益，避免戴耳机低于 100% 调音量时冲掉手动预设的对话增益。
+                                if (boostControlledByGesture || resolved.boosted) {
+                                    controller.setVolumeBoost(resolved.volumeBoost)
+                                }
+                                if (resolved.boosted && controller.isMuted) {
+                                    controller.setMuted(false)
+                                }
+                                if (resolved.boosted) {
+                                    val boostBar = ((resolved.volumeBoost - VolumeBoostSpec.Default) /
+                                        (VolumeBoostSpec.Max - VolumeBoostSpec.Default)).coerceIn(0f, 1f)
+                                    latestFeedback(
+                                        GestureFeedback(
+                                            text = "音量增强  ${formatVolumeBoostPercent(resolved.volumeBoost)}",
+                                            kind = GestureFeedbackKind.VOLUME,
+                                            progress = boostBar,
+                                            boosted = true,
+                                        ),
+                                    )
+                                } else {
+                                    latestFeedback(
+                                        GestureFeedback(
+                                            text = "音量  ${(resolved.systemFraction * GestureTuning.Percent).roundToInt()}%",
+                                            kind = GestureFeedbackKind.VOLUME,
+                                            progress = resolved.systemFraction,
+                                        ),
+                                    )
+                                }
                             }
                         }
                         if (direction != null) change.consume()

@@ -1506,6 +1506,7 @@ fun PlayerScreen(
                     appearance = appearance,
                     scaleMode = scaleMode,
                     muted = controller.isMuted,
+                    volumeBoost = controller.volumeBoost,
                     currentEngine = controller.engine,
                     streamInfo = activeStreamInfo,
                     sleepTimerMinutes = sleepTimerMinutes,
@@ -1514,6 +1515,23 @@ fun PlayerScreen(
                     bookmarkCount = movieBookmarks.size,
                     onSelectScale = ::selectScale,
                     onToggleMute = ::toggleMuteQuick,
+                    onSelectVolumeBoost = { targetBoost ->
+                        val clamped = clampVolumeBoost(targetBoost)
+                        if (clamped > VolumeBoostSpec.Default + VolumeBoostSpec.ActiveEpsilon && controller.isMuted) {
+                            controller.setMuted(false)
+                        }
+                        controller.setVolumeBoost(clamped)
+                        feedback = if (clamped > VolumeBoostSpec.Default + VolumeBoostSpec.ActiveEpsilon) {
+                            GestureFeedback(
+                                text = "音量增强  ${formatVolumeBoostPercent(clamped)}",
+                                kind = GestureFeedbackKind.VOLUME,
+                                progress = ((clamped - VolumeBoostSpec.Default) / (VolumeBoostSpec.Max - VolumeBoostSpec.Default)).coerceIn(0f, 1f),
+                                boosted = true,
+                            )
+                        } else {
+                            GestureFeedback("已恢复原声音量 100%")
+                        }
+                    },
                     onSwitchEngine = { targetEngine ->
                         controller.switchEngine(targetEngine, persist = false)
                         feedback = GestureFeedback("已切换至${targetEngine.label}内核")

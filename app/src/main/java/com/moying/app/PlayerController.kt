@@ -149,6 +149,9 @@ interface PlayerController {
     /** 当前是否处于播放器内静音态（不改动系统媒体音量，热切内核时保留）。 */
     val isMuted: Boolean get() = false
     fun setMuted(muted: Boolean) { }
+    /** 当前影院音量增强倍率（1.0 = 100% 关闭，最高 2.0 = 200%，热切内核与同剧连播时保留）。 */
+    val volumeBoost: Float get() = VolumeBoostSpec.Default
+    fun setVolumeBoost(boost: Float) { }
     val isBuffering: Boolean get() = false
     val waitingForConnection: Boolean get() = false
     val reconnectAttempt: Int get() = 0

@@ -817,19 +817,20 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
             ) {
                 if (isTopIsland) {
                     // 顶部灵动岛紧凑横向条：图标 + 丝滑细进度条 + 等宽数值，不遮挡中央画面。
+                    val islandTint = if (activeHud.boosted) VideoOverlayTokens.BookmarkMarker else Theme.Colors.Accent
                     Row(
                         Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                     ) {
                         when (activeHud.kind) {
-                            GestureFeedbackKind.BRIGHTNESS -> AppIcon(Theme.IconPaths.Brightness, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Accent)
+                            GestureFeedbackKind.BRIGHTNESS -> AppIcon(Theme.IconPaths.Brightness, Modifier.size(Theme.Size.SmallIcon), tint = islandTint)
                             GestureFeedbackKind.VOLUME -> AppIcon(
-                                if ((activeHud.progress ?: 1f) <= 0.001f) Theme.IconPaths.VolumeMute else Theme.IconPaths.Volume,
+                                if (!activeHud.boosted && (activeHud.progress ?: 1f) <= 0.001f) Theme.IconPaths.VolumeMute else Theme.IconPaths.Volume,
                                 Modifier.size(Theme.Size.SmallIcon),
-                                tint = Theme.Colors.Accent,
+                                tint = islandTint,
                             )
-                            GestureFeedbackKind.HOLD_SPEED -> AppIcon(Theme.IconPaths.Speed, Modifier.size(Theme.Size.SmallIcon), tint = Theme.Colors.Accent)
+                            GestureFeedbackKind.HOLD_SPEED -> AppIcon(Theme.IconPaths.Speed, Modifier.size(Theme.Size.SmallIcon), tint = islandTint)
                             else -> Unit
                         }
                         activeHud.progress?.let { fraction ->
@@ -840,14 +841,14 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
                             ) {
                                 Box(
                                     Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight()
-                                        .background(Theme.Colors.Accent),
+                                        .background(islandTint),
                                 )
                             }
                         }
                         AppText(
                             activeHud.text,
                             style = Theme.Type.NumericLabel,
-                            color = Theme.Colors.OnMedia,
+                            color = if (activeHud.boosted) VideoOverlayTokens.BookmarkMarker else Theme.Colors.OnMedia,
                             maxLines = 1,
                         )
                     }
