@@ -958,7 +958,11 @@ internal fun PlayerChip(
 
 /** 正在缓冲/解析胶囊内的轻量旋转弧形指示器。 */
 @Composable
-internal fun BufferingGlassSpinner(reducedMotion: Boolean, modifier: Modifier = Modifier) {
+internal fun BufferingGlassSpinner(
+    reducedMotion: Boolean,
+    modifier: Modifier = Modifier,
+    size: Dp = 14.dp,
+) {
     val sweepAngle = if (reducedMotion) {
         0f
     } else {
@@ -975,8 +979,8 @@ internal fun BufferingGlassSpinner(reducedMotion: Boolean, modifier: Modifier = 
     }
     val accent = Theme.Colors.Accent
     val track = Theme.Colors.OnMedia.copy(alpha = 0.24f)
-    Canvas(modifier.size(14.dp)) {
-        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+    Canvas(modifier.size(size)) {
+        val stroke = Stroke(width = (if (size <= 12.dp) 1.5.dp else 1.8.dp).toPx(), cap = StrokeCap.Round)
         drawCircle(track, style = stroke)
         drawArc(
             color = accent,

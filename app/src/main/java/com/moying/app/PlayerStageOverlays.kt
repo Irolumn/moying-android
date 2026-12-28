@@ -109,37 +109,50 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
     ) {
         val message = when {
             autoSwitching -> "线路异常，正在自动切换可用片源…"
-            resolving -> "正在解析播放地址…"
+            resolving -> "解析中…"
             waitingForConnection && resolutionError == null -> "网络已断开，联网后继续播放"
             error != null -> error
-            isBuffering && reconnectAttempt > 0 -> "正在重连 · 第 ${reconnectAttempt} 次"
+            isBuffering && reconnectAttempt > 0 -> "重连中 ($reconnectAttempt)"
             currentUrl.isBlank() -> "暂无可播放地址"
             isBuffering -> if (bufferingBytesPerSecond > 0L) {
-                "正在缓冲… ${formatSpeed(bufferingBytesPerSecond)}"
-            } else "正在缓冲…"
+                "缓冲 ${formatSpeed(bufferingBytesPerSecond)}"
+            } else "缓冲中…"
             else -> null
         }
         if (message != null) {
             val isLoadingMessage = autoSwitching || resolving || (error == null && currentUrl.isNotBlank() && isBuffering)
+            val isCompactLoading = isLoadingMessage && !autoSwitching
             val pillShape = RoundedCornerShape(Theme.Radius.Pill)
             GlassSurface(
                 shape = pillShape,
-                tint = Theme.Glass.VideoGlassTint,
+                tint = if (isCompactLoading) Color(0xFF101622) else Theme.Glass.VideoGlassTint,
                 lightResponse = false,
                 style = CatalogGlassStyle.OSHIN_CONTROL,
+                shadow = if (isCompactLoading) ({ null }) else null,
+                suppressHighlight = true,
+                surfaceOverlay = if (isCompactLoading) {
+                    { outline -> drawOutline(outline, Color.Black.copy(alpha = 0.14f)) }
+                } else null,
             ) {
                 Row(
-                    Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
+                    Modifier.padding(
+                        horizontal = if (isCompactLoading) 10.dp else Theme.Space.Large,
+                        vertical = if (isCompactLoading) 5.dp else Theme.Space.Small,
+                    ),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompactLoading) 6.dp else Theme.Space.Small),
                 ) {
                     if (isLoadingMessage) {
-                        BufferingGlassSpinner(reducedMotion = reducedMotion)
+                        BufferingGlassSpinner(
+                            reducedMotion = reducedMotion,
+                            size = if (isCompactLoading) 12.dp else 14.dp,
+                        )
                     }
                     AppText(
                         message,
-                        style = Theme.Type.Caption,
+                        style = if (isCompactLoading) Theme.Type.NumericMicro else Theme.Type.Caption,
                         color = Theme.Colors.OnMedia,
+                        maxLines = 1,
                     )
                 }
             }
