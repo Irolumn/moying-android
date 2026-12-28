@@ -99,13 +99,16 @@ internal fun HistoryScreen(
     cacheLimitMb: Int = CacheLimitTuning.DefaultLimitMb,
     onBrowse: (() -> Unit)? = null,
     isLibraryActive: Boolean = true,
+    openUpdates: Boolean = false,
+    onUpdatesOpened: () -> Unit = {},
 ) {
     val tvBox = repository as? TvBoxMovieRepository
     fun openFavorite(movie: Movie, record: WatchHistory?) {
         // If this site lacks the latest episode, keep the last confirmed playable source.
         val latest = if (record == null) tvBox?.latestFor(movie.id) else null
         val alternate = latest?.let { repository.getMovie(it.movieId) }
-        if (alternate != null) onOpenMovie(alternate, latest) else onOpenMovie(movie, record)
+        val target = alternate ?: movie
+        onOpenMovie(target, repository.seriesResume(target, record ?: latest))
     }
     val context = LocalContext.current
     val effectiveConcurrencyLabel = downloadConcurrencyLabel.ifBlank {
@@ -190,6 +193,15 @@ internal fun HistoryScreen(
     }
     val collectionSnapshot = collectionsStore?.snapshot?.let { tvBox?.unifiedCollections(it) ?: it }
     var selectedFavFilter by remember { mutableStateOf("ALL") }
+    LaunchedEffect(openUpdates) {
+        if (openUpdates) {
+            sectionPager.scrollToPage(LibrarySection.FAVORITES.ordinal)
+            query = null
+            selectedFavFilter = if (updatedIds.isEmpty()) "ALL" else "UPDATED"
+            favoritesGridState.scrollToItem(0)
+            onUpdatesOpened()
+        }
+    }
     var confirmDeleteCollection by remember { mutableStateOf<CustomCollection?>(null) }
     val customCollections = collectionSnapshot?.collections.orEmpty()
     LaunchedEffect(selectedFavFilter, customCollections) {
@@ -577,7 +589,7 @@ internal fun HistoryScreen(
                                     }
                                 }
                             }
-                            // 今日追更横向速览带：新集更新的剧集置顶聚焦，一键续播新集。
+                            // 片源检查没有上线日期，仅展示可确认的正片集号。
                             if (updatedFavorites.isNotEmpty() && selectedFavFilter == "ALL") {
                                 item(key = "favorites-today-updates", contentType = "today-updates", span = { GridItemSpan(maxLineSpan) }) {
                                     Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
@@ -586,7 +598,7 @@ internal fun HistoryScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                         ) {
-                                            WallpaperText("今日追更", style = Theme.Type.Label, color = Theme.Colors.Accent)
+                                            WallpaperText("追更动态", style = Theme.Type.Label, color = Theme.Colors.Accent)
                                             WallpaperText("${updatedFavorites.size} 部有新集", style = Theme.Type.NumericMicro, color = Theme.Colors.Secondary)
                                         }
                                         LazyRow(
@@ -595,12 +607,7 @@ internal fun HistoryScreen(
                                         ) {
                                             lazyRowItems(updatedFavorites, key = { "upd-${it.id}" }) { updMovie ->
                                                 val rec = historyByMovieId[updMovie.id]
-                                                val highestEp = episodeHighs[updMovie.id] ?: 0
-                                                val badge = computeSeriesTrackingBadge(updMovie, rec, highestEp, hasNewUpdate = true)
-                                                val pillLabel = when {
-                                                    badge != null && badge.unwatchedCount > 0 -> "更新 ${badge.unwatchedCount} 集"
-                                                    else -> "有新集"
-                                                }
+                                                val pillLabel = repository.tracking(updMovie, rec, true)?.label ?: "有新集"
                                                 ScrollGlassContainer(Modifier.width(228.dp), motion = scrollMotion) {
                                                     Row(
                                                         Modifier.fillMaxWidth()
@@ -629,7 +636,7 @@ internal fun HistoryScreen(
                                                                     .background(Theme.Colors.AccentSurface)
                                                                     .padding(horizontal = 7.dp, vertical = 2.dp),
                                                             ) {
-                                                                AppText(pillLabel, style = Theme.Type.NumericMicro, color = Theme.Colors.Accent, maxLines = 1)
+                                                                AppText(pillLabel, style = Theme.Type.Caption, color = Theme.Colors.Accent, maxLines = 2)
                                                             }
                                                         }
                                                     }
@@ -660,9 +667,8 @@ internal fun HistoryScreen(
                                 contentType = { if (favoritesPosterWall) "favorite-poster" else "favorite-card" },
                             ) { movie ->
                                 val rec = historyByMovieId[movie.id]
-                                val highestEp = episodeHighs[movie.id] ?: 0
                                 val hasNew = movie.id in updatedIds
-                                val trackingBadge = computeSeriesTrackingBadge(movie, rec, highestEp, hasNew)
+                                val trackingBadge = repository.tracking(movie, rec, hasNew)
                                 val statusGroup = statuses[movie.id]
                                 val movieFolders = customCollections.filter { movie.id in it.movieIds }
                                 if (favoritesPosterWall) {
@@ -722,7 +728,7 @@ internal fun HistoryScreen(
                                                         WallpaperText(
                                                             trackingBadge.label,
                                                             style = Theme.Type.Caption,
-                                                            color = if (trackingBadge.hasNewUpdate || trackingBadge.unwatchedCount > 0) Theme.Colors.Accent else Theme.Colors.Secondary,
+                                                            color = if (trackingBadge.hasNewUpdate) Theme.Colors.Accent else Theme.Colors.Secondary,
                                                             maxLines = 2,
                                                         )
                                                     } else if (movie.status.isNotBlank()) {
@@ -977,11 +983,8 @@ private fun FavoritePosterWallTile(
                         Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))),
                     ),
             )
-            val topBadgeText = when {
-                trackingBadge != null && trackingBadge.hasNewUpdate && trackingBadge.unwatchedCount > 0 -> "+${trackingBadge.unwatchedCount}集"
-                trackingBadge != null && trackingBadge.hasNewUpdate -> "新更"
-                trackingBadge != null && trackingBadge.unwatchedCount > 0 -> "未看${trackingBadge.unwatchedCount}"
-                else -> null
+            val topBadgeText = trackingBadge?.takeIf { it.hasNewUpdate }?.let { badge ->
+                badge.latest?.let { "更至第 $it 集" } ?: "有新集"
             }
             if (topBadgeText != null) {
                 Box(

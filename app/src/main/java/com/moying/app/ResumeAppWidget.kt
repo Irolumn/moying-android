@@ -49,13 +49,14 @@ internal fun formatWidgetResumeSubtitle(
     positionMillis: Long,
     durationMillis: Long,
     display: HistoryDisplayState,
+    hasNext: Boolean = episodeCount > episode,
 ): Pair<String, String> {
     val epLabel = if (episodeCount > 1) "第 $episode 集" else "正片"
     val fullSubtitle = buildString {
         append(epLabel)
         when {
             display.seriesFinished -> append(" · 已看完")
-            display.episodeFinished && episodeCount > episode -> append("已看完 · 续播第 ${episode + 1} 集")
+            display.episodeFinished && hasNext -> append("已看完 · 续播第 ${episode + 1} 集")
             display.episodeFinished -> append(" · 本集已看完")
             positionMillis > 0L -> {
                 append(" · 已看 ")
@@ -71,7 +72,7 @@ internal fun formatWidgetResumeSubtitle(
     val pct = (display.visualProgress * 100f).roundToInt().coerceIn(0, 100)
     val shortTag = when {
         display.seriesFinished -> "已看完"
-        display.episodeFinished && episodeCount > episode -> "续播第${episode + 1}集"
+        display.episodeFinished && hasNext -> "续播第${episode + 1}集"
         display.episodeFinished -> "本集已完"
         episodeCount > 1 -> "第${episode}集 · ${pct}%"
         else -> "已看 ${pct}%"
@@ -134,15 +135,17 @@ internal object ResumeWidgetStateReader {
             }
             val routeId = if (progressMovieId == movieId && progressBase == watchedAt)
                 progressPrefs.getString("route", null) else head.optString("routeId").ifBlank { null }
-            val rec = WatchHistory(movieId, episode, position, duration, watchedAt, routeId)
-                .withLabel(SourceImport.readRoutes(movieRow))
+            val routes = SourceImport.readRoutes(movieRow)
+            val rec = WatchHistory(movieId, episode, position, duration, watchedAt, routeId).withLabel(routes)
             episode = rec.displayEpisode
             val display = resolveHistoryDisplayState(
                 rec,
                 episodeCount,
             )
             val pct = (display.visualProgress * 100f).roundToInt().coerceIn(0, 100)
-            val (subtitle, shortTag) = formatWidgetResumeSubtitle(episode, episodeCount, position, duration, display)
+            val (subtitle, shortTag) = formatWidgetResumeSubtitle(
+                episode, episodeCount, position, duration, display, nextMainEpisode(movie, routes, rec) != null,
+            )
             results += ResumeWidgetState(
                 movieId = movieId,
                 title = title,

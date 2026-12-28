@@ -372,7 +372,7 @@ private fun PlaybackTabBody(
         AppearanceSection("播放行为") {
             MoyingSwitch(
                 label = "收藏追剧提醒",
-                subtitle = "回到前台时在非计费网络检查 CMS 收藏，有新集时提醒未看集数",
+                subtitle = "回到前台时在非计费网络检查 CMS 收藏，有新集时提醒最新集号",
                 checked = appearance.checkFavorites,
                 onCheckedChange = appearance::chooseFavoriteChecks,
             )

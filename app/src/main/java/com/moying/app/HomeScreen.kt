@@ -119,19 +119,45 @@ internal fun HomeScreen(
     cinemaHome: Boolean = false,
     onDetails: ((Movie) -> Unit)? = null,
     recommendationFeedback: RecommendationFeedbackStore? = null,
+    onShowUpdates: () -> Unit = {},
+    onMeal: () -> Unit = {},
 ) {
     fun inspect(film: Movie, history: WatchHistory?) {
+        if (state.filmQuery.episode != null) return onOpenMovie(film, history)
         if (cinemaHome && onDetails != null) onDetails(film) else onOpenMovie(film, history)
     }
     val tvBox = repository as? TvBoxMovieRepository
     val feedback = LocalInteractionHaptics.current
+    val updates = tvBox?.newEpisodes.orEmpty().mapTo(hashSetOf()) { tvBox?.favoriteId(it) ?: it }
     val recent by remember(repository) {
         derivedStateOf {
-            repository.history.asSequence().mapNotNull { record ->
-                repository.getMovie(record.movieId)?.let { it to record }
-            }.take(5).toList()
+            val updated = tvBox?.newEpisodes.orEmpty()
+            val rows = repository.history.asSequence().mapNotNull { record ->
+                val film = repository.getMovie(record.movieId) ?: return@mapNotNull null
+                val favorite = tvBox?.favoriteId(film.id)?.takeIf { it in updated }
+                val fresh = favorite?.let(repository::getMovie)
+                val projected = fresh?.let { repository.historyFor(it.id) }
+                val row = if (fresh != null && projected != null) fresh to projected else film to record
+                if (isHistoryWatched(row.second) &&
+                    nextMainEpisode(row.first, repository.getPlaybackRoutes(row.first.id), row.second) == null
+                ) null else row
+            }
+            rows.distinctBy { it.first.workKey() }.take(5).toList()
         }
     }
+    val resumeLabels = remember(recent, updates) {
+        recent.associate { (film, rec) ->
+            val updated = film.id in updates || tvBox?.favoriteId(film.id)?.let { it in updates } == true
+            val next = nextMainEpisode(film, repository.getPlaybackRoutes(film.id), rec)
+            val badge = repository.tracking(film, rec, updated)
+            film.id to when {
+                next != null -> (if (updated) "有新集 · " else "") + "接着看第 ${next.displayEpisode} 集"
+                updated && badge != null -> "有新集 · " + badge.label
+                else -> null
+            }
+        }
+    }
+    fun resumeFilm(film: Movie, rec: WatchHistory) = onOpenMovie(film, repository.seriesResume(film, rec))
     var recommendationMode by rememberSaveable { mutableStateOf(RecommendationMode.FOR_YOU) }
     var similarAnchorIndex by rememberSaveable { mutableIntStateOf(0) }
     val feedbackSnapshot = recommendationFeedback?.snapshot ?: RecommendationFeedbackSnapshot()
@@ -151,8 +177,8 @@ internal fun HomeScreen(
     val effectiveFeed = feed ?: lastSettledFeed?.takeIf { it.items.isNotEmpty() }
     val similarAnchor = effectiveFeed?.anchor
     val displayed = if (state.catalogKey.isRecommendation) effectiveFeed?.items.orEmpty() else null
-    val displayedMovies = remember(displayed, state.movies.toList()) {
-        displayed?.map { it.movie } ?: state.movies.toList()
+    val displayedMovies = remember(displayed, state.movies.toList(), state.filmQuery) {
+        displayed?.map { it.movie } ?: state.movies.toList().sortedByDescending(state.filmQuery::accepts)
     }
     val ranking = state.catalogKey.isRecommendation && state.movies.isNotEmpty() && effectiveFeed?.count != state.movies.size
     val sparse = (effectiveFeed?.sparsePages ?: 0) >= 2
@@ -335,7 +361,7 @@ internal fun HomeScreen(
                     )
                 }
                 if (state.query.isNotBlank()) {
-                    val queryHint = if (state.loading) "正在搜索 · ${state.query}" else "搜索 · ${state.query}"
+                    val queryHint = if (state.loading) "正在搜索 · ${state.filmQuery.raw}" else "搜索 · ${state.filmQuery.raw}"
                     Row(Modifier.fillMaxWidth().padding(top = Theme.Space.Medium), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier.weight(Theme.Size.Weight).heightIn(min = Theme.Size.Touch)
@@ -358,10 +384,27 @@ internal fun HomeScreen(
                     val monday = if (Theme.stylePack == AppStylePack.JOURNAL) rememberIssueMonday() else null
                     remember(displayedMovies, recent, favorites, feedbackSnapshot, monday) {
                         val eligible = selectSpotlightFilms(displayedMovies, recent.map { it.first } + favorites, feedbackSnapshot)
-                        if (monday != null) weeklyCovers(eligible, monday) else eligible
+                        val featured = if (monday != null) weeklyCovers(eligible, monday) else eligible
+                        val first = recent.firstOrNull()?.first?.workKey()
+                        featured.filterNot { it.workKey() == first }
                     }
                 } else emptyList()
                 val showRecentRow = recent.isNotEmpty() && showRecommendations && panels.active != HomePanel.SEARCH
+                if (showRecommendations && panels.active != HomePanel.SEARCH) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = Theme.Space.Medium),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                    ) {
+                        WallpaperText(if (showRecentRow) "接着看" else "今天看什么", modifier = Modifier.weight(1f),
+                            style = Theme.Type.Label, maxLines = 1)
+                        if (tvBox?.favorites?.isNotEmpty() == true) {
+                            PlayerChip(if (updates.isEmpty()) "追更" else "追更 · ${updates.size} 部",
+                                onShowUpdates, selected = updates.isNotEmpty(), glass = true)
+                        }
+                        PlayerChip("下饭模式", onMeal, glass = true)
+                    }
+                }
                 if (sideBySideHero && spotlight.isNotEmpty() && showRecentRow) {
                     // 宽屏影院首页：将聚光灯与续播卡同排 1.6 : 1 并列，多剧续播支持右侧直接横滑切换。
                     val (resumeMovie, resume) = recent.first()
@@ -403,7 +446,8 @@ internal fun HomeScreen(
                                     pagerBadge = "${idx + 1}/${recent.size}",
                                     pageOffsetProvider = { (sideResumePager.currentPage - idx) + sideResumePager.currentPageOffsetFraction },
                                     onLongClick = onQuickActionMovie?.let { handler -> { handler(itemMovie) } },
-                                    onOpen = { onOpenMovie(itemMovie, itemRecord) },
+                                    resumeLabel = resumeLabels[itemMovie.id],
+                                    onOpen = { resumeFilm(itemMovie, itemRecord) },
                                     modifier = Modifier.fillMaxSize(),
                                     fixedHeight = 244.dp,
                                 )
@@ -415,29 +459,14 @@ internal fun HomeScreen(
                                 loadingDeferred = deferNewPosters,
                                 heroState = heroState,
                                 onLongClick = onQuickActionMovie?.let { handler -> { handler(resumeMovie) } },
-                                onOpen = { onOpenMovie(resumeMovie, resume) },
+                                resumeLabel = resumeLabels[resumeMovie.id],
+                                onOpen = { resumeFilm(resumeMovie, resume) },
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
                                 fixedHeight = 244.dp,
                             )
                         }
                     }
                 } else {
-                if (spotlight.isNotEmpty()) {
-                    Spacer(Modifier.height(Theme.Space.Page))
-                    val atTop by remember(state.gridState) {
-                        derivedStateOf { state.gridState.firstVisibleItemIndex == 0 && state.gridState.firstVisibleItemScrollOffset < 250 }
-                    }
-                    CinemaSpotlight(
-                        films = spotlight,
-                        library = tvBox, onPlay = onOpenMovie,
-                        idle = atTop && !deferNewPosters,
-                        wide = wideContent,
-                        heroState = heroState,
-                        onLongClick = onQuickActionMovie,
-                    ) { film ->
-                        inspect(film, repository.historyFor(film.id))
-                    }
-                }
                 if (showRecentRow) {
                     val (resumeMovie, resume) = recent.first()
                     Spacer(Modifier.height(Theme.Space.Page))
@@ -446,7 +475,8 @@ internal fun HomeScreen(
                             recent = recent,
                             heroState = heroState,
                             onLongClick = onQuickActionMovie,
-                            onOpen = onOpenMovie,
+                            resumeLabels = resumeLabels,
+                            onOpen = ::resumeFilm,
                         )
                     } else if (sideBySideHero) {
                         // 平板宽屏双栏影院续播区：固定 236dp 电影横幅高度，不再按 2.1:1 拉伸吞掉整屏，右侧常驻最近观看。
@@ -463,7 +493,8 @@ internal fun HomeScreen(
                                     loadingDeferred = deferNewPosters,
                                     heroState = heroState,
                                     onLongClick = onQuickActionMovie?.let { handler -> { handler(resumeMovie) } },
-                                    onOpen = { onOpenMovie(resumeMovie, resume) },
+                                    resumeLabel = resumeLabels[resumeMovie.id],
+                                    onOpen = { resumeFilm(resumeMovie, resume) },
                                     modifier = Modifier.weight(1.45f).fillMaxHeight(),
                                     fixedHeight = heroHeight,
                                 )
@@ -479,7 +510,7 @@ internal fun HomeScreen(
                                                     .clip(RoundedCornerShape(14.dp))
                                                     .hapticClickable {
                                                         heroState?.selectNextSlot("recent-list")
-                                                        onOpenMovie(movie, record)
+                                                        resumeFilm(movie, record)
                                                     }
                                                     .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
                                                 horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
@@ -517,7 +548,8 @@ internal fun HomeScreen(
                                 loadingDeferred = deferNewPosters,
                                 heroState = heroState,
                                 onLongClick = onQuickActionMovie?.let { handler -> { handler(resumeMovie) } },
-                                onOpen = { onOpenMovie(resumeMovie, resume) },
+                                resumeLabel = resumeLabels[resumeMovie.id],
+                                onOpen = { resumeFilm(resumeMovie, resume) },
                                 modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
                                 fixedHeight = heroHeight,
                             )
@@ -544,7 +576,8 @@ internal fun HomeScreen(
                                     pagerBadge = "${idx + 1}/${recent.size}",
                                     pageOffsetProvider = pageOffset,
                                     onLongClick = onQuickActionMovie?.let { handler -> { handler(itemMovie) } },
-                                    onOpen = { onOpenMovie(itemMovie, itemRecord) },
+                                    resumeLabel = resumeLabels[itemMovie.id],
+                                    onOpen = { resumeFilm(itemMovie, itemRecord) },
                                     modifier = Modifier.graphicsLayer {
                                         val distance = pageOffset().absoluteValue.coerceIn(0f, 1f)
                                         val s = 1f - distance * 0.045f
@@ -562,10 +595,27 @@ internal fun HomeScreen(
                                 loadingDeferred = deferNewPosters,
                                 heroState = heroState,
                                 onLongClick = onQuickActionMovie?.let { handler -> { handler(resumeMovie) } },
-                                onOpen = { onOpenMovie(resumeMovie, resume) },
+                                resumeLabel = resumeLabels[resumeMovie.id],
+                                onOpen = { resumeFilm(resumeMovie, resume) },
                                 fixedHeight = boundedHeroHeight,
                             )
                         }
+                    }
+                }
+                if (spotlight.isNotEmpty()) {
+                    Spacer(Modifier.height(Theme.Space.Page))
+                    val atTop by remember(state.gridState) {
+                        derivedStateOf { state.gridState.firstVisibleItemIndex == 0 && state.gridState.firstVisibleItemScrollOffset < 250 }
+                    }
+                    CinemaSpotlight(
+                        films = spotlight,
+                        library = tvBox, onPlay = onOpenMovie,
+                        idle = atTop && !deferNewPosters,
+                        wide = wideContent,
+                        heroState = heroState,
+                        onLongClick = onQuickActionMovie,
+                    ) { film ->
+                        inspect(film, repository.historyFor(film.id))
                     }
                 }
                 }
@@ -1027,6 +1077,7 @@ private fun CinemaResumeHeroCard(
     pagerBadge: String? = null,
     pageOffsetProvider: () -> Float = { 0f },
     onLongClick: (() -> Unit)? = null,
+    resumeLabel: String? = null,
     fixedHeight: Dp? = null,
 ) {
     val heroShape = RoundedCornerShape(24.dp)
@@ -1042,7 +1093,7 @@ private fun CinemaResumeHeroCard(
     val display = resolveHistoryDisplayState(record, movie.episodeCount)
     val watched = display.episodeFinished
     val fontScale = LocalDensity.current.fontScale
-    val subtitle = resolveResumeSubtitle(
+    val subtitle = resumeLabel ?: resolveResumeSubtitle(
         movie, record, compact = LocalWindowLayout.current.contentWidthDp < 390 || fontScale > 1.15f,
     )
     val progressFraction = display.visualProgress

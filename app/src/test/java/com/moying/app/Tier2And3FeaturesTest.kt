@@ -43,21 +43,17 @@ class Tier2And3FeaturesTest {
         durationMillis = 2_700_000L,
     )
 
-    // --- 1. 自动追剧未看集数计算 ---
     @Test
-    fun seriesTrackingBadge_displaysExactUpdatedAndUnwatchedCount() {
+    fun seriesTrackingBadgeSeparatesPublishedNumberAndProgress() {
         val series = sampleMovie("tv:1", episodeCount = 18)
-        val history = WatchHistory("tv:1", episode = 15, positionMillis = 1_200_000L, durationMillis = 2_700_000L, watchedAt = 1000L)
-        val badge = computeSeriesTrackingBadge(series, history, highestJournalEpisode = 15, hasNewUpdate = true)
-        assertNotNull(badge)
-        assertEquals(3, badge!!.unwatchedCount)
-        assertEquals("更新至第 18 集 · 还有 3 集未看", badge.label)
-
+        val routes = listOf(PlaybackRoute("main", "正片", (1..18).map { Episode(it, "第 $it 集", "video-$it") }))
+        val history = WatchHistory("tv:1", 12, 1_200_000L, 2_700_000L, 1000L)
+        val badge = computeSeriesTrackingBadge(series, history, routes, hasNewUpdate = true)
+        assertEquals("更至第 18 集 · 看到第 12 集", badge?.label)
         val singleFilm = sampleMovie("film:1", category = "电影", episodeCount = 1)
-        assertNull(computeSeriesTrackingBadge(singleFilm, null, hasNewUpdate = true))
-
-        val untouchedUpdate = computeSeriesTrackingBadge(series, null, highestJournalEpisode = 0, hasNewUpdate = true)
-        assertEquals("更新至第 18 集 · 有新集待看", untouchedUpdate?.label)
+        assertNull(computeSeriesTrackingBadge(singleFilm, null, emptyList(), hasNewUpdate = true))
+        assertEquals("更至第 18 集", computeSeriesTrackingBadge(series, null, routes, true)?.label)
+        assertEquals("有新集", computeSeriesTrackingBadge(series, null, emptyList(), true)?.label)
     }
 
     // --- 2. 智能推荐 2.0（四维分栏 + 不感兴趣负反馈）---

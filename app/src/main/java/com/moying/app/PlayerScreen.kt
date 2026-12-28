@@ -131,6 +131,8 @@ fun PlayerScreen(
     controller: PlayerController, fullscreen: Boolean, onFullscreen: () -> Unit,
     playbackSession: PlaybackSession, playbackOwner: Any,
     onSwitchMovie: ((Movie, WatchHistory) -> Unit)? = null,
+    replay: Boolean = false,
+    requestId: Int = 0,
     bottomPadding: Dp = Theme.Space.None,
     active: Boolean = true,
     surfaceVisible: Boolean = true,
@@ -169,7 +171,7 @@ fun PlayerScreen(
         baseRoutes.ifEmpty { listOf(PlaybackRoute("default", "默认线路", repository.getEpisodes(movie.id))) }
     }
     val retained = remember(movie.id, routesOverride) {
-        if (routesOverride != null) null else playbackSession.selection?.takeIf { it.movieId == movie.id }
+        if (routesOverride != null) null else playbackSession.selection?.takeIf { it.movieId == movie.id && it.replay == replay && it.requestId == requestId }
     }
     val requestedRouteId = retained?.routeId ?: initialHistory?.routeId
     val requestedEpisode = retained?.episode ?: initialHistory?.episode ?: Playback.FirstEpisode
@@ -427,7 +429,7 @@ fun PlayerScreen(
             if (fetched.isNotEmpty()) {
                 detailRoutes = fetched
                 repository.getMovie(movie.id)?.let { displayMovie = it }
-                val resume = repository.historyFor(movie.id)
+                val resume = if (replay) initialHistory else repository.historyFor(movie.id)
                 val preferredRoute = fetched.firstOrNull { it.id == (resume?.routeId ?: requestedRouteId) } ?: fetched.first()
                 routeId = preferredRoute.id
                 val preferredTrack = preferredRoute.episodes.firstOrNull { it.number == (resume?.episode ?: requestedEpisode) && it.url.isNotBlank() }
@@ -723,9 +725,12 @@ fun PlayerScreen(
         }
     }
     val library = repository as? TvBoxMovieRepository
+    fun savedEpisode(id: String, line: String, number: Int): EpisodeProgress? =
+        if (replay) library?.replayJournal?.read(id, line, number) else library?.episodeProgress(id, line, number)
+
     fun progressFor(track: Episode): EpisodeProgress? =
         if (track.number == episode && position > 0L && knownDuration > 0L) EpisodeProgress(position, knownDuration)
-        else library?.episodeProgress(movie.id, routeId, track.number)
+        else savedEpisode(movie.id, routeId, track.number)
 
     fun selectEpisode(number: Int, showControls: Boolean = true) {
         if (!activeNow.value) return
@@ -736,7 +741,7 @@ fun PlayerScreen(
             saveProgress()
             loadedPlaybackKey = null
             pendingAutoPlayKey = ContentCacheKey.root(movie.id, routeId, number)
-            position = library?.episodeProgress(movie.id, routeId, number)?.resumeAt ?: Playback.Start
+            position = savedEpisode(movie.id, routeId, number)?.resumeAt ?: Playback.Start
             knownDuration = movie.durationMillis.coerceAtLeast(Playback.Start)
             episode = number
         }
@@ -828,7 +833,7 @@ fun PlayerScreen(
             if (playable.size <= 1) {
                 saveProgress()
                 pendingSwitch = null
-                val prior = library?.episodeProgress(target.id, fallbackRoute.id, fallbackEpisode.number)
+                val prior = savedEpisode(target.id, fallbackRoute.id, fallbackEpisode.number)
                 onSwitchMovie(target, WatchHistory(target.id, fallbackEpisode.number, prior?.resumeAt ?: Playback.Start, target.durationMillis,
                     System.currentTimeMillis(), routeId = fallbackRoute.id))
                 return
@@ -1170,10 +1175,10 @@ fun PlayerScreen(
         if (!active || !canResolve || resolutionError != null) return@LaunchedEffect
         loadedPlaybackKey = null
         val requested = RetainedPlayback(movie.id, routeId, episode, currentUrl,
-            currentEpisode?.headers.orEmpty(), originalEpisode = currentEpisode)
+            currentEpisode?.headers.orEmpty(), originalEpisode = currentEpisode, replay = replay, requestId = requestId)
         val resolved = if (currentEpisode != null && needsResolution) {
             val current = playbackSession.selection
-            if (current?.key == playbackKey && current.originalEpisode == currentEpisode &&
+            if (current?.key == playbackKey && current.requestId == requestId && current.replay == replay && current.originalEpisode == currentEpisode &&
                 current.url.isNotBlank() && controller.errorMessage == null) {
                 current
             } else {

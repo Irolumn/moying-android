@@ -52,6 +52,8 @@ data class RetainedPlayback(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
     val originalEpisode: Episode? = null,
+    val replay: Boolean = false,
+    val requestId: Int = 0,
 ) {
     /** 内容身份键：原始地址不参与计算，缓存与播放去重共用。 */
     val key: String get() = ContentCacheKey.root(movieId, routeId, episode)
@@ -78,7 +80,7 @@ class PlaybackSession private constructor(context: Context) {
 
     internal fun onScreeningEnd(movie: Movie, route: PlaybackRoute): ScreeningTicket? {
         val current = selection ?: return null
-        if (!controller.isCompleted || current.key == suppressedHistoryKey || current.key == ticketCheckedKey ||
+        if (current.replay || !controller.isCompleted || current.key == suppressedHistoryKey || current.key == ticketCheckedKey ||
             current.movieId != movie.id || current.routeId != route.id) return null
         val ep = route.item(current.episode) ?: return null
         ticketCheckedKey = current.key
@@ -248,8 +250,11 @@ class PlaybackSession private constructor(context: Context) {
         }
         val duration = controller.getDuration()
         if (current.url.isNotBlank() && duration > Playback.Start && position > Playback.Start) {
-            repository.saveHistory(WatchHistory(current.movieId, current.episode, position, duration,
-                System.currentTimeMillis(), routeId = current.routeId))
+            val record = WatchHistory(current.movieId, current.episode, position, duration,
+                System.currentTimeMillis(), routeId = current.routeId)
+            // Keep the mode on the loaded media so a late save during a transition uses its original journal.
+            if (current.replay) (repository as? TvBoxMovieRepository)?.replayJournal?.save(record)
+            else repository.saveHistory(record)
         }
     }
 

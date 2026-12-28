@@ -19,46 +19,21 @@ import kotlinx.coroutines.withContext
 internal const val ExtraOpenMovieId = "com.moying.app.OPEN_MOVIE_ID"
 internal const val ExtraOpenMovieAutoPlay = "com.moying.app.OPEN_MOVIE_AUTO_PLAY"
 
-internal data class SeriesTrackingBadge(
-    val totalEpisodes: Int,
-    val watchedEpisode: Int,
-    val unwatchedCount: Int,
-    val hasNewUpdate: Boolean,
-    val label: String,
-)
+internal data class SeriesTrackingBadge(val hasNewUpdate: Boolean, val label: String, val latest: Int?)
 
-/**
- * 计算收藏剧集的追更状态文案：
- * 例如收藏共 18 集、看到第 15 集时展示「更新至第 18 集 · 还有 3 集未看」。
- */
 internal fun computeSeriesTrackingBadge(
-    movie: Movie,
-    history: WatchHistory?,
-    highestJournalEpisode: Int = 0,
-    hasNewUpdate: Boolean = false,
+    movie: Movie, history: WatchHistory?, routes: List<PlaybackRoute>, hasNewUpdate: Boolean = false,
 ): SeriesTrackingBadge? {
-    val total = movie.episodeCount
-    if (total <= 1) return null
-    val furthest = maxOf(history?.displayEpisode ?: 0, highestJournalEpisode).coerceAtMost(total)
-    val unwatched = if (furthest > 0) (total - furthest).coerceAtLeast(0) else total
-    val label = when {
-        hasNewUpdate && furthest > 0 && unwatched > 0 ->
-            "更新至第 $total 集 · 还有 $unwatched 集未看"
-        hasNewUpdate && furthest == 0 ->
-            "更新至第 $total 集 · 有新集待看"
-        furthest > 0 && unwatched > 0 ->
-            "更新至第 $total 集 · 还有 $unwatched 集未看"
-        hasNewUpdate ->
-            "更新至第 $total 集 · 已追平"
-        else -> return null
-    }
-    return SeriesTrackingBadge(
-        totalEpisodes = total,
-        watchedEpisode = furthest,
-        unwatchedCount = unwatched,
-        hasNewUpdate = hasNewUpdate,
-        label = label,
-    )
+    if (history == null && !hasNewUpdate) return null
+    val lines = routes.mapNotNull { it.seriesLine(movie) }
+    val latest = lines.maxOfOrNull { it.latest }
+    if ((latest ?: 0) <= 1 && movie.episodeCount <= 1) return null
+    val watched = history?.let { routes.lineFor(it)?.seriesLine(movie)?.published(it.episode) }
+    val label = listOfNotNull(
+        latest?.let { "更至第 $it 集" } ?: if (hasNewUpdate) "有新集" else null,
+        watched?.let { "看到第 $it 集" },
+    ).joinToString(" · ").ifBlank { return null }
+    return SeriesTrackingBadge(hasNewUpdate, label, latest)
 }
 
 internal object SeriesUpdateNotifier {
@@ -74,7 +49,7 @@ internal object SeriesUpdateNotifier {
         context: Context,
         updatedMovies: List<Movie>,
         historyByMovieId: Map<String, WatchHistory>,
-        highestEpisodeFor: (String) -> Int,
+        routesFor: (String) -> List<PlaybackRoute>,
     ) {
         if (updatedMovies.isEmpty() || !hasPermission(context)) return
         val app = context.applicationContext
@@ -91,12 +66,12 @@ internal object SeriesUpdateNotifier {
         val badge = computeSeriesTrackingBadge(
             movie = first,
             history = historyByMovieId[first.id],
-            highestJournalEpisode = highestEpisodeFor(first.id),
+            routes = routesFor(first.id),
             hasNewUpdate = true,
         )
         val title = if (updatedMovies.size == 1) "追剧更新 · ${first.title}" else "有 ${updatedMovies.size} 部收藏剧集更新"
         val body = if (updatedMovies.size == 1) {
-            badge?.label ?: "已更新至第 ${first.episodeCount} 集，点击立即续播"
+            badge?.label ?: "有新集，点击查看"
         } else {
             val preview = updatedMovies.take(3).joinToString("、") { "《${it.title}》" }
             "$preview 等已更新，点击查看片库"
@@ -119,11 +94,14 @@ internal object SeriesUpdateNotifier {
     }
 }
 
-internal fun sameSeriesWithNewEpisodes(old: Movie, next: Movie): Boolean {
+internal fun sameSeriesIdentity(old: Movie, next: Movie): Boolean {
     if (old.id != next.id || old.catalogTitleKey().first != next.catalogTitleKey().first) return false
     if (old.year.isNotBlank() && next.year.isNotBlank() && old.year != next.year) return false
-    return next.episodeCount > old.episodeCount
+    return true
 }
+
+internal fun sameSeriesWithNewEpisodes(old: Movie, next: Movie): Boolean =
+    sameSeriesIdentity(old, next) && next.episodeCount > old.episodeCount
 
 internal fun Context.hasUnmeteredConnection(): Boolean = runCatching {
     val cm = getSystemService(ConnectivityManager::class.java) ?: return false

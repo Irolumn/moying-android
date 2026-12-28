@@ -53,7 +53,7 @@ internal class EpisodeJournal(private val prefs: SharedPreferences) {
 
     fun highestEpisodes(): Map<String, Int> = highestEpisodesFromSnapshot(prefs.all)
 
-    /** 统计同一影片在任意线路下已触达的最高集号（用于自动追剧计算未看集数）。 */
+    /** 统计同一影片在任意线路下已触达的最高集号（用于推断观影状态）。 */
     fun highestEpisode(id: String): Int {
         val head = prefix(id)
         var maxEp = 0

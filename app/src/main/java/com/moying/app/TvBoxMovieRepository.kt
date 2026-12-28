@@ -63,6 +63,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     private val preferences = appContext.getSharedPreferences("moying_tvbox_v1", Context.MODE_PRIVATE)
     // 单独一份小文件，避免 SharedPreferences 每次推进几秒就重写所有剧集 URL。
     private val progress = appContext.getSharedPreferences(PROGRESS_STORE, Context.MODE_PRIVATE)
+    internal val replayJournal = EpisodeJournal(appContext.getSharedPreferences("moying-meal-replay", Context.MODE_PRIVATE))
     internal val journal = EpisodeJournal(appContext.getSharedPreferences(EPISODE_STORE, Context.MODE_PRIVATE))
     private var persistedHead: WatchHistory? = null
     private var persistedEntry: Entry? = null
@@ -336,7 +337,8 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         nextFavorites.forEach { entry ->
             if (local.getMovie(entry.movie.id) == null) {
                 val saved = library[entry.movie.id]
-                if (saved == null || sameSeriesWithNewEpisodes(saved.movie, entry.movie)) library[entry.movie.id] = entry
+                if (saved == null || hasNewMainEpisode(saved.movie, saved.routes, entry.movie, entry.routes) ||
+                    sameSeriesWithNewEpisodes(saved.movie, entry.movie)) library[entry.movie.id] = entry
             }
         }
         Snapshot.withMutableSnapshot {
@@ -455,7 +457,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         if (index < 0 || sources.none { it === source }) return false
         val routes = SourceImport.readRoutes(row).ifEmpty { return false }
         val fresh = readMovie(row, routes)
-        if (!sameSeriesWithNewEpisodes(old, fresh)) return false
+        if (!hasNewMainEpisode(old, before[index].routes, fresh, routes)) return false
         val updated = Entry(fresh, routes)
         storeFavorites(before.toMutableList().apply { set(index, updated) }, newEpisodes + old.id)
         library[old.id] = updated
@@ -1059,7 +1061,9 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
                 val matched = if (id == record.movieId) record else getMovie(record.movieId)?.let {
                     projectHistory(record, it, getPlaybackRoutes(it.id), favorite, getPlaybackRoutes(id))
                 }
-                matched != null && matched.withLabel(getPlaybackRoutes(id)).displayEpisode >= favorite.episodeCount
+                val lines = favoriteById[id]?.routes ?: return@filterTo false
+                val latest = lines.mapNotNull { it.seriesLine(favorite)?.latest }.maxOrNull() ?: return@filterTo false
+                matched != null && lines.lineFor(matched)?.seriesLine(favorite)?.published(matched.episode) == latest
             }
         if (cleared.isNotEmpty()) {
             val remaining = newEpisodes - cleared
@@ -1102,6 +1106,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         val removed = records.filter { it.movieId in ids }
         val entries = removed.mapNotNull { rec -> watchedEntries.remove(rec.movieId)?.let { rec.movieId to it } }
         val progressByEpisode = journal.takeProgress(ids)
+        val replayProgress = replayJournal.takeProgress(ids)
         val epoch = historyEpoch
         Snapshot.withMutableSnapshot { records.removeAll { it.movieId in ids } }
         local.deleteHistories(ids)
@@ -1117,6 +1122,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
                         watchedEntries.putIfAbsent(id, entry)
                     }
                     journal.restoreProgress(progressByEpisode)
+                    replayJournal.restoreProgress(replayProgress)
                     val merged = (records.toList() + removed).distinctBy { it.movieId }.sortedByDescending { it.watchedAt }
                     Snapshot.withMutableSnapshot {
                         records.clear()
@@ -1137,6 +1143,7 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         watchedEntries.clear()
         preferences.edit().remove("unreadable-v1-history").remove("unreadable-v1-watchedMovies").apply()
         journal.remove(null)
+        replayJournal.remove(null)
         Snapshot.withMutableSnapshot { records.clear() }
         local.clearHistory()
         persist()

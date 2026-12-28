@@ -542,12 +542,11 @@ class MainActivity : ComponentActivity() {
                             val updatedMovies = check.updatedIds.mapNotNull { id ->
                                 repository.favorites.firstOrNull { it.id == id } ?: repository.getMovie(id)
                             }
-                            val highs = withContext(Dispatchers.IO) { repository.highestEpisodes() }
                             SeriesUpdateNotifier.notifyUpdates(
                                 context = applicationContext,
                                 updatedMovies = updatedMovies.distinctBy { it.workKey() },
                                 historyByMovieId = repository.favorites.mapNotNull { movie -> repository.historyFor(movie.id)?.let { movie.id to it } }.toMap(),
-                                highestEpisodeFor = { id -> highs[id] ?: 0 },
+                                routesFor = repository::getPlaybackRoutes,
                             )
                         }
                     }
@@ -638,7 +637,12 @@ class MainActivity : ComponentActivity() {
         var initialEpisode by rememberSaveable { mutableIntStateOf(repository.historyFor(movieId)?.episode ?: Playback.FirstEpisode) }
         var initialRouteId by rememberSaveable { mutableStateOf(repository.historyFor(movieId)?.routeId) }
         var initialPosition by rememberSaveable { mutableLongStateOf(repository.historyFor(movieId)?.positionMillis ?: Playback.Start) }
-        var playbackRequestId by rememberSaveable { mutableIntStateOf(0) }
+        var playbackRequestId by rememberSaveable { mutableIntStateOf(playbackSession.selection?.requestId ?: 0) }
+        var replay by rememberSaveable { mutableStateOf(playbackSession.selection?.replay == true) }
+        var mealVisible by rememberSaveable { mutableStateOf(false) }
+        var mealTimer by rememberSaveable { mutableStateOf(false) }
+        var pendingMealMinutes by rememberSaveable { mutableStateOf<Int?>(null) }
+        var showUpdates by remember { mutableStateOf(false) }
         LaunchedEffect(windowLayout) {
             videoStageRect = null
             heroTransition.clearVideoStageBounds()
@@ -910,7 +914,22 @@ class MainActivity : ComponentActivity() {
             toastHost.show("定时关闭已到达，已暂停播放")
         }
 
+        LaunchedEffect(pendingMealMinutes, retainedSelection, controller.isPlaying) {
+            val minutes = pendingMealMinutes ?: return@LaunchedEffect
+            if (controller.isPlaying && retainedSelection?.requestId == playbackRequestId && retainedSelection.movieId == movieId) {
+                sleepTimer.select(minutes)
+                pendingMealMinutes = null
+                toastHost.show(if (minutes == 0) "本集播完自动暂停" else "$minutes 分钟后自动暂停")
+            }
+        }
+        fun clearMealTimer() {
+            if (mealTimer) sleepTimer.clear()
+            pendingMealMinutes = null
+            mealTimer = false
+        }
+
         fun selectSleepTimer(minutes: Int?) {
+            clearMealTimer()
             sleepTimer.select(minutes)
             toastHost.show(
                 when (minutes) {
@@ -941,12 +960,14 @@ class MainActivity : ComponentActivity() {
                 homeState.feed.restoreOrder(before, recommendationFeedback.snapshot)
             }
         }
-        fun openMovie(selected: Movie, history: WatchHistory?) {
+        fun startMovie(selected: Movie, history: WatchHistory?, rewatch: Boolean) {
             rememberPlayerOrigin()
             panels.dismiss()
             focusManager.clearFocus()
             keyboard?.hide()
-            if (!playerOpen || movieId != selected.id || offlineMode) playbackRequestId++
+            if (!playerOpen || movieId != selected.id || offlineMode || replay != rewatch ||
+                (history != null && history.episode != playbackSession.selection?.episode)) playbackRequestId++
+            replay = rewatch
             offlineMode = false
             movieId = selected.id
             initialEpisode = history?.episode ?: Playback.FirstEpisode
@@ -962,7 +983,24 @@ class MainActivity : ComponentActivity() {
             playerOpen = true
         }
 
+        fun openMovie(selected: Movie, history: WatchHistory?) {
+            clearMealTimer()
+            startMovie(selected, history, false)
+        }
+
+        fun openSearchResult(film: Movie, history: WatchHistory?) {
+            val intent = homeState.filmQuery
+            if (intent.episode == null) return openMovie(film, history)
+            val target = intent.episodeTarget(film, repository.getPlaybackRoutes(film.id), history)
+            if (target == null) {
+                details = film
+                toastHost.show("未确认对应版本的第 ${intent.episode} 集，请手动选集")
+            } else openMovie(film, target)
+        }
+
         fun openOfflineEpisode(targetMovieId: String, targetRouteId: String, targetEpisode: Int) {
+            clearMealTimer()
+            replay = false
             rememberPlayerOrigin()
             offlineCache.movieFor(targetMovieId)?.let {
                 repository.attachOfflineMovie(it, offlineCache.routesFor(targetMovieId))
@@ -1066,7 +1104,7 @@ class MainActivity : ComponentActivity() {
                 ?: offlineCache.movieFor(targetId)
             if (targetMovie != null) {
                 val rec = repository.historyFor(targetMovie.id)
-                openMovie(targetMovie, rec)
+                openMovie(targetMovie, repository.seriesResume(targetMovie, rec))
             }
         }
         LaunchedEffect(pendingExternalMediaUri) {
@@ -1170,9 +1208,10 @@ class MainActivity : ComponentActivity() {
                 .firstOrNull { it.url.isNotBlank() && it.resolver == null } ?: return@LaunchedEffect
             playbackSession.saveProgress(repository)
             val targetMovie = repository.getMovie(sel.movieId) ?: return@LaunchedEffect
-            openMovie(
+            startMovie(
                 targetMovie,
                 WatchHistory(targetMovie.id, next.number, Playback.Start, targetMovie.durationMillis, System.currentTimeMillis(), routeId = currentRoute.id),
+                sel.replay,
             )
         }
         LaunchedEffect(returningFromFloating, controller.mainSurfaceAttached, controller.hasRenderedVideoFrame, controller.errorMessage) {
@@ -1326,7 +1365,12 @@ class MainActivity : ComponentActivity() {
                                 LocalGlassTuning provides appearance.glassTuningState(GlassArea.CONTINUE),
                                 LocalPageActive provides (pageNavigation.activePage == index && !playerOpen && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && collectionEditorState == null && !watchReportVisible && !ticketVisible),
                             ) {
-                                HomeScreen(repository, homeState, ::openMovie, panels,
+                                HomeScreen(repository, homeState, ::openSearchResult, panels,
+                                    onMeal = { mealVisible = true },
+                                    onShowUpdates = {
+                                        showUpdates = true
+                                        navigateToPage(Theme.PagerMotion.HistoryPage)
+                                    },
                                     cinemaHome = appearance.cinemaHome,
                                     onDetails = { details = it },
                                     recommendationFeedback = recommendationFeedback,
@@ -1344,6 +1388,8 @@ class MainActivity : ComponentActivity() {
                                     onOpenMovie = ::openMovie,
                                     bottomPadding = pageBottomPadding + Theme.Space.Page,
                                     onBrowse = { navigateToPage(Theme.PagerMotion.HomePage) },
+                                    openUpdates = showUpdates,
+                                    onUpdatesOpened = { showUpdates = false },
                                     isLibraryActive = pageNavigation.activePage == index && !playerOpen && !inPipMode &&
                                         panels.active == null && quickActionMovie == null && details == null &&
                                         collectionPickerMovie == null && collectionEditorState == null &&
@@ -1441,7 +1487,9 @@ class MainActivity : ComponentActivity() {
                                     },
                                     playbackSession = playbackSession,
                                     playbackOwner = playbackOwner,
-                                    onSwitchMovie = { target, history -> openMovie(target, history) },
+                                    replay = replay,
+                                    requestId = playbackRequestId,
+                                    onSwitchMovie = { target, history -> startMovie(target, history, replay) },
                                     bottomPadding = playerBottomPadding,
                                     active = playerActive,
                                     surfaceVisible = playerOpen && (!floatingActive || returningFromFloating),
@@ -1659,7 +1707,7 @@ class MainActivity : ComponentActivity() {
                                 { homeState.searchOtherSources(repository) }
                             } else null,
                             repository = repository,
-                            onOpenLocalMovie = ::openMovie,
+                            onOpenLocalMovie = ::openSearchResult,
                             onQuickActionMovie = { selectedMovie ->
                                 dismissPanel()
                                 quickActionMovie = selectedMovie
@@ -1788,6 +1836,15 @@ class MainActivity : ComponentActivity() {
                     onNotice = toastHost::show,
                     feedback = recommendationFeedback.snapshot,
                 )
+            }
+            if (mealVisible) {
+                MealDialog(repository, collectionsStore, homeState.movies.toList(), { mealVisible = false }) { pick, minutes ->
+                    mealVisible = false
+                    sleepTimer.clear()
+                    mealTimer = true
+                    pendingMealMinutes = minutes
+                    startMovie(pick.movie, pick.record, pick.replay)
+                }
             }
             LibraryCollectionPickerOverlay(
                 movie = collectionPickerMovie,

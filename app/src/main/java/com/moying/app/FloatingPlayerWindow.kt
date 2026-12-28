@@ -1191,6 +1191,8 @@ private class FloatingWindowController(
                 url = next.url,
                 headers = next.headers,
                 originalEpisode = next,
+                replay = current.replay,
+                requestId = current.requestId,
             ),
             durationMillis = movieDuration,
             startMillis = Playback.Start,

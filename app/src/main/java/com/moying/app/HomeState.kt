@@ -204,7 +204,13 @@ class HomeState internal constructor(
     internal fun resetFilters() =
         changeCatalog(catalogKey.copy(filters = emptyMap()), scrollToTop = gridState.firstVisibleItemIndex != 0)
 
-    fun setQuery(value: String) = changeCatalog(catalogKey.copy(query = value))
+    internal var filmQuery by mutableStateOf(parseFilmQuery(""))
+        private set
+
+    fun setQuery(value: String) {
+        filmQuery = parseFilmQuery(value)
+        changeCatalog(catalogKey.copy(query = filmQuery.keyword))
+    }
 
     /** 检索导演/演员作品：自动清除旧频道与多维筛选限制，并立即触发全源聚合（弥补仅索引片名的 CMS 站点）。 */
     internal fun searchPerson(personName: String, repository: TvBoxMovieRepository? = null) {
@@ -259,6 +265,7 @@ class HomeState internal constructor(
         if (next == catalogKey) return
         refreshRequested = false
         resetCrossSourceSearch()
+        if (filmQuery.keyword != next.query) filmQuery = parseFilmQuery(next.query)
         catalogKey = next
         page = Catalog.FirstPage
         loadedPage = Catalog.FirstPage - 1

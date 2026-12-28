@@ -44,6 +44,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * 全局悬浮液态玻璃搜索面板内容：
@@ -67,39 +70,64 @@ internal fun SearchPanelContent(
     val keyboard = LocalSoftwareKeyboardController.current
     val haptics = LocalInteractionHaptics.current
     val reducedMotion = LocalReducedMotion.current
-    var field by remember(state) { mutableStateOf(state.query.asSearchFieldValue()) }
+    var field by remember(state) { mutableStateOf(state.filmQuery.raw.asSearchFieldValue()) }
     var submittedCandidate by remember(state) { mutableStateOf(false) }
     var managingHistory by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     val resultsScroll = rememberScrollState()
     var activeTab by remember(state) { mutableStateOf(SearchPanelTab.CURRENT_SOURCE) }
-    val trimmedQuery = field.text.trim()
+    @Suppress("DEPRECATION")
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var confirming by remember { mutableStateOf(false) }
+    val intent = remember(field.text) { parseFilmQuery(field.text) }
+    val trimmedQuery = if (confirming) "" else intent.keyword
+    fun paste(text: String) {
+        confirming = true
+        managingHistory = false
+        field = sharedFilmTitle(text).asSearchFieldValue()
+    }
+    fun confirmTitle() {
+        if (intent.keyword.isBlank() || looksLikeShare(intent.raw)) return
+        confirming = false
+        state.setQuery(intent.raw)
+        keyboard?.hide()
+    }
     val tvBoxRepo = repository as? TvBoxMovieRepository
     val canSearchAll = onSearchOtherSources != null
     val history = repository?.history?.toList().orEmpty()
     val favorites = tvBoxRepo?.favorites.orEmpty()
     val movies = state.movies.toList()
-    val localHits = remember(trimmedQuery, history, favorites) {
-        if (repository == null) emptyList()
-        else resolveLocalLibrarySearchHits(
-            query = trimmedQuery,
-            history = history,
-            favorites = favorites,
-            movieById = repository::getMovie,
-            identity = { it.workKey() },
-            limit = 4,
-        )
+    val loaded = remember(state.sourceId) { movies }
+    val candidates = remember(history, favorites, loaded) {
+        buildList {
+            history.forEach { rec -> repository?.getMovie(rec.movieId)?.let {
+                add(LocalSearchHit(it, rec, "观看历史 · " + episodeLabel(it, rec.displayEpisode)))
+            } }
+            favorites.forEach { add(LocalSearchHit(it, null, "我的收藏")) }
+            loaded.forEach { add(LocalSearchHit(it, null, "已载入片单")) }
+        }
     }
-    val currentSourceHits = remember(trimmedQuery, movies) {
-        resolveCurrentSourceSearchHits(movies, trimmedQuery, limit = 6)
+    var localHits by remember(intent, confirming) { mutableStateOf(emptyList<LocalSearchHit>()) }
+    LaunchedEffect(intent, confirming, candidates) {
+        if (trimmedQuery.isEmpty()) return@LaunchedEffect
+        localHits = withContext(Dispatchers.Default) {
+            candidates.mapNotNull { hit ->
+                ensureActive()
+                val rank = intent.suggestionRank(hit.movie) ?: return@mapNotNull null
+                val hint = hit.movie.matchedCreditSummary(trimmedQuery) ?: if (rank == 7) "拼音首字母" else ""
+                rank to hit.copy(subtitle = listOf(hit.subtitle, hint).filter { it.isNotEmpty() }.joinToString(" · "))
+            }.sortedBy { it.first }.distinctBy { it.second.movie.workKey() }.take(5).map { it.second }
+        }
+    }
+    val currentSourceHits = remember(intent, trimmedQuery, movies) {
+        resolveCurrentSourceSearchHits(movies.filter(intent::accepts), trimmedQuery, limit = 6)
     }
     val currentSourceName = tvBoxRepo?.sources?.firstOrNull { it.id == state.sourceId }?.name ?: "当前片源"
 
     fun ensureAllSourceAggregation() {
-        val keyword = field.text.trim()
-        if (keyword.isEmpty() || !canSearchAll) return
-        state.recordSearchHistory(keyword)
-        if (state.query != keyword) state.setQuery(keyword)
+        if (trimmedQuery.isEmpty() || !canSearchAll) return
+        state.recordSearchHistory(intent.raw)
+        state.setQuery(intent.raw)
         if (!state.crossSourceRunning && state.crossSourceTotal == 0) {
             onSearchOtherSources?.invoke()
         }
@@ -110,14 +138,20 @@ internal fun SearchPanelContent(
         submittedCandidate = true
         if (activeTab == SearchPanelTab.ALL_SOURCES) ensureAllSourceAggregation()
         else {
-            state.recordSearchHistory(trimmedQuery)
-            state.setQuery(trimmedQuery)
+            state.recordSearchHistory(intent.raw)
+            state.setQuery(intent.raw)
         }
         onDismiss()
         onViewResults()
     }
 
     fun submitFromKeyboard() {
+        if (confirming) return confirmTitle()
+        if (activeTab == SearchPanelTab.CURRENT_SOURCE && (localHits.isNotEmpty() || intent.episode != null)) {
+            state.recordSearchHistory(intent.raw)
+            keyboard?.hide()
+            return
+        }
         if (activeTab == SearchPanelTab.ALL_SOURCES) {
             ensureAllSourceAggregation()
             keyboard?.hide()
@@ -126,7 +160,7 @@ internal fun SearchPanelContent(
 
     fun openMovieDirect(movie: Movie, history: WatchHistory?) {
         submittedCandidate = true
-        state.recordSearchHistory(movie.title)
+        state.recordSearchHistory(if (intent.episode != null) intent.raw else movie.title)
         onDismiss()
         if (onOpenLocalMovie != null) {
             onOpenLocalMovie(movie, history)
@@ -136,7 +170,7 @@ internal fun SearchPanelContent(
     }
 
     // 输入框独占光标与组合区。异步目录状态不回写 TextFieldValue，避免中文输入和中间改字跳到末尾。
-    LaunchedEffect(trimmedQuery, activeTab, canSearchAll) {
+    LaunchedEffect(trimmedQuery, activeTab, canSearchAll, confirming) {
         resultsScroll.scrollTo(0)
         if (trimmedQuery.isEmpty() || !canSearchAll) activeTab = SearchPanelTab.CURRENT_SOURCE
         else if (activeTab == SearchPanelTab.ALL_SOURCES) {
@@ -184,7 +218,7 @@ internal fun SearchPanelContent(
         ) {
             AppIcon(Theme.IconPaths.Search, tint = Theme.Colors.Secondary)
             Box(Modifier.weight(Theme.Size.Weight)) {
-                if (field.text.isEmpty()) AppText("搜片名、导演或演员", color = Theme.Colors.Secondary, maxLines = 1)
+                if (field.text.isEmpty()) AppText("搜片名、首字母、演员", color = Theme.Colors.Secondary, maxLines = 1)
                 BasicTextField(
                     value = field,
                     onValueChange = { edited ->
@@ -193,7 +227,10 @@ internal fun SearchPanelContent(
                             field = edited
                             if (edited.text != previousText) {
                                 managingHistory = false
-                                state.setQuery(edited.text.trim())
+                                when {
+                                    looksLikeShare(edited.text) -> paste(edited.text)
+                                    !confirming -> state.setQuery(edited.text.trim())
+                                }
                             }
                         }
                     },
@@ -213,10 +250,15 @@ internal fun SearchPanelContent(
                         .semantics { contentDescription = "搜索片名、导演或演员" },
                 )
             }
-            if (field.text.isNotEmpty()) {
+            if (field.text.isEmpty()) {
+                AppText("粘贴", modifier = Modifier.hapticClickable {
+                    paste(clipboard.getText()?.text.orEmpty())
+                }.padding(Theme.Space.Medium), style = Theme.Type.Label, color = Theme.Colors.Accent)
+            } else {
                 Box(
                     Modifier.size(Theme.Size.Touch).clip(RoundedCornerShape(Theme.Radius.Pill))
                         .hapticClickable {
+                            confirming = false
                             field = "".asSearchFieldValue()
                             state.setQuery("")
                             focus.requestFocus()
@@ -242,6 +284,15 @@ internal fun SearchPanelContent(
                 Modifier.fillMaxWidth().verticalScroll(resultsScroll).padding(Theme.Space.Large),
                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
             ) {
+                if (confirming) {
+                    AppText(if (intent.raw.isEmpty()) "未识别到片名，请在上方输入" else "请确认上方片名，可直接修改",
+                        style = Theme.Type.Label)
+                    ActionButton("确认搜索", ::confirmTitle, Modifier.fillMaxWidth(), enabled = intent.raw.isNotBlank())
+                    return@Column
+                }
+                if (intent.hint.isNotBlank()) {
+                    AppText(intent.keyword + " · " + intent.hint, style = Theme.Type.Label, color = Theme.Colors.Accent)
+                }
                 // 1. 最近搜索（未输入或管理中优先呈现，采用 FlowRow 自动换行 + 管理模式防误删）
                 if (state.searchHistory.isNotEmpty() && (trimmedQuery.isEmpty() || managingHistory)) {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
@@ -381,7 +432,7 @@ internal fun SearchPanelContent(
                         Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                     ) {
-                        AppText("片库直达", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                        AppText("本地直达", style = Theme.Type.Caption, color = Theme.Colors.Accent)
                         localHits.forEach { hit ->
                             SearchCandidateRow(
                                 title = hit.movie.title,
@@ -391,7 +442,7 @@ internal fun SearchPanelContent(
                                 trailingChevron = true,
                                 onLongClick = onQuickActionMovie?.let { handler -> { handler(hit.movie) } },
                             ) {
-                                openMovieDirect(hit.movie, hit.history)
+                                openMovieDirect(hit.movie, hit.history ?: repository?.historyFor(hit.movie.id))
                             }
                         }
                     }

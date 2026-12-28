@@ -504,6 +504,7 @@ internal fun CinemaSpotlight(
 @Composable
 internal fun CompactResumeStrip(
     recent: List<Pair<Movie, WatchHistory>>,
+    resumeLabels: Map<String, String?> = emptyMap(),
     heroState: HeroTransitionState? = null,
     onLongClick: ((Movie) -> Unit)? = null,
     onOpen: (Movie, WatchHistory) -> Unit,
@@ -514,6 +515,7 @@ internal fun CompactResumeStrip(
         CompactResume(
             movie = movie,
             record = record,
+            resumeLabel = resumeLabels[movie.id],
             heroState = heroState,
             onLongClick = onLongClick?.let { handler -> { handler(movie) } },
         ) { onOpen(movie, record) }
@@ -531,6 +533,7 @@ internal fun CompactResumeStrip(
         CompactResume(
             movie = movie,
             record = record,
+            resumeLabel = resumeLabels[movie.id],
             heroState = if (idx == pager.currentPage) heroState else null,
             pagerBadge = "${idx + 1}/${recent.size}",
             onLongClick = onLongClick?.let { handler -> { handler(movie) } },
@@ -551,6 +554,7 @@ internal fun CompactResumeStrip(
 internal fun CompactResume(
     movie: Movie,
     record: WatchHistory,
+    resumeLabel: String? = null,
     heroState: HeroTransitionState? = null,
     pagerBadge: String? = null,
     onLongClick: (() -> Unit)? = null,
@@ -561,7 +565,7 @@ internal fun CompactResume(
     val thumbShape = RoundedCornerShape(11.dp)
     val playShape = RoundedCornerShape(Theme.Radius.Pill)
     val display = resolveHistoryDisplayState(record, movie.episodeCount)
-    val subtitle = resolveResumeSubtitle(
+    val subtitle = resumeLabel ?: resolveResumeSubtitle(
         movie, record, compact = LocalWindowLayout.current.contentWidthDp < 390 || LocalDensity.current.fontScale > 1.15f,
     )
     val haptics = LocalInteractionHaptics.current
