@@ -113,6 +113,7 @@ internal fun AmbientGlassSurface(
     shadow: (() -> LiquidGlassShadow?)? = null,
     innerShadow: (() -> LiquidGlassInnerShadow?)? = null,
     highlight: (() -> LiquidGlassHighlight?)? = null,
+    suppressHighlight: Boolean = false,
     disableDefaultShadow: Boolean = false,
     surfaceOverlay: (DrawScope.(Outline) -> Unit)? = null,
     contentAlignment: Alignment = Alignment.TopStart,
@@ -144,7 +145,7 @@ internal fun AmbientGlassSurface(
         }
     }
     // 仅 API 33+ 启用独立 AGSL 高光层；流畅模式或旧系统无缝交由单 Pass 着色器/渐变描边承接，避免 API 26-32 画出整圈纯白实边。
-    val useExternalHighlight = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !lowPower && (
+    val useExternalHighlight = !suppressHighlight && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !lowPower && (
         highlight != null || (
             !posterStyle &&
                 style != CatalogGlassStyle.PLAYGROUND &&
@@ -153,7 +154,7 @@ internal fun AmbientGlassSurface(
             )
         )
     val effectiveHighlight: (() -> LiquidGlassHighlight?)? = when {
-        lowPower -> null
+        suppressHighlight || lowPower -> null
         highlight != null -> highlight
         useExternalHighlight -> {
             {
@@ -237,10 +238,10 @@ internal fun AmbientGlassSurface(
                         selectionLens = false, surfaceTint = surfaceTint, releaseProgress = touchInteraction.releaseProgress,
                         tuning = tuning,
                         // 流畅模式锁定固定主光、独立高光层已接管倾斜，彻底避免传感器微抖每帧击穿 RenderEffect 缓存。
-                        lightDirection = if (!lowPower && !useExternalHighlight && tunable && tuning.highlight > 0f) quantizeGlassLight(light.value)
+                        lightDirection = if (!lowPower && !useExternalHighlight && !suppressHighlight && tunable && tuning.highlight > 0f) quantizeGlassLight(light.value)
                             else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY),
                         panelExpansion = panelExpansionProvider?.invoke() ?: 1f,
-                        externalHighlight = useExternalHighlight)
+                        externalHighlight = useExternalHighlight || suppressHighlight)
                     if (glassLayer.renderEffect !== material.effect) {
                         glassLayer.renderEffect = material.effect
                     }
@@ -300,7 +301,7 @@ internal fun AmbientGlassSurface(
                         release = if (spread) touchInteraction.releaseProgress else 0f, intensity = tuning.highlight * 2f)
                 }
                 // 输入 GPU 能力；输出仅永久降级时描边，背景首帧未就绪不闪白边。
-                if (material == null && !posterStyle && !useExternalHighlight) {
+                if (material == null && !posterStyle && !useExternalHighlight && !suppressHighlight) {
                     translate(outerStroke / 2f, outerStroke / 2f) {
                         drawOutline(rimOutline, rim, alpha = if (tunable) (tuning.highlight * 2f).coerceAtMost(1f) else 1f,
                             style = Stroke(outerStroke))

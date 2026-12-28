@@ -43,6 +43,7 @@ fun GlassSurface(
     shadow: (() -> LiquidGlassShadow?)? = null,
     innerShadow: (() -> LiquidGlassInnerShadow?)? = null,
     highlight: (() -> LiquidGlassHighlight?)? = null,
+    suppressHighlight: Boolean = false,
     surfaceOverlay: (DrawScope.(Outline) -> Unit)? = null,
     contentAlignment: Alignment = Alignment.TopStart,
     content: @Composable BoxScope.() -> Unit,
@@ -63,7 +64,8 @@ fun GlassSurface(
             pressTier = pressTier,
             shadow = resolvedShadow,
             innerShadow = resolvedInnerShadow,
-            highlight = if (lowPower) null else highlight,
+            highlight = if (lowPower || suppressHighlight) null else highlight,
+            suppressHighlight = suppressHighlight,
             disableDefaultShadow = resolvedShadow == null,
             surfaceOverlay = surfaceOverlay,
             contentAlignment = contentAlignment,
@@ -95,7 +97,8 @@ fun GlassSurface(
                 pressTier = pressTier,
                 shadow = resolvedVideoShadow,
                 innerShadow = resolvedVideoInnerShadow,
-                highlight = if (lowPower) null else highlight,
+                highlight = if (lowPower || suppressHighlight) null else highlight,
+                suppressHighlight = suppressHighlight,
                 disableDefaultShadow = resolvedVideoShadow == null,
                 surfaceOverlay = surfaceOverlay,
                 contentAlignment = contentAlignment,
@@ -123,7 +126,7 @@ fun GlassSurface(
     } else Modifier
     val shadowModifier = if (resolvedVideoShadow != null) Modifier.liquidGlassShadow({ shape }, resolvedVideoShadow) else Modifier
     val innerShadowModifier = if (resolvedVideoInnerShadow != null) Modifier.liquidGlassInnerShadow({ shape }, resolvedVideoInnerShadow) else Modifier
-    val useVideoExternalHighlight = !lowPower && highlight != null
+    val useVideoExternalHighlight = !suppressHighlight && !lowPower && highlight != null
     val highlightModifier = if (useVideoExternalHighlight) Modifier.liquidGlassHighlight({ shape }, highlight!!) else Modifier
     Box(modifier.then(response).then(deformation).then(shadowModifier).onGloballyPositioned {
         coordinates = it
@@ -137,17 +140,13 @@ fun GlassSurface(
             outline.roundRect.bottomLeftCornerRadius.x,
         ) else floatArrayOf(0f, 0f, 0f, 0f)
         val edge = Brush.linearGradient(
-            colors = listOf(Theme.Glass.RimLight, Theme.Glass.RimQuiet, Theme.Glass.RimBottom),
+            colors = listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f), Color.Black.copy(alpha = 0.20f)),
             start = Offset.Zero,
             end = Offset(size.width, size.height),
         )
-        val innerEdge = Brush.linearGradient(
-            colors = listOf(Theme.Glass.InnerLight, Color.Transparent, Theme.Glass.InnerShade),
-            end = Offset(0f, size.height),
-        )
         onDrawWithContent {
             val tuning = if (style.isTunable) glassTuning.value else GlassTuning.Default
-            val lightDirection = if (!lowPower && style.isTunable && tuning.highlight > 0f) quantizeGlassLight(glassLight.value)
+            val lightDirection = if (!lowPower && !suppressHighlight && style.isTunable && tuning.highlight > 0f) quantizeGlassLight(glassLight.value)
                 else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY)
             // 在 draw 阶段观察帧状态，只重绘玻璃，不随视频帧重组前景控件。
             val frame = backdrop?.frame
@@ -164,15 +163,16 @@ fun GlassSurface(
                 drewRefraction = refraction.draw(canvas.nativeCanvas, frame, liveBounds, size, cornerRadii, tint = videoTint,
                     touch = touchInteraction.touch ?: Offset(size.width / 2f, size.height / 2f),
                     press = touchProgress, releaseProgress = touchInteraction.releaseProgress, tuning = tuning,
-                    lightDirection = lightDirection, externalHighlight = useVideoExternalHighlight)
+                    lightDirection = lightDirection, externalHighlight = useVideoExternalHighlight || suppressHighlight)
             }
             if (!drewRefraction) {
-                // 首帧采样尚未到达或旧系统降级时使用与折射着色器一致的轻盈半透磨砂底，绝不涂黑遮挡底层实时视频画面。
+                // 首帧采样尚未到达或旧系统降级时使用与折射着色器一致的轻盈半透磨砂底，绝不套用浅色主题的 3dp 白环描边。
                 val fill = if (style.isTunable) videoTint.copy(alpha = (opticalTintAlpha(style, tuning) * .85f).coerceIn(.10f, .28f))
                     else tint.copy(alpha = (tint.alpha * .45f).coerceIn(.10f, .28f))
                 drawOutline(outline, fill)
-                drawOutline(outline, innerEdge, style = Stroke(Theme.Glass.InnerEdge.toPx()))
-                drawOutline(outline, edge, style = Stroke(Theme.Glass.Edge.toPx()))
+                if (!suppressHighlight) {
+                    drawOutline(outline, edge, style = Stroke(Theme.Glass.Edge.toPx()))
+                }
             }
             surfaceOverlay?.invoke(this, outline)
             if (touchSpotlight != null) {

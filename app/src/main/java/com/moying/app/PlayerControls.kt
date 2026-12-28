@@ -1048,6 +1048,7 @@ internal fun EngineStatusCapsule(
             tint = Theme.Glass.VideoGlassTint,
             lightResponse = false,
             style = CatalogGlassStyle.OSHIN_CONTROL,
+            suppressHighlight = true,
         ) { body() }
     } else {
         body()

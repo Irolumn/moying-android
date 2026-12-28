@@ -203,6 +203,7 @@ internal fun BoxScope.PlayerTopStageBadges(
             lightResponse = false,
             style = CatalogGlassStyle.OSHIN_CONTROL,
             pressDeformation = true,
+            suppressHighlight = true,
         ) {
             Box(
                 Modifier.fillMaxSize()

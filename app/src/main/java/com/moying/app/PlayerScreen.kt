@@ -496,6 +496,8 @@ fun PlayerScreen(
         else -> controller.nextPreloadMessage ?: "下一集等待预缓冲"
     }
     // 玻璃按可见状态调度，播放请求、暂停和缓冲本身都不代表视频帧在推进。
+    val showPortraitTopGlass = !fullscreen && active && !pipMode && !heroOpeningActive &&
+        (playbackControlsVisible || (onBack != null && !controller.isPlaying))
     val hasHighRateGlassConsumer = (fullscreen && controlsVisible) ||
         panel != null ||
         feedback != null ||
@@ -507,7 +509,7 @@ fun PlayerScreen(
         resolving ||
         effectiveResolutionError != null ||
         controller.errorMessage != null
-    val hasVideoGlassConsumer = hasHighRateGlassConsumer || showIntroSkip || castDevice != null
+    val hasVideoGlassConsumer = hasHighRateGlassConsumer || showIntroSkip || castDevice != null || showPortraitTopGlass
     var keepBackdropAlive by remember { mutableStateOf(hasVideoGlassConsumer) }
     LaunchedEffect(hasVideoGlassConsumer) {
         if (hasVideoGlassConsumer) {
@@ -525,7 +527,8 @@ fun PlayerScreen(
         livePlayback = liveVideoGlass(controller.isPlaying, controller.isBuffering, active && hasVideoGlassConsumer, ambientVideo && !keepBackdropAlive, windowFocused),
         refreshToken = if (controller.isPlaying || controller.isBuffering) 0L else position,
         frameCommitVersion = controller.frameCommitVersion,
-        lowPowerRate = reducedMotion || LocalGlassPerformanceMode.current || (!hasHighRateGlassConsumer && (showIntroSkip || castDevice != null)),
+        lowPowerRate = reducedMotion || LocalGlassPerformanceMode.current ||
+            (!hasHighRateGlassConsumer && (showIntroSkip || castDevice != null || showPortraitTopGlass)),
     )
     DisposableEffect(backdrop, onRegisterClosingSnapshot) {
         onRegisterClosingSnapshot { backdrop.snapshotCopy() }

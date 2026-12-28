@@ -117,4 +117,27 @@ class PlaybackExperienceTest {
         assertEquals((2..4).toList(), rows(200, 2, 5))
         assertEquals((0..7).toList(), rows(300, 0, 8))
     }
+
+    @Test fun portraitTopBadgesSuppressGlassHighlightAndWakeVideoBackdrop() {
+        fun readSrc(name: String): String = listOf(
+            java.io.File("src/main/java/com/moying/app/$name"),
+            java.io.File("app/src/main/java/com/moying/app/$name"),
+        ).first { it.isFile }.readText()
+
+        val playerScreen = readSrc("PlayerScreen.kt")
+        assertTrue(
+            "Portrait top glass badges must wake VideoBackdrop immediately without waiting for a click",
+            playerScreen.contains("val showPortraitTopGlass") && playerScreen.contains("|| showPortraitTopGlass"),
+        )
+        val stageOverlays = readSrc("PlayerStageOverlays.kt")
+        assertTrue(
+            "Portrait back button should suppress edge highlight on video stage",
+            stageOverlays.contains("suppressHighlight = true"),
+        )
+        val controls = readSrc("PlayerControls.kt")
+        assertTrue(
+            "EngineStatusCapsule glass pill should suppress edge highlight on video stage",
+            controls.contains("suppressHighlight = true"),
+        )
+    }
 }
