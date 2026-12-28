@@ -126,8 +126,8 @@ class PlaybackExperienceTest {
 
         val playerScreen = readSrc("PlayerScreen.kt")
         assertTrue(
-            "Portrait top glass badges must wake VideoBackdrop immediately without waiting for a click",
-            playerScreen.contains("val showPortraitTopGlass") && playerScreen.contains("|| showPortraitTopGlass"),
+            "Portrait top glass badges must use high-rate VideoBackdrop sampling instead of 10fps lowPowerRate",
+            Regex("""val hasHighRateGlassConsumer =[\s\S]{0,120}showPortraitTopGlass""").containsMatchIn(playerScreen),
         )
         val stageOverlays = readSrc("PlayerStageOverlays.kt")
         assertTrue(

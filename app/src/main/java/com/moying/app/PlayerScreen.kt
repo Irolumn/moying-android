@@ -499,6 +499,7 @@ fun PlayerScreen(
     val showPortraitTopGlass = !fullscreen && active && !pipMode && !heroOpeningActive &&
         (playbackControlsVisible || (onBack != null && !controller.isPlaying))
     val hasHighRateGlassConsumer = (fullscreen && controlsVisible) ||
+        showPortraitTopGlass ||
         panel != null ||
         feedback != null ||
         showSpeed ||
@@ -509,7 +510,7 @@ fun PlayerScreen(
         resolving ||
         effectiveResolutionError != null ||
         controller.errorMessage != null
-    val hasVideoGlassConsumer = hasHighRateGlassConsumer || showIntroSkip || castDevice != null || showPortraitTopGlass
+    val hasVideoGlassConsumer = hasHighRateGlassConsumer || showIntroSkip || castDevice != null
     var keepBackdropAlive by remember { mutableStateOf(hasVideoGlassConsumer) }
     LaunchedEffect(hasVideoGlassConsumer) {
         if (hasVideoGlassConsumer) {
@@ -528,7 +529,7 @@ fun PlayerScreen(
         refreshToken = if (controller.isPlaying || controller.isBuffering) 0L else position,
         frameCommitVersion = controller.frameCommitVersion,
         lowPowerRate = reducedMotion || LocalGlassPerformanceMode.current ||
-            (!hasHighRateGlassConsumer && (showIntroSkip || castDevice != null || showPortraitTopGlass)),
+            (!hasHighRateGlassConsumer && (showIntroSkip || castDevice != null)),
     )
     DisposableEffect(backdrop, onRegisterClosingSnapshot) {
         onRegisterClosingSnapshot { backdrop.snapshotCopy() }
