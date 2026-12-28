@@ -265,7 +265,7 @@ fun PlayerGestures(
                                 if (holdConfirmed) haptics.hold()
                                 latestFeedback(
                                     GestureFeedback(
-                                        text = if (holdConfirmed) "${label}× 倍速中 · 左右滑调档 / 上滑锁定" else "当前片源暂不支持 ${label}× 倍速",
+                                        text = if (holdConfirmed) "${label}× 倍速" else "当前片源暂不支持 ${label}×",
                                         kind = if (holdConfirmed) GestureFeedbackKind.HOLD_SPEED else GestureFeedbackKind.TEXT,
                                     ),
                                 )
@@ -335,8 +335,9 @@ fun PlayerGestures(
                                 val speedLabel = formatSpeedLabel(activeHoldSpeed)
                                 latestFeedback(
                                     GestureFeedback(
-                                        text = if (holdLockArmed) "松手锁定 ${speedLabel}× 倍速" else "${speedLabel}× 倍速中 · 左右滑调档 / 上滑锁定",
+                                        text = if (holdLockArmed) "松手锁定 ${speedLabel}×" else "${speedLabel}× 倍速",
                                         kind = GestureFeedbackKind.HOLD_SPEED,
+                                        boosted = holdLockArmed,
                                     ),
                                 )
                             }
@@ -470,7 +471,7 @@ fun PlayerGestures(
                         latestHoldSpeed(false)
                         if (holdConfirmed && !lockedToKeepSpeed) haptics.detent()
                         if (lockedToKeepSpeed) {
-                            latestFeedback(GestureFeedback("已锁定 ${formatSpeedLabel(activeHoldSpeed)}× 倍速", kind = GestureFeedbackKind.HOLD_SPEED))
+                            latestFeedback(GestureFeedback("已锁定 ${formatSpeedLabel(activeHoldSpeed)}×", kind = GestureFeedbackKind.HOLD_SPEED, boosted = true))
                         } else if (longPressLocked || cancelled || seekCancelled || !windowFocus.hasFocus || !hostView.hasWindowFocus()) {
                             latestFeedback(null)
                         }

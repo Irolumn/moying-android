@@ -780,7 +780,7 @@ internal fun BoxScope.PlayerSpeedPickerOverlay(
     }
 }
 
-/** 手势与状态提示 HUD：亮度/音量采用超轻盈通透小胶囊不干扰观影，长按倍速顶置，横滑定位居中反馈。 */
+/** 手势与状态提示 HUD：亮度/音量/倍速统一采用超轻盈通透玻璃小胶囊不干扰观影，横滑定位居中反馈。 */
 @Composable
 internal fun BoxScope.PlayerGestureFeedbackOverlay(
     visible: Boolean,
@@ -791,18 +791,14 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
     cutoutTop: Dp,
     reducedMotion: Boolean,
 ) {
-    val isCompactMeter = hud != null && (
-        hud.kind == GestureFeedbackKind.BRIGHTNESS ||
+    val isTopIsland = hud != null && (
+        holdSpeedActive ||
+            hud.kind == GestureFeedbackKind.HOLD_SPEED ||
+            hud.kind == GestureFeedbackKind.BRIGHTNESS ||
             hud.kind == GestureFeedbackKind.VOLUME
         )
-    val isTopIsland = isCompactMeter || (hud != null && (holdSpeedActive || hud.kind == GestureFeedbackKind.HOLD_SPEED))
     val feedbackPlacement = if (isTopIsland) Modifier.padding(
-        top = when {
-            fullscreen && isCompactMeter -> cutoutTop + Theme.Space.Small
-            fullscreen -> cutoutTop + Theme.Size.PlayerStatusHeight + Theme.Space.Small
-            isCompactMeter -> Theme.Space.Small
-            else -> Theme.Space.Medium
-        },
+        top = if (fullscreen) cutoutTop + Theme.Space.Small else Theme.Space.Small,
     ) else Modifier.padding(Theme.Space.Page)
     AnimatedVisibility(
         visible = visible && hud != null,
@@ -813,42 +809,38 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
             scaleOut(targetScale = 0.95f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
     ) {
         hud?.let { activeHud ->
-            val meterOverlayColor = if (isCompactMeter) Color.Black.copy(alpha = 0.14f) else VideoOverlayTokens.DrawerScrim
+            val overlayColor = if (isTopIsland) Color.Black.copy(alpha = 0.14f) else VideoOverlayTokens.DrawerScrim
             GlassSurface(
                 shape = RoundedCornerShape(if (isTopIsland) Theme.Radius.Pill else Theme.Radius.Card),
-                tint = if (isCompactMeter) Color(0xFF101622) else Theme.Glass.VideoGlassTint,
+                tint = if (isTopIsland) Color(0xFF101622) else Theme.Glass.VideoGlassTint,
                 lightResponse = false,
                 style = CatalogGlassStyle.OSHIN_CONTROL,
-                shadow = if (isCompactMeter) ({ null }) else null,
-                suppressHighlight = isCompactMeter,
-                surfaceOverlay = { outline -> drawOutline(outline, meterOverlayColor) },
+                shadow = if (isTopIsland) ({ null }) else null,
+                suppressHighlight = isTopIsland,
+                surfaceOverlay = { outline -> drawOutline(outline, overlayColor) },
             ) {
                 if (isTopIsland) {
-                    // 亮度/音量采用极简小巧半透胶囊；长按倍速保留清晰提示。
+                    // 亮度/音量/倍速统一采用极简小巧通透玻璃胶囊，不遮挡观影画面。
                     val islandTint = if (activeHud.boosted) VideoOverlayTokens.BookmarkMarker else Theme.Colors.Accent
                     Row(
-                        Modifier.padding(
-                            horizontal = if (isCompactMeter) 10.dp else Theme.Space.Large,
-                            vertical = if (isCompactMeter) 5.dp else Theme.Space.Small,
-                        ),
+                        Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (isCompactMeter) 6.dp else Theme.Space.Small),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        val iconSize = if (isCompactMeter) 14.dp else Theme.Size.SmallIcon
                         when (activeHud.kind) {
-                            GestureFeedbackKind.BRIGHTNESS -> AppIcon(Theme.IconPaths.Brightness, Modifier.size(iconSize), tint = islandTint)
+                            GestureFeedbackKind.BRIGHTNESS -> AppIcon(Theme.IconPaths.Brightness, Modifier.size(14.dp), tint = islandTint)
                             GestureFeedbackKind.VOLUME -> AppIcon(
                                 if (!activeHud.boosted && (activeHud.progress ?: 1f) <= 0.001f) Theme.IconPaths.VolumeMute else Theme.IconPaths.Volume,
-                                Modifier.size(iconSize),
+                                Modifier.size(14.dp),
                                 tint = islandTint,
                             )
-                            GestureFeedbackKind.HOLD_SPEED -> AppIcon(Theme.IconPaths.Speed, Modifier.size(iconSize), tint = islandTint)
+                            GestureFeedbackKind.HOLD_SPEED -> AppIcon(Theme.IconPaths.Speed, Modifier.size(14.dp), tint = islandTint)
                             else -> Unit
                         }
                         activeHud.progress?.let { fraction ->
                             Box(
-                                Modifier.width(if (isCompactMeter) 56.dp else 88.dp)
-                                    .height(if (isCompactMeter) 3.dp else 4.dp)
+                                Modifier.width(56.dp)
+                                    .height(3.dp)
                                     .clip(RoundedCornerShape(Theme.Radius.Pill))
                                     .background(Theme.Colors.OnMedia.copy(alpha = .24f)),
                             ) {
@@ -860,7 +852,7 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
                         }
                         AppText(
                             activeHud.text,
-                            style = if (isCompactMeter) Theme.Type.NumericMicro else Theme.Type.NumericLabel,
+                            style = Theme.Type.NumericMicro,
                             color = if (activeHud.boosted) VideoOverlayTokens.BookmarkMarker else Theme.Colors.OnMedia,
                             maxLines = 1,
                         )

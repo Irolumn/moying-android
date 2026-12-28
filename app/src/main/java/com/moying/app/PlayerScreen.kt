@@ -32,6 +32,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -500,6 +501,7 @@ fun PlayerScreen(
         (playbackControlsVisible || (onBack != null && !controller.isPlaying))
     val hasHighRateGlassConsumer = (fullscreen && controlsVisible) ||
         showPortraitTopGlass ||
+        lockedHoldSpeed != null ||
         panel != null ||
         feedback != null ||
         showSpeed ||
@@ -2023,7 +2025,7 @@ fun PlayerScreen(
                         val restore = movieSettings.speed
                         controller.setSpeed(restore)
                         lockedHoldSpeed = null
-                        feedback = GestureFeedback("已恢复 ${restore}× 正常倍速")
+                        feedback = GestureFeedback("已恢复 ${restore}×", kind = GestureFeedbackKind.HOLD_SPEED)
                     } else if (showSpeed) {
                         showSpeed = false
                     } else if (panel == null) {
@@ -2314,7 +2316,7 @@ fun PlayerScreen(
             androidx.compose.animation.AnimatedVisibility(
                 visible = active && !locked && lockedHoldSpeed != null && !holdSpeedActive && panel == null,
                 modifier = Modifier.align(Alignment.TopCenter)
-                    .padding(top = if (fullscreen) cutoutTop + Theme.Size.PlayerStatusHeight + Theme.Space.Small else Theme.Space.Medium),
+                    .padding(top = if (fullscreen) cutoutTop + Theme.Space.Small else Theme.Space.Small),
                 enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)),
                 exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
             ) {
@@ -2322,19 +2324,25 @@ fun PlayerScreen(
                     val spLabel = if (sp % 1f == 0f) "${sp.toInt()}×" else "${sp}×"
                     GlassSurface(
                         shape = RoundedCornerShape(Theme.Radius.Pill),
-                        tint = lerp(Theme.Glass.VideoGlassTint, Theme.Colors.Accent, 0.24f),
+                        tint = Color(0xFF101622),
                         lightResponse = false,
                         style = CatalogGlassStyle.OSHIN_CONTROL,
+                        shadow = { null },
+                        suppressHighlight = true,
+                        surfaceOverlay = { outline -> drawOutline(outline, Color.Black.copy(alpha = 0.14f)) },
                     ) {
-                        Box(
+                        Row(
                             Modifier.hapticClickable {
                                 val restore = movieSettings.speed
                                 controller.setSpeed(restore)
                                 lockedHoldSpeed = null
-                                feedback = GestureFeedback("已恢复 ${restore}× 倍速")
-                            }.padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall),
+                                feedback = GestureFeedback("已恢复 ${restore}×", kind = GestureFeedbackKind.HOLD_SPEED)
+                            }.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            AppText("已锁定 $spLabel · 点击恢复", style = Theme.Type.Micro, color = Theme.Colors.OnMedia, maxLines = 1)
+                            AppIcon(Theme.IconPaths.Speed, Modifier.size(13.dp), tint = Theme.Colors.Accent)
+                            AppText("$spLabel · 点按恢复", style = Theme.Type.NumericMicro, color = Theme.Colors.OnMedia, maxLines = 1)
                         }
                     }
                 }
