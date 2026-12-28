@@ -698,6 +698,7 @@ fun PlayerScreen(
     fun seekTo(target: Long) {
         if (!activeNow.value || loadedPlaybackKey != latestPlaybackKey ||
             loadedPlaybackKey != playbackSession.selection?.key) return
+        if (!hasKnownDuration(knownDuration) && !hasKnownDuration(controller.getDuration())) return
         introChecked = true
         autoNextCountdown = null
         handledCompletionForKey = null

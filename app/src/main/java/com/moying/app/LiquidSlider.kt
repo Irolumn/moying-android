@@ -151,7 +151,7 @@ fun LiquidSlider(
     val reducedMotion = LocalReducedMotion.current
     val resolvedSkin = if (skin == SliderSkin.FOLLOW_THEME) Theme.stylePack.defaultSliderSkin else skin
     val useAnimatedSkin = resolvedSkin != SliderSkin.LIQUID_GLASS
-    val enabled = duration > Playback.Start
+    val enabled = hasKnownDuration(duration)
     val externalFraction = sliderFraction(position, duration)
     val bufferedFraction = sliderFraction(bufferedPosition, duration)
     var previewFraction by remember(duration) { mutableFloatStateOf(externalFraction) }
@@ -254,9 +254,14 @@ fun LiquidSlider(
         modifier = modifier.fillMaxWidth().height(Theme.Size.SeekHeight)
             .systemGestureExclusion()
             .semantics {
-                val value = (duration.coerceAtLeast(Playback.Start).toDouble() * targetFraction).roundToLong()
+                val value = if (enabled) {
+                    (duration.toDouble() * targetFraction).roundToLong().coerceIn(Playback.Start, duration)
+                } else {
+                    position.coerceAtLeast(Playback.Start)
+                }
                 contentDescription = contentLabel
-                stateDescription = describeValue?.invoke(value) ?: "${formatTime(value)}，总时长 ${formatTime(duration)}"
+                stateDescription = describeValue?.invoke(value)
+                    ?: formatSeekAccessibilityState(position, duration, targetFraction)
                 progressBarRangeInfo = ProgressBarRangeInfo(targetFraction, Theme.Size.EmptyFraction..Theme.Size.FullFraction)
                 if (!enabled) disabled()
                 setProgress { requested ->

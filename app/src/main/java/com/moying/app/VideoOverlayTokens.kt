@@ -1,6 +1,8 @@
 package com.moying.app
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 
 /**
  * 视频播放舞台浮层（全屏抽屉、弹幕/字幕/书签/投屏/片头面板）专属深色语义令牌。
@@ -25,4 +27,17 @@ internal object VideoOverlayTokens {
     val Danger = Color(0xFFFF7B84)
     val BookmarkMarker = Color(0xFFFFCA6B)
     val IntroMarker = Color(0xFF6DD49B)
+
+    /** 视频画布上方紧凑玻璃微胶囊的亮底可读性令牌：维持原有尺寸与玻璃质感，纯白/高亮帧上文字仍达 WCAG AA（≥ 4.5:1）。 */
+    val CompactPillTint = Color(0xFF0A101B)
+    val CompactPillScrim = Color(0xA3060A12)
+    val CompactPillSeekForward = Color(0xFFA0FCD9)
+    val CompactPillSeekBackward = Color(0xFFFFE694)
+    val CompactPillBoostAccent = Color(0xFFFFE28A)
+    val CompactPillDanger = Color(0xFFFFD6DA)
+    val CompactPillTextShadow = Shadow(
+        color = Color(0xD9000000),
+        offset = Offset(0f, 1f),
+        blurRadius = 3f,
+    )
 }

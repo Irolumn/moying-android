@@ -1321,7 +1321,7 @@ private class FloatingWindowController(
             val fraction = if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
             val bufferedFraction = if (duration > 0L) (buffered.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
             seekSlider.setProgress(fraction, bufferedFraction)
-            timeView.text = "${formatTime(position)} / ${formatTime(duration)}"
+            timeView.text = "${formatTime(position)} / ${formatDurationOrPlaceholder(duration)}"
         }
 
         if (!isDocked) {

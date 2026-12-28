@@ -362,4 +362,78 @@ class PlaybackRecoveryTest {
         assertFalse(shouldResetVolumeBoostForMovieChange("movie-a", "movie-a"))
         assertTrue(shouldResetVolumeBoostForMovieChange("movie-a", "movie-b"))
     }
+
+    @Test fun volumeGestureBoostResetsToDefaultAfterCrossing100PercentAndDroppingBackInSameGesture() {
+        var appliedBoost = 1.0f
+        val tracker = VolumeGestureBoostTracker(
+            initialSystemVolume = 5,
+            maxVolume = 15,
+            initialBoost = appliedBoost,
+        )
+        assertFalse(tracker.boostOwnedByGesture)
+        assertEquals(5f / 15f, tracker.startLevel, 0.001f)
+
+        // 1. 仍在系统满格以下：不接管增强
+        val climb = tracker.step(10f / 15f)
+        assertEquals(10, climb.resolved.systemVolume)
+        assertFalse(climb.resolved.boosted)
+        assertFalse(climb.applyVolumeBoost)
+        if (climb.applyVolumeBoost) appliedBoost = climb.resolved.volumeBoost
+        assertEquals(1.0f, appliedBoost, 0.001f)
+
+        // 2. 同一手势连续上滑越过 100%（例如 119%）：接管增强并写入 1.19f
+        val boosted = tracker.step(1.19f)
+        assertEquals(15, boosted.resolved.systemVolume)
+        assertTrue(boosted.resolved.boosted)
+        assertTrue(boosted.applyVolumeBoost)
+        assertTrue(boosted.boostOwnedByGesture)
+        if (boosted.applyVolumeBoost) appliedBoost = boosted.resolved.volumeBoost
+        assertEquals(1.19f, appliedBoost, 0.001f)
+
+        // 3. 不抬手直接回落至 8/15（53%）：必须把默认增益 1.0f 写回控制器，不残留 119%
+        val dropped = tracker.step(8f / 15f)
+        assertEquals(8, dropped.resolved.systemVolume)
+        assertFalse(dropped.resolved.boosted)
+        assertTrue(dropped.applyVolumeBoost)
+        assertEquals(1.0f, dropped.resolved.volumeBoost, 0.001f)
+        if (dropped.applyVolumeBoost) appliedBoost = dropped.resolved.volumeBoost
+        assertEquals(1.0f, appliedBoost, 0.001f)
+
+        // 4. 起手系统满格且已有 135% 增强，向下回落同样归零至 1.0f
+        var fromMaxBoost = 1.35f
+        val fromMaxTracker = VolumeGestureBoostTracker(
+            initialSystemVolume = 15,
+            maxVolume = 15,
+            initialBoost = fromMaxBoost,
+        )
+        assertTrue(fromMaxTracker.boostOwnedByGesture)
+        assertTrue(fromMaxTracker.initiallyBoosted)
+        assertEquals(1.35f, fromMaxTracker.startLevel, 0.001f)
+        val lowered = fromMaxTracker.step(8f / 15f)
+        assertTrue(lowered.applyVolumeBoost)
+        if (lowered.applyVolumeBoost) fromMaxBoost = lowered.resolved.volumeBoost
+        assertEquals(1.0f, fromMaxBoost, 0.001f)
+    }
+
+    @Test fun volumeGestureStayingBelowMaxPreservesManualCinemaPreset() {
+        var appliedBoost = 1.35f
+        val tracker = VolumeGestureBoostTracker(
+            initialSystemVolume = 5,
+            maxVolume = 15,
+            initialBoost = appliedBoost,
+        )
+        assertFalse(tracker.boostOwnedByGesture)
+        assertFalse(tracker.initiallyBoosted)
+        assertEquals(5f / 15f, tracker.startLevel, 0.001f)
+
+        // 全程在系统音量 0%–100% 内调节（未进入增强区），绝不冲掉手动预设的 135%
+        for (level in listOf(8f / 15f, 1.0f, 6f / 15f, 0f)) {
+            val step = tracker.step(level)
+            assertFalse(step.resolved.boosted)
+            assertFalse(step.applyVolumeBoost)
+            assertFalse(step.boostOwnedByGesture)
+            if (step.applyVolumeBoost) appliedBoost = step.resolved.volumeBoost
+        }
+        assertEquals(1.35f, appliedBoost, 0.001f)
+    }
 }

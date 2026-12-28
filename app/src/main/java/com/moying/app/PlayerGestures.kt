@@ -216,11 +216,13 @@ fun PlayerGestures(
                 val duration = controller.getDuration()
                 val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                 val initialSysVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVolume)
-                val initialBoost = clampVolumeBoost(controller.volumeBoost)
-                val boostControlledByGesture = initialSysVolume >= maxVolume
-                val startVolume = initialSysVolume.toFloat() / maxVolume +
-                    if (boostControlledByGesture) (initialBoost - VolumeBoostSpec.Default) else 0f
-                var wasVolumeBoosted = boostControlledByGesture && initialBoost > VolumeBoostSpec.Default + VolumeBoostSpec.ActiveEpsilon
+                val volumeTracker = VolumeGestureBoostTracker(
+                    initialSystemVolume = initialSysVolume,
+                    maxVolume = maxVolume,
+                    initialBoost = controller.volumeBoost,
+                )
+                val startVolume = volumeTracker.startLevel
+                var wasVolumeBoosted = volumeTracker.initiallyBoosted
                 val rawStartBrightness = window?.attributes?.screenBrightness?.takeIf { it >= 0f }
                     ?: (Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, GestureTuning.DefaultSystemBrightness) / GestureTuning.SystemBrightnessMaximum)
                 val startBrightness = rawStartBrightness - latestNightDim
@@ -406,7 +408,8 @@ fun PlayerGestures(
                             }
                             "volume" -> {
                                 val rawLevel = startVolume - delta.y / size.height.coerceAtLeast(1)
-                                val resolved = resolveVolumeAndBoost(rawLevel, maxVolume, allowBoost = true)
+                                val step = volumeTracker.step(rawLevel, allowBoost = true)
+                                val resolved = step.resolved
                                 if (resolved.boosted != wasVolumeBoosted) {
                                     wasVolumeBoosted = resolved.boosted
                                     haptics.detent()
@@ -414,8 +417,8 @@ fun PlayerGestures(
                                 if (resolved.edge != 0 && resolved.edge != boundaryHitEdge) haptics.boundary()
                                 boundaryHitEdge = resolved.edge
                                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, resolved.systemVolume, 0)
-                                // 仅当系统音量本已满格或本次手势越过 100% 进入增强区时接管增益，避免戴耳机低于 100% 调音量时冲掉手动预设的对话增益。
-                                if (boostControlledByGesture || resolved.boosted) {
+                                // 起手满格或本次手势曾越过 100% 接管增强区时，回落也必须写回原声增益；全程在满格以下则保留手动预设。
+                                if (step.applyVolumeBoost) {
                                     controller.setVolumeBoost(resolved.volumeBoost)
                                 }
                                 if (resolved.boosted && controller.isMuted) {

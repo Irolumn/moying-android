@@ -69,6 +69,11 @@ private fun FilmIdentity(state: FilmReaderState, movie: Movie) {
             }
             if (meta.isNotBlank()) AppText(meta, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 2)
             val description = when {
+                film == null && state.lookupLoading -> "正在匹配豆瓣条目…"
+                film == null && state.isDeviceMedia && state.matches == null ->
+                    "本机视频默认不自动联网匹配，点「换条目」手动查找"
+                film == null && state.matches == null && state.title.isBlank() ->
+                    "尚未匹配，点「换条目」选择影片"
                 film == null && state.matches == null -> "正在匹配豆瓣条目…"
                 film == null -> "尚未匹配，点「换条目」选择影片"
                 film.title.isBlank() -> "已选定豆瓣条目"
@@ -120,11 +125,13 @@ internal fun FilmInfoPane(state: FilmReaderState, movie: Movie, episodeNumber: I
         }
         Column {
             AppText("继续探索", Modifier.padding(bottom = 4.dp), style = Theme.Type.Body.copy(fontWeight = FontWeight.Bold))
-            if (episodeNumber != null) FilmLink("第" + episodeNumber + "集剧情", "含剧透") { state.search("剧情解析") }
+            if (episodeNumber != null) FilmLink("第" + episodeNumber + "集剧情", "含剧透") {
+                state.search("剧情解析", episode = episodeNumber)
+            }
             val cast = if (movie.genres.contains("动画") || movie.category.contains("动漫")) "配音与主创" else "演员与主创"
-            FilmLink(cast, state.engine.label) { state.search(cast) }
-            FilmLink("幕后制作", state.engine.label) { state.search("幕后制作") }
-            FilmLink("结局解析", "含剧透") { state.search("结局解析") }
+            FilmLink(cast, state.engine.label) { state.search(cast, episode = episodeNumber) }
+            FilmLink("幕后制作", state.engine.label) { state.search("幕后制作", episode = episodeNumber) }
+            FilmLink("结局解析", "含剧透") { state.search("结局解析", episode = episodeNumber) }
         }
     }
 }

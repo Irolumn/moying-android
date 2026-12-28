@@ -13,7 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.layout.ContentScale
@@ -147,7 +146,9 @@ internal fun SeekPreview(
         val sign = if (deltaMillis >= 0L) "+" else "−"
         "$sign${formatTime(kotlin.math.abs(deltaMillis))}"
     } else null
-    val deltaColor = if (deltaMillis >= 0L) Color(0xFF6EE7B7) else Color(0xFFFCD34D)
+    val deltaColor = if (deltaMillis >= 0L) VideoOverlayTokens.CompactPillSeekForward else VideoOverlayTokens.CompactPillSeekBackward
+    val pillNumericStyle = Theme.Type.NumericMicro.copy(shadow = VideoOverlayTokens.CompactPillTextShadow)
+    val pillMicroStyle = Theme.Type.Micro.copy(shadow = VideoOverlayTokens.CompactPillTextShadow)
     val fraction = if (duration > Playback.Start) (at.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
     val markerHint = trackMarkers.labelNear(fraction)
     val hasFrame = bitmap != null
@@ -155,12 +156,12 @@ internal fun SeekPreview(
     GlassSurface(
         modifier = modifier,
         shape = shape,
-        tint = Color(0xFF101622),
+        tint = VideoOverlayTokens.CompactPillTint,
         lightResponse = false,
         style = CatalogGlassStyle.OSHIN_CONTROL,
         shadow = { null },
         suppressHighlight = true,
-        surfaceOverlay = { outline -> drawOutline(outline, Color.Black.copy(alpha = 0.14f)) },
+        surfaceOverlay = { outline -> drawOutline(outline, VideoOverlayTokens.CompactPillScrim) },
     ) {
         Column(
             Modifier.padding(
@@ -185,31 +186,31 @@ internal fun SeekPreview(
             ) {
                 AppText(
                     formatTime(at),
-                    style = Theme.Type.NumericMicro,
+                    style = pillNumericStyle,
                     color = Theme.Colors.OnMedia,
                     maxLines = 1,
                 )
                 if (deltaText != null) {
                     AppText(
                         deltaText,
-                        style = Theme.Type.NumericMicro,
+                        style = pillNumericStyle,
                         color = deltaColor,
                         maxLines = 1,
                     )
                 }
                 val statusPill = precision.label ?: markerHint
                 if (statusPill != null && !hasFrame) {
-                    val pillColor = if (precision != ScrubPrecision.NORMAL) Theme.Colors.Accent else Color(0xFFFFC567)
-                    AppText("·", style = Theme.Type.Micro, color = Theme.Colors.MediaSecondary, maxLines = 1)
-                    AppText(statusPill, style = Theme.Type.Micro, color = pillColor, maxLines = 1)
+                    val pillColor = if (precision != ScrubPrecision.NORMAL) Theme.Colors.Accent else VideoOverlayTokens.CompactPillBoostAccent
+                    AppText("·", style = pillMicroStyle, color = Theme.Colors.MediaSecondary, maxLines = 1)
+                    AppText(statusPill, style = pillMicroStyle, color = pillColor, maxLines = 1)
                 }
             }
             val statusPill = precision.label ?: markerHint
             if (statusPill != null && hasFrame) {
-                val pillColor = if (precision != ScrubPrecision.NORMAL) Theme.Colors.Accent else Color(0xFFFFC567)
+                val pillColor = if (precision != ScrubPrecision.NORMAL) Theme.Colors.Accent else VideoOverlayTokens.CompactPillBoostAccent
                 AppText(
                     statusPill,
-                    style = Theme.Type.Micro,
+                    style = pillMicroStyle,
                     color = pillColor,
                     maxLines = 1,
                 )

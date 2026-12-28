@@ -51,9 +51,58 @@ private fun webTarget(raw: String): String? {
     return target.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() }?.toString()
 }
 
+internal interface FilmWebHostBridge {
+    val scrollY: Int
+    fun canGoBack(): Boolean
+    fun canGoForward(): Boolean
+    fun goBack()
+    fun goForward()
+    fun loadUrl(url: String)
+    fun reload()
+    fun stopLoading()
+    fun onResume()
+    fun onPause()
+    fun removePendingScrollSave(action: Runnable)
+    fun postScrollSave(action: Runnable, delayMillis: Long)
+    fun destroy(clearHistory: Boolean, flushCookies: Boolean)
+}
+
+private class RealWebViewBridge(val view: WebView) : FilmWebHostBridge {
+    override val scrollY: Int get() = view.scrollY
+    override fun canGoBack(): Boolean = view.canGoBack()
+    override fun canGoForward(): Boolean = view.canGoForward()
+    override fun goBack() = view.goBack()
+    override fun goForward() = view.goForward()
+    override fun loadUrl(url: String) = view.loadUrl(url)
+    override fun reload() = view.reload()
+    override fun stopLoading() = view.stopLoading()
+    override fun onResume() = view.onResume()
+    override fun onPause() = view.onPause()
+    override fun removePendingScrollSave(action: Runnable) {
+        view.removeCallbacks(action)
+    }
+
+    override fun postScrollSave(action: Runnable, delayMillis: Long) {
+        view.removeCallbacks(action)
+        view.postDelayed(action, delayMillis)
+    }
+
+    override fun destroy(clearHistory: Boolean, flushCookies: Boolean) {
+        view.setOnScrollChangeListener(null)
+        (view.parent as? ViewGroup)?.removeView(view)
+        view.stopLoading()
+        if (clearHistory) runCatching { view.clearHistory() }
+        view.webChromeClient = null
+        view.webViewClient = WebViewClient()
+        view.destroy()
+        if (flushCookies) runCatching { CookieManager.getInstance().flush() }
+    }
+}
+
 /** One session per playing film. The WebView belongs to the session, not to a portrait / split container. */
 internal class FilmWebSession {
     private var web: WebView? = null
+    private var bridge: FilmWebHostBridge? = null
     private var resumed = false
     private var pending by mutableStateOf(false)
     private var restoreY = 0
@@ -75,10 +124,40 @@ internal class FilmWebSession {
     var hasForward by mutableStateOf(false)
         private set
 
+    internal fun attachBridge(customBridge: FilmWebHostBridge) {
+        bridge = customBridge
+        dispatchPendingLoad()
+    }
+
+    internal fun dispatchPendingLoad() {
+        val activeBridge = bridge ?: return
+        if (pending && address.isNotBlank()) {
+            pending = false
+            activeBridge.loadUrl(address)
+        }
+    }
+
+    internal fun onCommittedNavigation(url: String, pageTitle: String) {
+        val activeBridge = bridge ?: return
+        progress = 100
+        history(activeBridge)
+        if (error != null || url.isBlank() || webTarget(url) == null) return
+        address = url
+        title = formatBrowserDisplayLabel(pageTitle, url, "")
+        committed = true
+        saveVisit()
+    }
+
+    internal fun onScrollChanged() {
+        val activeBridge = bridge ?: return
+        activeBridge.removePendingScrollSave(savePosition)
+        if (committed) activeBridge.postScrollSave(savePosition, 650L)
+    }
+
     fun open(url: String, scrollY: Int = 0) {
         saveVisit()
         val safe = webTarget(url)
-        web?.stopLoading()
+        bridge?.stopLoading()
         committed = false
         title = ""
         address = safe.orEmpty()
@@ -89,43 +168,44 @@ internal class FilmWebSession {
     }
 
     fun back(): Boolean {
-        val view = web?.takeIf { it.canGoBack() } ?: return false
+        val activeBridge = bridge?.takeIf { it.canGoBack() } ?: return false
         saveVisit()
         restoreY = 0
-        view.goBack()
+        activeBridge.goBack()
         return true
     }
 
     fun forward() {
+        val activeBridge = bridge?.takeIf { it.canGoForward() } ?: return
         saveVisit()
         restoreY = 0
-        web?.goForward()
+        activeBridge.goForward()
     }
 
     fun refresh() {
-        val view = web
+        val activeBridge = bridge
         when {
             address.isBlank() -> return
-            view == null -> open(address)
+            activeBridge == null -> open(address)
             progress < 100 -> {
-                view.stopLoading()
+                activeBridge.stopLoading()
                 progress = 100
                 if (!committed) error = "已停止加载"
             }
             else -> {
                 saveVisit()
                 error = null
-                view.reload()
+                activeBridge.reload()
             }
         }
     }
 
     private fun saveVisit() {
-        val view = web ?: return
-        view.removeCallbacks(savePosition)
+        val activeBridge = bridge ?: return
+        activeBridge.removePendingScrollSave(savePosition)
         val write = visit ?: return
         if (!committed || error != null || pending || !recordablePage(address)) return
-        val next = Triple(address, title, maxOf(restoreY, view.scrollY))
+        val next = Triple(address, title, maxOf(restoreY, activeBridge.scrollY))
         if (next == lastVisit) return
         lastVisit = next
         write(next.first, next.second, next.third)
@@ -136,14 +216,14 @@ internal class FilmWebSession {
         visit = onVisit
         resumed = active
         if (active) {
-            web?.onResume()
+            bridge?.onResume()
             saveVisit()
-        } else web?.onPause()
+        } else bridge?.onPause()
     }
 
-    private fun history(view: WebView) {
-        hasBack = view.canGoBack()
-        hasForward = view.canGoForward()
+    private fun history(activeBridge: FilmWebHostBridge) {
+        hasBack = activeBridge.canGoBack()
+        hasForward = activeBridge.canGoForward()
     }
 
     private fun fail(message: String) {
@@ -152,81 +232,85 @@ internal class FilmWebSession {
         committed = false
     }
 
-    private val client = object : WebViewClient() {
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            val url = request.url.toString()
-            val target = webTarget(url) ?: return true
-            if (sanitizeBrowserNavigationUrl(url) is BrowserNavDecision.RedirectTo) {
-                if (request.isForMainFrame) open(target)
+    private val client by lazy {
+        object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val url = request.url.toString()
+                val target = webTarget(url) ?: return true
+                if (sanitizeBrowserNavigationUrl(url) is BrowserNavDecision.RedirectTo) {
+                    if (request.isForMainFrame) open(target)
+                    return true
+                }
+                if (request.isForMainFrame) {
+                    saveVisit()
+                    restoreY = 0
+                }
+                return false
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                if (view !== web || pending) return
+                address = url.orEmpty()
+                committed = false
+                error = null
+                title = ""
+                progress = 0
+                bridge?.let(::history)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                if (web === view && !pending) {
+                    bridge?.let(::history)
+                    if (url != null && webTarget(url) != null) address = url
+                }
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                if (view !== web || pending || url != view.url) return
+                val activeBridge = bridge ?: return
+                progress = 100
+                history(activeBridge)
+                if (error != null || url.isNullOrBlank() || webTarget(url) == null) return
+                address = url
+                title = formatBrowserDisplayLabel(view.title.orEmpty(), url, "")
+                committed = true
+                if (restoreY > 0) {
+                    val offset = restoreY
+                    view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+                        override fun onComplete(requestId: Long) {
+                            if (web !== view || address != url || !committed || restoreY != offset) return
+                            view.scrollTo(0, offset)
+                            restoreY = 0
+                        }
+                    })
+                }
+                saveVisit()
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
+                if (view === web && request.isForMainFrame && !pending && request.url.toString() == address) {
+                    fail("页面暂时打不开，请检查网络后重试")
+                }
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (view === web && request.isForMainFrame && !pending && request.url.toString() == address) {
+                    fail("网站暂时无法提供页面（HTTP " + response.statusCode + "）")
+                }
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (web === view) {
+                    web = null
+                    bridge = null
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    view.destroy()
+                    hasBack = false
+                    hasForward = false
+                    fail("网页已中断，可以重新加载")
+                }
                 return true
             }
-            if (request.isForMainFrame) {
-                saveVisit()
-                restoreY = 0
-            }
-            return false
-        }
-
-        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-            if (view !== web || pending) return
-            address = url.orEmpty()
-            committed = false
-            error = null
-            title = ""
-            progress = 0
-            history(view)
-        }
-
-        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-            if (web === view && !pending) {
-                history(view)
-                if (url != null && webTarget(url) != null) address = url
-            }
-        }
-
-        override fun onPageFinished(view: WebView, url: String?) {
-            if (view !== web || pending || url != view.url) return
-            progress = 100
-            history(view)
-            if (error != null || url.isNullOrBlank() || webTarget(url) == null) return
-            address = url
-            title = formatBrowserDisplayLabel(view.title.orEmpty(), url, "")
-            committed = true
-            if (restoreY > 0) {
-                val offset = restoreY
-                view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
-                    override fun onComplete(requestId: Long) {
-                        if (web !== view || address != url || !committed || restoreY != offset) return
-                        view.scrollTo(0, offset)
-                        restoreY = 0
-                    }
-                })
-            }
-            saveVisit()
-        }
-
-        override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
-            if (view === web && request.isForMainFrame && !pending && request.url.toString() == address) {
-                fail("页面暂时打不开，请检查网络后重试")
-            }
-        }
-
-        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-            if (view === web && request.isForMainFrame && !pending && request.url.toString() == address) {
-                fail("网站暂时无法提供页面（HTTP " + response.statusCode + "）")
-            }
-        }
-
-        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-            if (web === view) {
-                web = null
-                (view.parent as? ViewGroup)?.removeView(view)
-                view.destroy()
-                hasBack = false
-                hasForward = false
-                fail("网页已中断，可以重新加载")
-            }
-            return true
         }
     }
 
@@ -256,15 +340,15 @@ internal class FilmWebSession {
                 if (view === web && !pending && !newTitle.isNullOrBlank()) this@FilmWebSession.title = newTitle
             }
         }
-        setOnScrollChangeListener { _, _, _, _, _ ->
-            removeCallbacks(savePosition)
-            if (committed) postDelayed(savePosition, 650)
-        }
+        setOnScrollChangeListener { _, _, _, _, _ -> onScrollChanged() }
     }
 
     fun bind(host: FrameLayout, dark: Boolean) {
         if (web == null && !pending) return
-        val view = web ?: create(host).also { web = it }
+        val view = web ?: create(host).also {
+            web = it
+            bridge = RealWebViewBridge(it)
+        }
         if (view.parent !== host) {
             (view.parent as? ViewGroup)?.removeView(view)
             host.addView(view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -286,19 +370,34 @@ internal class FilmWebSession {
         view.onPause()
     }
 
+    /** 清空本片浏览历史时彻底重置本片 WebView 前后栈、待执行滚动回写与当前页状态，但不清理站点 Cookie/登录态。 */
+    fun clearHistory() {
+        val activeBridge = bridge
+        activeBridge?.removePendingScrollSave(savePosition)
+        visit = null
+        pending = false
+        restoreY = 0
+        committed = false
+        lastVisit = null
+        address = ""
+        title = ""
+        error = null
+        progress = 100
+        hasBack = false
+        hasForward = false
+        web = null
+        bridge = null
+        activeBridge?.destroy(clearHistory = true, flushCookies = false)
+    }
+
     fun release() {
         saveVisit()
         visit = null
-        val view = web ?: return
+        val activeBridge = bridge ?: return
+        activeBridge.removePendingScrollSave(savePosition)
         web = null
-        view.removeCallbacks(savePosition)
-        view.setOnScrollChangeListener(null)
-        (view.parent as? ViewGroup)?.removeView(view)
-        view.stopLoading()
-        view.webChromeClient = null
-        view.webViewClient = WebViewClient()
-        view.destroy()
-        runCatching { CookieManager.getInstance().flush() }
+        bridge = null
+        activeBridge.destroy(clearHistory = false, flushCookies = true)
     }
 }
 

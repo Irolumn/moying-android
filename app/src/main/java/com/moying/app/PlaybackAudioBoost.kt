@@ -40,6 +40,49 @@ internal data class ResolvedVolumeGesture(
     val edge: Int,
 )
 
+internal data class VolumeGestureStep(
+    val resolved: ResolvedVolumeGesture,
+    val applyVolumeBoost: Boolean,
+    val boostOwnedByGesture: Boolean,
+)
+
+/**
+ * 跟踪单次右侧音量手势对「影院音量增强」的接管状态：
+ * - 起手时系统音量已满格，或本次手势中首次越过 100% 进入增强区后，即记为本次手势已接管增强；
+ * - 接管后在同一手势内回落到 100% 及以下时，会把默认增益 1.0f 写回控制器，彻底避免增强残留；
+ * - 若整次手势始终在系统满格以下调节，则不接管增强，保留用户在「更多设置」中手动选定的影院预设。
+ */
+internal class VolumeGestureBoostTracker(
+    initialSystemVolume: Int,
+    maxVolume: Int,
+    initialBoost: Float,
+) {
+    private val safeMax = maxVolume.coerceAtLeast(1)
+    private val safeInitialVolume = initialSystemVolume.coerceIn(0, safeMax)
+    private val clampedInitialBoost = clampVolumeBoost(initialBoost)
+
+    var boostOwnedByGesture: Boolean = safeInitialVolume >= safeMax
+        private set
+
+    val startLevel: Float = safeInitialVolume.toFloat() / safeMax.toFloat() +
+        if (boostOwnedByGesture) (clampedInitialBoost - VolumeBoostSpec.Default) else 0f
+
+    val initiallyBoosted: Boolean = boostOwnedByGesture &&
+        clampedInitialBoost > VolumeBoostSpec.Default + VolumeBoostSpec.ActiveEpsilon
+
+    fun step(rawLevel: Float, allowBoost: Boolean = true): VolumeGestureStep {
+        val resolved = resolveVolumeAndBoost(rawLevel, safeMax, allowBoost = allowBoost)
+        if (resolved.boosted) {
+            boostOwnedByGesture = true
+        }
+        return VolumeGestureStep(
+            resolved = resolved,
+            applyVolumeBoost = boostOwnedByGesture,
+            boostOwnedByGesture = boostOwnedByGesture,
+        )
+    }
+}
+
 /**
  * 右侧音量连续上滑超过 100% 后无缝进入「影院音量增强（101%–200%）」，与左侧「暗夜柔光护眼」对称：
  * - rawLevel <= 1.0：调整系统媒体音量，自动退出音量增强；

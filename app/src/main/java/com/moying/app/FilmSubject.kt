@@ -123,12 +123,18 @@ private fun fetchSubjectJson(path: String, referer: String): String {
     }
 }
 
-internal suspend fun findFilmSubjects(title: String, year: String): FilmMatches {
+internal typealias FilmSubjectFetcher = suspend (title: String, year: String) -> FilmMatches
+
+internal suspend fun findFilmSubjects(
+    title: String,
+    year: String,
+    fetchJson: (path: String, referer: String) -> String = ::fetchSubjectJson,
+): FilmMatches {
     val clean = cleanTitleForDouban(title)
     if (clean.isBlank()) return FilmMatches(null, emptyList())
     return withContext(Dispatchers.IO) {
         val query = encodeBrowserQuery(clean)
-        val pool = candidates(fetchSubjectJson("search?q=$query&type=movie&start=0&count=5", buildDoubanSearchUrl(clean)))
+        val pool = candidates(fetchJson("search?q=$query&type=movie&start=0&count=5", buildDoubanSearchUrl(clean)))
         val initial = pool.match(clean, year)
         if (initial.best != null) return@withContext initial
 
@@ -138,7 +144,7 @@ internal suspend fun findFilmSubjects(title: String, year: String): FilmMatches 
         val film = candidate.subject
         ensureActive()
         val type = candidate.type.ifBlank { "movie" }
-        val extra = fetchSubjectJson("$type/${film.id}", film.url).fields()
+        val extra = fetchJson("$type/${film.id}", film.url).fields()
         if (extra.field("id") != film.id) return@withContext initial
         val aliases = extra.aliases()
         val confirmed = candidate.copy(

@@ -23,6 +23,25 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+internal const val UnknownDurationPlaceholder = "--:--"
+
+internal fun hasKnownDuration(durationMillis: Long): Boolean = durationMillis > Playback.Start
+
+internal fun formatDurationOrPlaceholder(durationMillis: Long): String =
+    if (hasKnownDuration(durationMillis)) formatTime(durationMillis) else UnknownDurationPlaceholder
+
+internal fun formatSeekAccessibilityState(
+    positionMillis: Long,
+    durationMillis: Long,
+    fraction: Float,
+): String = if (hasKnownDuration(durationMillis)) {
+    val safeFraction = if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f
+    val value = (durationMillis.toDouble() * safeFraction).toLong().coerceIn(Playback.Start, durationMillis)
+    "${formatTime(value)}，总时长 ${formatTime(durationMillis)}"
+} else {
+    "${formatTime(positionMillis.coerceAtLeast(Playback.Start))}，总时长未知"
+}
+
 internal enum class ClockLayout { INLINE, STACKED, SINGLE }
 
 /** 优先完整并排，其次分层。极大字号仅保留一项，仍可点按查看剩余时间。 */
@@ -44,10 +63,10 @@ internal fun PlaybackClock(
     modifier: Modifier = Modifier,
 ) {
     var preferRemaining by rememberSaveable { mutableStateOf(false) }
-    val known = duration > Playback.Start
+    val known = hasKnownDuration(duration)
     val remaining = (duration - position.coerceAtLeast(0L)).coerceAtLeast(0L)
     val elapsedLabel = remember(position / 1_000L) { formatTime(position) }
-    val durationLabel = remember(known, duration / 1_000L) { if (known) formatTime(duration) else "--:--" }
+    val durationLabel = remember(known, duration / 1_000L) { formatDurationOrPlaceholder(duration) }
     val remainingLabel = remember(remaining / 1_000L) { formatTime(remaining) }
     val showRemaining = preferRemaining && known
     val secondaryLabel = if (showRemaining) "-$remainingLabel" else durationLabel

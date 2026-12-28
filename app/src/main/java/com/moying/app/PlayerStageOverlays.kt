@@ -125,13 +125,13 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
             val pillShape = RoundedCornerShape(Theme.Radius.Pill)
             GlassSurface(
                 shape = pillShape,
-                tint = if (isCompactLoading) Color(0xFF101622) else Theme.Glass.VideoGlassTint,
+                tint = if (isCompactLoading) VideoOverlayTokens.CompactPillTint else Theme.Glass.VideoGlassTint,
                 lightResponse = false,
                 style = CatalogGlassStyle.OSHIN_CONTROL,
                 shadow = if (isCompactLoading) ({ null }) else null,
                 suppressHighlight = true,
                 surfaceOverlay = if (isCompactLoading) {
-                    { outline -> drawOutline(outline, Color.Black.copy(alpha = 0.14f)) }
+                    { outline -> drawOutline(outline, VideoOverlayTokens.CompactPillScrim) }
                 } else null,
             ) {
                 Row(
@@ -150,7 +150,9 @@ internal fun BoxScope.PlayerCenterStatusOverlay(
                     }
                     AppText(
                         message,
-                        style = if (isCompactLoading) Theme.Type.NumericMicro else Theme.Type.Caption,
+                        style = if (isCompactLoading) {
+                            Theme.Type.NumericMicro.copy(shadow = VideoOverlayTokens.CompactPillTextShadow)
+                        } else Theme.Type.Caption,
                         color = Theme.Colors.OnMedia,
                         maxLines = 1,
                     )
@@ -822,19 +824,19 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
             scaleOut(targetScale = 0.95f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
     ) {
         hud?.let { activeHud ->
-            val overlayColor = Color.Black.copy(alpha = 0.14f)
+            val pillTextStyle = Theme.Type.NumericMicro.copy(shadow = VideoOverlayTokens.CompactPillTextShadow)
             GlassSurface(
                 shape = RoundedCornerShape(Theme.Radius.Pill),
-                tint = Color(0xFF101622),
+                tint = VideoOverlayTokens.CompactPillTint,
                 lightResponse = false,
                 style = CatalogGlassStyle.OSHIN_CONTROL,
                 shadow = { null },
                 suppressHighlight = true,
-                surfaceOverlay = { outline -> drawOutline(outline, overlayColor) },
+                surfaceOverlay = { outline -> drawOutline(outline, VideoOverlayTokens.CompactPillScrim) },
             ) {
                 if (isTopIsland) {
                     // 亮度/音量/倍速统一采用极简小巧通透玻璃胶囊，不遮挡观影画面。
-                    val islandTint = if (activeHud.boosted) VideoOverlayTokens.BookmarkMarker else Theme.Colors.Accent
+                    val islandTint = if (activeHud.boosted) VideoOverlayTokens.CompactPillBoostAccent else Theme.Colors.Accent
                     Row(
                         Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -855,7 +857,7 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
                                 Modifier.width(56.dp)
                                     .height(3.dp)
                                     .clip(RoundedCornerShape(Theme.Radius.Pill))
-                                    .background(Theme.Colors.OnMedia.copy(alpha = .24f)),
+                                    .background(Theme.Colors.OnMedia.copy(alpha = .32f)),
                             ) {
                                 Box(
                                     Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight()
@@ -865,8 +867,8 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
                         }
                         AppText(
                             activeHud.text,
-                            style = Theme.Type.NumericMicro,
-                            color = if (activeHud.boosted) VideoOverlayTokens.BookmarkMarker else Theme.Colors.OnMedia,
+                            style = pillTextStyle,
+                            color = if (activeHud.boosted) VideoOverlayTokens.CompactPillBoostAccent else Theme.Colors.OnMedia,
                             maxLines = 1,
                         )
                     }
@@ -878,8 +880,8 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
                     ) {
                         AppText(
                             activeHud.text,
-                            style = Theme.Type.NumericMicro,
-                            color = if (activeHud.cancelled) Theme.Colors.BatteryLow else Theme.Colors.OnMedia,
+                            style = pillTextStyle,
+                            color = if (activeHud.cancelled) VideoOverlayTokens.CompactPillDanger else Theme.Colors.OnMedia,
                             maxLines = 1,
                         )
                         activeHud.progress?.let { fraction ->
@@ -887,7 +889,7 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
                                 Box(
                                     Modifier.width(96.dp).height(3.dp)
                                         .clip(RoundedCornerShape(Theme.Radius.Pill))
-                                        .background(Theme.Colors.OnMedia.copy(alpha = .24f)),
+                                        .background(Theme.Colors.OnMedia.copy(alpha = .32f)),
                                 ) {
                                     Box(
                                         Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight()
