@@ -7,8 +7,6 @@ import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -17,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -152,53 +151,62 @@ internal fun SeekPreview(
     val fraction = if (duration > Playback.Start) (at.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
     val markerHint = trackMarkers.labelNear(fraction)
     val hasFrame = bitmap != null
-    val shape = RoundedCornerShape(if (hasFrame) 16.dp else Theme.Radius.Pill)
-    Column(
-        modifier
-            .appleFloatingShadow(shape, elevation = 14.dp)
-            .clip(shape)
-            .background(Color(0xEB0B0F1A))
-            .border(1.dp, Color.White.copy(alpha = if (precision != ScrubPrecision.NORMAL) 0.42f else 0.28f), shape)
-            .padding(horizontal = if (hasFrame) 6.dp else 14.dp, vertical = if (hasFrame) 6.dp else 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    val shape = RoundedCornerShape(if (hasFrame) 14.dp else Theme.Radius.Pill)
+    GlassSurface(
+        modifier = modifier,
+        shape = shape,
+        tint = Color(0xFF101622),
+        lightResponse = false,
+        style = CatalogGlassStyle.OSHIN_CONTROL,
+        shadow = { null },
+        suppressHighlight = true,
+        surfaceOverlay = { outline -> drawOutline(outline, Color.Black.copy(alpha = 0.14f)) },
     ) {
-        bitmap?.let { frame ->
-            Image(
-                frame.asImageBitmap(),
-                contentDescription = null,
-                modifier = Modifier.size(160.dp, 90.dp).clip(RoundedCornerShape(12.dp)),
-                contentScale = ContentScale.Crop,
-            )
-        }
-        Row(
-            modifier = Modifier.padding(horizontal = if (hasFrame) 6.dp else 0.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Column(
+            Modifier.padding(
+                horizontal = if (hasFrame) 5.dp else 10.dp,
+                vertical = if (hasFrame) 5.dp else 5.dp,
+            ),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            AppText(
-                formatTime(at),
-                style = Theme.Type.NumericLabel,
-                color = Color.White,
-                maxLines = 1,
-            )
-            if (deltaText != null) {
-                AppText(
-                    deltaText,
-                    style = Theme.Type.NumericCaption,
-                    color = deltaColor,
-                    maxLines = 1,
+            bitmap?.let { frame ->
+                Image(
+                    frame.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier.size(144.dp, 81.dp).clip(RoundedCornerShape(10.dp)),
+                    contentScale = ContentScale.Crop,
                 )
             }
-        }
-        val statusPill = precision.label ?: markerHint
-        if (statusPill != null) {
-            val pillColor = if (precision != ScrubPrecision.NORMAL) Theme.Colors.Accent else Color(0xFFFFC567)
-            Box(
-                Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
-                    .background(pillColor.copy(alpha = 0.22f))
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            Row(
+                modifier = Modifier.padding(horizontal = if (hasFrame) 4.dp else 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
+                AppText(
+                    formatTime(at),
+                    style = Theme.Type.NumericMicro,
+                    color = Theme.Colors.OnMedia,
+                    maxLines = 1,
+                )
+                if (deltaText != null) {
+                    AppText(
+                        deltaText,
+                        style = Theme.Type.NumericMicro,
+                        color = deltaColor,
+                        maxLines = 1,
+                    )
+                }
+                val statusPill = precision.label ?: markerHint
+                if (statusPill != null && !hasFrame) {
+                    val pillColor = if (precision != ScrubPrecision.NORMAL) Theme.Colors.Accent else Color(0xFFFFC567)
+                    AppText("·", style = Theme.Type.Micro, color = Theme.Colors.MediaSecondary, maxLines = 1)
+                    AppText(statusPill, style = Theme.Type.Micro, color = pillColor, maxLines = 1)
+                }
+            }
+            val statusPill = precision.label ?: markerHint
+            if (statusPill != null && hasFrame) {
+                val pillColor = if (precision != ScrubPrecision.NORMAL) Theme.Colors.Accent else Color(0xFFFFC567)
                 AppText(
                     statusPill,
                     style = Theme.Type.Micro,
@@ -206,13 +214,6 @@ internal fun SeekPreview(
                     maxLines = 1,
                 )
             }
-        } else {
-            AppText(
-                "上滑精细调节",
-                style = Theme.Type.Micro,
-                color = Color.White.copy(alpha = 0.56f),
-                maxLines = 1,
-            )
         }
     }
 }

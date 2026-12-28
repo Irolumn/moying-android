@@ -157,8 +157,8 @@ android {
         applicationId = "com.moying.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 187
-        versionName = "3.0.7"
+        versionCode = 188
+        versionName = "3.0.8"
         buildConfigField("String", "CLASH_CORE_VERSION", "\"$flClashVersion\"")
         testInstrumentationRunner = "com.moying.app.SourceDeletionInstrumentation"
     }

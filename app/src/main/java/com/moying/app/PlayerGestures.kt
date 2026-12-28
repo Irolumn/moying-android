@@ -361,8 +361,8 @@ fun PlayerGestures(
                                     targetPosition = (startPosition + (delta.x / size.width * windowMillis).toLong()).coerceIn(Playback.Start, duration)
                                     val offset = targetPosition - startPosition
                                     val fraction = (targetPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-                                    val label = if (seekCancelled) "松手取消跳转"
-                                    else "${if (offset >= Playback.Start) "+" else "−"}${formatTime(abs(offset))}  ·  ${formatTime(targetPosition)} / ${formatTime(duration)}"
+                                    val label = if (seekCancelled) "松手取消"
+                                    else "${if (offset >= Playback.Start) "+" else "−"}${formatTime(abs(offset))} · ${formatTime(targetPosition)} / ${formatTime(duration)}"
                                     latestFeedback(GestureFeedback(label, GestureFeedbackKind.SEEK, progress = fraction, cancelled = seekCancelled))
                                 } else latestFeedback(GestureFeedback("当前视频暂时无法定位"))
                             }

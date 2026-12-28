@@ -793,7 +793,7 @@ internal fun BoxScope.PlayerSpeedPickerOverlay(
     }
 }
 
-/** 手势与状态提示 HUD：亮度/音量/倍速统一采用超轻盈通透玻璃小胶囊不干扰观影，横滑定位居中反馈。 */
+/** 手势与状态提示 HUD：亮度/音量/倍速/拖动定位统一采用极简通透玻璃小胶囊，减少观影干扰。 */
 @Composable
 internal fun BoxScope.PlayerGestureFeedbackOverlay(
     visible: Boolean,
@@ -822,14 +822,14 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
             scaleOut(targetScale = 0.95f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
     ) {
         hud?.let { activeHud ->
-            val overlayColor = if (isTopIsland) Color.Black.copy(alpha = 0.14f) else VideoOverlayTokens.DrawerScrim
+            val overlayColor = Color.Black.copy(alpha = 0.14f)
             GlassSurface(
-                shape = RoundedCornerShape(if (isTopIsland) Theme.Radius.Pill else Theme.Radius.Card),
-                tint = if (isTopIsland) Color(0xFF101622) else Theme.Glass.VideoGlassTint,
+                shape = RoundedCornerShape(Theme.Radius.Pill),
+                tint = Color(0xFF101622),
                 lightResponse = false,
                 style = CatalogGlassStyle.OSHIN_CONTROL,
-                shadow = if (isTopIsland) ({ null }) else null,
-                suppressHighlight = isTopIsland,
+                shadow = { null },
+                suppressHighlight = true,
                 surfaceOverlay = { outline -> drawOutline(outline, overlayColor) },
             ) {
                 if (isTopIsland) {
@@ -872,32 +872,28 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
                     }
                 } else {
                     Column(
-                        Modifier.padding(
-                            horizontal = Theme.Space.Large,
-                            vertical = Theme.Space.Medium,
-                        ),
+                        Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         AppText(
                             activeHud.text,
-                            style = Theme.Type.NumericLabel,
+                            style = Theme.Type.NumericMicro,
                             color = if (activeHud.cancelled) Theme.Colors.BatteryLow else Theme.Colors.OnMedia,
+                            maxLines = 1,
                         )
                         activeHud.progress?.let { fraction ->
-                            val barColor = if (activeHud.cancelled) Theme.Colors.BatteryLow else Theme.Colors.Accent
-                            Box(
-                                Modifier.width(148.dp).height(4.dp)
-                                    .clip(RoundedCornerShape(Theme.Radius.Pill))
-                                    .background(Theme.Colors.OnMedia.copy(alpha = .24f)),
-                            ) {
+                            if (!activeHud.cancelled) {
                                 Box(
-                                    Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight()
-                                        .background(barColor),
-                                )
-                            }
-                            if (gestureActive && activeHud.kind == GestureFeedbackKind.SEEK && !activeHud.cancelled) {
-                                AppText("上滑可取消定位", style = Theme.Type.Micro, color = Theme.Colors.MediaSecondary)
+                                    Modifier.width(96.dp).height(3.dp)
+                                        .clip(RoundedCornerShape(Theme.Radius.Pill))
+                                        .background(Theme.Colors.OnMedia.copy(alpha = .24f)),
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight()
+                                            .background(Theme.Colors.Accent),
+                                    )
+                                }
                             }
                         }
                     }

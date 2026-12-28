@@ -502,6 +502,7 @@ fun PlayerScreen(
     val hasHighRateGlassConsumer = (fullscreen && controlsVisible) ||
         showPortraitTopGlass ||
         lockedHoldSpeed != null ||
+        previewTime.value != null ||
         panel != null ||
         feedback != null ||
         showSpeed ||
