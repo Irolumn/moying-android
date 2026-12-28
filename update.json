@@ -1,9 +1,9 @@
 {
-  "versionName": "3.0.11",
-  "versionCode": 191,
-  "apkSize": 19163041,
-  "apkSha256": "27c7a17bb4f1262443687c186b82a24544ab543a8b9b4d74242dfbcff0131ebd",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.0.11/moying-3.0.11.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.0.11",
-  "notes": "## 墨映 3.0.11 · 接着看\n\n- 首页把「接着看」移到推荐封面前。点「追更」查看收藏的新集，没看完的从原位置继续，已看完且能确认下一集时直接接上。\n- 修正追更数字。片库和通知分别展示最新正片集号、上次观看集号，预告和番外不计入更新。无法核对集号时不推算。\n- 中文搜索支持本地片名首字母、季数、集号和语言版本。试试「zhz」「庆余年2 第8集」「繁花 沪语」。粘贴分享文案后可编辑片名，确认再搜索。\n- 首页新增「下饭模式」。可从收藏夹随机挑选，设定 15 分钟、30 分钟或只看一集。经典重温单独保存进度，不覆盖正常追剧记录。"
+  "versionName": "3.0.12",
+  "versionCode": 192,
+  "apkSize": 19180081,
+  "apkSha256": "cc05245fe7840fcd96f4b0ecb57221e8a1c6c1253a58a197890337ed248bcd13",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.0.12/moying-3.0.12.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.0.12",
+  "notes": "## 墨映 3.0.12 · 边看边查与墨映周刊\n\n- 播放时打开「影片资料」，优先查演员与角色、本集插曲和取景地。搜索会记住打开时的集号，连播下一集也不会改变正在查的内容。\n- 默认收起短评、剧情简介和结局解析。搜索后续集数或涉及剧透的关键词时会先提醒，外部网页仍可能包含剧透。\n- 使用「墨映周刊」主题时，点首页刊名或封面期号即可翻开本期。工作日先看收藏追更，周末先按时长挑片。片单可以直接续播，票根可以点开查看。\n- 本期统计按本地周一至周日汇总。点「生成分享图」可先预览，图片只显示期号、日期、观影天数和票根数量。"
 }
