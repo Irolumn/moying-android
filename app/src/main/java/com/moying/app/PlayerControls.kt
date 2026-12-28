@@ -301,10 +301,10 @@ internal fun PlaybackControls(
 ) {
     BoxWithConstraints(
         modifier.fillMaxWidth().padding(
-            start = Theme.Space.Medium,
-            end = Theme.Space.Medium,
-            top = if (fullscreen) 0.dp else Theme.Space.XSmall,
-            bottom = if (fullscreen) 2.dp else Theme.Space.XSmall,
+            start = if (fullscreen) Theme.Space.Medium else 10.dp,
+            end = if (fullscreen) Theme.Space.Medium else 10.dp,
+            top = if (fullscreen) 0.dp else 2.dp,
+            bottom = if (fullscreen) 2.dp else 3.dp,
         ),
     ) {
         val controlsWidth = maxWidth
@@ -351,7 +351,7 @@ internal fun PlaybackControls(
                     SeekBar(
                         position, knownDuration, onSeek,
                         onPreview = onSeekPreview,
-                        modifier = Modifier.height(Theme.Size.PlayerSeekHeight),
+                        modifier = Modifier.height(if (fullscreen) Theme.Size.PlayerSeekHeight else 32.dp),
                         bufferedPosition = bufferedPosition,
                         trackOffset = if (fullscreen) 5.dp else Theme.Size.PlayerSeekLowerOffset,
                         detentFractions = detentFractions,
@@ -553,14 +553,14 @@ internal fun PlaybackControls(
             if (portraitTwoRow) {
                 Box(
                     Modifier.fillMaxWidth()
-                        .padding(vertical = 4.dp)
+                        .padding(vertical = 2.dp)
                         .height(Theme.Space.Hairline)
                         .background(Theme.Colors.Border.copy(alpha = 0.45f)),
                 )
                 val portraitPillGap = if (controlsWidth >= 380.dp) Theme.Space.Small else 6.dp
                 val pillScroll = rememberScrollState()
                 Row(
-                    Modifier.fillMaxWidth().height(36.dp)
+                    Modifier.fillMaxWidth().height(34.dp)
                         .horizontalScrollEdgeFade(pillScroll)
                         .horizontalScroll(pillScroll),
                     verticalAlignment = Alignment.CenterVertically,

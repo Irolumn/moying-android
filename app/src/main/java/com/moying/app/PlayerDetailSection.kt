@@ -93,7 +93,7 @@ internal fun PlayerDetailSection(
         LazyColumn(
             Modifier.fillMaxSize().nestedScroll(detailsScrollMotion.connection),
             contentPadding = PaddingValues(
-                start = sideInset, top = Theme.Space.Small, end = sideInset,
+                start = sideInset, top = if (splitLayout) Theme.Space.Small else Theme.Space.XSmall, end = sideInset,
                 bottom = if (splitLayout) Theme.Space.Page else bottomPadding + Theme.Space.Page,
             ),
             verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),

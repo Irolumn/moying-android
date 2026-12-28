@@ -2381,10 +2381,10 @@ fun PlayerScreen(
         }
         }
         val controlsBar: @Composable () -> Unit = {
-            val barShape = RoundedCornerShape(24.dp)
+            val barShape = RoundedCornerShape(20.dp)
             AmbientGlassSurface(
                 Modifier.fillMaxWidth()
-                    .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Small),
+                    .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.XSmall),
                 shape = barShape,
                 style = CatalogGlassStyle.SCROLL,
             ) {
