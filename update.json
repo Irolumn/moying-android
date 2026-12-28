@@ -1,9 +1,9 @@
 {
-    "versionName":  "3.0.6",
-    "versionCode":  186,
-    "apkSize":  19717076,
-    "apkSha256":  "628ce5002627f3ad1e66ad4a74daf132adc1b27e688e0e8268ea927155146fc3",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.0.6/moying-3.0.6.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.0.6",
-    "notes":  "## 墨映 3.0.6 · 简约通透倍速胶囊\n\n- **倍速提示统一为简约通透玻璃小胶囊**：长按临时倍速与上滑锁定倍速提示采用与亮度/音量一致的轻盈半透玻璃微胶囊（无边缘高光、无重底罩与重投影、紧凑字号与图标），并精简文案（`3× 倍速`、`松手锁定 3×`、`3× · 点按恢复`），观影更沉浸不挡画面。\n- **锁定倍速高刷采样**：长按锁定倍速胶囊常驻期间自动纳入高帧率视频背景折射采样，保证玻璃背景顺滑无掉帧。"
+    "versionName":  "3.0.7",
+    "versionCode":  187,
+    "apkSize":  19718160,
+    "apkSha256":  "77790b6c5605f08bc6de8c2c3e5aa7b9e08f08bdb52cdb7e83b9f06dfe46b866",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.0.7/moying-3.0.7.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.0.7",
+    "notes":  "## 墨映 3.0.7 · 轻盈通透缓冲小胶囊\n\n- **缓冲与解析提示统一为简约通透玻璃小胶囊**：播放缓冲、地址解析与重连提示改用与亮度/音量/倍速一致的轻盈半透玻璃小胶囊（`14%` 极轻透底、无边缘高光与重投影、紧凑 `12dp` 加载环与 `11sp` 等宽速率数字），文案精简为 `缓冲中…` / `缓冲 1.2 MB/s` / `解析中…`，弱网缓冲时画面更清爽通透。"
 }
