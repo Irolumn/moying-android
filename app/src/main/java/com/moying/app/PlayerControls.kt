@@ -299,7 +299,14 @@ internal fun PlaybackControls(
     trackMarkers: SeekTrackMarkers = SeekTrackMarkers(),
     onScrubPrecisionChange: ((ScrubPrecision) -> Unit)? = null,
 ) {
-    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.XSmall)) {
+    BoxWithConstraints(
+        modifier.fillMaxWidth().padding(
+            start = Theme.Space.Medium,
+            end = Theme.Space.Medium,
+            top = if (fullscreen) 0.dp else Theme.Space.XSmall,
+            bottom = if (fullscreen) 2.dp else Theme.Space.XSmall,
+        ),
+    ) {
         val controlsWidth = maxWidth
         val layoutMode = resolvePlayerControlsLayoutMode(
             fullscreen = fullscreen,
@@ -346,7 +353,7 @@ internal fun PlaybackControls(
                         onPreview = onSeekPreview,
                         modifier = Modifier.height(Theme.Size.PlayerSeekHeight),
                         bufferedPosition = bufferedPosition,
-                        trackOffset = Theme.Size.PlayerSeekLowerOffset,
+                        trackOffset = if (fullscreen) 5.dp else Theme.Size.PlayerSeekLowerOffset,
                         detentFractions = detentFractions,
                         markerFractions = markerFractions,
                         animateFlow = animateFlow,

@@ -1526,7 +1526,7 @@ fun PlayerScreen(
                         controller.setVolumeBoost(clamped)
                         feedback = if (clamped > VolumeBoostSpec.Default + VolumeBoostSpec.ActiveEpsilon) {
                             GestureFeedback(
-                                text = "音量增强  ${formatVolumeBoostPercent(clamped)}",
+                                text = "增强 ${formatVolumeBoostPercent(clamped)}",
                                 kind = GestureFeedbackKind.VOLUME,
                                 progress = ((clamped - VolumeBoostSpec.Default) / (VolumeBoostSpec.Max - VolumeBoostSpec.Default)).coerceIn(0f, 1f),
                                 boosted = true,

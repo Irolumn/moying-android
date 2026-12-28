@@ -388,7 +388,7 @@ fun PlayerGestures(
                                     val dimPct = (dim / GestureTuning.MaxNightDimAlpha * GestureTuning.Percent).roundToInt().coerceIn(1, 100)
                                     latestFeedback(
                                         GestureFeedback(
-                                            text = "暗夜柔光  $dimPct%",
+                                            text = "暗夜 $dimPct%",
                                             kind = GestureFeedbackKind.BRIGHTNESS,
                                             progress = (1f - dim / GestureTuning.MaxNightDimAlpha).coerceIn(0f, 1f),
                                         ),
@@ -396,7 +396,7 @@ fun PlayerGestures(
                                 } else {
                                     latestFeedback(
                                         GestureFeedback(
-                                            text = "亮度  ${(level * GestureTuning.Percent).roundToInt()}%",
+                                            text = "${(level * GestureTuning.Percent).roundToInt()}%",
                                             kind = GestureFeedbackKind.BRIGHTNESS,
                                             progress = level,
                                         ),
@@ -425,7 +425,7 @@ fun PlayerGestures(
                                         (VolumeBoostSpec.Max - VolumeBoostSpec.Default)).coerceIn(0f, 1f)
                                     latestFeedback(
                                         GestureFeedback(
-                                            text = "音量增强  ${formatVolumeBoostPercent(resolved.volumeBoost)}",
+                                            text = "增强 ${formatVolumeBoostPercent(resolved.volumeBoost)}",
                                             kind = GestureFeedbackKind.VOLUME,
                                             progress = boostBar,
                                             boosted = true,
@@ -434,7 +434,7 @@ fun PlayerGestures(
                                 } else {
                                     latestFeedback(
                                         GestureFeedback(
-                                            text = "音量  ${(resolved.systemFraction * GestureTuning.Percent).roundToInt()}%",
+                                            text = "${(resolved.systemFraction * GestureTuning.Percent).roundToInt()}%",
                                             kind = GestureFeedbackKind.VOLUME,
                                             progress = resolved.systemFraction,
                                         ),
