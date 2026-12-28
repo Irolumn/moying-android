@@ -291,15 +291,30 @@ internal fun HomeScreen(
                 ) {
                     Row(Modifier.weight(1f).searchNeighbors(panels), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                        if (!windowLayout.useTabletSideRail && Theme.stylePack != AppStylePack.JOURNAL) {
+                        val pack = Theme.stylePack
+                        val smallTitle = availableWidth < 360.dp || density.fontScale > 1.3f
+                        if (!windowLayout.useTabletSideRail && !pack.isEditionCover) {
                             BrandIcon(Modifier.size(Theme.Size.Badge))
                         }
-                        WallpaperText(
-                            "墨映",
-                            style = if (availableWidth < 360.dp || density.fontScale > 1.3f) Theme.Type.Title else Theme.Type.Brand,
-                            color = Theme.Colors.Text,
-                            maxLines = 1,
-                        )
+                        if (pack.isEditionCover) {
+                            Column(Modifier.weight(1f)) {
+                                WallpaperText(
+                                    if (pack == AppStylePack.JOURNAL) "墨映周刊" else "墨映",
+                                    style = if (smallTitle || pack == AppStylePack.JOURNAL) Theme.Type.Title else Theme.Type.Brand,
+                                    color = Theme.Colors.Text, maxLines = 1,
+                                )
+                                val caption = when {
+                                    pack != AppStylePack.JOURNAL -> pack.label
+                                    !cinemaHome || !state.catalogKey.isRecommendation -> issueNumber(rememberIssueMonday())
+                                    else -> ""
+                                }
+                                if (caption.isNotBlank()) WallpaperText(caption, style = Theme.Type.NumericMicro,
+                                    color = Theme.Colors.Accent, maxLines = 1)
+                            }
+                        } else {
+                            WallpaperText("墨映", style = if (smallTitle) Theme.Type.Title else Theme.Type.Brand,
+                                color = Theme.Colors.Text, maxLines = 1)
+                        }
                     }
                     CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                         val actionWidth = (availableWidth - horizontalPadding * 2 - 112.dp).coerceAtLeast(132.dp)
@@ -340,8 +355,10 @@ internal fun HomeScreen(
                 val showRecommendations = state.catalogKey.isRecommendation
                 val spotlight = if (cinemaHome && showRecommendations) {
                     val favorites = tvBox?.favorites.orEmpty()
-                    remember(displayedMovies, recent, favorites, feedbackSnapshot) {
-                        selectSpotlightFilms(displayedMovies, recent.map { it.first } + favorites, feedbackSnapshot)
+                    val monday = if (Theme.stylePack == AppStylePack.JOURNAL) rememberIssueMonday() else null
+                    remember(displayedMovies, recent, favorites, feedbackSnapshot, monday) {
+                        val eligible = selectSpotlightFilms(displayedMovies, recent.map { it.first } + favorites, feedbackSnapshot)
+                        if (monday != null) weeklyCovers(eligible, monday) else eligible
                     }
                 } else emptyList()
                 val showRecentRow = recent.isNotEmpty() && showRecommendations && panels.active != HomePanel.SEARCH

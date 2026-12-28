@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -189,6 +190,8 @@ internal fun PlaybackHistoryGlassContainer(
 
     val ticket = Theme.stylePack == AppStylePack.ADMISSION
     val journal = Theme.stylePack == AppStylePack.JOURNAL
+    val radio = Theme.stylePack == AppStylePack.RADIO
+    val theatre = Theme.stylePack == AppStylePack.THEATRE
     val cardShape = if (ticket) StubShape(cardRadius) else RoundedCornerShape(cardRadius)
     val isDarkCard = Theme.isDark
     val lowPowerCard = LocalGlassPerformanceMode.current
@@ -362,7 +365,8 @@ internal fun PlaybackHistoryGlassContainer(
                     Modifier.width(posterWidth)
                         .aspectRatio(Theme.Size.CoverAspect)
                         .heroPosterAnchor(heroState, movie.id, slot = "history", artwork = movie.poster, cornerRadius = Theme.Radius.Poster)
-                        .clip(RoundedCornerShape(Theme.Radius.Poster)),
+                        .clip(RoundedCornerShape(Theme.Radius.Poster))
+                        .libraryPosterTrim(),
                     contentScale = ContentScale.Crop,
                     alignment = HeroPosterAlignment,
                     loadingDeferred = loadingDeferred,
@@ -375,7 +379,7 @@ internal fun PlaybackHistoryGlassContainer(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
                         WallpaperText(
                             movie.title,
-                            style = if (journal) Theme.Type.Section else if (compact) Theme.Type.Label else Theme.Type.Body,
+                            style = if (journal || theatre) Theme.Type.Section else if (compact) Theme.Type.Label else Theme.Type.Body,
                             maxLines = 1,
                             modifier = Modifier.weight(1f, fill = false),
                         )
@@ -396,7 +400,8 @@ internal fun PlaybackHistoryGlassContainer(
                         maxLines = Playback.FirstEpisode,
                     )
                     if (record.durationMillis > 0L || display.episodeFinished) {
-                        ThinProgressFraction(display.visualProgress)
+                        if (radio) LibraryTuningScale(display.visualProgress, Modifier.fillMaxWidth().height(9.dp))
+                        else ThinProgressFraction(display.visualProgress)
                     }
                     val meta = listOf(movie.year, movie.genres).filter { it.isNotBlank() }.joinToString(" · ")
                     if (meta.isNotBlank()) {
@@ -418,7 +423,11 @@ internal fun PlaybackHistoryGlassContainer(
                                 Offset(0f, step * i), Offset(0f, step * (i + .5f)), 1.dp.toPx()) }
                         }
                     }
-                    val playShape = RoundedCornerShape(if (journal) 2.dp else Theme.Radius.Pill)
+                    val playShape = RoundedCornerShape(when {
+                        journal || Theme.stylePack == AppStylePack.CONTACT -> 2.dp
+                        theatre -> 8.dp
+                        else -> Theme.Radius.Pill
+                    })
                     Box(
                         Modifier.size(40.dp)
                             .clip(playShape)

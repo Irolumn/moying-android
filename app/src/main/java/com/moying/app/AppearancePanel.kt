@@ -285,7 +285,6 @@ private fun AppearanceTabBody(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
             ) {
-                val packAsset = appearance.stylePack.wallpaperAsset
                 val swatchColors = if (swatch != null) {
                     if (Theme.isDark) listOf(swatch.darkBg, swatch.darkAccent.copy(alpha = 0.72f), swatch.darkCard)
                     else listOf(swatch.lightBg, swatch.lightAccent.copy(alpha = 0.72f), swatch.lightCard)
@@ -297,14 +296,10 @@ private fun AppearanceTabBody(
                         .clip(RoundedCornerShape(12.dp))
                         .background(Brush.linearGradient(swatchColors))
                         .border(Theme.Space.Hairline, Theme.Glass.RimLight, RoundedCornerShape(12.dp)),
-                ) {
-                    if (packAsset != null) {
-                        AssetImage(packAsset, appearance.stylePack.label, Modifier.fillMaxSize())
-                    }
-                }
+                )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     AppText(appearance.stylePack.label, style = Theme.Type.Body)
-                    AppText("共 ${AppStylePack.entries.size} 款 · 三款新主题与经典套装", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                    AppText("光影系列与经典主题 · 共 ${AppStylePack.entries.size} 款", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                 }
                 AppText("更换", style = Theme.Type.Caption, color = Theme.Colors.Accent)
                 AppIcon(Theme.IconPaths.Chevron, Modifier.size(16.dp), tint = Theme.Colors.Secondary)
@@ -320,7 +315,7 @@ private fun AppearanceTabBody(
             SettingsDivider()
             SettingsNavigationRow(
                 title = "背景与壁纸",
-                subtitle = "样式、内置壁纸与柔化暗角",
+                subtitle = "纯色、渐变与自选图片",
                 value = backgroundSummary(appearance),
                 onClick = { onOpenSubpage(SettingsSubpage.BACKGROUND) },
             )

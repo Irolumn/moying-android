@@ -513,7 +513,6 @@ private fun GlassPreview(
                     style = appearance.background,
                     customImageUri = appearance.customImageUri,
                     modifier = Modifier.fillMaxSize(),
-                    builtInWallpaper = appearance.builtInWallpaper,
                     timeGradient = appearance.stylePack == AppStylePack.TIME,
                     cinemaGlow = appearance.stylePack == AppStylePack.CINEMA,
                     wallpaperSoftness = appearance.wallpaperSoftness,

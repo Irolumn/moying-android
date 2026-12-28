@@ -792,16 +792,6 @@ private fun DrawScope.drawCyberDiamond(center: Offset, radius: Float, color: Col
     drawPath(path, color)
 }
 
-// 竹叶使用单位坐标缓存几何，每帧只更新位移、旋转与缩放。
-private val BambooLeaf by lazy {
-    Path().apply {
-        moveTo(-1f, 0.18f)
-        cubicTo(-0.56f, -0.20f, 0.18f, -0.27f, 1f, -0.12f)
-        cubicTo(0.36f, -0.04f, -0.22f, 0.32f, -1f, 0.18f)
-        close()
-    }
-}
-
 private val AuroraEmerald = Color(0xFF4AF2A1)
 private val AuroraCyan = Color(0xFF46C9FF)
 private val AuroraViolet = Color(0xFF9D7AFF)
@@ -1034,56 +1024,6 @@ internal fun DrawScope.drawAmbientMotifParticles(
     val height = size.height
     if (width <= 0f || height <= 0f) return
     when (motif) {
-        AmbientMotif.SAKURA -> {
-            val count = 7
-            for (i in 0 until count) {
-                val seed = i * 1.37f
-                val speedY = 0.032f + (i % 3) * 0.009f
-                val yFrac = ((elapsedSeconds * speedY + seed * 0.29f) % 1.12f) - 0.06f
-                val xBase = ((i * 0.173f + 0.08f) % 0.90f) + 0.05f
-                val sway = sin(elapsedSeconds * (0.85f + (i % 3) * 0.25f) + seed) * 22f * density
-                val cx = width * xBase + sway
-                val cy = height * yFrac
-                val r = (5.5f + (i % 3) * 2.1f) * density
-                val rot = (elapsedSeconds * (26f + i * 7f) + i * 45f) % 360f
-                val alpha = if (isDark) 0.26f else 0.36f
-                rotate(rot, Offset(cx, cy)) {
-                    drawSakuraPetal(Offset(cx, cy), r, Color(0xFFFFB4DC).copy(alpha = alpha))
-                }
-            }
-        }
-        AmbientMotif.CYBER_MOTES -> {
-            val count = 7
-            for (i in 0 until count) {
-                val seed = i * 1.61f
-                val speedY = 0.038f + (i % 3) * 0.011f
-                val yFrac = 1.06f - ((elapsedSeconds * speedY + seed * 0.31f) % 1.12f)
-                val xFrac = ((i * 0.149f + 0.07f) % 0.88f) + 0.06f
-                val pulse = 0.55f + 0.45f * sin(elapsedSeconds * 1.9f + seed)
-                val cx = width * xFrac
-                val cy = height * yFrac
-                val color = if (i % 2 == 0) Color(0xFF3BF5FF) else Color(0xFFFF4FD8)
-                val alpha = (if (isDark) 0.30f else 0.24f) * pulse
-                val r = (4.2f + (i % 3) * 1.8f) * density
-                rotate(45f, Offset(cx, cy)) {
-                    drawCyberDiamond(Offset(cx, cy), r, color.copy(alpha = alpha))
-                }
-            }
-        }
-        AmbientMotif.STARLIGHT -> {
-            val count = 8
-            for (i in 0 until count) {
-                val seed = i * 2.13f
-                val xFrac = ((i * 0.217f + 0.09f) % 0.86f) + 0.07f
-                val yFrac = ((i * 0.163f + 0.06f) % 0.62f) + 0.05f
-                val twinkle = 0.28f + 0.72f * (0.5f + 0.5f * sin(elapsedSeconds * (1.2f + (i % 3) * 0.45f) + seed))
-                val cx = width * xFrac
-                val cy = height * yFrac
-                val r = (4.5f + (i % 3) * 2.2f) * density * (0.85f + 0.25f * twinkle)
-                val color = if (i % 3 == 0) Color(0xFF7AF2CA) else Color(0xFFFFE7A0)
-                drawSparkleStar(Offset(cx, cy), r, color.copy(alpha = (if (isDark) 0.42f else 0.28f) * twinkle))
-            }
-        }
         AmbientMotif.CINEMA_LIGHT -> {
             val count = 8
             for (i in 0 until count) {
@@ -1156,26 +1096,6 @@ internal fun DrawScope.drawAmbientMotifParticles(
                     Offset(cx, cy),
                 )
             }
-        }
-        AmbientMotif.BAMBOO_LEAVES -> for (i in 0 until 6) {
-            val fall = (i * 0.37f + elapsedSeconds * (0.023f + i * 0.001f)) % 1f
-            val sway = sin(elapsedSeconds * 0.48f + i)
-            val x = width * ((i * 0.173f + 0.18f * fall) % 1f) + sway * 7f * density
-            val y = height * (1.12f * fall - 0.06f)
-            val r = (7f + i % 3) * density
-            withTransform({
-                translate(x, y)
-                rotate(32f + 21f * sway, Offset.Zero)
-                scale(r, r, Offset.Zero)
-            }) {
-                drawPath(BambooLeaf, if (isDark) Mint else JadeTrack[0], alpha = 0.32f)
-            }
-        }
-        AmbientMotif.DEEP_BUBBLES -> for (i in 0 until 7) {
-            val rise = (i * 0.39f + elapsedSeconds * (0.022f + i * 0.0015f)) % 1f
-            val x = width * (0.06f + i * 0.145f) + sin(elapsedSeconds * 0.45f + i) * 8f * density
-            drawBubble(Offset(x, height * (1.06f - 1.12f * rise)), (3f + i % 4) * density,
-                i, if (isDark) 0.48f else 0.37f)
         }
         AmbientMotif.FILM_GRAIN_LIGHT -> for (i in 0 until 6) {
             val phase = elapsedSeconds * 0.6f + i * 2.31f

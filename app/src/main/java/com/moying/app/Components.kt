@@ -389,7 +389,7 @@ fun BottomNavigation(
     }
     val selectedIndex = destinations.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     val navPillShape = RoundedCornerShape(Theme.Radius.Dock)
-    val selectedInk = if (Theme.stylePack == AppStylePack.JOURNAL || Theme.stylePack == AppStylePack.ADMISSION)
+    val selectedInk = if (Theme.stylePack.usesPrintNavigation)
         Theme.Colors.OnAccent else Theme.Colors.Accent
     val isDarkNav = Theme.isDark
     val lowPowerNav = LocalGlassPerformanceMode.current

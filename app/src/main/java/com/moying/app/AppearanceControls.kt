@@ -30,7 +30,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -334,7 +333,6 @@ internal fun StylePackChoices(packs: List<AppStylePack>, selected: AppStylePack,
     AppearancePreviewGrid(packs, Modifier) { pack, previewHeight, modifier ->
         AppearancePreview(
             label = pack.label,
-            asset = pack.wallpaperAsset,
             selected = selected == pack,
             previewHeight = previewHeight,
             modifier = modifier,
@@ -342,18 +340,6 @@ internal fun StylePackChoices(packs: List<AppStylePack>, selected: AppStylePack,
             dynamicMotif = pack.ambientMotif.takeIf { it in dynamicPreviewColors },
             showPlayBadge = pack == AppStylePack.CINEMA,
         ) { onSelect(pack) }
-    }
-}
-
-@Composable
-internal fun BuiltInWallpaperChoices(selected: BuiltInWallpaper?, onSelect: (BuiltInWallpaper) -> Unit) {
-    AppearancePreviewGrid(
-        BuiltInWallpaper.entries,
-        Modifier.padding(start = Theme.Space.Medium, end = Theme.Space.Medium, bottom = Theme.Space.Medium),
-    ) { wallpaper, previewHeight, modifier ->
-        AppearancePreview(wallpaper.label, wallpaper.asset, selected == wallpaper, previewHeight, modifier) {
-            onSelect(wallpaper)
-        }
     }
 }
 
@@ -387,7 +373,6 @@ private fun <T> AppearancePreviewGrid(
 @Composable
 private fun AppearancePreview(
     label: String,
-    asset: String?,
     selected: Boolean,
     previewHeight: Dp,
     modifier: Modifier,
@@ -487,11 +472,9 @@ private fun AppearancePreview(
                         ),
                     ),
                 )
-            } else if (asset == null) {
+            } else {
                 Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(Color(0xFF252D3A), Color(0xFF0D1016)))))
                 BrandIcon(Modifier.size(30.dp), forceOriginal = true)
-            } else {
-                AssetImage(asset, label, Modifier.matchParentSize().clearAndSetSemantics { })
             }
             if (selected) {
                 Box(
@@ -528,7 +511,7 @@ internal fun BackgroundChoices(selected: AppBackgroundStyle, onSelect: (AppBackg
             .padding(horizontal = Theme.Space.Medium, vertical = Theme.Space.Medium),
         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
     ) {
-        for (style in AppBackgroundStyle.entries.filter { it != AppBackgroundStyle.BUILT_IN }) {
+        for (style in AppBackgroundStyle.entries) {
             val active = selected == style
             BackgroundSwatch(
                 style, active,

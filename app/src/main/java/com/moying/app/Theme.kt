@@ -68,6 +68,31 @@ object Theme {
         Color(0xFF123334), Color(0xFF35524D), Color(0xFF45655D), Color(0xFF095747), Color(0xFFBADBB8),
     )
 
+    private val radioDark = Palette(
+        Color(0xFF081325), Color(0xFF11213A), Color(0xFF1A304D), Color(0xFF3D5D7E),
+        Color(0xFFEDF6FF), Color(0xFFB8D7EC), Color(0xFF97B3CF), Color(0xFF81EBFF), Color(0xFF123F54),
+    )
+    private val radioLight = Palette(
+        Color(0xFFE6EFF6), Color(0xFFF7FCFF), Color(0xFFD7E6F0), Color(0xFF9FB8CE),
+        Color(0xFF0C2238), Color(0xFF324F67), Color(0xFF4F6376), Color(0xFF005D74), Color(0xFFBDECF4),
+    )
+    private val contactDark = Palette(
+        Color(0xFF171816), Color(0xFF21221F), Color(0xFF30312D), Color(0xFF575850),
+        Color(0xFFF7F6ED), Color(0xFFD0D0C5), Color(0xFFACADA0), Color(0xFFFF9263), Color(0xFF532E21),
+    )
+    private val contactLight = Palette(
+        Color(0xFFEAE8E1), Color(0xFFFEFDF7), Color(0xFFDCDAD1), Color(0xFFA5A398),
+        Color(0xFF1C1D1A), Color(0xFF474840), Color(0xFF595B51), Color(0xFFA42F08), Color(0xFFFFD9BF),
+    )
+    private val theatreDark = Palette(
+        Color(0xFF1B0B12), Color(0xFF30121C), Color(0xFF491E2A), Color(0xFF794350),
+        Color(0xFFFFF4E3), Color(0xFFE8C7C0), Color(0xFFC6A49F), Color(0xFFF5D08C), Color(0xFF573322),
+    )
+    private val theatreLight = Palette(
+        Color(0xFFFFF6E7), Color(0xFFFFFCF4), Color(0xFFF0E0D0), Color(0xFFC4A691),
+        Color(0xFF33141C), Color(0xFF65434A), Color(0xFF755356), Color(0xFF891D3A), Color(0xFFF8D9D5),
+    )
+
     private fun darkroom(dark: Boolean, seed: Color?): Palette {
         val base = if (dark) darkroomDark else darkroomLight
         if (seed == null) return base
@@ -100,33 +125,6 @@ object Theme {
     private val warmPaperLight = Palette(
         Color(0xFFFFF3EE), Color(0xFFFFFFFF), Color(0xFFFFE3D9), Color(0xFFF2C6BA),
         Color(0xFF331826), Color(0xFF6B3C50), Color(0xFF7F4F64), Color(0xFFC93363), Color(0xFFFFDCE7),
-    )
-    // 樱漫物语：新海诚春日晴空蓝与透明樱花粉。
-    private val sakuraAnimeDark = Palette(
-        Color(0xFF181322), Color(0xFF241D32), Color(0xFF332946), Color(0xFF4D3F68),
-        Color(0xFFFFF6FA), Color(0xFFDEC7DF), Color(0xFFB59CBC), Color(0xFFFF8EC7), Color(0xFF4C2948),
-    )
-    private val sakuraAnimeLight = Palette(
-        Color(0xFFEFF7FF), Color(0xFFFFFFFF), Color(0xFFFFEAF3), Color(0xFFE8CBE0),
-        Color(0xFF242342), Color(0xFF514E73), Color(0xFF66628A), Color(0xFFD6337C), Color(0xFFFFD8EB),
-    )
-    // 电音赛博：深靛夜空配电光青 #3BF5FF 与霓虹玫粉。
-    private val cyberPopDark = Palette(
-        Color(0xFF0A0E22), Color(0xFF131A38), Color(0xFF1D2750), Color(0xFF304178),
-        Color(0xFFF2F8FF), Color(0xFFB2CCF5), Color(0xFF82A0D4), Color(0xFF3BF5FF), Color(0xFF183E58),
-    )
-    private val cyberPopLight = Palette(
-        Color(0xFFEEF4FF), Color(0xFFFFFFFF), Color(0xFFDFE8FF), Color(0xFFBFCFF8),
-        Color(0xFF141B42), Color(0xFF3C497E), Color(0xFF526094), Color(0xFF6C2BFF), Color(0xFFE5DAFF),
-    )
-    // 星夜喵电台：Lo-Fi 紫调星空配奶油星光黄与柔紫。
-    private val nekoStarlightDark = Palette(
-        Color(0xFF131227), Color(0xFF1E1C3A), Color(0xFF2B2852), Color(0xFF423E75),
-        Color(0xFFFDF9F0), Color(0xFFCFC9EA), Color(0xFFA39CC7), Color(0xFFFFE08A), Color(0xFF3B345E),
-    )
-    private val nekoStarlightLight = Palette(
-        Color(0xFFF3F0FF), Color(0xFFFFFFFF), Color(0xFFE8E2FC), Color(0xFFCFC4F5),
-        Color(0xFF231E46), Color(0xFF4E477A), Color(0xFF645D91), Color(0xFF6A42C2), Color(0xFFE4D9FF),
     )
     // 时间主题 24 小时昼夜渐变锚点色板（仅内部时间插值使用）。
     private val timeDuskDark = Palette(
@@ -168,31 +166,6 @@ object Theme {
     private val timeEveningLight = Palette(
         Color(0xFFFFE7F3), Color(0xFFFFF5FB), Color(0xFFF8D4EA), Color(0xFFE8ACD2),
         Color(0xFF481B3A), Color(0xFF6D3159), Color(0xFF7F426C), Color(0xFF9B166B), Color(0xFFF6B9DF),
-    )
-    private val goatAndWolfDark = Palette(
-        Color(0xFF10232A), Color(0xFF18323A), Color(0xFF21414B), Color(0xFF4A7078),
-        Color(0xFFF3FCFF), Color(0xFFD2E6E9), Color(0xFFABC7CE), Color(0xFFACF0C5), Color(0xFF24574D),
-    )
-    private val goatAndWolfLight = Palette(
-        Color(0xFFE7F5FF), Color(0xFFF6FCFF), Color(0xFFD9EFF9), Color(0xFFAFD4E3),
-        Color(0xFF153444), Color(0xFF305666), Color(0xFF406272), Color(0xFF14614D), Color(0xFFCCEDCE),
-    )
-
-    private val inkBambooDark = Palette(
-        Color(0xFF0A1413), Color(0xFF132220), Color(0xFF1C302D), Color(0xFF2D4B46),
-        Color(0xFFF0F8F4), Color(0xFFB0CFC6), Color(0xFF7EA298), Color(0xFF4CE0B3), Color(0xFF153D34),
-    )
-    private val inkBambooLight = Palette(
-        Color(0xFFECF3EE), Color(0xFFF7FBF8), Color(0xFFDCEBE3), Color(0xFFB8D4C7),
-        Color(0xFF142622), Color(0xFF365951), Color(0xFF4E736A), Color(0xFF167B65), Color(0xFFC8ECE0),
-    )
-    private val abyssJellyDark = Palette(
-        Color(0xFF06111F), Color(0xFF0E1F36), Color(0xFF172E4E), Color(0xFF294A75),
-        Color(0xFFEFF9FF), Color(0xFFA6CBE8), Color(0xFF729CC0), Color(0xFF3EE7FF), Color(0xFF133B57),
-    )
-    private val abyssJellyLight = Palette(
-        Color(0xFFE7F5FA), Color(0xFFF7FCFE), Color(0xFFD2ECF6), Color(0xFFAAD2E4),
-        Color(0xFF0E2538), Color(0xFF2E5673), Color(0xFF47728F), Color(0xFF0A75AD), Color(0xFFC5E8F7),
     )
     private val vinylFilmDark = Palette(
         Color(0xFF14110F), Color(0xFF201A17), Color(0xFF2D2420), Color(0xFF473932),
@@ -296,19 +269,16 @@ object Theme {
         AppStylePack.DARKROOM -> appearance.cinemaPalette ?: darkroom(isDark, null)
         AppStylePack.JOURNAL -> if (isDark) journalDark else journalLight
         AppStylePack.ADMISSION -> if (isDark) admissionDark else admissionLight
-        AppStylePack.INK_BAMBOO -> if (isDark) inkBambooDark else inkBambooLight
-        AppStylePack.ABYSS_JELLY -> if (isDark) abyssJellyDark else abyssJellyLight
+        AppStylePack.RADIO -> if (isDark) radioDark else radioLight
+        AppStylePack.CONTACT -> if (isDark) contactDark else contactLight
+        AppStylePack.THEATRE -> if (isDark) theatreDark else theatreLight
         AppStylePack.VINYL_FILM -> if (isDark) vinylFilmDark else vinylFilmLight
         AppStylePack.PRISM_AURORA -> if (isDark) prismAuroraDark else prismAuroraLight
         AppStylePack.ORIGINAL -> if (isDark) originalDark else originalLight
         AppStylePack.OBSIDIAN -> if (isDark) obsidianDark else obsidianLight
         AppStylePack.WARM_PAPER -> if (isDark) warmPaperDark else warmPaperLight
-        AppStylePack.SAKURA_ANIME -> if (isDark) sakuraAnimeDark else sakuraAnimeLight
-        AppStylePack.CYBER_POP -> if (isDark) cyberPopDark else cyberPopLight
-        AppStylePack.NEKO_STARLIGHT -> if (isDark) nekoStarlightDark else nekoStarlightLight
         AppStylePack.CINEMA -> appearance.cinemaPalette ?: cinemaPalette(isDark, appearance.cinemaSeed)
         AppStylePack.TIME -> checkNotNull(appearance.timePalette)
-        AppStylePack.GOAT_AND_WOLF -> if (isDark) goatAndWolfDark else goatAndWolfLight
     }
     private val palette: Palette get() = animatedPalette ?: targetPalette
 
@@ -350,6 +320,9 @@ object Theme {
         AppStylePack.DARKROOM -> signatureSwatch(darkroomDark, darkroomLight)
         AppStylePack.JOURNAL -> signatureSwatch(journalDark, journalLight)
         AppStylePack.ADMISSION -> signatureSwatch(admissionDark, admissionLight)
+        AppStylePack.RADIO -> signatureSwatch(radioDark, radioLight)
+        AppStylePack.CONTACT -> signatureSwatch(contactDark, contactLight)
+        AppStylePack.THEATRE -> signatureSwatch(theatreDark, theatreLight)
         AppStylePack.ORIGINAL -> PackPreviewSwatch(
             originalDark.background, originalDark.surface, originalDark.accent,
             originalLight.background, originalLight.surface, originalLight.accent,
@@ -613,6 +586,7 @@ object Theme {
             AppStylePack.JOURNAL -> 2.dp
             AppStylePack.ADMISSION -> 6.dp
             AppStylePack.DARKROOM -> 10.dp
+            AppStylePack.RADIO, AppStylePack.CONTACT, AppStylePack.THEATRE -> Theme.Radius.Poster
             else -> 18.dp
         }
         val PanelRadius = 14.dp
@@ -689,12 +663,28 @@ object Theme {
     }
     object Radius {
         val Tag = 4.dp
-        val Poster get() = when (stylePack) { AppStylePack.JOURNAL -> 2.dp; AppStylePack.ADMISSION -> 4.dp; else -> 6.dp }
+        val Poster get() = when (stylePack) {
+            AppStylePack.JOURNAL -> 2.dp
+            AppStylePack.ADMISSION -> 4.dp
+            AppStylePack.RADIO -> 14.dp
+            AppStylePack.CONTACT -> 1.dp
+            AppStylePack.THEATRE -> 5.dp
+            else -> 6.dp
+        }
         val Control = 8.dp
-        val Card get() = when (stylePack) { AppStylePack.JOURNAL -> 3.dp; AppStylePack.ADMISSION -> 12.dp; else -> 20.dp }
+        val Card get() = when (stylePack) {
+            AppStylePack.JOURNAL -> 3.dp
+            AppStylePack.ADMISSION -> 12.dp
+            AppStylePack.RADIO -> 26.dp
+            AppStylePack.CONTACT -> 2.dp
+            AppStylePack.THEATRE -> 11.dp
+            else -> 20.dp
+        }
         val Dock get() = when (stylePack) {
             AppStylePack.JOURNAL -> 5.dp
             AppStylePack.ADMISSION -> 17.dp
+            AppStylePack.CONTACT -> 4.dp
+            AppStylePack.THEATRE -> 15.dp
             else -> Pill
         }
         val Navigation = 22.dp
@@ -777,19 +767,23 @@ object Theme {
     }
     object Type {
         private val Base get() = TextStyle(fontFamily = FontFamily.SansSerif, color = Colors.Text)
-        private val Heading get() = if (stylePack == AppStylePack.JOURNAL) Base.copy(fontFamily = FontFamily.Serif) else Base
+        private val Heading get() = when (stylePack) {
+            AppStylePack.JOURNAL, AppStylePack.THEATRE -> Base.copy(fontFamily = FontFamily.Serif)
+            else -> Base
+        }
+        private val NumericFamily get() = if (stylePack == AppStylePack.CONTACT) FontFamily.Monospace else FontFamily.SansSerif
         val Brand get() = Heading.copy(fontSize = 27.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
         val PageTitle get() = Heading.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.35).sp)
         val Title get() = Heading.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
         val Section get() = Heading.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.15).sp)
         val Body get() = Base.copy(fontSize = 14.sp, lineHeight = 22.sp)
         val Label get() = Base.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        val NumericLabel get() = Label.copy(fontFeatureSettings = "tnum")
-        val PlayerStatus get() = Base.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp, fontFeatureSettings = "tnum")
+        val NumericLabel get() = Label.copy(fontFamily = NumericFamily, fontFeatureSettings = "tnum")
+        val PlayerStatus get() = Base.copy(fontFamily = NumericFamily, fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp, fontFeatureSettings = "tnum")
         val Caption get() = Base.copy(fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.15.sp)
-        val NumericCaption get() = Caption.copy(fontFeatureSettings = "tnum")
+        val NumericCaption get() = Caption.copy(fontFamily = NumericFamily, fontFeatureSettings = "tnum")
         val Micro get() = Base.copy(fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = 0.2.sp)
-        val NumericMicro get() = Micro.copy(fontFeatureSettings = "tnum")
+        val NumericMicro get() = Micro.copy(fontFamily = NumericFamily, fontFeatureSettings = "tnum")
         val Hero get() = Heading.copy(fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
     }
     object PanelMotion {

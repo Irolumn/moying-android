@@ -108,7 +108,7 @@ fun NavLiquidGlass(
     }
     val light = LocalGlassLight.current
     val lowPowerNav = LocalGlassPerformanceMode.current
-    val printed = usePageBackdrop && (Theme.stylePack == AppStylePack.JOURNAL || Theme.stylePack == AppStylePack.ADMISSION)
+    val printed = usePageBackdrop && (Theme.stylePack.usesPrintNavigation)
     val backdrop = if (glassEnabled && !printed && usePageBackdrop) LocalPageBackdrop.current else null
     val ambient = if (glassEnabled && !printed) LocalAmbientBackdrop.current else null
     val feedback = LocalInteractionHaptics.current

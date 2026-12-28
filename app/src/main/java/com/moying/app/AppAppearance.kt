@@ -70,16 +70,7 @@ enum class AppThemeMode(val label: String) {
 }
 
 enum class AppBackgroundStyle(val label: String) {
-    SOLID("纯色"), BLUE("雾蓝"), SAND("暖砂"), CUSTOM("自选图片"), BUILT_IN("内置壁纸")
-}
-
-enum class BuiltInWallpaper(val label: String, val asset: String) {
-    INK_BAMBOO("青绿墨韵", "wallpapers/ink-bamboo.webp"),
-    ABYSS_JELLY("深海浮鲸", "wallpapers/abyss-jelly.webp"),
-    SAKURA_ANIME("樱漫物语", "wallpapers/sakura-anime.webp"),
-    CYBER_POP("电音赛博", "wallpapers/cyber-pop.webp"),
-    NEKO_STARLIGHT("星夜喵电台", "wallpapers/neko-starlight.webp"),
-    GOAT_AND_WOLF("喜羊羊与灰太狼", "wallpapers/goat-and-wolf.webp"),
+    SOLID("纯色"), BLUE("雾蓝"), SAND("暖砂"), CUSTOM("自选图片")
 }
 
 /** 可自由替换的动画进度滑块皮肤：默认跟随主题自动联动，也可在设置里任意混搭。 */
@@ -105,71 +96,51 @@ enum class IconPack(val label: String) {
 /** 首页与记录页背景轻动画氛围（全屏与减弱动画时自动释放）。 */
 enum class AmbientMotif {
     NONE,
-    SAKURA,
-    CYBER_MOTES,
-    STARLIGHT,
     CINEMA_LIGHT,
     TIME_LIGHT,
     AURORA_BUBBLES,
     SUNSET_ORBS,
-    BAMBOO_LEAVES,
-    DEEP_BUBBLES,
     FILM_GRAIN_LIGHT,
     AURORA_RIBBON,
 }
 
-enum class AppStylePack(val label: String, val wallpaper: BuiltInWallpaper?) {
-    ORIGINAL("原版", null),
-    // 保留旧枚举名兼容升级持久化：对应纯色「汽水」与「蜜桃」。
-    OBSIDIAN("汽水", null),
-    WARM_PAPER("蜜桃", null),
-    SAKURA_ANIME("樱漫物语", BuiltInWallpaper.SAKURA_ANIME),
-    CYBER_POP("电音赛博", BuiltInWallpaper.CYBER_POP),
-    NEKO_STARLIGHT("星夜喵电台", BuiltInWallpaper.NEKO_STARLIGHT),
-    CINEMA("影院氛围", null),
-    TIME("时间主题", null),
-    GOAT_AND_WOLF("喜羊羊与灰太狼", BuiltInWallpaper.GOAT_AND_WOLF),
-    INK_BAMBOO("青绿墨韵", BuiltInWallpaper.INK_BAMBOO),
-    ABYSS_JELLY("深海浮鲸", BuiltInWallpaper.ABYSS_JELLY),
-    VINYL_FILM("黑胶胶片", null),
-    PRISM_AURORA("琉璃极光", null),
-    DARKROOM("暗场", null),
-    JOURNAL("场刊", null),
-    ADMISSION("票根", null),
+enum class AppStylePack(val label: String) {
+    ORIGINAL("原版"),
+    OBSIDIAN("汽水"),
+    WARM_PAPER("蜜桃"),
+    CINEMA("影院氛围"),
+    TIME("时间主题"),
+    VINYL_FILM("黑胶胶片"),
+    PRISM_AURORA("琉璃极光"),
+    DARKROOM("暗场"),
+    JOURNAL("墨映周刊"),
+    ADMISSION("票根"),
+    RADIO("午夜电台"),
+    CONTACT("胶片档案"),
+    THEATRE("首映剧场"),
     ;
 
-    val isSignature: Boolean get() = this == DARKROOM || this == JOURNAL || this == ADMISSION
+    val isSignature: Boolean
+        get() = when (this) {
+            DARKROOM, JOURNAL, ADMISSION, RADIO, CONTACT, THEATRE -> true
+            else -> false
+        }
     val tracksPoster: Boolean get() = this == DARKROOM || this == CINEMA
     val modeKey: String get() = if (isSignature) "theme-mode-$name" else "theme-mode"
-    val preferredMode: AppThemeMode get() = if (this == JOURNAL) AppThemeMode.LIGHT else AppThemeMode.DARK
-
-    val wallpaperAsset: String? get() = wallpaper?.asset
+    val preferredMode: AppThemeMode
+        get() = if (this == JOURNAL || this == CONTACT) AppThemeMode.LIGHT else AppThemeMode.DARK
 
     val defaultSliderSkin: SliderSkin
         get() = when (this) {
-            SAKURA_ANIME -> SliderSkin.SAKURA_PINWHEEL
-            CYBER_POP -> SliderSkin.CYBER_PRISM
-            NEKO_STARLIGHT, GOAT_AND_WOLF -> SliderSkin.NEKO_EARS
-            INK_BAMBOO -> SliderSkin.INK_RIPPLE
-            ABYSS_JELLY -> SliderSkin.JELLY_GLOW
-            VINYL_FILM, ADMISSION -> SliderSkin.FILM_REEL
-            OBSIDIAN, CINEMA, TIME, PRISM_AURORA -> SliderSkin.STAR_COMET
+            VINYL_FILM, ADMISSION, CONTACT -> SliderSkin.FILM_REEL
+            OBSIDIAN, CINEMA, TIME, PRISM_AURORA, RADIO -> SliderSkin.STAR_COMET
             else -> SliderSkin.LIQUID_GLASS
         }
 
-    val defaultIconPack: IconPack
-        get() = when (this) {
-            SAKURA_ANIME, CYBER_POP, NEKO_STARLIGHT, GOAT_AND_WOLF, ABYSS_JELLY -> IconPack.ANIME
-            else -> IconPack.MINIMAL
-        }
+    val defaultIconPack: IconPack get() = IconPack.MINIMAL
 
     val ambientMotif: AmbientMotif
         get() = when (this) {
-            SAKURA_ANIME -> AmbientMotif.SAKURA
-            CYBER_POP -> AmbientMotif.CYBER_MOTES
-            NEKO_STARLIGHT -> AmbientMotif.STARLIGHT
-            INK_BAMBOO -> AmbientMotif.BAMBOO_LEAVES
-            ABYSS_JELLY -> AmbientMotif.DEEP_BUBBLES
             VINYL_FILM -> AmbientMotif.FILM_GRAIN_LIGHT
             PRISM_AURORA -> AmbientMotif.AURORA_RIBBON
             CINEMA -> AmbientMotif.CINEMA_LIGHT
@@ -178,6 +149,27 @@ enum class AppStylePack(val label: String, val wallpaper: BuiltInWallpaper?) {
             WARM_PAPER -> AmbientMotif.SUNSET_ORBS
             else -> AmbientMotif.NONE
         }
+}
+
+/** 旧备份可能在任意一次启动后恢复。只迁移仍在使用旧键值的选项，null 表示移除该键。 */
+internal fun retiredWallpaperEdits(stored: Map<String, *>): Map<String, String?> = buildMap {
+    val replacement = when (stored["style-pack"]) {
+        "INK_BAMBOO" -> AppStylePack.JOURNAL
+        "ABYSS_JELLY", "NEKO_STARLIGHT" -> AppStylePack.RADIO
+        "CYBER_POP" -> AppStylePack.CONTACT
+        "SAKURA_ANIME", "GOAT_AND_WOLF" -> AppStylePack.THEATRE
+        else -> null
+    }
+    if (replacement != null) {
+        put("style-pack", replacement.name)
+        val previousMode = stored["theme-mode"] as? String
+        if (replacement.modeKey !in stored && AppThemeMode.entries.any { it.name == previousMode }) {
+            put(replacement.modeKey, previousMode)
+        }
+    }
+    // 主题和背景可独立混搭，只换掉已经下架的内置背景。
+    if (stored["background-style"] == "BUILT_IN") put("background-style", AppBackgroundStyle.SOLID.name)
+    if ("built-in-wallpaper" in stored) put("built-in-wallpaper", null)
 }
 
 /** 可热切换的播放内核：默认使用次世代 Media3 (ExoPlayer)，随时可一键回退系统原生 MediaPlayer。 */
@@ -423,6 +415,14 @@ class AppAppearanceState internal constructor(private val context: Context) {
     }
 
     private fun readPack(initial: Boolean): AppStylePack {
+        val edits = retiredWallpaperEdits(preferences.all)
+        if (edits.isNotEmpty()) {
+            val editor = preferences.edit()
+            for ((key, value) in edits) {
+                if (value == null) editor.remove(key) else editor.putString(key, value)
+            }
+            editor.apply()
+        }
         val saved = runCatching { preferences.getString("style-pack", null) }.getOrNull()
         AppStylePack.entries.firstOrNull { it.name == saved }?.let { return it }
         // Old installations often never touched the original pack. Never reinterpret that as an opt-in.
@@ -446,6 +446,9 @@ class AppAppearanceState internal constructor(private val context: Context) {
     private var selectedThemeMode by mutableStateOf(readMode(selectedStylePack))
     val themeMode: AppThemeMode get() = selectedThemeMode
     val stylePack: AppStylePack get() = selectedStylePack
+    internal fun modeFor(pack: AppStylePack): AppThemeMode =
+        if (pack.modeKey == stylePack.modeKey) themeMode else readMode(pack)
+
     private var selectedSliderSkin by mutableStateOf(runCatching {
         SliderSkin.valueOf(preferences.getString("slider-skin", null).orEmpty())
     }.getOrDefault(SliderSkin.FOLLOW_THEME))
@@ -480,10 +483,6 @@ class AppAppearanceState internal constructor(private val context: Context) {
         private set
     private var selectedBackground by mutableStateOf(readBackground())
     val background: AppBackgroundStyle get() = selectedBackground
-    private var selectedWallpaper by mutableStateOf(runCatching {
-        BuiltInWallpaper.valueOf(preferences.getString("built-in-wallpaper", null).orEmpty())
-    }.getOrDefault(BuiltInWallpaper.SAKURA_ANIME))
-    val builtInWallpaper: BuiltInWallpaper? get() = selectedWallpaper.takeIf { background == AppBackgroundStyle.BUILT_IN }
     private var selectedWifiOnlyPrecache by mutableStateOf(PlaybackNetworkPreferences.read(context))
     val wifiOnlyPrecache: Boolean get() = selectedWifiOnlyPrecache
     private var selectedNextEpisodePrefetch by mutableStateOf(PlaybackNetworkPreferences.readNextEpisode(context))
@@ -619,23 +618,7 @@ class AppAppearanceState internal constructor(private val context: Context) {
     fun setStylePack(pack: AppStylePack) {
         selectedStylePack = pack
         selectedThemeMode = readMode(pack)
-        val wallpaper = pack.wallpaper
-        val editor = preferences.edit().putString("style-pack", pack.name)
-        if (wallpaper != null) {
-            selectedWallpaper = wallpaper
-            selectedBackground = AppBackgroundStyle.BUILT_IN
-            editor.putString("built-in-wallpaper", wallpaper.name)
-        } else if (background == AppBackgroundStyle.BUILT_IN) {
-            selectedBackground = AppBackgroundStyle.SOLID
-        }
-        editor.putString("background-style", background.name).apply()
-    }
-
-    fun setBuiltInWallpaper(wallpaper: BuiltInWallpaper) {
-        selectedWallpaper = wallpaper
-        selectedBackground = AppBackgroundStyle.BUILT_IN
-        preferences.edit().putString("built-in-wallpaper", wallpaper.name)
-            .putString("background-style", background.name).apply()
+        preferences.edit().putString("style-pack", pack.name).apply()
     }
 
     fun setSliderSkin(skin: SliderSkin) {
@@ -715,9 +698,6 @@ class AppAppearanceState internal constructor(private val context: Context) {
         glassQuality = GlassQuality.restore(preferences.getString(GlassQualityKey, null), customGlass.lowPower)
         customImageUri = preferences.getString("background-image", "").orEmpty()
         selectedBackground = readBackground()
-        selectedWallpaper = runCatching {
-            BuiltInWallpaper.valueOf(preferences.getString("built-in-wallpaper", null).orEmpty())
-        }.getOrDefault(BuiltInWallpaper.SAKURA_ANIME)
         selectedWallpaperSoftness = preferences.getFloat("wallpaper-softness", 0f)
             .takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
         selectedWifiOnlyPrecache = PlaybackNetworkPreferences.read(context)

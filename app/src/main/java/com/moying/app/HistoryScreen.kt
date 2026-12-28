@@ -88,6 +88,7 @@ internal fun HistoryScreen(
     watchReport: WatchReport? = null,
     onOpenWatchReport: (() -> Unit)? = null,
     ticketCount: Int = 0,
+    ticketItems: Map<String, ScreeningTicket> = emptyMap(),
     onOpenTickets: (() -> Unit)? = null,
     onManageMovieCollections: ((Movie) -> Unit)? = null,
     onEditCollection: ((CustomCollection?, onCreated: (String) -> Unit) -> Unit)? = null,
@@ -338,7 +339,7 @@ internal fun HistoryScreen(
                     ) {
                         if (!searchHistory && !editing && onOpenTickets != null) {
                             item(key = "screening-tickets", contentType = "tickets", span = { GridItemSpan(maxLineSpan) }) {
-                                TicketShelfLink(ticketCount, onOpenTickets)
+                                TicketShelfLink(ticketCount, onOpenTickets, ticketItems)
                             }
                         }
                         if (!searchHistory && watchReport != null && shouldShowWatchStatsSummary(watchReport.totalSeconds) && onOpenWatchReport != null) {
@@ -405,12 +406,7 @@ internal fun HistoryScreen(
                         }
                         groupedHistory.forEach { (bucket, entries) ->
                             item(key = "bucket-${bucket.name}", contentType = "bucket-header", span = { GridItemSpan(maxLineSpan) }) {
-                                WallpaperText(
-                                    bucket.label,
-                                    style = Theme.Type.Label,
-                                    color = Theme.Colors.Secondary,
-                                    modifier = Modifier.padding(top = Theme.Space.XSmall, start = Theme.Space.XSmall),
-                                )
+                                LibraryHistoryGroup(bucket.label, entries.size)
                             }
                             items(entries, key = { it.second.movieId }, contentType = { "watch-history" }) { (movie, record) ->
                                 val isSelected = record.movieId in selectedHistoryIds
@@ -704,7 +700,8 @@ internal fun HistoryScreen(
                                                     Modifier.width(Theme.ScrollGlass.CompactPosterWidth)
                                                         .aspectRatio(Theme.Size.CoverAspect)
                                                         .heroPosterAnchor(heroState, movie.id, slot = "favorites", artwork = movie.poster, cornerRadius = Theme.Radius.Poster)
-                                                        .clip(RoundedCornerShape(Theme.Radius.Poster)),
+                                                        .clip(RoundedCornerShape(Theme.Radius.Poster))
+                                                        .libraryPosterTrim(),
                                                     contentScale = ContentScale.Crop,
                                                     alignment = HeroPosterAlignment,
                                                     loadingDeferred = deferFavoritePosters,
@@ -937,7 +934,8 @@ private fun FavoritePosterWallTile(
     onOpen: () -> Unit,
     onManageCollections: (() -> Unit)?,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val radius = if (Theme.stylePack.isSignature) Theme.Radius.Poster else 16.dp
+    val shape = RoundedCornerShape(radius)
     val feedback = LocalInteractionHaptics.current
     Column(
         Modifier.fillMaxWidth(),
@@ -946,7 +944,7 @@ private fun FavoritePosterWallTile(
         Box(
             Modifier.fillMaxWidth()
                 .aspectRatio(Theme.Size.CoverAspect)
-                .heroPosterAnchor(heroState, movie.id, slot = "favorites", artwork = movie.poster, cornerRadius = 16.dp)
+                .heroPosterAnchor(heroState, movie.id, slot = "favorites", artwork = movie.poster, cornerRadius = radius)
                 .clip(shape)
                 .background(Theme.Colors.Surface)
                 .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.35f), shape)
@@ -966,7 +964,7 @@ private fun FavoritePosterWallTile(
             AssetImage(
                 movie.poster,
                 movie.title,
-                Modifier.fillMaxSize(),
+                Modifier.fillMaxSize().libraryPosterTrim(),
                 contentScale = ContentScale.Crop,
                 alignment = HeroPosterAlignment,
                 loadingDeferred = loadingDeferred,

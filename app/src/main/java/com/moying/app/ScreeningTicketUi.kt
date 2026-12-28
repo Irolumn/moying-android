@@ -5,7 +5,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -23,12 +23,28 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
 @Composable
-internal fun TicketShelfLink(count: Int, open: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(StubShape(Theme.Radius.Card)).background(Theme.Colors.Surface)
-        .hapticClickable { open() }.heightIn(min = 56.dp).padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Barcode(Theme.Colors.Accent, Modifier.size(31.dp, 20.dp))
-        AppText("散场票根", Modifier.weight(1f), Theme.Type.Section, maxLines = 1)
+internal fun TicketShelfLink(count: Int, open: () -> Unit, tickets: Map<String, ScreeningTicket> = emptyMap()) {
+    val pack = Theme.stylePack
+    val monday = if (pack == AppStylePack.JOURNAL) rememberIssueMonday() else null
+    val weekly = remember(tickets, monday) {
+        if (monday == null) null else tickets.values.count { issueMonday(it.date) == monday }
+    }
+    val shape = if (pack == AppStylePack.CONTACT || pack == AppStylePack.JOURNAL)
+        RoundedCornerShape(Theme.Radius.Card) else StubShape(Theme.Radius.Card)
+    Row(Modifier.fillMaxWidth().clip(shape).background(Theme.Colors.Surface)
+        .hapticClickable { open() }.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        when (pack) {
+            AppStylePack.RADIO -> AppIcon(Theme.IconPaths.AudioTrack, Modifier.size(24.dp), tint = Theme.Colors.Accent)
+            AppStylePack.CONTACT -> Box(Modifier.size(31.dp, 24.dp).background(Theme.Colors.Surface).libraryPosterTrim())
+            AppStylePack.THEATRE -> AppIcon(Theme.IconPaths.Play, Modifier.size(24.dp), tint = Theme.Colors.Accent)
+            AppStylePack.JOURNAL -> Spacer(Modifier.width(3.dp).height(32.dp).background(Theme.Colors.Accent))
+            else -> Barcode(Theme.Colors.Accent, Modifier.size(31.dp, 20.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            AppText("散场票根", style = Theme.Type.Section, maxLines = 1)
+            if (weekly != null) AppText("本周收票 $weekly 张", style = Theme.Type.NumericCaption, color = Theme.Colors.Secondary)
+        }
         AppText(if (count == 0) "票夹" else "$count 张", style = Theme.Type.NumericLabel, color = Theme.Colors.Accent)
         AppIcon(Theme.IconPaths.Chevron, Modifier.size(16.dp), tint = Theme.Colors.Accent)
     }
@@ -37,8 +53,8 @@ internal fun TicketShelfLink(count: Int, open: () -> Unit) {
 @Composable
 private fun TicketAction(text: String, primary: Boolean = false, action: () -> Unit) {
     val shape = RoundedCornerShape(when (Theme.stylePack) {
-        AppStylePack.JOURNAL -> 2.dp
-        AppStylePack.ADMISSION -> 9.dp
+        AppStylePack.JOURNAL, AppStylePack.CONTACT -> 2.dp
+        AppStylePack.ADMISSION, AppStylePack.THEATRE -> 9.dp
         else -> 24.dp
     })
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
@@ -81,7 +97,14 @@ internal fun TicketDialog(store: ScreeningTickets, initialWork: String?, dismiss
                     }
                     TicketAction("取消") { deleting = false }
                 } else if (ticket == null) {
-                    val ordered = remember(store.items) { store.items.values.sortedByDescending { it.number } }
+                    val monday = if (Theme.stylePack == AppStylePack.JOURNAL) rememberIssueMonday() else null
+                    val (ordered, thisWeek) = remember(store.items, monday) {
+                        val byNumber = store.items.values.sortedByDescending { it.number }
+                        if (monday == null) byNumber to 0 else {
+                            val (current, previous) = byNumber.partition { issueMonday(it.date) == monday }
+                            (current + previous) to current.size
+                        }
+                    }
                     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         item {
                             MoyingSwitch("自动收票", store.enabled, store::enable, horizontalPadding = 0.dp,
@@ -90,8 +113,13 @@ internal fun TicketDialog(store: ScreeningTickets, initialWork: String?, dismiss
                         if (ordered.isEmpty()) item {
                             AppText("这里还没有票根。", Modifier.padding(vertical = 24.dp), color = Theme.Colors.Secondary)
                         }
-                        items(ordered, key = { it.work }) { entry ->
-                            Row(Modifier.fillMaxWidth().clip(StubShape(12.dp)).background(Theme.Colors.Surface)
+                        itemsIndexed(ordered, key = { _, ticket -> ticket.work }) { index, entry ->
+                            if (monday != null && (index == 0 || index == thisWeek)) {
+                                val current = index < thisWeek
+                                AppText(if (current) "本周收票 · $thisWeek 张" else "往期票根",
+                                    Modifier.padding(bottom = 8.dp), Theme.Type.Label, Theme.Colors.Accent)
+                            }
+                            Row(Modifier.fillMaxWidth().clip(StubShape(Theme.Radius.Card)).background(Theme.Colors.Surface)
                                 .hapticClickable { work = entry.work }.padding(16.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Column(Modifier.weight(1f)) {
@@ -135,8 +163,9 @@ internal fun TicketDialog(store: ScreeningTickets, initialWork: String?, dismiss
 
 @Composable
 private fun TicketFace(ticket: ScreeningTicket) {
-    val stub = Theme.stylePack == AppStylePack.ADMISSION
-    val paper = Theme.stylePack == AppStylePack.JOURNAL
+    val pack = Theme.stylePack
+    val stub = pack == AppStylePack.ADMISSION
+    val paper = pack == AppStylePack.JOURNAL || pack == AppStylePack.CONTACT
     val ink = if (stub) Color(0xFF123334) else Theme.Colors.Text
     val stamp = if (stub) Color(0xFF07594A) else Theme.Colors.Accent
     val stock = if (stub) Color(0xFFDBF0DF) else Theme.Colors.Surface
@@ -152,12 +181,19 @@ private fun TicketFace(ticket: ScreeningTicket) {
     val foot = 90.dp
     Column(Modifier.fillMaxWidth().clip(StubShape(if (paper) 2.dp else 12.dp, foot)).background(stock)) {
         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            AppText(when { paper -> "私人场刊"; stub -> "观影存根"; else -> "映后留念" },
+            AppText(when (pack) {
+                AppStylePack.JOURNAL -> "墨映周刊"
+                AppStylePack.RADIO -> "午夜电台 · 播出存档"
+                AppStylePack.CONTACT -> "胶片档案"
+                AppStylePack.THEATRE -> "首映剧场 · 谢幕"
+                AppStylePack.ADMISSION -> "观影存根"
+                else -> "映后留念"
+            },
                 Modifier.weight(1f), Theme.Type.Label, ink)
             AppText("NO. " + ticket.number.toString().padStart(5, '0'), style = Theme.Type.NumericCaption, color = ink)
         }
         Box(Modifier.fillMaxWidth().height(155.dp).background(ink.copy(alpha = .08f)), contentAlignment = Alignment.Center) {
-            AssetImage(art, "", Modifier.fillMaxSize(), contentScale = if (ticket.backdrop.isBlank()) ContentScale.Fit else ContentScale.Crop,
+            AssetImage(art, "", Modifier.fillMaxSize().libraryPosterTrim(), contentScale = if (ticket.backdrop.isBlank()) ContentScale.Fit else ContentScale.Crop,
                 placeholder = { AppText("墨 映", style = Theme.Type.Hero.copy(fontFamily = FontFamily.Serif), color = stamp) })
         }
         Column(Modifier.padding(16.dp)) {
@@ -169,7 +205,8 @@ private fun TicketFace(ticket: ScreeningTicket) {
         Row(Modifier.fillMaxWidth().height(foot).padding(horizontal = 17.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppText(ticket.date.toString().replace('-', '.'), style = Theme.Type.NumericLabel, color = ink, maxLines = 1)
-                Barcode(ink, Modifier.widthIn(max = 100.dp).fillMaxWidth().height(19.dp))
+                val mark = Modifier.widthIn(max = 100.dp).fillMaxWidth().height(19.dp)
+                if (pack == AppStylePack.RADIO) LibraryTuningScale(1f, mark) else Barcode(ink, mark)
             }
             Spacer(Modifier.width(8.dp))
             val seal = RoundedCornerShape(if (stub) 48.dp else 2.dp)

@@ -219,7 +219,7 @@ internal fun SlidingGlassPillRow(
                     val currentLeft = pillLeft.value
                     val insetY = pillVerticalInset.toPx()
                     val pillH = (size.height - insetY * 2f).coerceAtLeast(4f)
-                    if (Theme.stylePack == AppStylePack.JOURNAL) {
+                    if (Theme.stylePack == AppStylePack.JOURNAL || Theme.stylePack == AppStylePack.CONTACT) {
                         drawRect(accent, Offset(currentLeft + 8.dp.toPx(), insetY + pillH - 2.dp.toPx()),
                             Size((currentWidth - 16.dp.toPx()).coerceAtLeast(1f), 2.dp.toPx()))
                         return@drawBehind

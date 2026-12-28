@@ -257,11 +257,12 @@ internal fun CinemaSpotlight(
     val auto = infiniteLoop && idle && !dragging && !paused && LocalPageActive.current &&
         LocalWindowInfo.current.isWindowFocused && !reduced
     val autoProgress = remember { Animatable(0f) }
+    val interval = if (Theme.stylePack == AppStylePack.JOURNAL) 11_000 else 6_500
 
-    LaunchedEffect(pager.settledPage, auto, films.size, current.id) {
+    LaunchedEffect(pager.settledPage, auto, films.size, current.id, interval) {
         autoProgress.snapTo(0f)
         if (!auto) return@LaunchedEffect
-        autoProgress.animateTo(1f, tween(durationMillis = 6_500, easing = LinearEasing))
+        autoProgress.animateTo(1f, tween(durationMillis = interval, easing = LinearEasing))
         if (!pager.isScrollInProgress) {
             val nextPage = (pager.currentPage + 1).coerceAtMost(virtualCount - 1)
             pager.animateScrollToPage(
@@ -276,18 +277,18 @@ internal fun CinemaSpotlight(
     val pack = Theme.stylePack
     val signature = pack.isSignature
     val stub = pack == AppStylePack.ADMISSION
-    val journal = pack == AppStylePack.JOURNAL
+    val edition = pack.isEditionCover
     val radius = pack.spotlightRadius
     val shape = RoundedCornerShape(radius)
     val navigationInk = when {
         stub -> Color(0xFF123334)
-        journal -> Theme.Colors.Text
+        edition -> Theme.Colors.Text
         else -> Color.White
     }
     val height = when {
+        signature -> (if (wide) 244.dp else if (pack == AppStylePack.DARKROOM) 264.dp else 306.dp) +
+            (90 * (fontScale - 1).coerceIn(0f, 1f)).dp
         wide -> 244.dp
-        signature -> (if (pack == AppStylePack.DARKROOM) 264.dp else 306.dp) +
-            (60 * (fontScale - 1).coerceIn(0f, 1f)).dp
         else -> maxOf(208.dp, (104 + 72 * fontScale).dp)
     }
     val rimBrush = Brush.verticalGradient(
@@ -301,7 +302,7 @@ internal fun CinemaSpotlight(
     Box(
         Modifier.fillMaxWidth().height(height).then(when {
             stub -> Modifier.clip(StubShape(radius, 40.dp)).background(Color(0xFFDBEBDF))
-            journal -> Modifier.clip(shape).background(Theme.Colors.Surface).border(1.dp, Theme.Colors.Border, shape)
+            edition -> Modifier.clip(shape).background(Theme.Colors.Surface).border(1.dp, Theme.Colors.Border, shape)
             pack == AppStylePack.DARKROOM -> Modifier.clip(shape).background(Brush.linearGradient(listOf(shade, Color(0xFF0B0E10))))
             else -> Modifier.appleFloatingShadow(shape, elevation = 18.dp).clip(shape)
                 .background(Brush.linearGradient(listOf(shade, Color(0xFF0B0E17))))
@@ -316,7 +317,7 @@ internal fun CinemaSpotlight(
             val realIndex = resolveInfiniteCarouselIndex(page, films.size)
             val film = films[realIndex]
             val full = film.backdrop.isNotBlank() && film.backdrop != film.poster
-            val artwork = if (full) film.backdrop else film.poster
+            val artwork = if (edition) film.poster.ifBlank { film.backdrop } else if (full) film.backdrop else film.poster
             val pageShade = if (realIndex == settledRealIndex) shade else cinemaTint(film.poster.ifBlank { film.backdrop })
             val offsetProvider = { if (reduced) 0f else (pager.currentPage - page) + pager.currentPageOffsetFraction }
             val interaction = remember { MutableInteractionSource() }
@@ -353,11 +354,11 @@ internal fun CinemaSpotlight(
                     val favorite = library?.isFavorite(film.id) == true
                     val eligible = library != null && !film.id.isDeviceMovieId() &&
                         (film.id.startsWith("xbpq:") || library.getPlaybackRoutes(film.id).isNotEmpty())
-                    val history = if (pack == AppStylePack.DARKROOM) library?.historyFor(film.id) else null
+                    val history = library?.historyFor(film.id)
                     val resume = history?.takeUnless { film.episodeCount <= 1 && isHistoryWatched(it) }
                     SignatureSpotlight(film, pageShade, realIndex + 1, favorite,
                         if (eligible) ({ library?.setFavorite(film, !favorite); Unit }) else null,
-                        compact = wide || fontScale > 1.4f, offset = offsetProvider, resume = resume != null) {
+                        compact = wide || fontScale > 1.4f, offset = offsetProvider, history = resume, count = films.size) {
                         heroState?.selectNextSlot("spotlight")
                         if (onPlay == null) open(film) else onPlay(film, resume)
                     }
@@ -414,7 +415,7 @@ internal fun CinemaSpotlight(
                 }
             }
         }
-        if (signature && fontScale < 1.6f) {
+        if (signature && fontScale < 1.6f && !(films.size == 5 && !wide && fontScale > 1.2f)) {
             Row(Modifier.align(Alignment.BottomEnd).padding(end = 13.dp, bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 AppText("详情", style = Theme.Type.Caption, color = navigationInk, maxLines = 1)

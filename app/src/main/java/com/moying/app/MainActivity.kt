@@ -459,7 +459,6 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         catalogTrimRequested = true
-        trimBackgroundMemory()
         PosterColorExtractor.trimMemory()
         PosterLoader.trimMemory(level)
         playbackSession.trimMemory(level)
@@ -468,7 +467,6 @@ class MainActivity : ComponentActivity() {
     override fun onLowMemory() {
         super.onLowMemory()
         catalogTrimRequested = true
-        trimBackgroundMemory()
         PosterColorExtractor.trimMemory()
         PosterLoader.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
         playbackSession.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
@@ -1247,7 +1245,7 @@ class MainActivity : ComponentActivity() {
 
         CompositionLocalProvider(LocalPageBackdrop provides pageBackdrop,
             LocalAmbientBackdrop provides ambientBackdrop,
-            LocalPhotoWallpaper provides (background == AppBackgroundStyle.CUSTOM || background == AppBackgroundStyle.BUILT_IN),
+            LocalPhotoWallpaper provides (background == AppBackgroundStyle.CUSTOM),
             LocalGlassTuning provides appearance.glassTuningState,
             LocalGlassLight provides glassLight,
             LocalWindowLayout provides windowLayout,
@@ -1299,7 +1297,6 @@ class MainActivity : ComponentActivity() {
                         style = background,
                         customImageUri = appearance.customImageUri,
                         modifier = Modifier.fillMaxSize(),
-                        builtInWallpaper = appearance.builtInWallpaper,
                         timeGradient = timeTheme,
                         cinemaGlow = cinemaTheme,
                         wallpaperSoftness = appearance.wallpaperSoftness,
@@ -1367,6 +1364,7 @@ class MainActivity : ComponentActivity() {
                                     watchReport = watchReport,
                                     onOpenWatchReport = { watchReportVisible = true },
                                     ticketCount = tickets.items.size,
+                                    ticketItems = tickets.items,
                                     onOpenTickets = { newTicketWork = null; ticketVisible = true },
                                     onManageMovieCollections = { collectionPickerMovie = it },
                                     onEditCollection = { editing, onCreated -> collectionEditorState = editing to onCreated },
@@ -1420,7 +1418,6 @@ class MainActivity : ComponentActivity() {
                                 style = background,
                                 customImageUri = appearance.customImageUri,
                                 modifier = Modifier.fillMaxSize(),
-                                builtInWallpaper = appearance.builtInWallpaper,
                                 timeGradient = timeTheme,
                                 cinemaGlow = cinemaTheme,
                                 wallpaperSoftness = appearance.wallpaperSoftness,

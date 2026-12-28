@@ -1,13 +1,11 @@
 package com.moying.app
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
-import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -45,24 +43,12 @@ import kotlin.math.sqrt
 // A native bitmap decode may finish after its Compose request is cancelled.
 private val backgroundDecodeLock = Mutex()
 
-// 内置资源在一次进程生命周期内不可变；尺寸也决定居中裁剪区域和明暗采样。
-private data class WallpaperKey(val asset: String, val size: IntSize)
-private val wallpaperCache = object : LruCache<WallpaperKey, BackgroundImage>(
-    (Runtime.getRuntime().maxMemory() / 16).coerceAtMost(24L * 1024 * 1024).toInt()
-) {
-    override fun sizeOf(key: WallpaperKey, value: BackgroundImage) = value.bytes
-}
-
-// 只释放额外引用，屏幕和玻璃图层可能仍在使用这张位图。
-internal fun trimBackgroundMemory() = wallpaperCache.evictAll()
-
 /** 绘制当前窗口的环境背景，供玻璃卡片取样。 */
 @Composable
 fun AppBackground(
     style: AppBackgroundStyle,
     customImageUri: String,
     modifier: Modifier = Modifier,
-    builtInWallpaper: BuiltInWallpaper? = null,
     timeGradient: Boolean = false,
     cinemaGlow: Boolean = false,
     wallpaperSoftness: Float = 0f,
@@ -72,24 +58,12 @@ fun AppBackground(
     val context = LocalContext.current.applicationContext
     val source = if (style == AppBackgroundStyle.CUSTOM) customImageUri else ""
     var target by remember { mutableStateOf(IntSize.Zero) }
-    val wallpaper = builtInWallpaper.takeIf { style == AppBackgroundStyle.BUILT_IN }
-    var image by remember(source, wallpaper) {
-        mutableStateOf(wallpaper?.let { wallpaperCache.get(WallpaperKey(it.asset, target)) })
-    }
-    LaunchedEffect(source, wallpaper, target) {
+    var image by remember(source) { mutableStateOf<BackgroundImage?>(null) }
+    LaunchedEffect(source, target) {
         val size = target
-        image = if (size.width > 0 && size.height > 0 && (wallpaper != null || source.isNotBlank())) {
+        image = if (size.width > 0 && size.height > 0 && source.isNotBlank()) {
             backgroundDecodeLock.withLock {
-                if (wallpaper != null) {
-                    val key = WallpaperKey(wallpaper.asset, size)
-                    wallpaperCache.get(key) ?: loadBackground(size, readOrientation = false) {
-                        context.assets.open(wallpaper.asset)
-                    }?.also { loaded ->
-                        if (loaded.bytes <= wallpaperCache.maxSize()) wallpaperCache.put(key, loaded)
-                    }
-                } else {
-                    loadBackground(size) { context.contentResolver.openInputStream(Uri.parse(source)) }
-                }
+                loadBackground(size) { context.contentResolver.openInputStream(Uri.parse(source)) }
             }
         } else null
     }
@@ -166,7 +140,7 @@ fun AppBackground(
             val imageModifier = if (blurRadius > 0.6.dp) Modifier.fillMaxSize().blur(blurRadius) else Modifier.fillMaxSize()
             Image(loaded.bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = imageModifier)
             BackgroundReadabilityScrim(loaded.brightness.bright, loaded.brightness.dark,
-                loaded.brightness.topBright, loaded.brightness.topDark, wallpaper, wallpaperSoftness)
+                loaded.brightness.topBright, loaded.brightness.topDark, wallpaperSoftness)
         }
         if (effectiveMotif != AmbientMotif.NONE && animateAmbient && !reducedMotion) {
             val darkTheme = Theme.isDark
@@ -184,7 +158,6 @@ private fun BackgroundReadabilityScrim(
     dark: Float,
     topBright: Float,
     topDark: Float,
-    wallpaper: BuiltInWallpaper?,
     wallpaperSoftness: Float = 0f,
 ) {
     val darkTheme = Theme.isDark
@@ -192,24 +165,10 @@ private fun BackgroundReadabilityScrim(
     val topTone = if (darkTheme) topBright else topDark
     val scrim = Theme.Background.ImageScrim
     val scrimTone = Theme.Background.ImageScrimTone
-    val builtIn = wallpaper != null
-    // 浅色模式大幅收敛白膜滤镜，保留壁纸原本色彩与通透感；仅在极暗壁纸或顶部文字区做克制提亮，柔化归零时可完全无白膜。
-    val bodyTarget = when {
-        darkTheme -> if (builtIn) .39f else Theme.Background.ImageTargetTone
-        else -> .48f
-    }
-    val headerTarget = when {
-        darkTheme -> if (builtIn) .34f else Theme.Background.ImageHeaderTargetTone
-        else -> .58f
-    }
-    val maxBodyAlpha = when {
-        darkTheme -> if (builtIn) .44f else Theme.Background.ImageMaxScrimAlpha
-        else -> .22f
-    }
-    val maxHeaderAlpha = when {
-        darkTheme -> if (builtIn) .52f else Theme.Background.ImageHeaderMaxAlpha
-        else -> .34f
-    }
+    val bodyTarget = if (darkTheme) Theme.Background.ImageTargetTone else .48f
+    val headerTarget = if (darkTheme) Theme.Background.ImageHeaderTargetTone else .58f
+    val maxBodyAlpha = if (darkTheme) Theme.Background.ImageMaxScrimAlpha else .22f
+    val maxHeaderAlpha = if (darkTheme) Theme.Background.ImageHeaderMaxAlpha else .34f
     val soft = wallpaperSoftness.coerceIn(0f, 1f)
     // Android 12 以下 Modifier.blur 不生效，适当增强柔化遮罩与径向暗角以保障低版本壁纸可读性。
     val legacyBlurFallbackBoost = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) 1.38f else 1f
@@ -255,10 +214,9 @@ private fun BackgroundReadabilityScrim(
     })
 }
 
-/** 解码应用壁纸或本地文档，按视口和像素预算缩图。 */
+/** 解码自选图片，按视口和像素预算缩图。 */
 private suspend fun loadBackground(
     target: IntSize,
-    readOrientation: Boolean = true,
     openImage: () -> InputStream?,
 ): BackgroundImage? = withContext(Dispatchers.IO) {
     var unpublishedBitmap: Bitmap? = null
@@ -277,10 +235,10 @@ private suspend fun loadBackground(
         var decoded = openImage()?.use { BitmapFactory.decodeStream(it, null, options) } ?: return@withContext null
         unpublishedBitmap = decoded
         ensureActive()
-        val orientation = if (readOrientation) openImage()?.use { stream ->
+        val orientation = openImage()?.use { stream ->
             runCatching { ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
                 .getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-        } ?: ExifInterface.ORIENTATION_NORMAL else ExifInterface.ORIENTATION_NORMAL
+        } ?: ExifInterface.ORIENTATION_NORMAL
         ensureActive()
         val rotation = Matrix().apply {
             when (orientation) {
@@ -314,7 +272,7 @@ private suspend fun loadBackground(
         ensureActive()
         val brightness = sampleBackgroundBrightness(result, target)
         ensureActive()
-        BackgroundImage(result.asImageBitmap(), brightness, result.allocationByteCount).also { unpublishedBitmap = null }
+        BackgroundImage(result.asImageBitmap(), brightness).also { unpublishedBitmap = null }
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -326,7 +284,7 @@ private suspend fun loadBackground(
     }
 }
 
-private data class BackgroundImage(val bitmap: ImageBitmap, val brightness: BackgroundBrightness, val bytes: Int)
+private data class BackgroundImage(val bitmap: ImageBitmap, val brightness: BackgroundBrightness)
 
 private data class BackgroundBrightness(val bright: Float, val dark: Float, val topBright: Float, val topDark: Float)
 

@@ -13,23 +13,11 @@ import androidx.compose.ui.Modifier
 private data class StylePackGroup(val title: String, val packs: List<AppStylePack>)
 
 private val StylePackGroups = listOf(
-    StylePackGroup("意境壁纸", listOf(AppStylePack.INK_BAMBOO, AppStylePack.ABYSS_JELLY)),
-    StylePackGroup(
-        "二次元与动画",
-        listOf(
-            AppStylePack.SAKURA_ANIME, AppStylePack.CYBER_POP,
-            AppStylePack.NEKO_STARLIGHT, AppStylePack.GOAT_AND_WOLF,
-        ),
-    ),
     StylePackGroup("动态光影", listOf(AppStylePack.CINEMA, AppStylePack.TIME, AppStylePack.VINYL_FILM, AppStylePack.PRISM_AURORA)),
     StylePackGroup("纯色", listOf(AppStylePack.ORIGINAL, AppStylePack.OBSIDIAN, AppStylePack.WARM_PAPER)),
 )
 
-internal fun backgroundSummary(appearance: AppAppearanceState): String = when (appearance.background) {
-    AppBackgroundStyle.BUILT_IN -> appearance.builtInWallpaper?.label ?: appearance.background.label
-    AppBackgroundStyle.CUSTOM, AppBackgroundStyle.SOLID, AppBackgroundStyle.BLUE, AppBackgroundStyle.SAND ->
-        appearance.background.label
-}
+internal fun backgroundSummary(appearance: AppAppearanceState): String = appearance.background.label
 
 @Composable
 internal fun StylePacksSubpage(appearance: AppAppearanceState, previewMovie: Movie?) {
@@ -37,10 +25,10 @@ internal fun StylePacksSubpage(appearance: AppAppearanceState, previewMovie: Mov
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.Large),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
     ) {
-        AppText("主题试映", style = Theme.Type.Title)
-        AppText("轻点即可切换。暗场、场刊和票根分别记住深浅模式。", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+        AppText("光影系列", style = Theme.Type.Title)
         SignaturePreview(appearance, previewMovie)
         AppText("经典主题", style = Theme.Type.Title)
+        AppText("轻点色卡即可切换，经典主题共用深浅设置。", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
         StylePackGroups.forEach { group ->
             AppearanceSection(group.title) {
                 Box(Modifier.fillMaxWidth().padding(Theme.Space.Medium)) {
@@ -62,14 +50,9 @@ internal fun BackgroundSubpage(appearance: AppAppearanceState, onChooseImage: ()
                 if (style == AppBackgroundStyle.CUSTOM && appearance.customImageUri.isBlank()) onChooseImage()
                 else appearance.setBackground(style)
             })
-            if (appearance.background == AppBackgroundStyle.BUILT_IN || appearance.background == AppBackgroundStyle.CUSTOM) {
+            if (appearance.background == AppBackgroundStyle.CUSTOM) {
                 SettingsDivider()
                 WallpaperSoftnessSlider(appearance)
-            }
-        }
-        AppearanceSection("内置壁纸") {
-            Box(Modifier.fillMaxWidth().padding(top = Theme.Space.Medium)) {
-                BuiltInWallpaperChoices(appearance.builtInWallpaper, appearance::setBuiltInWallpaper)
             }
         }
         AppearanceSection("自定义图片") {
