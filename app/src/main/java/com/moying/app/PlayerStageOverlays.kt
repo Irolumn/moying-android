@@ -184,6 +184,8 @@ internal fun BoxScope.PlayerTopStageBadges(
     onBack: (() -> Unit)? = null,
     onOpenMoreSettings: (() -> Unit)? = null,
     videoPlaying: Boolean = true,
+    streamSpecBadge: String? = null,
+    highlightStreamSpec: Boolean = false,
 ) {
     // 竖屏画面左上角液态玻璃返回圆钮：点击画面、缓冲加载、暂停或出错时清晰显现；顺畅播片收起控件后自动隐去，不挡画面。
     val showPortraitBack = !fullscreen && active && !pipMode && !heroOpeningActive && onBack != null &&
@@ -225,7 +227,12 @@ internal fun BoxScope.PlayerTopStageBadges(
                 else Modifier,
             ),
         ) {
-            EngineStatusCapsule(engineStatusLabel)
+            EngineStatusCapsule(
+                badge = engineStatusLabel,
+                glass = true,
+                specBadge = streamSpecBadge,
+                highlightSpec = highlightStreamSpec,
+            )
         }
     }
     // 已连接电视投屏时在画面左上角显示常驻轻巧玻璃状态胶囊，点按可随时打开遥控面板；竖屏返回键显出时自动右让不重叠。
@@ -419,6 +426,8 @@ internal fun BoxScope.PlayerFullscreenTopBar(
     onOpenMoreSettings: () -> Unit,
     onExitFullscreen: () -> Unit,
     reducedMotion: Boolean,
+    streamSpecBadge: String? = null,
+    highlightStreamSpec: Boolean = false,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -469,7 +478,12 @@ internal fun BoxScope.PlayerFullscreenTopBar(
                     modifier = Modifier.weight(Theme.Size.Weight, fill = false).then(titleMarquee),
                 )
                 Spacer(Modifier.width(Theme.Space.XSmall))
-                EngineStatusCapsule(engineStatusLabel, glass = false)
+                EngineStatusCapsule(
+                    badge = engineStatusLabel,
+                    glass = false,
+                    specBadge = streamSpecBadge,
+                    highlightSpec = highlightStreamSpec,
+                )
             }
             // 右区：紧凑时钟电量（系统状态栏下拉时自动淡隐）+ 收藏 + 投屏（横屏）+ 更多设置（收纳画面比例/定时/片头/内核）。
             Row(

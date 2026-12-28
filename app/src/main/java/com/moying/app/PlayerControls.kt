@@ -1012,22 +1012,34 @@ internal fun PlayerSynopsis(movieId: String, synopsis: String) {
     }
 }
 
-/** 播放器当前解码内核徽标胶囊（独立浮于视频右上角时采用真实液态玻璃折射，嵌入全屏玻璃顶栏时采用轻盈内嵌胶囊）。 */
+/** 播放器当前解码内核与实测规格徽标胶囊（独立浮于视频右上角时采用真实液态玻璃折射，嵌入全屏玻璃顶栏时采用轻盈内嵌胶囊）。 */
 @Composable
-internal fun EngineStatusCapsule(badge: String, glass: Boolean = true) {
+internal fun EngineStatusCapsule(
+    badge: String,
+    glass: Boolean = true,
+    specBadge: String? = null,
+    highlightSpec: Boolean = false,
+) {
     val shape = RoundedCornerShape(Theme.Radius.Pill)
+    val dotColor = if (highlightSpec) VideoOverlayTokens.BookmarkMarker else Theme.Colors.Accent
+    val specColor = if (highlightSpec) VideoOverlayTokens.BookmarkMarker else Theme.Colors.OnMedia
+    val badgeColor = if (glass) Theme.Colors.OnMedia else Theme.Colors.MediaSecondary
     val body: @Composable () -> Unit = {
         Row(
-            Modifier.padding(horizontal = Theme.Space.Small, vertical = 4.dp),
+            Modifier.padding(horizontal = if (glass) Theme.Space.Small else Theme.Space.XSmall, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Box(
                 Modifier.size(5.dp)
                     .clip(shape)
-                    .background(Theme.Colors.Accent),
+                    .background(dotColor),
             )
-            AppText(badge, style = Theme.Type.Micro, color = Theme.Colors.OnMedia, maxLines = 1)
+            if (!specBadge.isNullOrBlank()) {
+                AppText(specBadge, style = Theme.Type.NumericMicro, color = specColor, maxLines = 1)
+                AppText("·", style = Theme.Type.Micro, color = Theme.Colors.MediaSecondary, maxLines = 1)
+            }
+            AppText(badge, style = Theme.Type.Micro, color = badgeColor, maxLines = 1)
         }
     }
     if (glass) {
@@ -1038,18 +1050,7 @@ internal fun EngineStatusCapsule(badge: String, glass: Boolean = true) {
             style = CatalogGlassStyle.OSHIN_CONTROL,
         ) { body() }
     } else {
-        Row(
-            Modifier.padding(horizontal = Theme.Space.XSmall, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Box(
-                Modifier.size(5.dp)
-                    .clip(shape)
-                    .background(Theme.Colors.Accent),
-            )
-            AppText(badge, style = Theme.Type.Micro, color = Theme.Colors.MediaSecondary, maxLines = 1)
-        }
+        body()
     }
 }
 

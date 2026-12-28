@@ -1,12 +1,16 @@
 package com.moying.app
 
+import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.net.SocketTimeoutException
 import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 class PlaybackRecoveryTest {
     @Test fun registrationIsNotAReconnect() {
@@ -185,6 +189,128 @@ class PlaybackRecoveryTest {
         assertFalse(
             "PlayerScreen must not assign val/var from top-level key(...) blocks before remember/DisposableEffect slots",
             Regex("""=\s*key\s*\(""").containsMatchIn(source),
+        )
+    }
+
+    @Test fun softwareDecoderDetectionDistinguishesHardwareAndSoftwareCodecs() {
+        assertTrue(isSoftwareDecoderName("c2.android.hevc.decoder"))
+        assertTrue(isSoftwareDecoderName("OMX.google.h264.decoder"))
+        assertTrue(isSoftwareDecoderName("OMX.ffmpeg.avc.decoder"))
+        assertTrue(isSoftwareDecoderName("c2.vendor.av1.sw.decoder"))
+        assertTrue(isSoftwareDecoderName("c2.vendor.hevc.sw"))
+        assertFalse(isSoftwareDecoderName("c2.qti.hevc.decoder"))
+        assertFalse(isSoftwareDecoderName("c2.mtk.hevc.decoder"))
+        assertFalse(isSoftwareDecoderName("OMX.Exynos.hevc.dec"))
+    }
+
+    @Test fun hardwareDecoderBlacklistOnlyTargetsGenuineCodecFailures() {
+        assertTrue(shouldBlacklistHardwareDecoderOnError(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED))
+        assertTrue(shouldBlacklistHardwareDecoderOnError(PlaybackException.ERROR_CODE_DECODING_FAILED))
+        assertTrue(shouldBlacklistHardwareDecoderOnError(PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES))
+        assertFalse(shouldBlacklistHardwareDecoderOnError(PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED))
+        assertFalse(shouldBlacklistHardwareDecoderOnError(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED))
+        assertFalse(shouldBlacklistHardwareDecoderOnError(PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED))
+        assertFalse(shouldBlacklistHardwareDecoderOnError(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT))
+    }
+
+    @Test fun recoveryDecoderFilterSkipsCrashedHardwareWithoutEmptyingList() {
+        val codecs = listOf("c2.qti.hevc.decoder", "c2.android.hevc.decoder")
+        assertEquals(
+            codecs,
+            filterRecoveryDecoders(codecs, emptySet()) { it },
+        )
+        assertEquals(
+            listOf("c2.android.hevc.decoder"),
+            filterRecoveryDecoders(codecs, setOf("c2.qti.hevc.decoder")) { it },
+        )
+        assertEquals(
+            codecs,
+            filterRecoveryDecoders(codecs, codecs.toSet()) { it },
+        )
+    }
+
+    @Test fun media3LoadRetryAbortsPermanentErrorsAndAllowsTransientNetworkFailures() {
+        assertTrue(shouldAbortMedia3LoadRetry(SSLHandshakeException("cert")))
+        assertTrue(shouldAbortMedia3LoadRetry(SSLPeerUnverifiedException("unverified")))
+        assertTrue(shouldAbortMedia3LoadRetry(FileNotFoundException("missing")))
+        assertTrue(shouldAbortMedia3LoadRetry(IOException(FileNotFoundException("wrapped"))))
+        assertFalse(shouldAbortMedia3LoadRetry(IOException("reset by peer")))
+        assertFalse(shouldAbortMedia3LoadRetry(SocketTimeoutException("read timed out")))
+        assertFalse(shouldAbortMedia3LoadRetry(null))
+    }
+
+    @Test fun media3ControllerWiresDecoderFallbackAndHlsLoadErrorPolicy() {
+        val controllerFile = listOf(
+            java.io.File("src/main/java/com/moying/app/Media3PlayerController.kt"),
+            java.io.File("app/src/main/java/com/moying/app/Media3PlayerController.kt"),
+        ).firstOrNull { it.isFile } ?: return
+        val source = controllerFile.readText()
+        assertTrue(
+            "Media3PlayerController should enable DefaultRenderersFactory decoder fallback",
+            source.contains(".setEnableDecoderFallback(true)"),
+        )
+        assertTrue(
+            "HlsMediaSource.Factory should share bounded LoadErrorHandlingPolicy",
+            Regex("""HlsMediaSource\.Factory\(dataSourceFactory\)[\s\S]{0,200}\.setLoadErrorHandlingPolicy\(""").containsMatchIn(source),
+        )
+    }
+
+    @Test fun videoStreamInfoRecognizesCinemascope4kHdrAndAudioSpecs() {
+        assertEquals("4K", resolutionTagFor(3840, 1600))
+        assertEquals("1080P", resolutionTagFor(1920, 800))
+        assertEquals("2K", resolutionTagFor(2560, 1080))
+        assertEquals("720P", resolutionTagFor(1280, 536))
+        assertNull(resolutionTagFor(640, 360))
+        assertEquals("60fps", highFrameRateTagFor(59.94f))
+        assertEquals("120fps", highFrameRateTagFor(120f))
+        assertNull(highFrameRateTagFor(23.976f))
+        assertEquals("24fps", formatFrameRateChip(23.976f))
+        assertEquals("47.5fps", formatFrameRateChip(47.5f))
+
+        val video = mergeVideoFormatIntoStreamInfo(
+            current = null,
+            width = 3840,
+            height = 1600,
+            frameRate = 59.94f,
+            mimeType = MimeTypes.VIDEO_H265,
+            codecs = "hvc1.2.4.L150",
+            colorTransfer = C.COLOR_TRANSFER_ST2084,
+        )
+        val full = mergeAudioFormatIntoStreamInfo(
+            current = video,
+            mimeType = MimeTypes.AUDIO_E_AC3,
+            codecs = "ec-3",
+            channelCount = 6,
+        ).copy(
+            decoderName = "c2.android.hevc.decoder",
+            softwareDecoding = true,
+            autoRecoveredToSoftware = true,
+        )
+        assertTrue(full.isPremiumSignal)
+        assertEquals("4K HDR10", full.compactSpecBadge)
+        assertTrue(full.detailChips.contains("4K (3840×1600)"))
+        assertTrue(full.detailChips.contains("HDR10"))
+        assertTrue(full.detailChips.contains("HEVC"))
+        assertTrue(full.detailChips.contains("60fps"))
+        assertTrue(full.detailChips.contains("E-AC-3 5.1"))
+        assertTrue(full.detailChips.contains("软解 · 自动自愈"))
+        assertEquals("Media3 · 软解自愈", formatMedia3EngineBadge(software = true, autoRecoveredToSoftware = true))
+        assertEquals("Media3 · 硬解", formatMedia3EngineBadge(software = false, autoRecoveredToSoftware = false))
+    }
+
+    @Test fun engineCapsuleCompactsPrefixInFullscreenWhenSpecPresent() {
+        val hdr4k = VideoStreamInfo(width = 3840, height = 2160, hdrLabel = "HDR10")
+        assertEquals(
+            "4K HDR10" to "Media3 · 硬解",
+            formatEngineCapsuleText("Media3 · 硬解", hdr4k, multiStreamBuffering = false, compact = false),
+        )
+        assertEquals(
+            "4K HDR10" to "硬解 · 多路",
+            formatEngineCapsuleText("Media3 · 硬解", hdr4k, multiStreamBuffering = true, compact = true),
+        )
+        assertEquals(
+            null to "Media3 · 硬解",
+            formatEngineCapsuleText("Media3 · 硬解", null, multiStreamBuffering = false, compact = true),
         )
     }
 }

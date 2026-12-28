@@ -2,6 +2,10 @@ package com.moying.app
 
 import android.view.Surface
 import android.view.SurfaceHolder
+import androidx.compose.runtime.Immutable
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.round
 
 /** 供播放器界面展示的可选音轨 / 内嵌字幕轨描述。 */
 data class MediaTrackOption(
@@ -11,6 +15,125 @@ data class MediaTrackOption(
     val groupIndex: Int,
     val trackIndex: Int,
 )
+
+/** 播放器当前真实解码的视频/音频流规格信息（由 Media3 实测 Format 提供，不依赖片名猜测）。 */
+@Immutable
+data class VideoStreamInfo(
+    val width: Int = 0,
+    val height: Int = 0,
+    val frameRate: Float = 0f,
+    val videoCodec: String? = null,
+    val hdrLabel: String? = null,
+    val audioCodec: String? = null,
+    val audioChannels: Int = 0,
+    val decoderName: String? = null,
+    val softwareDecoding: Boolean = false,
+    val autoRecoveredToSoftware: Boolean = false,
+) {
+    val resolutionTag: String? get() = resolutionTagFor(width, height)
+    val highFrameRateTag: String? get() = highFrameRateTagFor(frameRate)
+    val isPremiumSignal: Boolean get() = hdrLabel != null || resolutionTag == "4K"
+
+    /** 供顶部液态玻璃微胶囊展示的高密度规格短标（如「4K HDR10」「1080P 60fps」「1080P」）。 */
+    val compactSpecBadge: String?
+        get() = listOfNotNull(resolutionTag, hdrLabel, highFrameRateTag)
+            .take(2)
+            .joinToString(" ")
+            .ifBlank { null }
+
+    /** 供「更多设置」抽屉展示的结构化信号规格条目。 */
+    val detailChips: List<String>
+        get() = buildList {
+            if (width > 0 && height > 0) {
+                val tag = resolutionTag
+                add(if (tag != null) "$tag (${width}×${height})" else "${width}×${height}")
+            }
+            hdrLabel?.let { add(it) }
+            videoCodec?.let { if (it != hdrLabel) add(it) }
+            formatFrameRateChip(frameRate)?.let { add(it) }
+            val audioSummary = listOfNotNull(audioCodec, audioChannelLabel(audioChannels))
+                .joinToString(" ")
+                .ifBlank { null }
+            audioSummary?.let { add(it) }
+            if (!decoderName.isNullOrBlank()) {
+                add(
+                    when {
+                        autoRecoveredToSoftware -> "软解 · 自动自愈"
+                        softwareDecoding -> "软件解码"
+                        else -> "硬件解码"
+                    },
+                )
+            }
+        }
+
+    val hasDetails: Boolean get() = detailChips.isNotEmpty()
+}
+
+/**
+ * 按长短边联合判定分辨率级别，避免 2.39:1 电影宽银幕（如 3840×1600 / 1920×800）被误判降级。
+ */
+internal fun resolutionTagFor(width: Int, height: Int): String? {
+    if (width <= 0 || height <= 0) return null
+    val longEdge = maxOf(width, height)
+    val shortEdge = minOf(width, height)
+    return when {
+        longEdge >= 3600 || shortEdge >= 2000 -> "4K"
+        longEdge >= 2400 || shortEdge >= 1350 -> "2K"
+        longEdge >= 1800 || shortEdge >= 1000 -> "1080P"
+        longEdge >= 1200 || shortEdge >= 680 -> "720P"
+        else -> null
+    }
+}
+
+/** 仅在高帧率（≥ 48fps）时在顶部微胶囊突出显示，常规 24/25/30fps 保持简洁克制。 */
+internal fun highFrameRateTagFor(frameRate: Float): String? {
+    if (!frameRate.isFinite() || frameRate < 47.5f || frameRate > 240f) return null
+    return when {
+        frameRate >= 110f -> "120fps"
+        frameRate >= 85f -> "90fps"
+        frameRate >= 57f -> "60fps"
+        else -> "50fps"
+    }
+}
+
+internal fun formatFrameRateChip(frameRate: Float): String? {
+    if (!frameRate.isFinite() || frameRate < 1f || frameRate > 240f) return null
+    val nearest = round(frameRate)
+    return if (abs(frameRate - nearest) < 0.1f) {
+        "${nearest.toInt()}fps"
+    } else {
+        "${String.format(Locale.US, "%.2f", frameRate).trimEnd('0').trimEnd('.')}fps"
+    }
+}
+
+internal fun audioChannelLabel(channelCount: Int): String? = when (channelCount) {
+    1 -> "单声道"
+    2 -> "立体声"
+    6 -> "5.1"
+    8 -> "7.1"
+    else -> if (channelCount > 0) "${channelCount}ch" else null
+}
+
+/**
+ * 生成顶部微胶囊的规格短标与内核文案：
+ * - 竖屏独立液态玻璃胶囊保留完整内核标识（如「4K HDR10」+「Media3 · 硬解」）；
+ * - 全屏顶栏紧凑模式在已有真实规格短标时自动精简前缀（如「4K HDR10」+「硬解」），避免挤压片名。
+ */
+internal fun formatEngineCapsuleText(
+    engineBadge: String,
+    streamInfo: VideoStreamInfo?,
+    multiStreamBuffering: Boolean,
+    compact: Boolean,
+): Pair<String?, String> {
+    val spec = streamInfo?.compactSpecBadge
+    val base = if (compact && spec != null) {
+        engineBadge.removePrefix("Media3 · ").ifBlank { engineBadge }
+    } else {
+        engineBadge
+    }
+    val engineLabel = if (multiStreamBuffering) "$base · 多路" else base
+    return spec to engineLabel
+}
 
 /**
  * UI 唯一的播放器入口。
@@ -39,6 +162,8 @@ interface PlayerController {
     val engine: PlaybackEngine get() = PlaybackEngine.SYSTEM
     /** 供播放器控制栏展示的精炼内核徽标（例如 "Media3 · 硬解" / "系统内核"）。 */
     val engineBadge: String get() = if (engine == PlaybackEngine.MEDIA3) "Media3" else "系统内核"
+    /** 当前片源实测解码流规格信息（Media3 内核提供真实分辨率、HDR、帧率与编解码器）。 */
+    val streamInfo: VideoStreamInfo? get() = null
     /** 热切换播放内核并无缝保留当前集、进度、倍速与画布；persist=true 时同时写入全局偏好。 */
     fun switchEngine(target: PlaybackEngine, persist: Boolean = false) { }
     /** 当前片源检测到的可选音轨列表（Media3 内核支持切换）。 */

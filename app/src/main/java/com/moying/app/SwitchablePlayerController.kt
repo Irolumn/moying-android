@@ -38,6 +38,7 @@ class SwitchablePlayerController(context: Context) : PlayerController {
 
     override val engine: PlaybackEngine get() = delegate.engine
     override val engineBadge: String get() = delegate.engineBadge
+    override val streamInfo: VideoStreamInfo? get() = delegate.streamInfo
     override val isPlaying: Boolean get() = delegate.isPlaying
     override val playbackRequested: Boolean get() = delegate.playbackRequested
     override val isCompleted: Boolean get() = delegate.isCompleted

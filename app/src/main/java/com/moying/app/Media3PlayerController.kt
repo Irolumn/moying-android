@@ -27,17 +27,23 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
+import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal fun shouldResetMedia3BeforeOpen(playbackState: Int): Boolean =
@@ -50,6 +56,122 @@ internal fun shouldEnforceMedia3PlayOnReady(
     suppressionReason: Int,
 ): Boolean = playRequested && hasOutputSurface && !playWhenReady &&
     suppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+
+/** 识别系统/FFmpeg 软件解码器命名，供徽标展示与硬解异常隔离复用。 */
+internal fun isSoftwareDecoderName(decoderName: String): Boolean {
+    val lower = decoderName.trim().lowercase(Locale.ROOT)
+    return lower.startsWith("omx.google.") ||
+        lower.startsWith("c2.android.") ||
+        lower.startsWith("omx.ffmpeg") ||
+        lower.contains(".sw.") ||
+        lower.endsWith(".sw")
+}
+
+/** 仅在明确属于解码器初始化、运行期解码崩溃或规格超限时隔离故障硬解器，避免 Surface 竞态误伤正常硬解。 */
+internal fun shouldBlacklistHardwareDecoderOnError(errorCode: Int): Boolean =
+    errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+        errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+        errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
+
+/**
+ * 过滤本集已发生异常的硬件解码器；若全部被排除则安全回退原始列表，防止出现无解码器可用。
+ */
+internal fun <T> filterRecoveryDecoders(
+    candidates: List<T>,
+    excludedNames: Set<String>,
+    nameOf: (T) -> String,
+): List<T> {
+    if (excludedNames.isEmpty() || candidates.isEmpty()) return candidates
+    val filtered = candidates.filterNot { nameOf(it) in excludedNames }
+    return filtered.ifEmpty { candidates }
+}
+
+/** 对不可重试的 HTTP 403/404/410、SSL 握手或本地文件缺失错误立即终止 Media3 内部指数退避，加快自动换源接力。 */
+internal fun shouldAbortMedia3LoadRetry(exception: IOException?): Boolean =
+    exception != null && !retryablePlaybackError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, exception)
+
+internal fun formatMedia3EngineBadge(
+    software: Boolean?,
+    autoRecoveredToSoftware: Boolean = false,
+): String = when {
+    software == null -> "Media3"
+    software && autoRecoveredToSoftware -> "Media3 · 软解自愈"
+    software -> "Media3 · 软解"
+    else -> "Media3 · 硬解"
+}
+
+internal fun videoCodecLabelFor(mimeType: String?, codecs: String?): String? {
+    val mime = mimeType?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    val rawCodecs = codecs?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    return when {
+        mime == MimeTypes.VIDEO_DOLBY_VISION || rawCodecs.startsWith("dvhe") || rawCodecs.startsWith("dvh1") -> "杜比视界"
+        mime == MimeTypes.VIDEO_H265 || rawCodecs.startsWith("hvc1") || rawCodecs.startsWith("hev1") -> "HEVC"
+        mime == MimeTypes.VIDEO_AV1 || rawCodecs.startsWith("av01") -> "AV1"
+        mime == MimeTypes.VIDEO_H264 || rawCodecs.startsWith("avc1") || rawCodecs.startsWith("avc3") -> "H.264"
+        mime == MimeTypes.VIDEO_VP9 || rawCodecs.startsWith("vp09") || rawCodecs.startsWith("vp9") -> "VP9"
+        mime == MimeTypes.VIDEO_VP8 -> "VP8"
+        else -> null
+    }
+}
+
+internal fun hdrLabelFor(mimeType: String?, colorTransfer: Int): String? {
+    val mime = mimeType?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    return when {
+        mime == MimeTypes.VIDEO_DOLBY_VISION -> "杜比视界"
+        colorTransfer == C.COLOR_TRANSFER_ST2084 -> "HDR10"
+        colorTransfer == C.COLOR_TRANSFER_HLG -> "HLG"
+        else -> null
+    }
+}
+
+internal fun audioCodecLabelFor(mimeType: String?, codecs: String?): String? {
+    val mime = mimeType?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    val rawCodecs = codecs?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    return when {
+        mime == MimeTypes.AUDIO_E_AC3_JOC -> "杜比全景声"
+        mime == MimeTypes.AUDIO_E_AC3 || rawCodecs.startsWith("ec-3") -> "E-AC-3"
+        mime == MimeTypes.AUDIO_AC3 || rawCodecs.startsWith("ac-3") -> "AC-3"
+        mime == MimeTypes.AUDIO_AAC || rawCodecs.startsWith("mp4a") -> "AAC"
+        mime == MimeTypes.AUDIO_OPUS -> "Opus"
+        mime == MimeTypes.AUDIO_FLAC -> "FLAC"
+        mime == MimeTypes.AUDIO_DTS || mime == MimeTypes.AUDIO_DTS_HD || mime == MimeTypes.AUDIO_DTS_EXPRESS -> "DTS"
+        mime == MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+        mime == MimeTypes.AUDIO_MPEG -> "MP3"
+        else -> null
+    }
+}
+
+internal fun mergeVideoFormatIntoStreamInfo(
+    current: VideoStreamInfo?,
+    width: Int,
+    height: Int,
+    frameRate: Float,
+    mimeType: String?,
+    codecs: String?,
+    colorTransfer: Int,
+): VideoStreamInfo {
+    val base = current ?: VideoStreamInfo()
+    return base.copy(
+        width = if (width > 0) width else base.width,
+        height = if (height > 0) height else base.height,
+        frameRate = if (frameRate.isFinite() && frameRate > 0f) frameRate else base.frameRate,
+        videoCodec = videoCodecLabelFor(mimeType, codecs) ?: base.videoCodec,
+        hdrLabel = hdrLabelFor(mimeType, colorTransfer) ?: base.hdrLabel,
+    )
+}
+
+internal fun mergeAudioFormatIntoStreamInfo(
+    current: VideoStreamInfo?,
+    mimeType: String?,
+    codecs: String?,
+    channelCount: Int,
+): VideoStreamInfo {
+    val base = current ?: VideoStreamInfo()
+    return base.copy(
+        audioCodec = audioCodecLabelFor(mimeType, codecs) ?: base.audioCodec,
+        audioChannels = if (channelCount > 0) channelCount else base.audioChannels,
+    )
+}
 
 private object Media3RecoveryTuning {
     const val MaxAutomaticRetries = 2
@@ -93,6 +215,8 @@ class Media3PlayerController(context: Context) : PlayerController {
     private var sourceGeneration = 0L
     private var automaticRetries by mutableStateOf(0)
     private var decoderRecoveryAttempted = false
+    private var lastVideoDecoderName: String? = null
+    private val excludedHardwareDecoders = LinkedHashSet<String>()
     private var triedAlternateContainer = false
     private var usingHls = false
     private var waitingForNetworkRecovery = false
@@ -120,6 +244,8 @@ class Media3PlayerController(context: Context) : PlayerController {
     override val isMuted: Boolean get() = mutedState
     override val engine: PlaybackEngine = PlaybackEngine.MEDIA3
     override var engineBadge by mutableStateOf("Media3")
+        private set
+    override var streamInfo: VideoStreamInfo? by mutableStateOf(null)
         private set
     override var mainSurfaceAttached by mutableStateOf(false)
         private set
@@ -172,6 +298,13 @@ class Media3PlayerController(context: Context) : PlayerController {
             if (videoSize.width > 0 && videoSize.height > 0) {
                 val ratio = (videoSize.width * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
                 if (ratio.isFinite() && ratio > 0f) videoAspectRatio = ratio
+                val currentInfo = streamInfo
+                if (currentInfo == null || currentInfo.width <= 0 || currentInfo.height <= 0) {
+                    streamInfo = (currentInfo ?: VideoStreamInfo()).copy(
+                        width = videoSize.width,
+                        height = videoSize.height,
+                    )
+                }
             }
         }
 
@@ -372,13 +505,44 @@ class Media3PlayerController(context: Context) : PlayerController {
             initializedTimestampMs: Long,
             initializationDurationMs: Long,
         ) {
-            val lower = decoderName.lowercase()
-            val software = lower.startsWith("omx.google.") ||
-                lower.startsWith("c2.android.") ||
-                lower.startsWith("omx.ffmpeg") ||
-                lower.contains(".sw.") ||
-                lower.endsWith(".sw")
-            engineBadge = if (software) "Media3 · 软解" else "Media3 · 硬解"
+            lastVideoDecoderName = decoderName
+            val software = isSoftwareDecoderName(decoderName)
+            val autoRecovered = software && excludedHardwareDecoders.isNotEmpty()
+            engineBadge = formatMedia3EngineBadge(software, autoRecovered)
+            streamInfo = (streamInfo ?: VideoStreamInfo()).copy(
+                decoderName = decoderName,
+                softwareDecoding = software,
+                autoRecoveredToSoftware = autoRecovered,
+            )
+        }
+
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: DecoderReuseEvaluation?,
+        ) {
+            streamInfo = mergeVideoFormatIntoStreamInfo(
+                current = streamInfo,
+                width = format.width,
+                height = format.height,
+                frameRate = format.frameRate,
+                mimeType = format.sampleMimeType,
+                codecs = format.codecs,
+                colorTransfer = format.colorInfo?.colorTransfer ?: Format.NO_VALUE,
+            )
+        }
+
+        override fun onAudioInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: DecoderReuseEvaluation?,
+        ) {
+            streamInfo = mergeAudioFormatIntoStreamInfo(
+                current = streamInfo,
+                mimeType = format.sampleMimeType,
+                codecs = format.codecs,
+                channelCount = format.channelCount,
+            )
         }
 
         override fun onRenderedFirstFrame(
@@ -525,6 +689,8 @@ class Media3PlayerController(context: Context) : PlayerController {
         stablePlaybackSince = 0L
         automaticRetries = 0
         decoderRecoveryAttempted = false
+        lastVideoDecoderName = null
+        excludedHardwareDecoders.clear()
         triedAlternateContainer = false
         ensureNetworkCallback()
         val nextSource = url.trim()
@@ -546,6 +712,7 @@ class Media3PlayerController(context: Context) : PlayerController {
         embeddedSubtitleTracks = emptyList()
         activeEmbeddedCueText = null
         engineBadge = "Media3"
+        streamInfo = null
         playRequested = source.isNotBlank()
         isBuffering = playRequested
         if (source.isBlank()) {
@@ -713,6 +880,9 @@ class Media3PlayerController(context: Context) : PlayerController {
         network.stop()
         waitingForNetworkRecovery = false
         automaticRetries = 0
+        lastVideoDecoderName = null
+        excludedHardwareDecoders.clear()
+        streamInfo = null
         releaseExoPlayer()
         releasePreload()
         streamCache?.releasePlayback()
@@ -759,25 +929,22 @@ class Media3PlayerController(context: Context) : PlayerController {
         errorMessage = null
         isBuffering = shouldPlay
         hasRenderedVideoFrame = false
+        lastVideoDecoderName = null
         engineBadge = "Media3"
+        streamInfo = null
         val itemBuilder = MediaItem.Builder().setUri(proxiedUrl)
         if (useHls) itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
         val mediaItem = itemBuilder.build()
+        val loadErrorPolicy = createBoundedLoadErrorHandlingPolicy()
         val mediaSource = if (useHls) {
             HlsMediaSource.Factory(dataSourceFactory)
                 .setAllowChunklessPreparation(true)
+                .setLoadErrorHandlingPolicy(loadErrorPolicy)
                 .createMediaSource(mediaItem)
         } else {
             ProgressiveMediaSource.Factory(dataSourceFactory)
                 // Bound internal retries before the controller can report and recover the failure.
-                .setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy(2) {
-                    override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-                        if (!retryablePlaybackError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, info.exception)) {
-                            return C.TIME_UNSET
-                        }
-                        return super.getRetryDelayMsFor(info)
-                    }
-                })
+                .setLoadErrorHandlingPolicy(loadErrorPolicy)
                 .createMediaSource(mediaItem)
         }
         applyOutputSurface(current)
@@ -796,6 +963,28 @@ class Media3PlayerController(context: Context) : PlayerController {
         exoPlayer?.volume = if (muted) 0f else 1f
     }
 
+    private fun createBoundedLoadErrorHandlingPolicy(): LoadErrorHandlingPolicy =
+        object : DefaultLoadErrorHandlingPolicy(2) {
+            override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                if (shouldAbortMedia3LoadRetry(info.exception)) {
+                    return C.TIME_UNSET
+                }
+                return super.getRetryDelayMsFor(info)
+            }
+        }
+
+    private fun extractFailedDecoderName(error: Throwable?): String? {
+        for (cause in generateSequence(error) { it.cause }.take(10)) {
+            when (cause) {
+                is MediaCodecRenderer.DecoderInitializationException ->
+                    cause.codecInfo?.name?.takeIf { it.isNotBlank() }?.let { return it }
+                is MediaCodecDecoderException ->
+                    cause.codecInfo?.name?.takeIf { it.isNotBlank() }?.let { return it }
+            }
+        }
+        return lastVideoDecoderName?.takeIf { it.isNotBlank() }
+    }
+
     private fun ensureExoPlayer(): ExoPlayer {
         exoPlayer?.let { return it }
         val loadControl = DefaultLoadControl.Builder()
@@ -810,7 +999,21 @@ class Media3PlayerController(context: Context) : PlayerController {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-        return ExoPlayer.Builder(appContext)
+        // 开启 Media3 原生初始化期解码器回退；若本集存在运行期崩溃硬解器，则经自定义 Selector 隔离并平滑回退至软解。
+        val renderersFactory = DefaultRenderersFactory(appContext)
+            .setEnableDecoderFallback(true)
+        if (excludedHardwareDecoders.isNotEmpty()) {
+            val excludedSnapshot = excludedHardwareDecoders.toSet()
+            renderersFactory.setMediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+                val available = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                    mimeType,
+                    requiresSecureDecoder,
+                    requiresTunnelingDecoder,
+                )
+                filterRecoveryDecoders(available, excludedSnapshot) { it.name }
+            }
+        }
+        return ExoPlayer.Builder(appContext, renderersFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(attrs, /* handleAudioFocus= */ true)
             .setHandleAudioBecomingNoisy(true)
@@ -846,10 +1049,17 @@ class Media3PlayerController(context: Context) : PlayerController {
             openSource(forceContainer = flipped)
             return
         }
-        // 屏幕旋转或画布切换偶发硬件解码器 Surface 重绑异常时，按当前已确认进度静默重建一次解码器自愈。
+        // 屏幕旋转或画布切换偶发 Surface 重绑异常，或硬件解码器运行期异常时，按当前已确认进度静默重建自愈；
+        // 对明确硬解崩溃错误（4001/4003/4004）隔离故障硬解器名，避免重建后再次命中同一崩溃硬解。
         val isSurfaceOrDecoderGlitch = error.errorCode in 4001..4005 || error.errorCode == 7001
         if (isSurfaceOrDecoderGlitch && !decoderRecoveryAttempted && playRequested && hasOutputSurface && source.isNotBlank()) {
             decoderRecoveryAttempted = true
+            if (shouldBlacklistHardwareDecoderOnError(error.errorCode)) {
+                val failedDecoder = extractFailedDecoderName(error)
+                if (!failedDecoder.isNullOrBlank() && !isSoftwareDecoderName(failedDecoder)) {
+                    excludedHardwareDecoders += failedDecoder
+                }
+            }
             isBuffering = true
             releaseExoPlayer()
             openSource(forceContainer = usingHls)

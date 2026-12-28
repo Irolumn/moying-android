@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -40,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.platform.LocalDensity
@@ -391,6 +395,7 @@ internal fun ColumnScope.MoreSettingsPanelContent(
     scaleMode: VideoScaleMode,
     muted: Boolean,
     currentEngine: PlaybackEngine,
+    streamInfo: VideoStreamInfo? = null,
     sleepTimerMinutes: Int?,
     sleepTimerLabel: String?,
     introSummary: String,
@@ -444,6 +449,54 @@ internal fun ColumnScope.MoreSettingsPanelContent(
                         selected = engine == currentEngine,
                         glass = !onMedia,
                     )
+                }
+            }
+            if (streamInfo != null && streamInfo.hasDetails) {
+                val cardShape = RoundedCornerShape(16.dp)
+                val cardBg = if (onMedia) VideoOverlayTokens.CardSurfaceSubtle else Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.34f else 0.62f)
+                val cardBorder = if (onMedia) VideoOverlayTokens.Divider else Theme.Colors.Border
+                val pillBg = if (onMedia) VideoOverlayTokens.CardSurface else Theme.Glass.FieldFill
+                val pillText = if (onMedia) VideoOverlayTokens.TextPrimary else Theme.Colors.Text
+                val premiumBg = if (onMedia) VideoOverlayTokens.BookmarkMarker.copy(alpha = 0.16f) else Theme.Colors.Accent.copy(alpha = 0.14f)
+                val premiumText = if (onMedia) VideoOverlayTokens.BookmarkMarker else Theme.Colors.Accent
+                Column(
+                    Modifier.fillMaxWidth()
+                        .padding(top = Theme.Space.XSmall)
+                        .clip(cardShape)
+                        .background(cardBg)
+                        .border(Theme.Space.Hairline, cardBorder, cardShape)
+                        .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.Small),
+                    verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
+                ) {
+                    AppText("当前实测信号规格", style = Theme.Type.Micro, color = secondaryText)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val chipShape = RoundedCornerShape(Theme.Radius.Pill)
+                        streamInfo.detailChips.forEach { chip ->
+                            val isPremiumChip = chip.startsWith("4K") || chip == "HDR10" || chip == "HLG" || chip == "杜比视界" || chip == "杜比全景声"
+                            Box(
+                                Modifier.clip(chipShape)
+                                    .background(if (isPremiumChip) premiumBg else pillBg)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            ) {
+                                AppText(
+                                    chip,
+                                    style = Theme.Type.NumericMicro,
+                                    color = if (isPremiumChip) premiumText else pillText,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    if (streamInfo.autoRecoveredToSoftware) {
+                        AppText(
+                            "检测到硬件解码异常，已自动平滑切换至软件解码继续播放。",
+                            style = Theme.Type.Micro,
+                            color = if (onMedia) VideoOverlayTokens.IntroMarker else Theme.Colors.Accent,
+                        )
+                    }
                 }
             }
         }

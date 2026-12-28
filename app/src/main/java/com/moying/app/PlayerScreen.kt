@@ -1362,11 +1362,20 @@ fun PlayerScreen(
             VideoSurface(controller, surfaceModifier, surfaceBackdrop, frameCapturer)
         }
     }
-    val engineStatusLabel = if (controller.multiStreamBuffering) {
-        "${controller.engineBadge} · 多路"
-    } else {
-        controller.engineBadge
-    }
+    val activeStreamInfo = controller.streamInfo
+    val (portraitSpecBadge, portraitEngineLabel) = formatEngineCapsuleText(
+        engineBadge = controller.engineBadge,
+        streamInfo = activeStreamInfo,
+        multiStreamBuffering = controller.multiStreamBuffering,
+        compact = false,
+    )
+    val (fullscreenSpecBadge, fullscreenEngineLabel) = formatEngineCapsuleText(
+        engineBadge = controller.engineBadge,
+        streamInfo = activeStreamInfo,
+        multiStreamBuffering = controller.multiStreamBuffering,
+        compact = true,
+    )
+    val highlightStreamSpec = activeStreamInfo?.isPremiumSignal == true
 
     val filmReader = rememberFilmReader(displayMovie)
     // 画中画小窗模式：只保留纯视频画布，不渲染任何浮层、状态栏或详情列表。
@@ -1498,6 +1507,7 @@ fun PlayerScreen(
                     scaleMode = scaleMode,
                     muted = controller.isMuted,
                     currentEngine = controller.engine,
+                    streamInfo = activeStreamInfo,
                     sleepTimerMinutes = sleepTimerMinutes,
                     sleepTimerLabel = sleepTimerLabel,
                     introSummary = introSummary,
@@ -2134,13 +2144,15 @@ fun PlayerScreen(
                 pipMode = pipMode,
                 playbackControlsVisible = playbackControlsVisible,
                 heroOpeningActive = heroOpeningActive,
-                engineStatusLabel = engineStatusLabel,
+                engineStatusLabel = portraitEngineLabel,
                 castDevice = castDevice,
                 reducedMotion = reducedMotion,
                 onOpenCastPanel = { togglePanel(CastPanel) },
                 onBack = onBack,
                 onOpenMoreSettings = { togglePanel(MoreSettingsPanel) },
                 videoPlaying = controller.isPlaying,
+                streamSpecBadge = portraitSpecBadge,
+                highlightStreamSpec = highlightStreamSpec,
             )
             PlayerCenterPausePlayButton(
                 visible = centerButtonVisible,
@@ -2181,7 +2193,7 @@ fun PlayerScreen(
                 cutoutTop = cutoutTop,
                 movieTitle = movie.title,
                 episodeName = currentEpisode?.name.orEmpty(),
-                engineStatusLabel = engineStatusLabel,
+                engineStatusLabel = fullscreenEngineLabel,
                 isFavorite = isFavorite,
                 onToggleFavorite = onToggleFavorite,
                 castActive = castDevice != null,
@@ -2189,6 +2201,8 @@ fun PlayerScreen(
                 onOpenMoreSettings = { togglePanel(MoreSettingsPanel) },
                 onExitFullscreen = onFullscreen,
                 reducedMotion = reducedMotion,
+                streamSpecBadge = fullscreenSpecBadge,
+                highlightStreamSpec = highlightStreamSpec,
             )
             PlayerFullscreenBottomDock(
                 visible = fullscreen && playbackControlsVisible,
