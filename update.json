@@ -1,9 +1,9 @@
 {
-    "versionName":  "3.0.7",
-    "versionCode":  187,
-    "apkSize":  19718160,
-    "apkSha256":  "77790b6c5605f08bc6de8c2c3e5aa7b9e08f08bdb52cdb7e83b9f06dfe46b866",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.0.7/moying-3.0.7.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.0.7",
-    "notes":  "## 墨映 3.0.7 · 轻盈通透缓冲小胶囊\n\n- **缓冲与解析提示统一为简约通透玻璃小胶囊**：播放缓冲、地址解析与重连提示改用与亮度/音量/倍速一致的轻盈半透玻璃小胶囊（`14%` 极轻透底、无边缘高光与重投影、紧凑 `12dp` 加载环与 `11sp` 等宽速率数字），文案精简为 `缓冲中…` / `缓冲 1.2 MB/s` / `解析中…`，弱网缓冲时画面更清爽通透。"
+    "versionName":  "3.0.8",
+    "versionCode":  188,
+    "apkSize":  19718080,
+    "apkSha256":  "a3385daf2a5cab58c73274574283afe3153e7bbdd0fee36c4f12625845a1fc75",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.0.8/moying-3.0.8.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.0.8",
+    "notes":  "## 墨映 3.0.8 · 极简通透拖动进度小胶囊\n\n- **横滑定位与进度条拖动提示统一为简约通透玻璃小胶囊**：\n  - 画面左右横滑定位提示改用与亮度/音量/倍速/缓冲一致的轻盈半透玻璃小胶囊（`14%` 极轻透底、无边缘高光与重投影、`11sp` 等宽时间码与 `96dp × 3dp` 细进度条，精简提示文字）。\n  - 进度条拖动预览气泡（`SeekPreview`）移除原不透明深色白框卡片，改为实时折射视频画面的通透玻璃小胶囊（缩略图与纯时间双形态均更轻巧），拖动期间自动接入高帧率视频背景采样，视觉浑然一体。"
 }
