@@ -1,9 +1,9 @@
 {
-  "versionName": "3.2.2",
-  "versionCode": 208,
-  "apkSize": 19506537,
-  "apkSha256": "0741bc2d4abd323b8f3dcca12afbe69b57cb0a75d5a9424e3fddcec780c192a5",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.2.2/moying-3.2.2.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.2.2",
-  "notes": "### 随时叫墨墨\n- 首页、片库底栏新增墨墨光球，平板侧栏也能打开。原来的搜索键保留，光球随主题变化并响应减少动效设置。\n- 点「挑一部」「接着看」「找书签」直接办事。输入「搜片 大王别慌张」可以选片、播放或收藏。\n- 看剧时点「记下这幕」「退 10 秒」「定时 30 分」，或输入「换源」「跳过片头」「收藏这部」。快捷操作无需 DeepSeek 密钥，搜片和补全片源资料仍需联网。\n\n### 记忆与选片\n- 暂停记忆后，陪看、首页荐片、日记和年度来信都会遵守这个选择。已有日记、来信和观看记录保留。\n- 年度来信按对话发生的年份取材，略过缺少年份的旧对话和跨年混合摘要。\n- 同名、多季或只匹配部分片名时先选版本，核实指定集数后再播放，避免受上次搜索的集数影响。\n- 首页默认在本机生成推荐理由，可在「墨墨 → 记忆」中主动开启 AI 理由。开启后每天最多请求一次 DeepSeek，可能产生 API 费用。\n\n### 构建信息\n- versionCode 208\n- 提交 `839ba60e3532d64d88d3f323f74ee9a34dfe2bcc`\n- APK 大小 19506537 字节\n- SHA-256 `0741bc2d4abd323b8f3dcca12afbe69b57cb0a75d5a9424e3fddcec780c192a5`"
+  "versionName": "3.3.0",
+  "versionCode": 209,
+  "apkSize": 19532860,
+  "apkSha256": "7b667d3f1492e3892da12b81d1ce6ff7a1b6028f0b2a1e00fbb1069c517189d2",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.3.0/moying-3.3.0.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.3.0",
+  "notes": "## 墨映 3.3 · 个人影院\n\n- 首页精简轮播与续播，三张海报并排展示墨墨的推荐。同一作品的不同配音尽量只占一个推荐位，点片名看理由，点海报打开影片。\n- 底栏直达墨墨首页。可选「今天有点累」找轻松片，或用「只有 20 分钟」筛选可在 20 分钟内看完的续播记录。支持随机播放、接着聊、查看观影足迹。\n- 竖屏播放把选集放在简介和演职员之前。保留倍速、字幕、弹幕与更多，点清晰度查看播放信息和缓冲状态。\n- 片库整合年度概览、票根、日记与年度报告。历史可切换列表和海报墙，收藏分组增加封面。\n- 新增设置搜索和「墨墨与隐私」。保留全部 13 款主题，改进主题预览、底栏和减少动态效果时的显示。\n- 推荐筛选使用本机数据。AI 聊天沿用个人 DeepSeek 密钥和原有开关，调用可能产生费用。可直接覆盖升级，无需卸载。\n\n### 构建信息\n- versionCode 209\n- 提交 `685af297f40039af0b911190841831e2dd06ddb5`\n- APK 大小 19532860 字节\n- SHA-256 `7b667d3f1492e3892da12b81d1ce6ff7a1b6028f0b2a1e00fbb1069c517189d2`"
 }
