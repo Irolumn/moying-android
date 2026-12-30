@@ -1,9 +1,9 @@
 {
-  "versionName": "3.1.0",
-  "versionCode": 193,
-  "apkSize": 19205081,
-  "apkSha256": "74d58e6cc80bbb87b0cd81db5e854a5cfa0ef4b377b106655f1c19d2fa09b8ff",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.1.0/moying-3.1.0.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.1.0",
-  "notes": "## 墨映 3.1.0 · 问 AI 与聊剧情\n\n- 搜索框新增「问 AI」。可参考最近看过的最多六部作品，按心情和口味推荐。点回复下的片名就能搜片，也可以关闭「参考最近」。\n- 播放页「影片资料」右侧新增「聊剧情」。发送时结合当前影片、集数、播放时间和可用字幕，可多轮追问。切集会开启新对话，往回拖动后不会带入之后的问答。\n- 「附画面」默认关闭。开启后每次发送只附一帧视频画面，不连续上传视频或音频。打字时仍能看视频、暂停和拖动进度。\n\n首次使用请在任一入口点「设置密钥」，填入自己的 [DeepSeek API Key](https://platform.deepseek.com/api_keys)。密钥在本机加密保存，不随备份导出。主动发送才调用 DeepSeek，费用由该账号按用量结算。AI 回答可能有误或含剧透。"
+    "versionName":  "3.1.1",
+    "versionCode":  194,
+    "apkSize":  19290080,
+    "apkSha256":  "76eabbb1c60a0d8a63617c801a9965398c2abb90a7e28a1e35bb5192f8ddfbe3",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.1.1/moying-3.1.1.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.1.1",
+    "notes":  "## 墨映 3.1.1 · AI 视觉直连修复、ColorOS 17 级液态玻璃与正版防护\n\n### DeepSeek AI 整合与修复（基于 v3.1.0）\n- 完整整合搜索「问 AI」找片与播放页「聊剧情」（支持可选「附画面」实时抓帧识别画面细节与剧情）。\n- 修复开启内置 Clash / 网络加速代理时 DeepSeek 请求误走视频代理导致「连接 DeepSeek 失败」的问题：改为显式 `Proxy.NO_PROXY` 直连官方 HTTPS，并避免用户 API Key 经第三方代理节点转发。\n- 优化流式回复达到 `max_tokens` 时的 `length` 结束处理，保留已生成内容不再整段丢弃，并适度放宽单次回复上限。\n\n### ColorOS 17 级视觉光学与动效升级\n- **G2 连续曲率与无分支连续法线**：液态玻璃胶囊、导航栏、设置面板与迷你播放器圆角高光及折射过渡更顺滑，彻底消除直边到圆弧切点折痕。\n- **单 Pass 防色带内阴影（ShadowEdge）**：Android 13+ 替代每卡独立离屏模糊层，浅色模式玻璃内壁厚度更通透且降低显存开销。\n- **3D 抖动交互聚光灯与顶底渐进雾面**：海报与玻璃按钮按压光斑升级为 3D 漫反射防色带聚光灯；首页折叠悬浮顶栏、片库切换栏与底栏接入非线性渐进雾面，文字与海报自然隐入不穿帮。\n- **进度条双层锥形光束与海报微弹性链**：液态玻璃进度条新增 `ConicLight` 播头光锥，海报墙滑动接入零重组行列微弹性波；同步修复「墨映周刊」等窄圆角主题海报四角内侧漏底色问题。\n\n### 首屏引导、线路容错与正版防护\n- 整合新装首次打开引导卡（本地视频 / 粘贴链接 / 导入备份）与播放卡顿失效自动跨源故障切换。\n- 协议切换为 **PolyForm Noncommercial License 1.0.0** 并补充 `TRADEMARK.md` 品牌声明（允许个人学习、PR 与非商业自编译，禁止二创盈利与套壳插广告分发）。\n- 正式包启用深度 R8 混淆与双通道 APK 签名核验（直读 `base.apk` V2/V3 签名块 + `PackageManager` 交叉验证），在「设置 → 存储 → 关于墨映」展示官方正版签名状态与指纹。"
 }
