@@ -88,6 +88,7 @@ internal fun HistoryScreen(
     collectionsStore: LibraryCollectionsStore? = null,
     watchReport: WatchReport? = null,
     onOpenWatchReport: (() -> Unit)? = null,
+    onAnnual: (() -> Unit)? = null,
     ticketCount: Int = 0,
     ticketItems: Map<String, ScreeningTicket> = emptyMap(),
     onOpenTickets: (() -> Unit)? = null,
@@ -371,6 +372,11 @@ internal fun HistoryScreen(
                         if (!searchHistory && !editing && onOpenTickets != null) {
                             item(key = "screening-tickets", contentType = "tickets", span = { GridItemSpan(maxLineSpan) }) {
                                 TicketShelfLink(ticketCount, onOpenTickets, ticketItems)
+                            }
+                        }
+                        if (!searchHistory && !editing && onAnnual != null) {
+                            item(key = "annual-report", span = { GridItemSpan(maxLineSpan) }) {
+                                AnnualReportLink(onAnnual)
                             }
                         }
                         if (!searchHistory && watchReport != null && shouldShowWatchStatsSummary(watchReport.totalSeconds) && onOpenWatchReport != null) {

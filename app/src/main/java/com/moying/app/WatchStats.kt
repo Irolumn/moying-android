@@ -132,7 +132,7 @@ internal data class WatchReport(
  * 按日桶增量记录真实播放时长、偏好类型和影片热度，生成个人周度观影报告。
  */
 internal object WatchStatsEngine {
-    const val RetentionDays = 90
+    const val RetentionDays = 90 // Window of the original short report, independent of the annual archive.
     private val WeekDayLabels = arrayOf("日", "一", "二", "三", "四", "五", "六")
 
     fun dayKeyOf(epochMillis: Long): String {
@@ -198,9 +198,10 @@ internal object WatchStatsEngine {
             genres = nextGenres,
             movies = nextMovies,
         )
-        val sortedKeys = nextMap.keys.sorted()
-        if (sortedKeys.size > RetentionDays) {
-            sortedKeys.take(sortedKeys.size - RetentionDays).forEach { nextMap.remove(it) }
+        if (existing.seconds == 0L) {
+            // Retain the current calendar year and two prior years, including leap days.
+            val start = (dayKey.take(4).toInt() - 2).toString() + "-01-01"
+            nextMap.keys.removeAll { it < start }
         }
         return nextMap
     }
@@ -253,7 +254,7 @@ internal object WatchStatsEngine {
 
         val scope7 = buildScope(WatchReportRange.DAYS_7, weekKeySet)
         val scope30 = buildScope(WatchReportRange.DAYS_30, monthKeySet)
-        val scopeAll = buildScope(WatchReportRange.ALL, null)
+        val scopeAll = buildScope(WatchReportRange.ALL, recentDayKeys(nowMillis, RetentionDays).mapTo(hashSetOf()) { it.first })
 
         // 计算连续观影天数（含今日或昨日起连续有记录的天数）。
         val streakDays = computeStreakDays(buckets, nowMillis)
@@ -447,10 +448,11 @@ internal class WatchStatsStore private constructor(context: Context) {
     @Synchronized
     fun recordPlaybackSeconds(movie: Movie, deltaSeconds: Long, nowMillis: Long = System.currentTimeMillis()) {
         if (deltaSeconds <= 0L) return
+        val priorDays = buckets.size
         buckets = WatchStatsEngine.recordDelta(buckets, movie, deltaSeconds, nowMillis)
         if (movie.id.isNotBlank() && movie.title.isNotBlank()) {
             titles[movie.id] = movie.title
-            if (titles.size > 160) {
+            if (buckets.size < priorDays || (titles.size > 160 && buckets.size != priorDays)) {
                 val activeIds = buckets.values.flatMapTo(hashSetOf()) { it.movies.keys }
                 titles.keys.retainAll(activeIds)
             }
@@ -490,7 +492,11 @@ internal class WatchStatsStore private constructor(context: Context) {
     }
 
     @Synchronized
-    fun viewingDays(): List<DailyWatchBucket> = buckets.values.toList()
+    fun viewingDays(): List<DailyWatchBucket> = buckets.values.toList().takeLast(WatchStatsEngine.RetentionDays)
+
+    @Synchronized
+    fun annualSnapshot(): Pair<List<DailyWatchBucket>, Map<String, String>> =
+        buckets.values.toList() to titles.toMap()
 
     fun buildReport(
         nowMillis: Long = System.currentTimeMillis(),
@@ -588,6 +594,7 @@ internal fun WatchReportOverlay(
     onDismiss: () -> Unit,
     onOpenMovieId: ((String) -> Unit)? = null,
     onClearStats: (() -> Unit)? = null,
+    onAnnual: (() -> Unit)? = null,
     onNotice: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -642,6 +649,7 @@ internal fun WatchReportOverlay(
                             }
                             IconAction("关闭观影报告", Theme.IconPaths.Close, onDismiss)
                         }
+                        if (onAnnual != null) AnnualReportLink(onAnnual)
                         // 口径明确分段切换：近 7 天 / 近 30 天 / 近 90 天
                         Row(
                             Modifier.fillMaxWidth()

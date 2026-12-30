@@ -12,7 +12,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-private val deepSeek by lazy { DeepSeekClient() }
+internal val deepSeek by lazy { DeepSeekClient() }
 // Process-scoped background scope so tab switches or panel closes never kill in-flight memory saves.
 private val aiMemoryBackgroundScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
 private val maintenanceLock = Mutex()

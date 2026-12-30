@@ -7,7 +7,7 @@ private val titlePattern = Regex("""《([^《》\r\n]{1,48})》""")
 private val genreList = Regex("""[\p{L}\p{N}·-]+(?:[ ,，、/]+[\p{L}\p{N}·-]+)*""")
 
 // Only display metadata can enter the request. Never serialize repository objects or device filenames.
-private fun String.aiLabel(limit: Int = 60): String =
+internal fun String.aiLabel(limit: Int = 60): String =
     trim().takeUnless { address.containsMatchIn(it) }.orEmpty().lineSequence().first().take(limit)
 
 private fun String.aiProse(limit: Int): String =

@@ -553,6 +553,7 @@ class MainActivity : ComponentActivity() {
         var collectionPickerMovie by remember { mutableStateOf<Movie?>(null) }
         var collectionEditorState by remember { mutableStateOf<Pair<CustomCollection?, (String) -> Unit>?>(null) }
         var watchReportVisible by remember { mutableStateOf(false) }
+        var annualVisible by remember { mutableStateOf(false) }
         val tickets = playbackSession.tickets
         var ticketVisible by rememberSaveable { mutableStateOf(false) }
         var newTicketWork by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1447,6 +1448,7 @@ class MainActivity : ComponentActivity() {
                                     collectionsStore = collectionsStore,
                                     watchReport = watchReport,
                                     onOpenWatchReport = { watchReportVisible = true },
+                                    onAnnual = { annualVisible = true },
                                     ticketCount = tickets.items.size,
                                     ticketItems = tickets.items,
                                     onOpenTickets = { newTicketWork = null; ticketVisible = true },
@@ -1746,6 +1748,7 @@ class MainActivity : ComponentActivity() {
                             } else null,
                             repository = repository,
                             onOpenLocalMovie = ::openSearchResult,
+                            onOpenAnnualMovie = { pendingOpenMovieId = it },
                             onQuickActionMovie = { selectedMovie ->
                                 dismissPanel()
                                 quickActionMovie = selectedMovie
@@ -1919,12 +1922,26 @@ class MainActivity : ComponentActivity() {
             if (ticketVisible && !inPipMode) {
                 TicketDialog(tickets, newTicketWork) { ticketVisible = false; newTicketWork = null }
             }
+            if (annualVisible && !fullscreen && !inPipMode) {
+                AnnualReportDialog(
+                    repository = repository,
+                    onDismiss = { annualVisible = false },
+                    onMovie = { id -> pendingOpenMovieId = id },
+                    onSearch = { title ->
+                        homeState.recordSearchHistory(title)
+                        homeState.setQuery(title)
+                        pageNavigation.showListPage(Theme.PagerMotion.HomePage)
+                        panels.open(HomePanel.SEARCH)
+                    },
+                )
+            }
             watchReport?.let { report -> WatchReportOverlay(
                 visible = watchReportVisible && !fullscreen && !inPipMode,
                 report = report,
                 appearance = appearance,
                 reducedMotion = reducedMotion,
                 onDismiss = { watchReportVisible = false },
+                onAnnual = { watchReportVisible = false; annualVisible = true },
                 onOpenMovieId = { targetId ->
                     watchReportVisible = false
                     pendingOpenMovieId = targetId

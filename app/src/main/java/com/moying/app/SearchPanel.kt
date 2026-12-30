@@ -66,6 +66,7 @@ internal fun SearchPanelContent(
     onSearchOtherSources: (() -> Unit)? = null,
     repository: MovieRepository? = null,
     onOpenLocalMovie: ((Movie, WatchHistory?) -> Unit)? = null,
+    onOpenAnnualMovie: ((String) -> Unit)? = null,
     onQuickActionMovie: ((Movie) -> Unit)? = null,
 ) {
     val focus = remember { FocusRequester() }
@@ -217,14 +218,18 @@ internal fun SearchPanelContent(
             AmbientGlassSurface(Modifier.fillMaxWidth().heightIn(max = 580.dp),
                 shape = RoundedCornerShape(Theme.Appearance.PanelRadius),
                 style = CatalogGlassStyle.OSHIN_PANEL, lightResponse = false) {
-                AiChatPane(ai, films, watchSignals = watchSignals, searchTitle = { title ->
-                    field = title.asSearchFieldValue()
-                    confirming = false
-                    activeTab = SearchPanelTab.CURRENT_SOURCE
-                    state.recordSearchHistory(title)
-                    state.setQuery(title)
-                    asking = false
-                })
+                AiChatPane(
+                    ai, films, watchSignals = watchSignals, annualRepository = repository,
+                    openAnnualMovie = onOpenAnnualMovie,
+                    searchTitle = { title ->
+                        field = title.asSearchFieldValue()
+                        confirming = false
+                        activeTab = SearchPanelTab.CURRENT_SOURCE
+                        state.recordSearchHistory(title)
+                        state.setQuery(title)
+                        asking = false
+                    },
+                )
             }
         }
         return

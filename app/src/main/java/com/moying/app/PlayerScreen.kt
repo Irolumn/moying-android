@@ -1810,6 +1810,7 @@ fun PlayerScreen(
                 }
                 AiChatPane(
                     aiChat,
+                    annualRepository = repository,
                     sceneLabelProvider = {
                         val time = AiScene(title, publishedEpisode, position, knownDuration).label
                         if (publishedEpisode == null) title.take(10) + " · " + time else time

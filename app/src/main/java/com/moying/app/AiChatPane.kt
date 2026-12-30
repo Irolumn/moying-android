@@ -412,6 +412,8 @@ internal fun AiChatPane(
     films: List<String> = emptyList(),
     watchSignals: List<String> = emptyList(),
     searchTitle: ((String) -> Unit)? = null,
+    annualRepository: MovieRepository? = null,
+    openAnnualMovie: ((String) -> Unit)? = null,
     sceneLabel: String = "",
     sceneLabelProvider: (() -> String)? = null,
     scene: (() -> AiScene)? = null,
@@ -427,6 +429,7 @@ internal fun AiChatPane(
     var settings by remember { mutableStateOf(false) }
     var editingPersona by remember { mutableStateOf(false) }
     var viewingMemory by remember { mutableStateOf(false) }
+    var annualYear by remember(chat) { mutableStateOf<Int?>(null) }
     var configured by remember { mutableStateOf(chat.store.configured) }
     val pending = chat.pending
     val busy = pending != null
@@ -435,11 +438,27 @@ internal fun AiChatPane(
     fun send() {
         if (busy) return
         focus.clearFocus()
+        if (annualRepository != null) {
+            annualReportRequest(chat.draft)?.let {
+                annualYear = it
+                chat.draft = ""
+                return
+            }
+        }
         if (!chat.store.configured) {
             settings = true
             return
         }
         chat.send(chat.draft, films, scene?.invoke(), persona, watchSignals, capture)
+    }
+    if (annualRepository != null) annualYear?.let { year ->
+        AnnualReportDialog(
+            repository = annualRepository,
+            initialYear = year,
+            onMovie = openAnnualMovie,
+            onSearch = searchTitle,
+            onDismiss = { annualYear = null; configured = chat.store.configured },
+        )
     }
     if (settings) {
         AiKeyDialog(chat.store, onChanged = {
@@ -606,6 +625,12 @@ internal fun AiChatPane(
                     }
                 }
             }
+            if (annualRepository != null) {
+                AiChip("年度报告", enabled = !busy) {
+                    focus.clearFocus()
+                    annualYear = java.time.LocalDate.now().year
+                }
+            }
             AiChip(if (chat.webSearch) "✓ 联网搜索" else "＋ 联网搜索", chat.webSearch, !busy) {
                 chat.webSearch = !chat.webSearch
             }
@@ -643,7 +668,7 @@ internal fun AiChatPane(
             Box(Modifier.clip(shape).background(Theme.Colors.Accent.copy(alpha = if (enabled) 1f else .36f))
                 .hapticClickable(enabled = enabled) { if (busy) chat.stop() else send() }
                 .heightIn(min = 40.dp).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                AppText(if (busy) "停止" else if (!configured) "配置" else "发送",
+                AppText(if (busy) "停止" else if (!configured && annualReportRequest(chat.draft) == null) "配置" else "发送",
                     style = Theme.Type.Label, color = Theme.Colors.OnAccent)
             }
         }
