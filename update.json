@@ -1,9 +1,9 @@
 {
-  "versionName": "3.0.12",
-  "versionCode": 192,
-  "apkSize": 19180081,
-  "apkSha256": "cc05245fe7840fcd96f4b0ecb57221e8a1c6c1253a58a197890337ed248bcd13",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.0.12/moying-3.0.12.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.0.12",
-  "notes": "## 墨映 3.0.12 · 边看边查与墨映周刊\n\n- 播放时打开「影片资料」，优先查演员与角色、本集插曲和取景地。搜索会记住打开时的集号，连播下一集也不会改变正在查的内容。\n- 默认收起短评、剧情简介和结局解析。搜索后续集数或涉及剧透的关键词时会先提醒，外部网页仍可能包含剧透。\n- 使用「墨映周刊」主题时，点首页刊名或封面期号即可翻开本期。工作日先看收藏追更，周末先按时长挑片。片单可以直接续播，票根可以点开查看。\n- 本期统计按本地周一至周日汇总。点「生成分享图」可先预览，图片只显示期号、日期、观影天数和票根数量。"
+  "versionName": "3.1.0",
+  "versionCode": 193,
+  "apkSize": 19205081,
+  "apkSha256": "74d58e6cc80bbb87b0cd81db5e854a5cfa0ef4b377b106655f1c19d2fa09b8ff",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.1.0/moying-3.1.0.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.1.0",
+  "notes": "## 墨映 3.1.0 · 问 AI 与聊剧情\n\n- 搜索框新增「问 AI」。可参考最近看过的最多六部作品，按心情和口味推荐。点回复下的片名就能搜片，也可以关闭「参考最近」。\n- 播放页「影片资料」右侧新增「聊剧情」。发送时结合当前影片、集数、播放时间和可用字幕，可多轮追问。切集会开启新对话，往回拖动后不会带入之后的问答。\n- 「附画面」默认关闭。开启后每次发送只附一帧视频画面，不连续上传视频或音频。打字时仍能看视频、暂停和拖动进度。\n\n首次使用请在任一入口点「设置密钥」，填入自己的 [DeepSeek API Key](https://platform.deepseek.com/api_keys)。密钥在本机加密保存，不随备份导出。主动发送才调用 DeepSeek，费用由该账号按用量结算。AI 回答可能有误或含剧透。"
 }
