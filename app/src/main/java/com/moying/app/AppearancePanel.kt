@@ -299,10 +299,20 @@ private fun AppearanceTabBody(
     onRequestReset: () -> Unit,
 ) {
     val swatch = Theme.previewSwatchFor(appearance.stylePack)
+    val momoPersona = AiPersonaStore.rememberCurrent()
+    val momoMemory = AiMemoryStore.rememberSnapshot()
     Column(
         Modifier.fillMaxWidth().verticalScroll(scrollState).padding(Theme.Space.Large),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
     ) {
+        AppearanceSection("墨墨与隐私") {
+            SettingsNavigationRow(
+                title = "${momoPersona.displayName}与隐私",
+                subtitle = "人设、本机记忆库、DeepSeek 密钥与聊天记录",
+                value = if (momoMemory.autoEnabled) "${momoMemory.items.size} 条记忆" else "记忆已暂停",
+                onClick = { onOpenSubpage(SettingsSubpage.MOMO) },
+            )
+        }
         AppearanceSection("显示模式") {
             ThemeSelector(appearance.themeMode, appearance::setThemeMode)
         }

@@ -236,7 +236,17 @@ internal fun FloatingSearchGlassButton(
     momoName: String? = null,
 ) {
     val pillShape = RoundedCornerShape(Theme.Radius.Dock)
-    val iconShadowColor = if (Theme.isDark) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.88f)
+    val labelShadowRadius = with(LocalDensity.current) { 1.8.dp.toPx() }
+    val labelShadow = Shadow(
+        color = if (Theme.isDark) Color.Black.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.72f),
+        blurRadius = labelShadowRadius,
+    )
+    val labelStyle = Theme.Type.Caption.copy(
+        fontSize = Theme.BottomTabsGlass.LabelSize,
+        lineHeight = Theme.BottomTabsGlass.LabelLineHeight,
+        fontWeight = FontWeight.Medium,
+        shadow = labelShadow,
+    )
     PageBackdropGlassSurface(
         modifier = Modifier
             .graphicsLayer {
@@ -252,6 +262,15 @@ internal fun FloatingSearchGlassButton(
             Modifier.fillMaxSize()
                 .clip(pillShape)
                 .background(Theme.NavGlass.ReadingVeil)
+                .then(
+                    if (Theme.stylePack.usesPrintNavigation) {
+                        Modifier.border(
+                            1.dp,
+                            Theme.Colors.Border.copy(alpha = if (Theme.isDark) .38f else .46f),
+                            pillShape,
+                        )
+                    } else Modifier,
+                )
                 .dampedJellyClickable(tier = JellyPressTier.FULL, shape = pillShape, onClick = onClick)
                 .semantics {
                     contentDescription = if (momoName == null) "搜索影片" else "问$momoName，打开观影助手"
@@ -259,18 +278,19 @@ internal fun FloatingSearchGlassButton(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (momoName != null) MomoOrb(Modifier.size(28.dp))
-                else AppIcon(Theme.IconPaths.Search, Modifier.size(Theme.BottomTabsGlass.IconSize), tint = Theme.Colors.Text)
-                AppText(if (momoName == null) "搜索" else momoName.takeIf { it.length <= 3 } ?: "问 AI",
-                    style = Theme.Type.Caption, color = if (momoName == null) Theme.Colors.Text else Theme.Colors.Accent,
-                    maxLines = 1)
-            }
-            // 极微弱底衬，提升亮色花底下的图标辨识度
-            if (!Theme.isDark) {
-                Box(
-                    Modifier.matchParentSize()
-                        .background(iconShadowColor.copy(alpha = 0.04f)),
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(Theme.BottomTabsGlass.ContentGap, Alignment.CenterVertically),
+            ) {
+                Box(Modifier.size(Theme.BottomTabsGlass.IconSize), contentAlignment = Alignment.Center) {
+                    if (momoName != null) MomoOrb(Modifier.size(Theme.BottomTabsGlass.IconSize))
+                    else AppIcon(Theme.IconPaths.Search, Modifier.fillMaxSize(), tint = Theme.Colors.Text)
+                }
+                AppText(
+                    if (momoName == null) "搜索" else momoName.takeIf { it.length <= 3 } ?: "问 AI",
+                    style = labelStyle,
+                    color = if (momoName == null) Theme.Colors.Text else Theme.Colors.Accent,
+                    maxLines = 1,
                 )
             }
         }

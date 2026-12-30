@@ -1,0 +1,87 @@
+# 墨映（Moying）开发交接文档 · HANDOFF
+
+> **强制协作约定（所有开发者 / AI 代理必读）**：
+> 1. **动手前先读本文件**，确认上一轮改动、已知红线与未完成事项，避免重复劳动或引入回归。
+> 2. **每次修改本仓库代码并完成验证后，必须在下方「变更交接日志」最顶部追加一条记录**，写清楚：**日期、经手工具/人、版本号与提交、具体修改了哪些文件与功能、跑了哪些测试/实机验证、以及留给下一次交接的注意事项或待办**。
+> 3. 本约定同步登记于 [AGENTS.md](AGENTS.md) 与 [GEMINI.md](GEMINI.md)。
+
+---
+
+## 不可触碰的设计与工程红线
+
+1. **严禁破坏底栏实时液态玻璃折射（P0 红线）**：
+   - `HomeScreen.kt` 的 `LazyVerticalGrid` 与 `HistoryScreen.kt` 的 `HorizontalPager` **绝不可使用外层 `Modifier.padding(bottom = ...)` 截断滚动视口**。必须保持全出血 `Modifier.fillMaxSize()`，仅通过内部 `contentPadding = PaddingValues(..., bottom = bottomPadding + ...)` 留出末排滚动安全距，这样海报与卡片才能流经悬浮底栏正下方供 `PageBackdrop` 实时折射。
+   - `BottomNavigationScrim`（`AppShellOverlays.kt`）位于 `PageBackdropHost` 内部，必须保持极轻底部手势区羽化（`alpha <= 0.22f`、高度仅覆盖系统手势栏边缘），严禁再加覆盖整个底栏高度的高不透明纯色遮罩。
+   - `Theme.NavGlass.ReadingVeil` 透明度必须保持清透（`<= 0.22f`，由 `PersonalCinemaTest.bottomDockReadingVeilStaysSheerForLiquidGlass` 单测守护），不要为了文字对比度糊厚纯色层，而应依靠轻柔文字微影与折射内棱保证 4.5:1+ 可读性。
+   - 包含 `墨映周刊`（`JOURNAL`）在内的全部 13 款主题，底栏均统一采用真正的 AGSL 实时液态玻璃折射（周刊/纸媒主题仅保留其专属圆角、细腻纸墨描边与朱红透色选中胶囊，不再退化为实心方块）。
+2. **ColorOS 17 统一展开/收回物理动效**：
+   - 全应用弹窗、搜索、设置、片源展开/收回统一遵循 `ColorOs17Motion` / `ColorOs17Dialog` 与单锚点形变协议（见 `v3.2.1` 提交 `1582a04`），切勿混回无阻尼生硬缩放或丢失 `CapsuleAnchorSlots`。
+3. **发布与签名一致性**：
+   - 详见 [AGENTS.md](AGENTS.md)，分发签名指纹必须保持 `6d4af550622f76eca753da11f804b01ddc4dde125e3370b467d81773defc0107`，切勿修改 `applicationId` 或丢失密钥库。
+
+---
+
+## 变更交接日志（按时间倒序，最新在最上）
+
+### 2026-12-31 · Antigravity · 底栏液态玻璃修复 & 墨映 3.3 验收补全（`v3.3.1` · `versionCode = 210`）
+
+**背景与排查结论**：
+复核 Codex 在 `v3.2.2`（`839ba60`）与 `v3.3.0`（`685af29`）中落地的「墨映 3.3 个人影院」全部改动，确认主体 7 大块已大部分实现，但定位到导致用户反馈 **「底栏背景遮挡导致液态玻璃效果几乎没有了」** 的 4 个叠加根因，以及若干细节缺口，本次一并修复补全。
+
+**本次修改的文件与具体改动**：
+1. **[HomeScreen.kt](app/src/main/java/com/moying/app/HomeScreen.kt)**
+   - 移除 `LazyVerticalGrid` 外层 `.padding(bottom = (bottomPadding - Theme.Space.Section).coerceAtLeast(0.dp))` 视口裁剪，恢复全出血 `Modifier.fillMaxSize()` + `contentPadding(..., bottom = bottomPadding + Theme.Space.Medium)`，让首页海报与推荐卡片流畅滚过底栏下方触发实时折射，同时末排和「换一批」滚到底后完全避开底栏与搜索按钮触控区。
+2. **[HistoryScreen.kt](app/src/main/java/com/moying/app/HistoryScreen.kt)**
+   - 移除 `HorizontalPager` 外层 `.padding(bottom = (bottomPadding - Theme.Space.Page).coerceAtLeast(0.dp))` 视口裁剪，恢复全出血滚动；将 `HISTORY`、`FAVORITES`、`OFFLINE` 三个分页 `LazyVerticalGrid` 的 `contentPadding.bottom` 还原为 `bottomPadding + Theme.Space.Medium`（历史管理态保留 `+ 76.dp` 批量条空间）。
+3. **[AppShellOverlays.kt](app/src/main/java/com/moying/app/AppShellOverlays.kt)**
+   - 将 `BottomNavigationScrim` 从覆盖整个底栏高度的高不透明纯色遮罩（`52%–90%`）收缩为仅护住系统手势条底沿的极轻羽化（`navBottom + 28.dp`，深色 `0.22f` / 浅色 `0.16f`），不再提前糊死 `PageBackdrop` 采样的海报色彩。
+4. **[Theme.kt](app/src/main/java/com/moying/app/Theme.kt)**
+   - 将 `Theme.NavGlass.ReadingVeil` 从厚重的 `0.54f`（深）/ `0.64f`（浅）调清透至 `0.12f`（深）/ `0.16f`（浅），恢复晶莹通透的 AGSL 双透镜折射与边缘色散观感。
+5. **[NavLiquidGlass.kt](app/src/main/java/com/moying/app/NavLiquidGlass.kt)**
+   - 取消 `usesPrintNavigation`（墨映周刊 / 胶片档案 / 票根）对 AGSL 实时液态玻璃的短路禁用，全部 13 款主题底栏均启用真实实时折射；纸媒主题继续通过 `cornerRadii` 保留 `Theme.Radius.Dock` 精致圆角、细腻纸墨外框与朱红透色选中胶囊。
+6. **[Components.kt](app/src/main/java/com/moying/app/Components.kt) & [BottomGlassDock.kt](app/src/main/java/com/moying/app/BottomGlassDock.kt)**
+   - 统一底栏「首页 · 片库 · 墨墨 · 搜索」四个入口的图标尺寸（统一为 `Theme.BottomTabsGlass.IconSize`）、垂直间距与文字字号/基线，修复墨墨光球 `28dp` 导致标签基线偏低的问题；恢复克制的可读文字微影（深色 `0.36f` / 浅色 `0.72f`）；滚动收束 `dockScale` 从 `0.95f` 调整为更柔和稳定的 `0.98f`。
+7. **[LibraryHeader.kt](app/src/main/java/com/moying/app/LibraryHeader.kt)**
+   - 片库顶部搜索入口明确统一标注为「搜索片库」，与底部全局「搜索」清晰区分。
+8. **[AppearancePanel.kt](app/src/main/java/com/moying/app/AppearancePanel.kt)**
+   - 在「外观」设置页列表顶部增加独立的「墨墨与隐私」入口卡片（显示搭子称呼与本机记忆条数），与顶部快捷入口和设置搜索相互呼应。
+9. **[PersonalCinemaTest.kt](app/src/test/java/com/moying/app/PersonalCinemaTest.kt)**
+   - 新增 `bottomDockReadingVeilStaysSheerForLiquidGlass` 单测，防止后续改动再次给底栏液态玻璃叠厚遮罩。
+10. **[HANDOFF.md](HANDOFF.md) · [AGENTS.md](AGENTS.md) · [GEMINI.md](GEMINI.md)**
+    - 新建持久交接文档并写入强制交接规范。
+
+**验证记录**：
+- `:app:testDebugUnitTest`：**326/326 全部通过**（含新增 `PersonalCinemaTest.bottomDockReadingVeilStaysSheerForLiquidGlass`）。
+- `:app:compileDebugAndroidTestKotlin`：编译通过。
+- `:app:assembleRelease`：正式签名包构建通过（SHA-256 `b61e803b37a61d334e5f5593df99aac5ee4c668912f94d2202c2d21ff50c0f7c`），已覆盖安装至一加真机 `74a39eb6` 并实机截屏前后对比确认：
+  - 首页与片库底部滚动海报完整流经悬浮底栏正下方，实时 AGSL 双透镜折射与边缘光学色散清晰可见，不再出现平截死底；
+  - 底栏「首页 · 片库 · 墨墨 · 搜索」四项图标高度与文字基线像素级齐平；
+  - 片库顶部搜索明确显示「搜索片库」。
+
+**后续交接待办**：
+- 若后续需要进一步增强首页顶部极简感，可在不破坏 `HomeGlassActions` ColorOS 17 展开锚点的前提下微调顶栏片源胶囊宽度与字重。
+- 如调整任何页面的 `LazyVerticalGrid` / `HorizontalPager` 底部间距，务必遵守上方红线，只调 `contentPadding.bottom`，绝不加外层 `Modifier.padding(bottom = ...)`。
+
+---
+
+### 2026-12-31 · Codex · 墨映 3.3 个人影院（`v3.3.0` · `685af29` / `08d3bfa`）
+
+**已落地功能（由 Antigravity 逐文件复核）**：
+- **首页**：接着看卡片新增背景海报渐变并把 `1/5` 替换为圆点指示 `ResumePageDots`（`CinemaHome.kt` / `HomeScreen.kt`）；周刊轮播高度略微收紧；「墨墨今天想给你看」从文字列表升级为三张带海报卡片 `CinemaShelf`（点海报进影片、点片名看理由，`AiDailyPicks.kt` / `CinemaShelf.kt`）。
+- **底栏**：整合为「首页 · 片库 · 墨墨 · 搜索」四入口并补齐文字标签与滚动微收束（`BottomGlassDock.kt` / `Components.kt`）；但外层 `padding(bottom = ...)` 裁剪造成了底栏液态玻璃失效（已在上方 `2026-12-31 Antigravity` 轮次修复）。
+- **播放器**：画面顶部胶囊精简为仅显示清晰度（点按展开「更多」查内核、解码、缓冲、网速与下集预载，`PlayerStageOverlays.kt` / `PlayerScreen.kt` / `PlayerOverlayPanels.kt`）；控制区重构为三排且触控区统一 ≥48dp，音轨/弹幕设置/投屏等收入「更多」（`PlayerControls.kt`）；选集前置到「剧情与演职员」上方（`PlayerDetailSection.kt`）。
+- **墨墨**：新增独立观影助手主页 `CinemaLobby.kt`（时段问候、三张可播放海报、5 大场景入口、底部输入框常驻）；顶部清空/记忆/人设/密钥收进 `MomoPreferences.kt`；`MomoOrb` 扩展为 6 态动效（待机/思考/搜索/回复扩散/陪看/减少动效，`MomoMotion.kt` / `AiChatPane.kt`）。
+- **片库**：新增年度统计与横向票根/日记/年度报告入口 `CinemaLibrary.kt`；支持历史紧凑列表与海报墙切换（`HistoryScreen.kt`）；收藏夹升级为多海报叠放封面 `CollectionCover`（`CinemaShelf.kt`）；已看完记录隐藏进度条并高亮完成态（`ScrollGlassContainer.kt`）。
+- **设置与搜索**：新增设置关键词搜索 `CinemaSettingsSearch.kt`、独立「墨墨与隐私」子页、高级设置分组默认折叠（`AppearancePanel.kt` / `AppearanceControls.kt`）；搜索页历史记录默认最多 2 行并支持展开/收起，扩大输入区并把历史芯片触控高度提升至 48dp（`SearchPanel.kt`）。
+
+---
+
+### 2026-12-30 · Codex · 墨墨入驻底栏与安全快捷操作（`v3.2.2` · `839ba60` / `ad18344`）
+
+- 将墨墨入口接入底栏与侧轨，新增本地快捷操作 `MomoShortcuts.kt` 与动态光球基础实现 `MomoMotion.kt`，强化记忆库开关、自动推荐开关与跨源播放安全边界（含 `AiMomoAgentTest.kt`）。
+
+---
+
+### 2026-12-30 · Antigravity · ColorOS 17 展开收回物理动效统一（`v3.2.1` · `1582a04` / `6c33ae0`）
+
+- 修复片库设置收回锚点错位与搜索按钮收回末帧变方问题，全应用弹窗与悬浮面板展开收回统一至 `ColorOs17Motion` / `ColorOs17Dialog` 零过冲物理弹簧，317/317 JVM 单测 + 一加实机 8x–10x 慢放逐帧验收通过。

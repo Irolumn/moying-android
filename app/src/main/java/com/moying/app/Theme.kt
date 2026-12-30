@@ -442,8 +442,8 @@ object Theme {
         val Tint get() = if (isOriginal) {
             if (isDark) Color(0xFF121212) else Color(0xFFFAFAFA)
         } else palette.surface
-        // 亮海报不应透过按钮的中心文字；外圈保留原折射与用户的玻璃参数。
-        val ReadingVeil get() = Tint.copy(alpha = if (isDark) .54f else .64f)
+        // 轻薄光学读感润色：完整保留真实液态玻璃折射与边缘色散，不再糊死后方流动海报。
+        val ReadingVeil get() = Tint.copy(alpha = if (isDark) .12f else .16f)
         val InactiveText get() = if (isOriginal) {
             if (isDark) Color(0xFFD3DDEC) else Color(0xFF4C5B70)
         } else palette.secondary

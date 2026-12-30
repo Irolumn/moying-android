@@ -109,8 +109,8 @@ fun NavLiquidGlass(
     val light = LocalGlassLight.current
     val lowPowerNav = LocalGlassPerformanceMode.current
     val printed = usePageBackdrop && (Theme.stylePack.usesPrintNavigation)
-    val backdrop = if (glassEnabled && !printed && usePageBackdrop) LocalPageBackdrop.current else null
-    val ambient = if (glassEnabled && !printed) LocalAmbientBackdrop.current else null
+    val backdrop = if (glassEnabled && usePageBackdrop) LocalPageBackdrop.current else null
+    val ambient = if (glassEnabled) LocalAmbientBackdrop.current else null
     val feedback = LocalInteractionHaptics.current
     val density = LocalDensity.current
     val windowFocused = LocalWindowInfo.current.isWindowFocused
@@ -327,6 +327,7 @@ fun NavLiquidGlass(
         val stroke = Theme.NavGlass.CapsuleStroke.toPx()
         val outerStroke = Theme.NavGlass.OuterStroke.toPx()
         val radius = if (printed) Theme.Radius.Dock.toPx() else size.height / 2f
+        val radii = if (printed) floatArrayOf(radius, radius, radius, radius) else null
         val outline = androidx.compose.ui.graphics.Outline.Rounded(
             androidx.compose.ui.geometry.RoundRect(Rect(Offset.Zero, size), CornerRadius(radius)))
         val outerRim = Brush.verticalGradient(listOf(Theme.NavGlass.TopRim, Theme.NavGlass.QuietRim, Theme.NavGlass.BottomRim))
@@ -336,14 +337,8 @@ fun NavLiquidGlass(
         onDrawBehind {
             val progress = lift.value.coerceIn(0f, 1f)
             val capsule = lensBounds(size)
-            if (printed) {
-                drawRoundRect(Theme.Colors.Surface, cornerRadius = CornerRadius(radius))
-                drawRoundRect(Theme.Colors.Border, cornerRadius = CornerRadius(radius), style = Stroke(2.dp.toPx()))
-                drawRoundRect(Theme.Colors.Accent, capsule.topLeft, capsule.size,
-                    CornerRadius((radius - 3.dp.toPx()).coerceAtLeast(0f)))
-                return@onDrawBehind
-            }
             val lensHeight = capsule.height
+            val capsuleCorner = if (printed) (radius - 3.dp.toPx()).coerceAtLeast(4.dp.toPx()) else lensHeight / 2f
             val contact = touchInteraction.touch ?: capsule.center
             val placed = coordinates?.takeIf { it.isAttached }
             // Keep the same backdrop through a drag so the glass does not change tint.
@@ -370,9 +365,13 @@ fun NavLiquidGlass(
                 // The moving lens is part of the shell's coordinate mapping, so
                 // both read the page through a single blur and shader pass.
                 val sampleCapsule = Rect(capsule.topLeft * sampleRatio, capsule.bottomRight * sampleRatio)
+                val sampleRadii = radii?.let { arr ->
+                    if (sampleRatio == 1f) arr else FloatArray(4) { arr[it] * sampleRatio }
+                }
                 val navLight = if (!lowPowerNav && tuning.highlight > 0f) quantizeGlassLight(light.value)
                     else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY)
                 effect.update(size * sampleRatio, padding * sampleRatio, sampleCapsule, contact * sampleRatio, progress,
+                    cornerRadii = sampleRadii,
                     surfaceTint = Theme.NavGlass.Tint, releaseProgress = touchInteraction.releaseProgress,
                     tuning = tuning,
                     lightDirection = navLight)
@@ -402,8 +401,28 @@ fun NavLiquidGlass(
                 drawRoundRect(Theme.NavGlass.ReadingVeil, cornerRadius = CornerRadius(radius))
             }
             val fillFade = if (effect == null) .25f else 1f
-            drawRoundRect(Theme.Colors.Text.copy(alpha = Theme.NavGlass.CapsuleTintAlpha * (1f - progress * fillFade)),
-                capsule.topLeft, capsule.size, CornerRadius(lensHeight / 2f))
+            if (printed) {
+                // 纸媒/周刊主题：在真实液态玻璃折射基础上保留标志性朱红透色选中框与微细纸墨边界。
+                drawRoundRect(
+                    Theme.Colors.Accent.copy(alpha = (if (Theme.isDark) .24f else .15f) * (1f - progress * 0.45f)),
+                    capsule.topLeft, capsule.size, CornerRadius(capsuleCorner),
+                )
+                drawRoundRect(
+                    Theme.Colors.Accent.copy(alpha = if (Theme.isDark) .48f else .38f),
+                    capsule.topLeft, capsule.size, CornerRadius(capsuleCorner),
+                    style = Stroke(1.dp.toPx()),
+                )
+                drawRoundRect(
+                    Theme.Colors.Border.copy(alpha = if (Theme.isDark) .38f else .46f),
+                    Offset(outerStroke / 2f, outerStroke / 2f),
+                    Size(size.width - outerStroke, size.height - outerStroke),
+                    CornerRadius(radius),
+                    style = Stroke(1.dp.toPx()),
+                )
+            } else {
+                drawRoundRect(Theme.Colors.Text.copy(alpha = Theme.NavGlass.CapsuleTintAlpha * (1f - progress * fillFade)),
+                    capsule.topLeft, capsule.size, CornerRadius(capsuleCorner))
+            }
             if (glassEnabled && features.spreadingLight && !reducedMotion) {
                 spot.draw(this, outline, touchInteraction.pressProgress, contact, Theme.isDark,
                     touchInteraction.releaseProgress, tuning.highlight * 1.5f)
@@ -411,7 +430,7 @@ fun NavLiquidGlass(
             // 不因切页首帧临时补亮边，继续保留 1.7.3 的闪白修复。
             if (effect == null && (!glassEnabled || inputLayer != null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)) {
                 drawRoundRect(Theme.NavGlass.CapsuleRim, capsule.topLeft, capsule.size,
-                    CornerRadius(lensHeight / 2f), style = Stroke(stroke))
+                    CornerRadius(capsuleCorner), style = Stroke(stroke))
                 drawRoundRect(outerRim, Offset(outerStroke / 2f, outerStroke / 2f),
                     Size(size.width - outerStroke, size.height - outerStroke), CornerRadius(radius),
                     alpha = if (glassEnabled) (tuning.highlight * 2f).coerceAtMost(1f) else 1f,
@@ -420,7 +439,7 @@ fun NavLiquidGlass(
         }
       })
       Box(Modifier.fillMaxSize().zIndex(Theme.NavGlass.ForegroundZ).dockContentLens(
-          enabled = !printed && glassEnabled && features.textLens && !reducedMotion,
+          enabled = glassEnabled && features.textLens && !reducedMotion,
           amount = { lift.value * (tuningState.value.refraction / GlassTuning.Default.refraction) },
           bounds = { lensBounds(it) },
       )) {

@@ -41,4 +41,11 @@ class PersonalCinemaTest {
         assertTrue(matchCinemaSettings("镜像", false).isEmpty())
         assertTrue(matchCinemaSettings("镜像", true).isNotEmpty())
     }
+
+    @Test fun bottomDockReadingVeilStaysSheerForLiquidGlass() {
+        Theme.applyAppearance(dark = false, stylePack = AppStylePack.JOURNAL)
+        assertTrue("Light ReadingVeil must stay sheer (<= 0.22f)", Theme.NavGlass.ReadingVeil.alpha <= 0.22f)
+        Theme.applyAppearance(dark = true, stylePack = AppStylePack.ORIGINAL)
+        assertTrue("Dark ReadingVeil must stay sheer (<= 0.22f)", Theme.NavGlass.ReadingVeil.alpha <= 0.22f)
+    }
 }

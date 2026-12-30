@@ -391,13 +391,12 @@ fun BottomNavigation(
     }
     val selectedIndex = destinations.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     val navPillShape = RoundedCornerShape(Theme.Radius.Dock)
-    val selectedInk = if (Theme.stylePack.usesPrintNavigation)
-        Theme.Colors.OnAccent else Theme.Colors.Accent
+    val selectedInk = Theme.Colors.Accent
     val isDarkNav = Theme.isDark
     val lowPowerNav = LocalGlassPerformanceMode.current
     val quietDock = LocalReducedMotion.current
     val dockScale by animateFloatAsState(
-        if (!quietDock && pageScrollState?.isScrollInProgress == true) .95f else 1f,
+        if (!quietDock && pageScrollState?.isScrollInProgress == true) .98f else 1f,
         animationSpec = tween(if (quietDock) 0 else 180), label = "导航收束",
     )
     val dockHorizontalPadding = when {
@@ -436,13 +435,18 @@ fun BottomNavigation(
             glassEnabled = glassEnabled,
         ) { selectionPosition ->
             Row(Modifier.fillMaxSize().padding(Theme.NavGlass.CapsuleInset)) {
+                val labelShadowRadius = with(LocalDensity.current) { 1.8.dp.toPx() }
+                val labelShadow = androidx.compose.ui.graphics.Shadow(
+                    color = if (isDarkNav) Color.Black.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.72f),
+                    blurRadius = labelShadowRadius,
+                )
                 destinations.forEachIndexed { index, (label, path) ->
-                    // 连续滑动位置仅在 graphicsLayer 绘制阶段读取，120Hz 拖动胶囊时零标签重组；柔光描影保障浅/深壁纸与深色海报下均清晰可读。
+                    // 连续滑动位置仅在 graphicsLayer 绘制阶段读取，120Hz 拖动胶囊时零标签重组；克制柔光描影兼顾高透折射与 4.5:1 可读性。
                     val labelStyle = Theme.Type.Caption.copy(
                         fontSize = Theme.BottomTabsGlass.LabelSize,
                         lineHeight = Theme.BottomTabsGlass.LabelLineHeight,
                         fontWeight = FontWeight.Medium,
-                                shadow = null,
+                        shadow = labelShadow,
                     )
                     Column(
                         Modifier.weight(Theme.Size.Weight).fillMaxHeight().clip(RoundedCornerShape(Theme.Radius.Dock))

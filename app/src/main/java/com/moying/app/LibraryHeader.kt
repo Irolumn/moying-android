@@ -65,7 +65,7 @@ internal fun LibraryHeader(
                 }
                 if (hasEntries && !editing && section != LibrarySection.OFFLINE) {
                     LibraryHeaderButton {
-                        val label = "搜索${section.label}"
+                        val label = "搜索片库"
                         if (includeSearchLabel) {
                             Row(
                                 Modifier.heightIn(min = Theme.Size.Touch)
@@ -76,7 +76,7 @@ internal fun LibraryHeader(
                                 horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
                             ) {
                                 AppIcon(Theme.IconPaths.Search, Modifier.size(17.dp))
-                                AppText(if (section == LibrarySection.HISTORY) "搜历史" else "搜收藏", style = Theme.Type.Caption)
+                                AppText("搜索片库", style = Theme.Type.Caption)
                             }
                         } else {
                             IconAction(label, Theme.IconPaths.Search, { onQueryChange("") }, jelly = false)

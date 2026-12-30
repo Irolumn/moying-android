@@ -317,11 +317,10 @@ internal fun HomeScreen(
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         state = state.gridState,
-            modifier = Modifier.fillMaxSize()
-                .padding(bottom = (bottomPadding - Theme.Space.Section).coerceAtLeast(0.dp))
-                .nestedScroll(gridSpringChain.connection)
-                .graphicsLayer { translationY = pullIndicatorOffset * .35f },
-            contentPadding = PaddingValues(start = horizontalPadding, end = horizontalPadding, bottom = Theme.Space.Medium),
+        modifier = Modifier.fillMaxSize()
+            .nestedScroll(gridSpringChain.connection)
+            .graphicsLayer { translationY = pullIndicatorOffset * .35f },
+        contentPadding = PaddingValues(start = horizontalPadding, end = horizontalPadding, bottom = bottomPadding + Theme.Space.Medium),
         horizontalArrangement = Arrangement.spacedBy(gridGap),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Page),
     ) {
