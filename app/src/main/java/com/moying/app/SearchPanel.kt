@@ -1,5 +1,7 @@
 package com.moying.app
 
+import androidx.activity.compose.BackHandler
+
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -95,6 +97,8 @@ internal fun SearchPanelContent(
     val tvBoxRepo = repository as? TvBoxMovieRepository
     val canSearchAll = onSearchOtherSources != null
     val history = repository?.history?.toList().orEmpty()
+    var asking by remember(state) { mutableStateOf(false) }
+    val ai = rememberAiConversation("search")
     val favorites = tvBoxRepo?.favorites.orEmpty()
     val movies = state.movies.toList()
     val loaded = remember(state.sourceId) { movies }
@@ -181,14 +185,44 @@ internal fun SearchPanelContent(
             }
         }
     }
-    LaunchedEffect(ready) {
-        if (ready) {
+    LaunchedEffect(ready, asking) {
+        if (ready && !asking) {
             // 仅在面板首次展开聚焦时置于末尾，编辑过程中绝不劫持光标位置。
             field = field.copy(selection = TextRange(field.text.length))
             focus.requestFocus()
             withFrameNanos { }
             keyboard?.show()
         }
+    }
+
+    if (asking) {
+        val films = remember(history, repository) { recentAiFilms(history) { repository?.getMovie(it) } }
+        BackHandler { asking = false }
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().height(Theme.Size.Touch)
+                .padding(end = Theme.Size.Touch + Theme.Space.Small)
+                .background(Theme.Colors.Surface.copy(alpha = .82f), RoundedCornerShape(Theme.Radius.Pill))
+                .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                AppIcon(AiSpark, Modifier.size(19.dp), tint = Theme.Colors.Accent)
+                AppText("问 AI", Modifier.weight(1f).padding(start = 8.dp), style = Theme.Type.Label)
+                AppText("返回搜片", Modifier.hapticClickable { asking = false }.padding(10.dp),
+                    style = Theme.Type.Label, color = Theme.Colors.Accent)
+            }
+            Spacer(Modifier.height(Theme.Space.Medium))
+            AmbientGlassSurface(Modifier.fillMaxWidth().heightIn(max = 580.dp),
+                shape = RoundedCornerShape(Theme.Appearance.PanelRadius),
+                style = CatalogGlassStyle.OSHIN_PANEL, lightResponse = false) {
+                AiChatPane(ai, films, searchTitle = { title ->
+                    field = title.asSearchFieldValue()
+                    confirming = false
+                    activeTab = SearchPanelTab.CURRENT_SOURCE
+                    state.recordSearchHistory(title)
+                    state.setQuery(title)
+                    asking = false
+                })
+            }
+        }
+        return
     }
 
     if (confirmClear) {
@@ -218,7 +252,7 @@ internal fun SearchPanelContent(
         ) {
             AppIcon(Theme.IconPaths.Search, tint = Theme.Colors.Secondary)
             Box(Modifier.weight(Theme.Size.Weight)) {
-                if (field.text.isEmpty()) AppText("搜片名、首字母、演员", color = Theme.Colors.Secondary, maxLines = 1)
+                if (field.text.isEmpty()) AppText("搜片名、演员", color = Theme.Colors.Secondary, maxLines = 1)
                 BasicTextField(
                     value = field,
                     onValueChange = { edited ->
@@ -250,6 +284,12 @@ internal fun SearchPanelContent(
                         .semantics { contentDescription = "搜索片名、导演或演员" },
                 )
             }
+            AppText("问 AI", Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+                .background(Theme.Colors.Accent.copy(alpha = .12f)).hapticClickable {
+                    keyboard?.hide()
+                    asking = true
+                }.padding(horizontal = 10.dp, vertical = 9.dp), style = Theme.Type.Label,
+                color = Theme.Colors.Accent, maxLines = 1)
             if (field.text.isEmpty()) {
                 AppText("粘贴", modifier = Modifier.hapticClickable {
                     paste(clipboard.getText()?.text.orEmpty())

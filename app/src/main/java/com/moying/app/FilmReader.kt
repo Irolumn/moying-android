@@ -4,6 +4,8 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -48,6 +50,7 @@ internal class FilmReaderState(
     val web = FilmWebSession()
     val infoScroll = ScrollState(0)
     var browsing by mutableStateOf(false)
+    var chatting by mutableStateOf(false)
     var expandedControls by mutableStateOf(false)
     var reading by mutableStateOf(false)
     var showingWeb by mutableStateOf(false)
@@ -179,6 +182,7 @@ internal class FilmReaderState(
         expandedControls = false
         reading = false
         browsing = false
+        chatting = false
     }
 }
 
@@ -213,6 +217,7 @@ internal fun rememberFilmReader(movie: Movie): FilmReaderState {
 internal fun FilmCompactControls(
     position: Long, duration: Long, playing: Boolean,
     onPlayPause: () -> Unit, onSeek: (Long) -> Unit, onExpand: () -> Unit, onFullscreen: () -> Unit,
+    showExpand: Boolean = true,
 ) {
     val knownDuration = hasKnownDuration(duration)
     val safeSeek: (Long) -> Unit = { target ->
@@ -232,7 +237,7 @@ internal fun FilmCompactControls(
             color = Theme.Colors.Secondary,
             maxLines = 1,
         )
-        BrowserBarIconButton(Theme.IconPaths.Settings, "展开播放控制", onExpand)
+        if (showExpand) BrowserBarIconButton(Theme.IconPaths.Settings, "展开播放控制", onExpand)
         BrowserBarIconButton(Theme.IconPaths.Fullscreen, "全屏播放", onFullscreen)
     }
 }
@@ -256,13 +261,18 @@ private fun ReaderTab(text: String, active: Boolean, onClick: () -> Unit) {
 @Composable
 internal fun PlayerLowerPaneHost(
     state: FilmReaderState, episodeNumber: Int?, movie: Movie, active: Boolean, hasOpenOverlay: Boolean,
-    splitLayout: Boolean, bottomPadding: Dp, modifier: Modifier = Modifier, detailPage: @Composable () -> Unit,
+    splitLayout: Boolean, bottomPadding: Dp, modifier: Modifier = Modifier,
+    chatPage: @Composable () -> Unit, detailPage: @Composable () -> Unit,
 ) = key(state) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val reduced = LocalReducedMotion.current
-    val pager = rememberPagerState(initialPage = if (state.browsing) 1 else 0) { 2 }
+    val pager = rememberPagerState(initialPage = when {
+        state.chatting -> 2
+        state.browsing -> 1
+        else -> 0
+    }) { 3 }
     val store = state.store
     fun switch(index: Int) {
         scope.launch {
@@ -271,11 +281,18 @@ internal fun PlayerLowerPaneHost(
     }
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect { index ->
-            if (index == 0) state.details() else state.browsing = true
+            if (index == 1) {
+                state.chatting = false
+                state.browsing = true
+            } else {
+                state.details()
+                state.chatting = index == 2
+            }
         }
     }
-    BackHandler(enabled = active && !hasOpenOverlay && state.browsing) {
+    BackHandler(enabled = active && !hasOpenOverlay && (state.browsing || state.chatting)) {
         when {
+            state.chatting -> switch(0)
             state.panel != null -> state.closePanel()
             state.reading -> state.reading = false
             state.showingWeb -> if (!state.web.back()) state.showingWeb = false
@@ -285,11 +302,13 @@ internal fun PlayerLowerPaneHost(
     Column(modifier) {
         if (state.panel == null) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                ReaderTab("详情 · 选集", pager.currentPage == 0) { switch(0) }
-                ReaderTab("影片资料", pager.currentPage == 1) {
-                    if (pager.currentPage == 1) state.showingWeb = false else switch(1)
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                    ReaderTab(if (state.browsing) "选集" else "详情 · 选集", pager.currentPage == 0) { switch(0) }
+                    ReaderTab("影片资料", pager.currentPage == 1) {
+                        if (pager.currentPage == 1) state.showingWeb = false else switch(1)
+                    }
+                    ReaderTab("聊剧情", pager.currentPage == 2) { switch(2) }
                 }
-                Spacer(Modifier.weight(1f))
                 if (state.browsing) {
                     if (state.expandedControls && !splitLayout && !state.reading) {
                         BrowserBarIconButton(Theme.IconPaths.ChevronDown, "收起播放控制", { state.expandedControls = false })
@@ -298,7 +317,7 @@ internal fun PlayerLowerPaneHost(
                     BrowserBarIconButton(Theme.IconPaths.Search, "搜索影片资料", { state.search(episode = episodeNumber) })
                     BrowserBarIconButton(if (state.reading) Theme.IconPaths.ExitFullscreen else BookIcon,
                         if (state.reading) "返回边看边查" else "展开阅读", { state.reading = !state.reading })
-                } else {
+                } else if (!state.chatting) {
                     val resume = state.canResumeReading
                     AppText(if (resume) "接着读" else "左滑查看", Modifier.hapticClickable {
                         if (!state.showingWeb) store.history.firstOrNull()?.let { state.open(it.url, it.scrollY) }
@@ -322,6 +341,11 @@ internal fun PlayerLowerPaneHost(
         ) { page ->
             if (page == 0) {
                 state.detailState?.SaveableStateProvider(movie.id) { detailPage() } ?: detailPage()
+            } else if (page == 2) {
+                Box(Modifier.fillMaxSize().background(Theme.Colors.Background.copy(alpha = .96f))
+                    .padding(bottom = readerBottomPadding)) {
+                    if (pager.currentPage == 2) chatPage()
+                }
             } else {
                 Box(
                     Modifier.fillMaxSize()

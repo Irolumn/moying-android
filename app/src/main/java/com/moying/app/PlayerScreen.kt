@@ -1391,6 +1391,7 @@ fun PlayerScreen(
     val highlightStreamSpec = activeStreamInfo?.isPremiumSignal == true
 
     val filmReader = rememberFilmReader(displayMovie)
+    val aiChat = rememberAiConversation(playbackKey)
     // 画中画小窗模式：只保留纯视频画布，不渲染任何浮层、状态栏或详情列表。
     if (pipMode) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Theme.Colors.Black).clipToBounds()) {
@@ -1835,16 +1836,37 @@ fun PlayerScreen(
         controller.nextPreloadReady || controller.nextBufferedDuration > Playback.Start || controller.nextBufferedBytes > Playback.Start
     }
     val readingOverlay = !fullscreen && filmReader.coverPlayer
+    val chatKeyboard = !fullscreen && filmReader.chatting && WindowInsets.ime.getBottom(playerDensity) > 0
+    val publishedEpisode = if (episodes.size > 1 || displayMovie.episodeCount > 1) currentEpisode?.publishedIndex() ?: episode else null
     val details: @Composable (Modifier) -> Unit = { detailsModifier ->
         PlayerLowerPaneHost(
             state = filmReader,
-            episodeNumber = if (episodes.size > 1 || displayMovie.episodeCount > 1) currentEpisode?.publishedIndex() ?: episode else null,
+            episodeNumber = publishedEpisode,
             movie = displayMovie,
             active = active,
             hasOpenOverlay = locked || panel != null || showSpeed,
             splitLayout = splitLayout && !readingOverlay,
             bottomPadding = bottomPadding,
             modifier = detailsModifier,
+            chatPage = {
+                val title = if (movie.id.isDeviceMovieId()) "本机视频" else displayMovie.title
+                val time = AiScene(title, publishedEpisode, position, knownDuration).label
+                AiChatPane(aiChat, sceneLabel = if (publishedEpisode == null) title.take(10) + " · " + time else time,
+                    scene = {
+                        val inSync = loadedPlaybackKey == playbackKey && playbackSession.selection?.key == playbackKey
+                        val now = if (inSync) controller.getPosition() else position
+                        val subtitles = if (inSync) resolveDualSubtitleTexts(
+                            externalSubtitle, secondarySubtitle, controller.activeEmbeddedCueText, now, subtitleStyle,
+                        ).toList().filterNotNull().joinToString(" / ") else ""
+                        AiScene(title, publishedEpisode, now, knownDuration, subtitles)
+                    },
+                    capture = {
+                        if (!active || !videoFrameReady || !surfaceVisible || castDevice != null || latestPlaybackKey != playbackKey)
+                            throw AiProblem("当前画面不可用，请等视频开始或关闭「附画面」。")
+                        frameCapturer.aiFrame()
+                    },
+                )
+            },
         ) {
             PlayerDetailSection(
                 movie = displayMovie,
@@ -2488,6 +2510,7 @@ fun PlayerScreen(
         } else {
             val portraitStageModifier = when {
                 fullscreen -> Modifier.fillMaxWidth().weight(Theme.Size.FullscreenWeight)
+                chatKeyboard -> Modifier.fillMaxWidth().height(124.dp)
                 windowLayout.isLargeScreen -> Modifier.fillMaxWidth()
                     .aspectRatio(videoAspect.coerceAtLeast(Theme.Size.MinPortraitVideoAspect))
                     .heightIn(max = 380.dp)
@@ -2501,11 +2524,12 @@ fun PlayerScreen(
                         if (bottomDp > 0.dp) portraitControlsBottomDp = bottomDp
                     },
                 ) {
-                    if (filmReader.browsing && !filmReader.expandedControls) {
+                    if (filmReader.chatting || (filmReader.browsing && !filmReader.expandedControls)) {
                         FilmCompactControls(
                             position = position, duration = knownDuration, playing = controller.playbackRequested,
                             onPlayPause = { if (controller.playbackRequested) { controller.pause(); saveProgress() } else playOrRetry() },
                             onSeek = ::seekTo, onExpand = { filmReader.expandedControls = true }, onFullscreen = onFullscreen,
+                            showExpand = !filmReader.chatting,
                         )
                     } else controlsBar()
                 }

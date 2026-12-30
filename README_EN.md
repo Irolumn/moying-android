@@ -31,6 +31,8 @@
 
 ## Highlights
 
+**3.1.0 · Optional DeepSeek integration** — Ask for suggestions in Search or chat about the current episode in the player. Sending a message can include recent titles or playback progress, subtitles and an optional video frame. Bring your own API key. [Setup and privacy details (Chinese)](docs/deepseek.md)
+
 | Feature | Details |
 | --- | --- |
 | **Real-Time AGSL Liquid Glass** | On Android 13+, combines shared GPU `GraphicsLayer`, `RenderEffect`, and analytical dual-lens AGSL shaders for live optical refraction, chromatic dispersion, tilt-responsive lighting, and press deformation. Gracefully falls back on Android 8.0–12. |

@@ -43,6 +43,7 @@ class SourceDeletionInstrumentation : Instrumentation() {
 
     override fun onStart() {
         when (suiteArguments.getString("suite")) {
+            "ai" -> { runSuite { AiRegression.run(this) }; return }
             "stream-cache" -> { StreamingCacheRegression.run(this, suiteArguments); return }
             "source-requests" -> { runSuite { SourceRequestRegression.run() }; return }
             "subscription-import" -> { runSuite { subscriptionImportRegression() }; return }
