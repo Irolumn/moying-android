@@ -1,9 +1,9 @@
 {
-    "versionName":  "3.3.1",
-    "versionCode":  210,
-    "apkSize":  19531504,
-    "apkSha256":  "85946c3d4693ec9956081490edfa446d6a77865f2528e8bdb5cdc9491e6e67c0",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.3.1/moying-3.3.1.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.3.1",
-    "notes":  "### 墨映 v3.3.1 · 底栏液态玻璃修复与 3.3 细节补全\n\n- **彻底恢复底栏 AGSL 实时液态玻璃折射**：移除 `v3.3.0` 中首页与片库滚动容器外层的底部裁剪，还原全出血滚动配合内部 `contentPadding`，让滚动海报完整流经悬浮底栏与迷你播控胶囊后方并呈现真实光学折射与边缘色散。\n- **清除过重底栏遮挡层**：减轻底部手势区渐隐遮罩与 `ReadingVeil` 不透明度，同时让包括「墨映周刊」在内的全部 13 款主题底栏统一启用真实 AGSL 实时液态玻璃（周刊主题继续保留精致圆角、纸墨细边与朱红透色选中框）。\n- **底栏四项视觉齐平**：「首页 · 片库 · 墨墨 · 搜索」四个入口统一图标尺寸、垂直间距与文字基线，恢复轻柔可读文字微影。\n- **墨映 3.3 细节补全**：片库顶部搜索明确标注「搜索片库」以区分全局搜索；外观设置列表顶部新增独立「墨墨与隐私」入口；新增底栏液态玻璃透明度回归单元测试（326/326 全部通过）。\n- **建立持久交接规范**：新增根目录 `HANDOFF.md` 并在 `AGENTS.md` / `GEMINI.md` 登记强制交接记录规则。\n\n- `versionCode`: 210\n- 提交: `ae9665c2cb066fe4cbabb476c0dc54713c4bed9f`\n- APK 大小: `19531504` bytes\n- APK SHA-256: `85946c3d4693ec9956081490edfa446d6a77865f2528e8bdb5cdc9491e6e67c0`"
+    "versionName":  "3.3.2",
+    "versionCode":  211,
+    "apkSize":  19532933,
+    "apkSha256":  "7a32db469c3e9f9cb38fd1932336fc661053bc06e6b24f6e614ff28cbdd2563b",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.3.2/moying-3.3.2.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.3.2",
+    "notes":  "## 墨映 3.3.2 更新日志\n\n### 底栏液态玻璃几何精修\n- **彻底消除方圆角主题方块下的椭圆玻璃滑块**：为 AGSL 导航双透镜着色器（`NAVIGATION_GLASS_SHADER`）与前景放大透镜（`DOCK_CONTENT_SHADER`）接入动态内滑块圆角 `capsuleCornerRadius` / `cornerRadius`，让「墨映周刊 / 胶片档案 / 票根 / 首映剧场」的内层液态玻璃折射、色散与边缘高光严格贴合同心方圆角选中框，不再透出半圆椭圆气泡；同时 9 款胶囊主题保持原汁原味的半圆胶囊玻璃质感。\n- **验证**：327/327 项单元测试通过，一加真机实测零着色器报错且 1:1 放大截图确认方圆角贴合度完美。"
 }
