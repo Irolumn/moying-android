@@ -344,7 +344,7 @@ internal fun SourceCapsuleLabel(
     onClick: (() -> Unit)? = null,
 ) {
     Row(
-        modifier.height(Theme.Size.Touch).widthIn(max = 140.dp)
+        modifier.height(Theme.Size.Touch).widthIn(max = 122.dp)
             .then(if (onClick != null) Modifier.hapticClickable(onClick = onClick) else Modifier)
             .padding(horizontal = Theme.Space.Medium),
         verticalAlignment = Alignment.CenterVertically,
@@ -359,8 +359,8 @@ internal fun SourceCapsuleLabel(
         }
         AppText(
             name,
-            style = Theme.Type.Label,
-            color = Theme.Colors.Text,
+            style = Theme.Type.Caption,
+            color = Theme.Colors.Secondary,
             maxLines = 1,
             modifier = Modifier.weight(1f, fill = false),
         )

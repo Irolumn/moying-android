@@ -84,6 +84,7 @@ internal fun SearchPanelContent(
     var field by remember(state) { mutableStateOf(state.filmQuery.raw.asSearchFieldValue()) }
     var submittedCandidate by remember(state) { mutableStateOf(false) }
     var managingHistory by remember { mutableStateOf(false) }
+    var expandHistory by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     val resultsScroll = rememberScrollState()
     var activeTab by remember(state) { mutableStateOf(SearchPanelTab.CURRENT_SOURCE) }
@@ -107,6 +108,7 @@ internal fun SearchPanelContent(
     val canSearchAll = onSearchOtherSources != null
     val history = repository?.history?.toList().orEmpty()
     var asking by remember(state, startWithMomo) { mutableStateOf(startWithMomo) }
+    var enterLobby by remember(state, startWithMomo) { mutableStateOf(startWithMomo) }
     val ai = rememberAiConversation("search", persistKey = "search")
     val aiPersona = AiPersonaStore.rememberCurrent()
     val askAiLabel = if (aiPersona.displayName.length <= 3) "问${aiPersona.displayName}" else "问 AI"
@@ -250,8 +252,9 @@ internal fun SearchPanelContent(
                 .padding(end = Theme.Size.Touch + Theme.Space.Small)
                 .background(Theme.Colors.Surface.copy(alpha = .82f), RoundedCornerShape(Theme.Radius.Pill))
                 .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                MomoOrb(Modifier.size(29.dp), thinking = ai.pending != null)
-                AppText("观影搭子", Modifier.weight(1f).padding(start = 8.dp), style = Theme.Type.Label)
+                MomoOrb(Modifier.size(29.dp), thinking = ai.pending != null, searching = ai.searchingQuery != null,
+                    reply = ai.turns.lastOrNull()?.number ?: 0L)
+                AppText("个人影院", Modifier.weight(1f).padding(start = 8.dp), style = Theme.Type.Label)
                 AppText(if (startWithMomo) "去搜片" else "返回搜片", Modifier.hapticClickable { asking = false }.padding(10.dp),
                     style = Theme.Type.Label, color = Theme.Colors.Accent)
             }
@@ -261,7 +264,7 @@ internal fun SearchPanelContent(
                 style = CatalogGlassStyle.OSHIN_PANEL, lightResponse = false) {
                 AiChatPane(
                     ai, films, watchSignals = watchSignals, annualRepository = repository,
-                    catalog = movies,
+                    catalog = movies, startAtHome = enterLobby && ai.draft.isBlank(),
                     openAnnualMovie = onOpenAnnualMovie,
                     appToolHost = appToolHost,
                     onPlayMovieCard = { card ->
@@ -322,9 +325,9 @@ internal fun SearchPanelContent(
                 .background(Theme.Colors.Surface.copy(alpha = .82f), RoundedCornerShape(Theme.Radius.Pill))
                 .padding(start = Theme.Space.Large, end = Theme.Space.Small),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
         ) {
-            AppIcon(Theme.IconPaths.Search, tint = Theme.Colors.Secondary)
+            AppIcon(Theme.IconPaths.Search, Modifier.size(18.dp), tint = Theme.Colors.Secondary)
             Box(Modifier.weight(Theme.Size.Weight)) {
                 if (field.text.isEmpty()) AppText("搜片名、演员", color = Theme.Colors.Secondary, maxLines = 1)
                 BasicTextField(
@@ -358,12 +361,20 @@ internal fun SearchPanelContent(
                         .semantics { contentDescription = "搜索片名、导演或演员" },
                 )
             }
-            AppText(askAiLabel, Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
-                .background(Theme.Colors.Accent.copy(alpha = .12f)).hapticClickable {
+            Box(Modifier.height(48.dp).widthIn(min = 48.dp)
+                .hapticClickable {
                     keyboard?.hide()
-                    asking = true
-                }.padding(horizontal = 10.dp, vertical = 9.dp), style = Theme.Type.Label,
-                color = Theme.Colors.Accent, maxLines = 1)
+                    if (ai.draft.isBlank() && field.text.isNotBlank() && !confirming && !looksLikeShare(field.text)) {
+                        ai.draft = field.text.trim().take(600)
+                    }
+                    enterLobby = false
+                        asking = true
+                }.semantics { contentDescription = askAiLabel; role = Role.Button },
+                contentAlignment = Alignment.Center) {
+                if (field.text.isBlank()) AppText(askAiLabel, style = Theme.Type.Caption,
+                    color = Theme.Colors.Accent, maxLines = 1)
+                else MomoOrb(Modifier.size(24.dp), animate = false)
+            }
             if (field.text.isEmpty()) {
                 AppText("粘贴", modifier = Modifier.hapticClickable {
                     paste(clipboard.getText()?.text.orEmpty())
@@ -424,6 +435,12 @@ internal fun SearchPanelContent(
                                 horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                            if (!managingHistory && state.searchHistory.size > 2) {
+                                AppText(if (expandHistory) "收起" else "展开", Modifier
+                                    .hapticClickable { expandHistory = !expandHistory }
+                                    .padding(horizontal = 10.dp, vertical = 16.dp),
+                                    style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                            }
                                 if (managingHistory) {
                                     Box(
                                         Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(Theme.Radius.Pill))
@@ -456,14 +473,15 @@ internal fun SearchPanelContent(
                         }
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
+                            maxLines = if (managingHistory || expandHistory) Int.MAX_VALUE else 2,
                             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                             verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                         ) {
-                            state.searchHistory.take(10).forEach { term ->
+                            state.searchHistory.forEach { term ->
                                 val chipShape = RoundedCornerShape(Theme.Radius.Pill)
                                 val chipInteraction = remember { MutableInteractionSource() }
                                 Row(
-                                    Modifier.heightIn(min = 38.dp).widthIn(max = 188.dp)
+                                    Modifier.heightIn(min = 48.dp).widthIn(max = 188.dp)
                                         .clip(chipShape)
                                         .background(
                                             if (managingHistory) Theme.Colors.Danger.copy(alpha = if (Theme.isDark) 0.14f else 0.10f)

@@ -40,7 +40,14 @@ internal data class AiDropOffCandidate(
     val durationMillis: Long,
 )
 
-/** Pure-Kotlin selection, time-of-day rationale, AI reason JSON parser, and drop-off heuristic. */
+// A shelf groups audio editions without changing the IDs used for playback or library storage.
+internal fun Movie.cinemaPickKey(): String {
+    val (name, date) = recommendationTitleKey()
+    val evidence = date.ifEmpty { poster }.ifEmpty { return workKey() }
+    return "${name.withoutAudioSuffix()}\u0000$evidence"
+}
+
+/** Selection, time-of-day rationale, AI reason JSON parser, and drop-off heuristic. */
 internal object AiDailyPicksLogic {
     fun selectThreeCandidates(
         catalog: List<Movie>,
@@ -51,6 +58,7 @@ internal object AiDailyPicksLogic {
         memories: List<AiMemoryItem>,
         hourOfDay: Int = LocalTime.now().hour,
         refreshOffset: Int = 0,
+        poolSize: (Int) -> Unit = {},
     ): List<Movie> {
         val lateNight = hourOfDay >= 22 || hourOfDay < 5
         val preferredGenres = mutableMapOf<String, Int>()
@@ -58,11 +66,16 @@ internal object AiDailyPicksLogic {
             metadataValues(m.genres).forEach { g -> preferredGenres[g] = (preferredGenres[g] ?: 0) + 4 }
         }
         val memoryText = memories.joinToString(" ") { it.content }
+        val seen = watchedTitleKeys.mapTo(hashSetOf()) { (name, year) -> name.withoutAudioSuffix() to year }
         val pool = catalog.asSequence()
             .filterNot { it.id.isDeviceMovieId() || "直播" in it.status }
-            .filterNot { it.id in watchedIds || it.recommendationTitleKey() in watchedTitleKeys }
+            .filterNot { movie ->
+                movie.id in watchedIds || movie.recommendationTitleKey().let { (name, year) ->
+                    (name.withoutAudioSuffix() to year) in seen
+                }
+            }
             .filterNot { feedback.isDismissed(it) }
-            .distinctBy { it.workKey() }
+            .distinctBy { it.cinemaPickKey() }
             .map { m ->
                 val genres = metadataValues(m.genres)
                 val genreHit = genres.maxOfOrNull { preferredGenres[it] ?: 0 } ?: 0
@@ -80,6 +93,7 @@ internal object AiDailyPicksLogic {
             .sortedByDescending { it.second }
             .map { it.first }
             .toList()
+        poolSize(pool.size)
         if (pool.size <= 3) return pool
         val start = ((refreshOffset.coerceAtLeast(0)) * 3) % pool.size
         return List(3) { idx -> pool[(start + idx) % pool.size] }.distinctBy { it.workKey() }
@@ -325,70 +339,38 @@ internal fun MomoDailyReasonSetting(allowRecall: Boolean) {
 internal fun MomoDailyPicksSection(
     aiName: String,
     picks: List<AiDailyPick>,
+    movies: List<Movie>,
     onOpenMovieId: (String) -> Unit,
     onRefresh: () -> Unit,
     onDismissPick: ((String) -> Unit)? = null,
 ) {
     if (picks.isEmpty()) return
     val accent = Theme.Colors.Accent
-    val containerShape = RoundedCornerShape(20.dp)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(containerShape)
-            .background(Theme.Colors.Surface.copy(alpha = 0.88f))
-            .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.09f), accent.copy(alpha = 0.01f))))
-            .border(Theme.Space.Hairline, accent.copy(alpha = 0.22f), containerShape)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    val containerShape = RoundedCornerShape(Theme.Radius.Card)
+    Column(Modifier.fillMaxWidth().clip(containerShape)
+        .background(Theme.Colors.Surface)
+        .background(Brush.verticalGradient(listOf(accent.copy(alpha = .085f), accent.copy(alpha = .01f))))
+        .padding(horizontal = 12.dp).padding(bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             MomoOrb(Modifier.size(24.dp), animate = false)
-            AppText("${aiName}今天想给你看", style = Theme.Type.Section, modifier = Modifier.weight(1f), maxLines = 1)
+            AppText("${aiName}今天想给你看", style = Theme.Type.Label, modifier = Modifier.weight(1f), maxLines = 1)
             AppText(
-                "换三部",
-                Modifier.hapticClickable(onClick = onRefresh).padding(horizontal = 6.dp, vertical = 4.dp),
+                "换一批",
+                Modifier.hapticClickable(onClick = onRefresh).padding(horizontal = 8.dp, vertical = 16.dp),
                 style = Theme.Type.Caption,
                 color = accent,
             )
         }
-        picks.forEach { pick ->
-            val itemShape = RoundedCornerShape(14.dp)
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(itemShape)
-                    .background(Theme.Glass.FieldFill)
-                    .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.4f), itemShape)
-                    .hapticClickable { onOpenMovieId(pick.movieId) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    AppText("《${pick.title}》", style = Theme.Type.Label, modifier = Modifier.weight(1f), maxLines = 1)
-                    if (pick.meta.isNotBlank()) {
-                        AppText(pick.meta, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1)
-                    }
-                    if (onDismissPick != null) {
-                        AppText(
-                            "×",
-                            Modifier.hapticClickable { onDismissPick(pick.movieId) }.padding(horizontal = 4.dp),
-                            style = Theme.Type.Micro,
-                            color = Theme.Colors.Muted,
-                        )
-                    }
-                }
-                AppText(pick.reason, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 3)
-            }
-        }
+        CinemaShelf(
+            movies = picks.mapNotNull { pick -> movies.firstOrNull { it.id == pick.movieId } },
+            open = { onOpenMovieId(it.id) }, reasons = picks.associate { it.movieId to it.reason },
+            dismiss = onDismissPick,
+        )
     }
 }
 

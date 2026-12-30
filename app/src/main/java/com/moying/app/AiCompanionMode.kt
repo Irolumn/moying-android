@@ -250,7 +250,7 @@ internal fun AiCompanionBubble(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                AppIcon(AiSpark, Modifier.size(13.dp), tint = Theme.Colors.Accent)
+                MomoOrb(Modifier.size(18.dp), companion = true)
                 AppText(
                     "$aiName · ${current.trigger.label}",
                     style = Theme.Type.Micro,

@@ -259,17 +259,13 @@ internal fun FloatingSearchGlassButton(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            if (momoName != null) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    MomoOrb(Modifier.size(31.dp))
-                    AppText(momoName.takeIf { it.length <= 3 } ?: "问 AI",
-                        style = Theme.Type.Micro, color = Theme.Colors.Accent, maxLines = 1)
-                }
-            } else AppIcon(
-                Theme.IconPaths.Search,
-                Modifier.size(22.dp),
-                tint = Theme.Colors.Text,
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (momoName != null) MomoOrb(Modifier.size(28.dp))
+                else AppIcon(Theme.IconPaths.Search, Modifier.size(Theme.BottomTabsGlass.IconSize), tint = Theme.Colors.Text)
+                AppText(if (momoName == null) "搜索" else momoName.takeIf { it.length <= 3 } ?: "问 AI",
+                    style = Theme.Type.Caption, color = if (momoName == null) Theme.Colors.Text else Theme.Colors.Accent,
+                    maxLines = 1)
+            }
             // 极微弱底衬，提升亮色花底下的图标辨识度
             if (!Theme.isDark) {
                 Box(

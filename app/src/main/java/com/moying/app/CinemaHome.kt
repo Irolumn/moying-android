@@ -287,10 +287,10 @@ internal fun CinemaSpotlight(
         else -> Color.White
     }
     val height = when {
-        signature -> (if (wide) 244.dp else if (pack == AppStylePack.DARKROOM) 264.dp else 306.dp) +
+        signature -> (if (wide) 244.dp else if (pack == AppStylePack.DARKROOM) 248.dp else 268.dp) +
             (90 * (fontScale - 1).coerceIn(0f, 1f)).dp
         wide -> 244.dp
-        else -> maxOf(208.dp, (104 + 72 * fontScale).dp)
+        else -> maxOf(196.dp, (104 + 72 * fontScale).dp)
     }
     val rimBrush = Brush.verticalGradient(
         listOf(
@@ -563,8 +563,10 @@ internal fun CompactResume(
     modifier: Modifier = Modifier,
     open: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(20.dp)
-    val thumbShape = RoundedCornerShape(11.dp)
+    val shape = RoundedCornerShape(Theme.Radius.Card)
+    val thumbShape = RoundedCornerShape(Theme.Radius.Poster)
+    val artwork = movie.backdrop.ifBlank { movie.poster }
+    val tint = cinemaTint(movie.poster.ifBlank { artwork })
     val playShape = RoundedCornerShape(Theme.Radius.Pill)
     val display = resolveHistoryDisplayState(record, movie.episodeCount)
     val subtitle = resumeLabel ?: resolveResumeSubtitle(
@@ -598,14 +600,21 @@ internal fun CompactResume(
                 },
             ),
     ) {
+        Box(Modifier.fillMaxWidth().clip(shape)) {
+        val paper = Theme.Colors.Surface
+        Box(Modifier.matchParentSize().background(lerp(paper, tint, .13f))) {
+            AssetImage(artwork, "", Modifier.fillMaxSize().graphicsLayer { alpha = .24f }.clearAndSetSemantics { })
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(
+                paper.copy(alpha = .98f), paper.copy(alpha = .9f), paper.copy(alpha = .28f)))))
+        }
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 Modifier.size(44.dp, 58.dp)
-                    .heroPosterAnchor(heroState, movie.id, slot = "compact-resume", artwork = movie.poster.ifBlank { movie.backdrop }, cornerRadius = 11.dp)
+                    .heroPosterAnchor(heroState, movie.id, slot = "compact-resume", artwork = movie.poster.ifBlank { movie.backdrop }, cornerRadius = Theme.Radius.Poster)
                     .clip(thumbShape)
                     .background(Theme.Colors.PosterFallback)
                     .border(Theme.Space.Hairline, Color.White.copy(alpha = 0.24f), thumbShape),
@@ -631,15 +640,7 @@ internal fun CompactResume(
                         maxLines = 1,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (!pagerBadge.isNullOrBlank()) {
-                        Box(
-                            Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
-                                .background(Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.56f else 0.72f))
-                                .padding(horizontal = 6.dp, vertical = 1.dp),
-                        ) {
-                            AppText(pagerBadge, style = Theme.Type.NumericMicro, color = Theme.Colors.Accent)
-                        }
-                    }
+                    pagerBadge?.let { ResumePageDots(it, Theme.Colors.Accent) }
                 }
                 WallpaperText(
                     subtitle,
@@ -672,6 +673,21 @@ internal fun CompactResume(
             ) {
                 AppIcon(Theme.IconPaths.Play, Modifier.size(18.dp).offset(x = 1.dp), tint = Theme.Colors.Accent, filled = true)
             }
+        }
+        }
+    }
+}
+
+@Composable
+internal fun ResumePageDots(badge: String, ink: Color) {
+    val current = badge.substringBefore('/').toIntOrNull() ?: return
+    val count = badge.substringAfter('/').toIntOrNull()?.takeIf { it in 2..5 } ?: return
+    Row(Modifier.clearAndSetSemantics { contentDescription = "最近观看，第 $current 部，共 $count 部" },
+        horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+        repeat(count) { index ->
+            val active = index + 1 == current
+            Box(Modifier.size(if (active) 10.dp else 4.dp, 4.dp).clip(RoundedCornerShape(4.dp))
+                .background(ink.copy(alpha = if (active) 1f else .33f)))
         }
     }
 }

@@ -1,0 +1,90 @@
+package com.moying.app
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun MomoPreferences(
+    store: AiKeyStore,
+    onClearChat: (() -> Unit)? = null,
+    onKeyChanged: (Boolean) -> Unit = {},
+) {
+    val appContext = LocalContext.current.applicationContext
+    val persona = AiPersonaStore.rememberCurrent()
+    val memorySnapshot = AiMemoryStore.rememberSnapshot()
+    val aiName = persona.displayName
+    var settings by remember { mutableStateOf(false) }
+    var editingPersona by remember { mutableStateOf(false) }
+    var viewingMemory by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    var configured by remember(store) { mutableStateOf(store.configured) }
+
+    if (settings) {
+        AiKeyDialog(store, onChanged = {
+            configured = store.configured
+            onKeyChanged(configured)
+            if (!configured) onClearChat?.invoke()
+            settings = false
+        }, onDismiss = { settings = false })
+    }
+    if (editingPersona) {
+        AiPersonaDialog(
+            initial = persona,
+            onSave = {
+                AiPersonaStore.save(appContext, it)
+                editingPersona = false
+            },
+            onReset = {
+                AiPersonaStore.reset(appContext)
+                editingPersona = false
+            },
+            onDismiss = { editingPersona = false },
+        )
+    }
+    if (viewingMemory) {
+        AiMemoryDialog(
+            aiName = aiName,
+            snapshot = memorySnapshot,
+            onToggleAuto = { AiMemoryStore.setAutoEnabled(appContext, it) },
+            onAddManual = { cat, text -> AiMemoryStore.addManual(appContext, cat, text) },
+            onDeleteItem = { AiMemoryStore.deleteItem(appContext, it) },
+            onClearAll = {
+                AiMemoryStore.clearAllMemories(appContext)
+                onClearChat?.invoke()
+            },
+            onDismiss = { viewingMemory = false },
+        )
+    }
+
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        AppearanceSection("观影搭子") {
+            SettingsNavigationRow("人设与称呼", "名字、语气与自定义提示词", aiName) { editingPersona = true }
+            FilmDivider()
+            SettingsNavigationRow("观影记忆", "查看、补充、删除或暂停记忆",
+                if (memorySnapshot.autoEnabled) "${memorySnapshot.items.size} 条" else "已暂停") { viewingMemory = true }
+            FilmDivider()
+            SettingsNavigationRow("DeepSeek 密钥", "管理本机的 API 密钥",
+                if (configured) "已配置" else "未配置") { settings = true }
+        }
+        if (onClearChat != null) {
+            AppearanceSection("本次对话") {
+                SettingsNavigationRow(if (confirm) "确认清空当前对话" else "清空对话",
+                    "不会删除观影历史和长期记忆", null) {
+                    if (confirm) {
+                        onClearChat()
+                        confirm = false
+                    } else confirm = true
+                }
+                if (confirm) SettingsNavigationRow("取消", "保留当前对话", null) { confirm = false }
+            }
+        }
+        AppText("聊天时可单独关闭参考历史、联网搜索或附画面。发送前请留意输入框旁的选项。",
+            Modifier.padding(horizontal = 8.dp), style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+    }
+}

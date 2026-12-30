@@ -52,7 +52,9 @@ internal enum class SettingsTab(val label: String) {
     STORAGE_ABOUT("存储"),
 }
 
-private enum class SettingsSubpage(val title: String) {
+internal enum class SettingsSubpage(val title: String) {
+    FIND("搜索设置"),
+    MOMO("墨墨与隐私"),
     STYLE_PACKS("主题套装"),
     BACKGROUND("背景与壁纸"),
     SKIN("滑块与图标"),
@@ -82,6 +84,7 @@ fun AppearancePanelContent(
 ) {
     var activeTab by rememberSaveable { mutableStateOf(SettingsTab.APPEARANCE) }
     var subpage by rememberSaveable { mutableStateOf<SettingsSubpage?>(null) }
+    var focusedGroup by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
     val appearanceScroll = rememberScrollState()
     val playbackScroll = rememberScrollState()
@@ -132,6 +135,7 @@ fun AppearancePanelContent(
         if (subpage != null) detentControl?.expandToLarge()
     }
     BackHandler(enabled = ready && subpage != null) { subpage = null }
+    BackHandler(enabled = ready && subpage == null && focusedGroup != null) { focusedGroup = null }
 
     Column(
         Modifier.fillMaxWidth()
@@ -154,6 +158,15 @@ fun AppearancePanelContent(
                 style = Theme.Type.PageTitle,
                 modifier = Modifier.weight(1f),
             )
+            if (subpage == null) {
+                Row(Modifier.heightIn(min = Theme.Size.Touch)
+                    .hapticClickable { subpage = SettingsSubpage.MOMO }.padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    MomoOrb(Modifier.size(24.dp), animate = false)
+                    AppText("墨墨", Modifier.padding(start = 4.dp), style = Theme.Type.Label)
+                }
+                IconAction("搜索设置", Theme.IconPaths.Search, { subpage = SettingsSubpage.FIND }, jelly = false)
+            }
             AmbientGlassSurface(
                 shape = RoundedCornerShape(Theme.Radius.Pill),
                 style = CatalogGlassStyle.SCROLL,
@@ -167,6 +180,12 @@ fun AppearancePanelContent(
         val currentSubpage = subpage
         if (currentSubpage != null) {
             when (currentSubpage) {
+                SettingsSubpage.MOMO -> MomoPreferences(remember(appContext) { AiKeyStore(appContext) })
+                SettingsSubpage.FIND -> CinemaSettingsSearch(updateController != null) { target ->
+                    focusedGroup = if (target.page == null) target.title else null
+                    activeTab = target.tab
+                    subpage = target.page
+                }
                 SettingsSubpage.GLASS -> GlassSettingsContent(appearance)
                 SettingsSubpage.STYLE_PACKS -> StylePacksSubpage(appearance, previewMovie)
                 SettingsSubpage.BACKGROUND -> BackgroundSubpage(appearance, onChooseImage)
@@ -179,54 +198,64 @@ fun AppearancePanelContent(
 
         SettingsTabBar(
             selected = activeTab,
-            onSelect = { activeTab = it },
+            onSelect = { activeTab = it; focusedGroup = null },
             modifier = Modifier.padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Small),
         )
 
-        AnimatedContent(
-            targetState = activeTab,
-            transitionSpec = {
-                if (reducedMotion) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                else fadeIn(tween(180)) togetherWith fadeOut(tween(120))
-            },
-            label = "settings-tab-content",
-        ) { tab ->
-            when (tab) {
-                SettingsTab.APPEARANCE -> AppearanceTabBody(
-                    appearance = appearance,
-                    scrollState = appearanceScroll,
-                    message = message,
-                    onOpenSubpage = { subpage = it },
-                    onRequestReset = { confirmReset = true },
-                )
-                SettingsTab.PLAYBACK -> PlaybackTabBody(
-                    appearance = appearance,
-                    scrollState = playbackScroll,
-                    onRequestNotificationPermission = onRequestNotificationPermission,
-                    onClearNotInterested = onClearNotInterested,
-                    notInterestedCount = notInterestedCount,
-                )
-                SettingsTab.SOURCES_NETWORK -> SourcesNetworkTabBody(
-                    appearance = appearance,
-                    scrollState = networkScroll,
-                    proxyBadge = proxyManager.badgeLabel(),
-                    onOpenProxy = { subpage = SettingsSubpage.PROXY },
-                    onOpenSources = onOpenSources,
-                )
-                SettingsTab.STORAGE_ABOUT -> StorageAboutTabBody(
-                    appearance = appearance,
-                    scrollState = storageScroll,
-                    cacheUsage = cacheUsage,
-                    clearingCache = clearingCache,
-                    clearNotice = clearNotice,
-                    onClearCache = ::triggerClearCache,
-                    onSelectCacheLimit = ::applyCacheLimitMb,
-                    onExportBackup = onExportBackup,
-                    onImportBackup = onImportBackup,
-                    backupStatus = backupStatus,
-                    updateController = updateController,
-                    onOpenUpdateMirrors = { subpage = SettingsSubpage.UPDATE_MIRRORS },
-                )
+        if (focusedGroup != null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large).heightIn(min = Theme.Size.Touch),
+                verticalAlignment = Alignment.CenterVertically) {
+                AppText("搜索结果", Modifier.weight(1f), style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                AppText("显示全部设置", Modifier.hapticClickable { focusedGroup = null }.padding(vertical = 16.dp),
+                    style = Theme.Type.Label, color = Theme.Colors.Accent)
+            }
+        }
+        androidx.compose.runtime.CompositionLocalProvider(LocalSettingsGroup provides focusedGroup) {
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = {
+                    if (reducedMotion) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    else fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                },
+                label = "settings-tab-content",
+            ) { tab ->
+                when (tab) {
+                    SettingsTab.APPEARANCE -> AppearanceTabBody(
+                        appearance = appearance,
+                        scrollState = appearanceScroll,
+                        message = message,
+                        onOpenSubpage = { subpage = it },
+                        onRequestReset = { confirmReset = true },
+                    )
+                    SettingsTab.PLAYBACK -> PlaybackTabBody(
+                        appearance = appearance,
+                        scrollState = playbackScroll,
+                        onRequestNotificationPermission = onRequestNotificationPermission,
+                        onClearNotInterested = onClearNotInterested,
+                        notInterestedCount = notInterestedCount,
+                    )
+                    SettingsTab.SOURCES_NETWORK -> SourcesNetworkTabBody(
+                        appearance = appearance,
+                        scrollState = networkScroll,
+                        proxyBadge = proxyManager.badgeLabel(),
+                        onOpenProxy = { subpage = SettingsSubpage.PROXY },
+                        onOpenSources = onOpenSources,
+                    )
+                    SettingsTab.STORAGE_ABOUT -> StorageAboutTabBody(
+                        appearance = appearance,
+                        scrollState = storageScroll,
+                        cacheUsage = cacheUsage,
+                        clearingCache = clearingCache,
+                        clearNotice = clearNotice,
+                        onClearCache = ::triggerClearCache,
+                        onSelectCacheLimit = ::applyCacheLimitMb,
+                        onExportBackup = onExportBackup,
+                        onImportBackup = onImportBackup,
+                        backupStatus = backupStatus,
+                        updateController = updateController,
+                        onOpenUpdateMirrors = { subpage = SettingsSubpage.UPDATE_MIRRORS },
+                    )
+                }
             }
         }
     }
@@ -336,7 +365,7 @@ private fun AppearanceTabBody(
             )
         }
         message?.let { AppText(it, style = Theme.Type.Caption, color = Theme.Colors.Accent) }
-        AmbientGlassSurface(
+        if (LocalSettingsGroup.current == null) AmbientGlassSurface(
             Modifier.align(Alignment.End),
             shape = RoundedCornerShape(Theme.Radius.Pill),
             style = CatalogGlassStyle.SCROLL,
@@ -686,13 +715,13 @@ private fun StorageAboutTabBody(
                 Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
             ) {
-                val ver = updateController?.let { "v${it.currentVersionName} (${it.currentVersionCode})" } ?: "墨映 3.0"
+                val ver = updateController?.let { "v${it.currentVersionName} (${it.currentVersionCode})" } ?: "墨映 3.3"
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    AppText("墨映 · Moying", style = Theme.Type.Body)
+                    AppText("墨映 · 个人影院", style = Theme.Type.Body)
                     AppText(ver, style = Theme.Type.NumericCaption, color = Theme.Colors.Secondary)
                 }
                 AppText(
-                    "无广告、零遥测的本地优先液态玻璃影院播放器，所有片源与观影数据仅保存在本机。",
+                    "观影记录保存在本机。使用联网 AI 功能时，会按所选选项发送相关内容。",
                     style = Theme.Type.Caption,
                     color = Theme.Colors.Muted,
                 )
@@ -748,16 +777,24 @@ internal fun SettingsNavigationRow(
 
 @Composable
 internal fun AppearanceSection(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    val focus = LocalSettingsGroup.current
+    if (focus != null && title != null && title != focus) return
+    val advanced = title in advancedSettingGroups
+    var open by rememberSaveable(title, focus) { mutableStateOf(!advanced || focus != null) }
     Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-        if (title != null) {
-            AppText(
-                title, modifier = Modifier.padding(start = Theme.Space.Small),
-                style = Theme.Type.Label, color = Theme.Colors.Secondary,
-            )
+        if (title != null && advanced) {
+            Row(Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch)
+                .hapticClickable { open = !open }.padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                AppText(title, Modifier.weight(1f), style = Theme.Type.Label)
+                AppText(if (open) "收起" else "展开", style = Theme.Type.Label, color = Theme.Colors.Accent)
+            }
+        } else if (title != null) {
+            AppText(title, Modifier.padding(start = Theme.Space.Small), style = Theme.Type.Label, color = Theme.Colors.Secondary)
         }
-        AmbientGlassSurface(
+        if (open) AmbientGlassSurface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(Theme.Radius.Card),
             lightResponse = false,
             style = CatalogGlassStyle.SCROLL,
         ) {

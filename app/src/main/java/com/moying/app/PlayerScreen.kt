@@ -1572,6 +1572,16 @@ fun PlayerScreen(
                     else -> "片头片尾设置"
                 }
                 MoreSettingsPanelContent(
+                    engineSummary = listOfNotNull(portraitSpecBadge, portraitEngineLabel).joinToString(" · "),
+                    streamStatus = buildString {
+                        val buffered = (controller.bufferedPosition - position).coerceAtLeast(0L)
+                        append(if (controller.isBuffering) "正在缓冲" else "已缓冲 ${formatTime(buffered)}")
+                        if (controller.bufferingBytesPerSecond > 0) append(" · ${formatSpeed(controller.bufferingBytesPerSecond)}")
+                        if (controller.nextBufferedDuration > 0) append(" · 下集已预载 ${formatTime(controller.nextBufferedDuration)}")
+                    },
+                    onOpenAudio = { togglePanel(SubtitlePanel) },
+                    onOpenDanmakuSettings = { togglePanel(DanmakuPanel) },
+                    onCastFromPanel = openCast,
                     appearance = appearance,
                     scaleMode = scaleMode,
                     muted = controller.isMuted,

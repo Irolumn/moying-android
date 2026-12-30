@@ -329,7 +329,7 @@ private val dynamicPreviewColors = mapOf(
 )
 
 @Composable
-internal fun StylePackChoices(packs: List<AppStylePack>, selected: AppStylePack, onSelect: (AppStylePack) -> Unit) {
+internal fun StylePackChoices(packs: List<AppStylePack>, selected: AppStylePack, onSelect: (AppStylePack) -> Unit, previewMovie: Movie? = null) {
     AppearancePreviewGrid(packs, Modifier) { pack, previewHeight, modifier ->
         AppearancePreview(
             label = pack.label,
@@ -337,6 +337,7 @@ internal fun StylePackChoices(packs: List<AppStylePack>, selected: AppStylePack,
             previewHeight = previewHeight,
             modifier = modifier,
             swatch = Theme.previewSwatchFor(pack),
+            movie = previewMovie,
             dynamicMotif = pack.ambientMotif.takeIf { it in dynamicPreviewColors },
             showPlayBadge = pack == AppStylePack.CINEMA,
         ) { onSelect(pack) }
@@ -377,6 +378,7 @@ private fun AppearancePreview(
     previewHeight: Dp,
     modifier: Modifier,
     swatch: Theme.PackPreviewSwatch? = null,
+    movie: Movie? = null,
     dynamicMotif: AmbientMotif? = null,
     showPlayBadge: Boolean = false,
     onSelect: () -> Unit,
@@ -434,9 +436,11 @@ private fun AppearancePreview(
                     drawDynamicLightBackdrop(dynamicMotif, previewSeconds, isDark = true, accent = previewAccent, accentSurface = previewSurface)
                     drawAmbientMotifParticles(dynamicMotif, previewSeconds, isDark = true, accent = previewAccent)
                 }
-                if (showPlayBadge) {
+                if (showPlayBadge && movie == null) {
                     AppIcon(Theme.IconPaths.Play, Modifier.size(20.dp), tint = Color(0xFFF6E7D8), filled = true)
                 }
+        } else if (swatch != null && movie != null) {
+            Box(Modifier.matchParentSize().background(if (Theme.isDark) swatch.darkBg else swatch.lightBg))
             } else if (swatch != null) {
                 // 双面微缩界面预览卡：左侧深色界面 + 右侧浅色界面 + 强调色胶囊与迎光玻璃反光。
                 Row(Modifier.matchParentSize()) {
@@ -476,6 +480,28 @@ private fun AppearancePreview(
                 Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(Color(0xFF252D3A), Color(0xFF0D1016)))))
                 BrandIcon(Modifier.size(30.dp), forceOriginal = true)
             }
+        if (movie != null) {
+            val accent = if (dynamicMotif != null) dynamicPreviewColors[dynamicMotif]?.accent
+                else if (Theme.isDark) swatch?.darkAccent else swatch?.lightAccent
+            val ink = accent ?: Theme.Colors.Accent
+            Column(Modifier.matchParentSize().padding(7.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.fillMaxWidth(.56f).height(4.dp).background(ink, RoundedCornerShape(4.dp)))
+                Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(6.dp))) {
+                    AssetImage(movie.backdrop.ifBlank { movie.poster }, "", Modifier.fillMaxSize(),
+                        alignment = HeroPosterAlignment, placeholder = { CinemaStandIn(movie.id) })
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = .84f)))))
+                    AppText(movie.title, Modifier.align(Alignment.BottomStart).padding(3.dp),
+                        style = Theme.Type.Micro, color = Color.White, maxLines = 1)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    repeat(4) { i ->
+                        Box(Modifier.size(if (i == 0) 10.dp else 5.dp, 5.dp)
+                            .background(ink.copy(alpha = if (i == 0) 1f else .52f), RoundedCornerShape(4.dp)))
+                    }
+                }
+            }
+        }
             if (selected) {
                 Box(
                     Modifier.align(Alignment.TopEnd).padding(Theme.Space.XSmall).size(22.dp)

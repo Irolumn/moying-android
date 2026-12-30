@@ -101,8 +101,8 @@ internal fun PlayerDetailSection(
             item(key = "player-meta-card") {
                 ScrollGlassContainer(Modifier.fillMaxWidth(), motion = detailsScrollMotion) {
                     Column(
-                        Modifier.fillMaxWidth().padding(Theme.Space.Large),
-                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+                        Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                     ) {
                         // 1. 独占整行的大标题与精炼元数据 + 可直点换源的当前线路徽标
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -255,39 +255,6 @@ internal fun PlayerDetailSection(
                             }
                         }
 
-                        // 3. 纯净剧情简介（与演职员彻底分离，首屏即见核心剧情）
-                        if (movie.synopsis.isNotBlank()) {
-                            PlayerSynopsis(movie.id, movie.synopsis)
-                        }
-
-                        // 4. 可点击导演 / 主演胶囊条（点按直搜全源相关作品）
-                        if (directors.isNotEmpty() || actors.isNotEmpty()) {
-                            val creditScroll = rememberScrollState()
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .horizontalScrollEdgeFade(creditScroll)
-                                    .horizontalScroll(creditScroll),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                directors.forEach { name ->
-                                    PlayerCreditChip(
-                                        name = name,
-                                        roleBadge = "导",
-                                        enabled = onSearchPerson != null,
-                                        onClick = { onSearchPerson?.invoke(name) },
-                                    )
-                                }
-                                actors.forEach { name ->
-                                    PlayerCreditChip(
-                                        name = name,
-                                        roleBadge = null,
-                                        enabled = onSearchPerson != null,
-                                        onClick = { onSearchPerson?.invoke(name) },
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -429,6 +396,48 @@ internal fun PlayerDetailSection(
                     }
                 }
             }
+            if (movie.synopsis.isNotBlank() || directors.isNotEmpty() || actors.isNotEmpty()) {
+                item(key = "player-synopsis") {
+                    ScrollGlassContainer(Modifier.fillMaxWidth(), motion = detailsScrollMotion) {
+                        Column(Modifier.fillMaxWidth().padding(Theme.Space.Large),
+                            verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium)) {
+                            WallpaperText("剧情与演职员", style = Theme.Type.Label)
+                            if (movie.synopsis.isNotBlank()) {
+                                PlayerSynopsis(movie.id, movie.synopsis)
+                            }
+
+                            // 4. 可点击导演 / 主演胶囊条（点按直搜全源相关作品）
+                            if (directors.isNotEmpty() || actors.isNotEmpty()) {
+                                val creditScroll = rememberScrollState()
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .horizontalScrollEdgeFade(creditScroll)
+                                        .horizontalScroll(creditScroll),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    directors.forEach { name ->
+                                        PlayerCreditChip(
+                                            name = name,
+                                            roleBadge = "导",
+                                            enabled = onSearchPerson != null,
+                                            onClick = { onSearchPerson?.invoke(name) },
+                                        )
+                                    }
+                                    actors.forEach { name ->
+                                        PlayerCreditChip(
+                                            name = name,
+                                            roleBadge = null,
+                                            enabled = onSearchPerson != null,
+                                            onClick = { onSearchPerson?.invoke(name) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             val cleanCredit = SourceCreditFormatter.formatForDisplay(movie.sourceCredit)
             if (cleanCredit.isNotBlank()) item(key = "player-source-credit") {
                 PlayerDetailCaption(cleanCredit, Modifier.padding(horizontal = Theme.Space.Small))
@@ -446,7 +455,7 @@ private fun DetailQuickActionTile(
     modifier: Modifier = Modifier,
     filledIcon: Boolean = false,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(Theme.Radius.Card.coerceAtMost(16.dp))
     val accent = Theme.Colors.Accent
     val bg = when {
         active -> Theme.Colors.AccentSurface.copy(alpha = if (Theme.isDark) 0.65f else 0.82f)
@@ -477,7 +486,7 @@ private fun DetailQuickActionTile(
         )
         AppText(
             text = label,
-            style = Theme.Type.Micro,
+            style = Theme.Type.Caption,
             color = if (active) accent else Theme.Colors.Secondary,
             maxLines = 1,
         )

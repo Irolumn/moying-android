@@ -28,11 +28,11 @@ internal fun StylePacksSubpage(appearance: AppAppearanceState, previewMovie: Mov
         AppText("光影系列", style = Theme.Type.Title)
         SignaturePreview(appearance, previewMovie)
         AppText("经典主题", style = Theme.Type.Title)
-        AppText("轻点色卡即可切换，经典主题共用深浅设置。", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+        AppText("轻点预览即可切换，经典主题共用深浅设置。", style = Theme.Type.Caption, color = Theme.Colors.Secondary)
         StylePackGroups.forEach { group ->
             AppearanceSection(group.title) {
                 Box(Modifier.fillMaxWidth().padding(Theme.Space.Medium)) {
-                    StylePackChoices(group.packs, appearance.stylePack, appearance::setStylePack)
+                    StylePackChoices(group.packs, appearance.stylePack, appearance::setStylePack, previewMovie)
                 }
             }
         }

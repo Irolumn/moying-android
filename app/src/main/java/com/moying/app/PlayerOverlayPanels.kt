@@ -414,6 +414,11 @@ internal fun ColumnScope.MoreSettingsPanelContent(
     onSelectSleepTimer: ((Int?) -> Unit)?,
     onOpenIntroSettings: () -> Unit,
     onOpenBookmarks: () -> Unit,
+    engineSummary: String = "",
+    streamStatus: String = "",
+    onOpenAudio: (() -> Unit)? = null,
+    onOpenDanmakuSettings: (() -> Unit)? = null,
+    onCastFromPanel: (() -> Unit)? = null,
 ) {
     val onMedia = LocalVideoBackdrop.current != null
     val secondaryText = if (onMedia) VideoOverlayTokens.TextSecondary else Theme.Colors.Secondary
@@ -421,6 +426,16 @@ internal fun ColumnScope.MoreSettingsPanelContent(
         Modifier.weight(Theme.Size.Weight).fillMaxWidth().verticalScroll(rememberScrollState()).padding(Theme.Space.XSmall),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
     ) {
+        if (engineSummary.isNotBlank()) {
+            AppText(engineSummary, style = Theme.Type.Label,
+                color = if (onMedia) VideoOverlayTokens.TextPrimary else Theme.Colors.Text)
+            AppText(streamStatus, style = Theme.Type.Caption, color = secondaryText)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            onOpenAudio?.let { PlayerChip("音轨与字幕", it, glass = !onMedia) }
+            onOpenDanmakuSettings?.let { PlayerChip("弹幕设置", it, glass = !onMedia) }
+            onCastFromPanel?.let { PlayerChip("投屏", it, glass = !onMedia) }
+        }
         if (appearance != null) PlayerGestureGuide(appearance, onMedia)
         Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
             AppText("画面比例", style = Theme.Type.Caption, color = secondaryText)

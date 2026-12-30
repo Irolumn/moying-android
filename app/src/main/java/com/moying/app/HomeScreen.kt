@@ -317,17 +317,18 @@ internal fun HomeScreen(
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         state = state.gridState,
-        modifier = Modifier.fillMaxSize()
-            .nestedScroll(gridSpringChain.connection)
-            .graphicsLayer { translationY = pullIndicatorOffset * .35f },
-        contentPadding = PaddingValues(start = horizontalPadding, end = horizontalPadding, bottom = bottomPadding),
+            modifier = Modifier.fillMaxSize()
+                .padding(bottom = (bottomPadding - Theme.Space.Section).coerceAtLeast(0.dp))
+                .nestedScroll(gridSpringChain.connection)
+                .graphicsLayer { translationY = pullIndicatorOffset * .35f },
+            contentPadding = PaddingValues(start = horizontalPadding, end = horizontalPadding, bottom = Theme.Space.Medium),
         horizontalArrangement = Arrangement.spacedBy(gridGap),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Page),
     ) {
         item(key = "home-header", contentType = "header", span = { GridItemSpan(maxLineSpan) }) {
             Column {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = Theme.Space.Page),
+                    Modifier.fillMaxWidth().padding(top = Theme.Space.Medium),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -489,7 +490,7 @@ internal fun HomeScreen(
                 } else {
                 if (showRecentRow) {
                     val (resumeMovie, resume) = recent.first()
-                    Spacer(Modifier.height(Theme.Space.Page))
+                    Spacer(Modifier.height(Theme.Space.Medium))
                     if (spotlight.isNotEmpty() && !sideBySideHero) {
                         CompactResumeStrip(
                             recent = recent,
@@ -623,7 +624,7 @@ internal fun HomeScreen(
                     }
                 }
                 if (spotlight.isNotEmpty()) {
-                    Spacer(Modifier.height(Theme.Space.Page))
+                    Spacer(Modifier.height(Theme.Space.Large))
                     val atTop by remember(state.gridState) {
                         derivedStateOf { state.gridState.firstVisibleItemIndex == 0 && state.gridState.firstVisibleItemScrollOffset < 250 }
                     }
@@ -764,6 +765,7 @@ internal fun HomeScreen(
                             MomoDailyPicksSection(
                                 aiName = momoPersona.displayName,
                                 picks = dailyPicks,
+                                movies = candidateMovies,
                                 onOpenMovieId = { id ->
                                     val target = candidateMovies.firstOrNull { it.id == id } ?: repository.getMovie(id)
                                     if (target != null) inspect(target, repository.historyFor(target.id))
@@ -1323,11 +1325,7 @@ private fun CinemaResumeHeroCard(
                         .padding(horizontal = Theme.Space.Small, vertical = Theme.Space.Tiny),
                     contentAlignment = Alignment.Center,
                 ) {
-                    AppText(
-                        pagerBadge,
-                        style = Theme.Type.NumericMicro,
-                        color = Theme.Colors.OnMedia,
-                    )
+                    ResumePageDots(pagerBadge, Theme.Colors.OnMedia)
                 }
             }
         }

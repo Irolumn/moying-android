@@ -321,7 +321,7 @@ internal fun PlaybackControls(
         val clockSpace = 74.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
         val movePip = onEnterPip != null && (
             (fullscreenTwoRow && controlsWidth < 240.dp + clockSpace) ||
-                (portraitTwoRow && controlsWidth < 194.dp + clockSpace)
+                (portraitTwoRow && controlsWidth < 218.dp + clockSpace)
             )
         val moveMute = fullscreenTwoRow && controlsWidth < 192.dp + clockSpace
         // 横竖全屏共享顺序。高频入口成组放在起点，其他工具继续横滑浏览。
@@ -362,9 +362,9 @@ internal fun PlaybackControls(
                     )
                 }
             }
-            Row(Modifier.fillMaxWidth().height(Theme.Size.PlayerControlsRow), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(if (portraitTwoRow) Theme.Size.Touch else Theme.Size.PlayerControlsRow), verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(if (fullscreen || wideSingleRow) Theme.Size.Touch else 44.dp)
+                    Modifier.size(Theme.Size.Touch)
                         .dampedJellyClickable(tier = JellyPressTier.LIGHT, cancelOnDrag = false, shape = RoundedCornerShape(Theme.Radius.Pill), onClick = onPlayPause)
                         .semantics {
                             role = Role.Button
@@ -383,7 +383,7 @@ internal fun PlaybackControls(
                         iconOffsetX = -Theme.Size.PlayerIconInset - Theme.Size.PlayerRowShift, cancelOnDrag = false)
                 } else {
                     Box(
-                        Modifier.size(44.dp)
+                        Modifier.size(Theme.Size.Touch)
                             .alpha(if (canNext) Theme.Size.FullFraction else Theme.Opacity.DisabledControl)
                             .dampedJellyClickable(tier = JellyPressTier.LIGHT, enabled = canNext, cancelOnDrag = false, shape = RoundedCornerShape(Theme.Radius.Pill), onClick = onNext)
                             .semantics {
@@ -471,7 +471,7 @@ internal fun PlaybackControls(
                     val accentColor = Theme.Colors.Accent
                     if (!movePip) onEnterPip?.let { enterPip ->
                         AmbientGlassSurface(
-                            Modifier.size(40.dp),
+                            Modifier.size(Theme.Size.Touch),
                             shape = roundPill,
                             tint = Theme.Colors.Surface,
                             style = CatalogGlassStyle.OSHIN_CONTROL,
@@ -504,7 +504,7 @@ internal fun PlaybackControls(
                         Spacer(Modifier.width(portraitWindowGap))
                     }
                     AmbientGlassSurface(
-                        Modifier.size(40.dp),
+                        Modifier.size(Theme.Size.Touch),
                         shape = roundPill,
                         tint = lerp(Theme.Colors.Surface, accentColor, if (isDark) 0.16f else 0.10f),
                         style = CatalogGlassStyle.OSHIN_CONTROL,
@@ -557,97 +557,18 @@ internal fun PlaybackControls(
                         .height(Theme.Space.Hairline)
                         .background(Theme.Colors.Border.copy(alpha = 0.45f)),
                 )
-                val portraitPillGap = if (controlsWidth >= 380.dp) Theme.Space.Small else 6.dp
-                val pillScroll = rememberScrollState()
-                Row(
-                    Modifier.fillMaxWidth().height(34.dp)
-                        .horizontalScrollEdgeFade(pillScroll)
-                        .horizontalScroll(pillScroll),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(portraitPillGap),
-                ) {
+                val compact = controlsWidth < 316.dp || LocalDensity.current.fontScale > 1.15f || movePip
+                Row(Modifier.fillMaxWidth().heightIn(min = Theme.Size.Touch),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     val speedSelected = abs(speed - 1f) > 0.01f
-                    val speedLabel = if (speedSelected) "${speed}×" else "倍速"
-                    PortraitControlPill(
-                        text = speedLabel,
-                        iconPath = Theme.IconPaths.Speed,
-                        selected = speedSelected,
-                        onClick = onSpeed,
-                        modifier = Modifier.widthIn(min = 64.dp),
-                    )
-                    onSubtitle?.let { openSubtitle ->
-                        PortraitControlPill(
-                            text = "字幕",
-                            iconPath = Theme.IconPaths.Subtitle,
-                            selected = subtitleActive,
-                            onClick = openSubtitle,
-                            modifier = Modifier.widthIn(min = 62.dp),
-                        )
+                    PortraitTool(if (speedSelected) "${speed}×" else "倍速", Theme.IconPaths.Speed, speedSelected, compact, onSpeed)
+                    onSubtitle?.let { PortraitTool("字幕", Theme.IconPaths.Subtitle, subtitleActive, compact, it) }
+                    onDanmaku?.let { settings ->
+                        PortraitTool("弹幕", Theme.IconPaths.Danmaku, danmakuActive, compact, onToggleDanmaku ?: settings)
                     }
-                    onDanmaku?.let { openDanmaku ->
-                        SplitDanmakuControlPill(
-                            active = danmakuActive,
-                            onToggle = onToggleDanmaku ?: openDanmaku,
-                            onSettings = openDanmaku,
-                        )
-                    }
-                    if (movePip) onEnterPip?.let { enterPip ->
-                        PortraitControlPill("小窗", Theme.IconPaths.Pip, false, enterPip)
-                    }
-                    onToggleMute?.let { toggleMute ->
-                        PortraitControlPill(
-                            text = if (muted) "已静音" else "静音",
-                            iconPath = if (muted) Theme.IconPaths.VolumeMute else Theme.IconPaths.Volume,
-                            selected = muted,
-                            onClick = toggleMute,
-                            modifier = Modifier.widthIn(min = 62.dp),
-                        )
-                    }
-                    if (scaleModeLabel != null && onCycleScale != null) {
-                        PortraitControlPill(
-                            text = scaleModeLabel,
-                            iconPath = Theme.IconPaths.AspectRatio,
-                            selected = scaleModeLabel != VideoScaleMode.FIT.label,
-                            onClick = onCycleScale,
-                            modifier = Modifier.widthIn(min = 62.dp),
-                        )
-                    }
-                    onBookmarks?.let { openBookmarks ->
-                        PortraitControlPill(
-                            text = if (bookmarkCount > 0) "书签 $bookmarkCount" else "书签",
-                            iconPath = Theme.IconPaths.Bookmark,
-                            selected = bookmarkCount > 0,
-                            onClick = openBookmarks,
-                            modifier = Modifier.widthIn(min = 64.dp),
-                        )
-                    }
-                    onCast?.let { openCast ->
-                        PortraitControlPill(
-                            text = "投屏",
-                            iconPath = Theme.IconPaths.Cast,
-                            selected = castActive,
-                            onClick = openCast,
-                            modifier = Modifier.widthIn(min = 62.dp),
-                        )
-                    }
-                    onIntroSettings?.let { introSettings ->
-                        PortraitControlPill(
-                            text = "片头",
-                            iconPath = Theme.IconPaths.SkipIntro,
-                            selected = false,
-                            onClick = introSettings,
-                            modifier = Modifier.widthIn(min = 62.dp),
-                        )
-                    }
-                    onSleepTimer?.let { sleepTimer ->
-                        PortraitControlPill(
-                            text = sleepTimerLabel ?: "定时",
-                            iconPath = Theme.IconPaths.History,
-                            selected = sleepTimerLabel != null,
-                            onClick = sleepTimer,
-                            modifier = Modifier.widthIn(min = 62.dp),
-                        )
-                    }
+                    if (movePip) onEnterPip?.let { PortraitTool("小窗", Theme.IconPaths.Pip, false, true, it) }
+                    PortraitTool("更多", Theme.IconPaths.Settings, muted || sleepTimerLabel != null, compact,
+                        onMoreSettings ?: { onPanel(MoreSettingsPanel) })
                 }
             }
         }
@@ -669,171 +590,18 @@ private fun FullscreenNavigationGroup(onPanel: (String) -> Unit) {
     }
 }
 
-/** 分段式弹幕胶囊：左半区一键秒切弹幕开关，右半区独立打开弹幕搜索与样式设置面板。 */
 @Composable
-private fun SplitDanmakuControlPill(
-    active: Boolean,
-    onToggle: () -> Unit,
-    onSettings: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val pillShape = RoundedCornerShape(Theme.Radius.Pill)
-    val isDark = Theme.isDark
-    val accent = Theme.Colors.Accent
-    val accentSurface = Theme.Colors.AccentSurface
-    val glassTint = if (active) accentSurface else Theme.Colors.Surface
-    val surfaceWash = when {
-        active -> accentSurface.copy(alpha = if (isDark) 0.28f else 0.36f)
-        isDark -> Color.White.copy(alpha = 0.05f)
-        else -> Color.White.copy(alpha = 0.24f)
-    }
-    AmbientGlassSurface(
-        modifier = modifier.height(34.dp),
-        shape = pillShape,
-        tint = glassTint,
-        style = CatalogGlassStyle.OSHIN_CONTROL,
-        pressDeformation = true,
-        pressTier = JellyPressTier.LIGHT,
-        shadow = {
-            LiquidGlassShadow(
-                radius = 8.dp,
-                offset = DpOffset(0.dp, 2.dp),
-                color = if (active) {
-                    accent.copy(alpha = if (isDark) 0.24f else 0.18f)
-                } else {
-                    Color.Black.copy(alpha = if (isDark) 0.28f else 0.14f)
-                },
-            )
-        },
-        innerShadow = {
-            if (isDark) null else LiquidGlassInnerShadow(
-                radius = 4.5.dp,
-                offset = DpOffset(0.dp, 1.5.dp),
-                color = Color.Black.copy(alpha = 0.09f),
-            )
-        },
-        surfaceOverlay = { outline ->
-            if (active) drawOutline(outline, accent, blendMode = BlendMode.Hue)
-            drawOutline(outline, surfaceWash)
-        },
-    ) {
-        Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.fillMaxHeight()
-                    .hapticClickable(pressScale = false, onClick = onToggle)
-                    .semantics { contentDescription = if (active) "关闭弹幕" else "开启弹幕" }
-                    .padding(start = 11.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                AppIcon(
-                    Theme.IconPaths.Danmaku,
-                    Modifier.size(14.dp),
-                    tint = if (active) accent else Theme.Colors.Secondary,
-                )
-                AppText(
-                    text = "弹幕",
-                    style = Theme.Type.Caption,
-                    color = if (active) accent else Theme.Colors.Text,
-                    maxLines = 1,
-                )
-            }
-            Box(
-                Modifier.width(Theme.Space.Hairline)
-                    .height(14.dp)
-                    .background((if (active) accent else Theme.Colors.Border).copy(alpha = 0.45f)),
-            )
-            Box(
-                Modifier.fillMaxHeight()
-                    .widthIn(min = 36.dp)
-                    .hapticClickable(pressScale = false, onClick = onSettings)
-                    .semantics { contentDescription = "弹幕设置" }
-                    .padding(horizontal = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                AppIcon(
-                    Theme.IconPaths.Settings,
-                    Modifier.size(13.dp),
-                    tint = if (active) accent else Theme.Colors.Secondary,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PortraitControlPill(
-    text: String,
-    iconPath: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val pillShape = RoundedCornerShape(Theme.Radius.Pill)
-    val isDark = Theme.isDark
-    val accent = Theme.Colors.Accent
-    val accentSurface = Theme.Colors.AccentSurface
-    val glassTint = if (selected) accentSurface else Theme.Colors.Surface
-    val surfaceWash = when {
-        selected -> accentSurface.copy(alpha = if (isDark) 0.28f else 0.36f)
-        isDark -> Color.White.copy(alpha = 0.05f)
-        else -> Color.White.copy(alpha = 0.24f)
-    }
-    AmbientGlassSurface(
-        modifier = modifier.height(34.dp),
-        shape = pillShape,
-        tint = glassTint,
-        style = CatalogGlassStyle.OSHIN_CONTROL,
-        pressDeformation = true,
-        pressTier = JellyPressTier.LIGHT,
-        shadow = {
-            LiquidGlassShadow(
-                radius = 8.dp,
-                offset = DpOffset(0.dp, 2.dp),
-                color = if (selected) {
-                    accent.copy(alpha = if (isDark) 0.24f else 0.18f)
-                } else {
-                    Color.Black.copy(alpha = if (isDark) 0.28f else 0.14f)
-                },
-            )
-        },
-        innerShadow = {
-            if (isDark) null else LiquidGlassInnerShadow(
-                radius = 4.5.dp,
-                offset = DpOffset(0.dp, 1.5.dp),
-                color = Color.Black.copy(alpha = 0.09f),
-            )
-        },
-        surfaceOverlay = { outline ->
-            if (selected) {
-                drawOutline(outline, accent, blendMode = BlendMode.Hue)
-            }
-            drawOutline(outline, surfaceWash)
-        },
-    ) {
-        Row(
-            Modifier.fillMaxHeight()
-                .hapticClickable(pressScale = false, onClick = onClick)
-                .semantics {
-                    role = Role.Button
-                    if (selected) semanticsSelected = true
-                }
-                .padding(horizontal = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            AppIcon(
-                iconPath,
-                Modifier.size(14.dp),
-                tint = if (selected) accent else Theme.Colors.Secondary,
-            )
-            AppText(
-                text = text,
-                style = Theme.Type.Caption,
-                color = if (selected) accent else Theme.Colors.Text,
-                maxLines = 1,
-            )
-        }
+private fun RowScope.PortraitTool(label: String, path: String, active: Boolean, compact: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(Theme.Radius.Card.coerceAtMost(16.dp))
+    val tint = if (active) Theme.Colors.Accent else Theme.Colors.Text
+    Row(Modifier.weight(1f).heightIn(min = Theme.Size.Touch).clip(shape)
+        .background(if (active) Theme.Colors.Accent.copy(alpha = .12f) else Color.Transparent)
+        .dampedJellyClickable(tier = JellyPressTier.LIGHT, shape = shape, onClick = onClick)
+        .semantics { role = Role.Button; contentDescription = label; semanticsSelected = active },
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (!compact) AppIcon(path, Modifier.size(16.dp), tint = tint)
+        AppText(label, style = Theme.Type.Label, color = tint, maxLines = 1)
     }
 }
 

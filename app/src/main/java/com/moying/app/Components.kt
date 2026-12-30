@@ -395,8 +395,11 @@ fun BottomNavigation(
         Theme.Colors.OnAccent else Theme.Colors.Accent
     val isDarkNav = Theme.isDark
     val lowPowerNav = LocalGlassPerformanceMode.current
-    val navShadowRadius = with(LocalDensity.current) { 2.5.dp.toPx() }
-    val navShadowColor = if (Theme.isDark) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.92f)
+    val quietDock = LocalReducedMotion.current
+    val dockScale by animateFloatAsState(
+        if (!quietDock && pageScrollState?.isScrollInProgress == true) .95f else 1f,
+        animationSpec = tween(if (quietDock) 0 else 180), label = "导航收束",
+    )
     val dockHorizontalPadding = when {
         onOpenMomo != null -> if (LocalWindowLayout.current.widthDp < 350) 10.dp else 18.dp
         onOpenSearch != null -> 28.dp
@@ -406,6 +409,7 @@ fun BottomNavigation(
         modifier = Modifier
             .then(if (isWide) Modifier.widthIn(max = Theme.Layout.NavMaxWidth) else Modifier.fillMaxWidth())
             .navigationBarsPadding()
+            .graphicsLayer { scaleX = dockScale; scaleY = dockScale }
             .padding(horizontal = dockHorizontalPadding, vertical = Theme.Space.Small),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (onOpenMomo != null) 8.dp else 12.dp, Alignment.CenterHorizontally),
@@ -438,10 +442,10 @@ fun BottomNavigation(
                         fontSize = Theme.BottomTabsGlass.LabelSize,
                         lineHeight = Theme.BottomTabsGlass.LabelLineHeight,
                         fontWeight = FontWeight.Medium,
-                        shadow = Shadow(navShadowColor, blurRadius = navShadowRadius),
+                                shadow = null,
                     )
                     Column(
-                        Modifier.weight(Theme.Size.Weight).fillMaxHeight().clip(RoundedCornerShape(Theme.Radius.Pill))
+                        Modifier.weight(Theme.Size.Weight).fillMaxHeight().clip(RoundedCornerShape(Theme.Radius.Dock))
                             .hapticClickable(pressScale = false) { onNavigate(label) }.clearAndSetSemantics {
                                 contentDescription = label
                                 role = Role.Tab

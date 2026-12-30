@@ -40,7 +40,7 @@ internal fun LibraryHeader(
     val window = LocalWindowLayout.current
     val scale = LocalDensity.current.fontScale
     val inline = window.useCompactLibraryHeader && query == null && scale <= 1.35f
-    val includeSearchLabel = !inline && window.contentWidthDp >= 360 && scale <= 1.2f
+    val includeSearchLabel = !inline && window.contentWidthDp >= 332 && scale <= 1.25f
     Column(
         Modifier.fillMaxWidth()
             .padding(horizontal = horizontalInset)
@@ -76,7 +76,7 @@ internal fun LibraryHeader(
                                 horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
                             ) {
                                 AppIcon(Theme.IconPaths.Search, Modifier.size(17.dp))
-                                AppText("查找", style = Theme.Type.Label)
+                                AppText(if (section == LibrarySection.HISTORY) "搜历史" else "搜收藏", style = Theme.Type.Caption)
                             }
                         } else {
                             IconAction(label, Theme.IconPaths.Search, { onQueryChange("") }, jelly = false)
@@ -177,7 +177,7 @@ private fun LibrarySearchField(
                         decorationBox = { input ->
                             Box(Modifier.heightIn(min = Theme.Size.Touch), contentAlignment = Alignment.CenterStart) {
                                 if (query.isEmpty()) {
-                                    AppText("片名、导演或演员", color = Theme.Colors.Muted, maxLines = 1)
+                                    AppText("搜$scopeHint", color = Theme.Colors.Muted, maxLines = 1)
                                 }
                                 input()
                             }

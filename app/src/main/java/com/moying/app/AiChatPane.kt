@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -94,10 +95,10 @@ internal fun computeSmoothScrollStep(
 }
 
 @Composable
-private fun AiChip(text: String, selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    val pill = RoundedCornerShape(24.dp)
+internal fun AiChip(text: String, selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val pill = RoundedCornerShape(Theme.Radius.Pill)
     val tint = if (selected) Theme.Colors.Accent else Theme.Colors.Secondary
-    Box(Modifier.widthIn(max = 260.dp).heightIn(min = 38.dp).clip(pill)
+    Box(Modifier.widthIn(max = 260.dp).heightIn(min = Theme.Size.Touch).clip(pill)
         .background(if (selected) tint.copy(alpha = .1f) else Theme.Glass.FieldFill)
         .border(Theme.Space.Hairline, tint.copy(alpha = if (selected) .36f else .18f), pill)
         .hapticClickable(enabled = enabled, onClick = onClick)
@@ -638,6 +639,7 @@ internal fun AiChatPane(
     appToolHost: AiAppToolHost? = null,
     onPlayMovieCard: ((AiMovieCard) -> Unit)? = null,
     catalog: List<Movie> = emptyList(),
+    startAtHome: Boolean = false,
     onJumpBookmarkCard: ((AiBookmarkCard) -> Unit)? = null,
     companionLabel: String? = null,
     onCycleCompanion: (() -> Unit)? = null,
@@ -652,11 +654,10 @@ internal fun AiChatPane(
     val focus = LocalFocusManager.current
     val scroll = key(chat) { rememberScrollState() }
     val persona = AiPersonaStore.rememberCurrent()
-    val memorySnapshot = AiMemoryStore.rememberSnapshot()
+    var lobby by remember(chat) { mutableStateOf(!watching && startAtHome && chat.pending == null) }
     val aiName = persona.displayName
     var settings by remember { mutableStateOf(false) }
-    var editingPersona by remember { mutableStateOf(false) }
-    var viewingMemory by remember { mutableStateOf(false) }
+    var preferences by remember { mutableStateOf(false) }
     var annualYear by remember(chat) { mutableStateOf<Int?>(null) }
     var configured by remember { mutableStateOf(chat.store.configured) }
     val pending = chat.pending
@@ -691,6 +692,7 @@ internal fun AiChatPane(
     fun send() {
         if (busy) return
         focus.clearFocus()
+        lobby = false
         if (annualRepository != null) {
             annualReportRequest(chat.draft)?.let {
                 annualYear = it
@@ -726,33 +728,32 @@ internal fun AiChatPane(
             settings = false
         }, onDismiss = { settings = false })
     }
-    if (editingPersona) {
-        AiPersonaDialog(
-            initial = persona,
-            onSave = {
-                AiPersonaStore.save(appContext, it)
-                editingPersona = false
-            },
-            onReset = {
-                AiPersonaStore.reset(appContext)
-                editingPersona = false
-            },
-            onDismiss = { editingPersona = false },
-        )
-    }
-    if (viewingMemory) {
-        AiMemoryDialog(
-            aiName = aiName,
-            snapshot = memorySnapshot,
-            onToggleAuto = { AiMemoryStore.setAutoEnabled(appContext, it) },
-            onAddManual = { cat, text -> AiMemoryStore.addManual(appContext, cat, text) },
-            onDeleteItem = { AiMemoryStore.deleteItem(appContext, it) },
-            onClearAll = {
-                AiMemoryStore.clearAllMemories(appContext)
+    if (preferences) {
+        androidx.activity.compose.BackHandler { preferences = false }
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconAction("返回", Theme.IconPaths.Back, { preferences = false }, jelly = false)
+                AppText("墨墨与隐私", style = Theme.Type.Section)
+            }
+            MomoPreferences(chat.store, onClearChat = {
                 chat.clear()
-            },
-            onDismiss = { viewingMemory = false },
-        )
+                shortcutResult = null
+                preferences = false
+            }, onKeyChanged = { configured = it })
+        }
+        return
+    }
+    if (startAtHome && !watching && !lobby && !busy && shortcutResult == null) {
+        androidx.activity.compose.BackHandler { focus.clearFocus(); lobby = true }
+    }
+    fun toggleHistory() {
+        shortcutResult = null
+        chat.useHistory = !chat.useHistory
+        if (!chat.useHistory) {
+            val draft = chat.draft
+            chat.clear()
+            chat.draft = draft
+        }
     }
     // One scroll owner. Only a real drag opts out, never an animation or a height change.
     val dragging by scroll.interactionSource.collectIsDraggedAsState()
@@ -798,7 +799,8 @@ internal fun AiChatPane(
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp).padding(bottom = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (watching) MomoOrb(Modifier.size(24.dp), thinking = busy)
+            if (watching) MomoOrb(Modifier.size(24.dp), thinking = busy, searching = chat.searchingQuery != null,
+                reply = chat.turns.lastOrNull()?.number ?: 0L, companion = true)
             AiHeaderSceneTitle(
                 aiName = aiName,
                 watching = watching,
@@ -806,35 +808,19 @@ internal fun AiChatPane(
                 sceneLabelProvider = sceneLabelProvider,
                 modifier = Modifier.weight(1f),
             )
-            if (chat.turns.isNotEmpty() && !busy) {
-                AppText("清空", Modifier.hapticClickable { shortcutResult = null; chat.clear() }.padding(horizontal = 4.dp, vertical = 9.dp),
-                    style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+            if (!watching && !busy) {
+                AppText(if (lobby) "去聊天" else "墨墨首页",
+                    Modifier.hapticClickable { focus.clearFocus(); shortcutResult = null; lobby = !lobby }
+                        .padding(horizontal = 8.dp, vertical = 16.dp),
+                    style = Theme.Type.Label, color = Theme.Colors.Accent, maxLines = 1)
             }
-            AppText(
-                if (memorySnapshot.items.isNotEmpty()) "记忆·" else "记忆",
-                Modifier.hapticClickable(enabled = !busy) { focus.clearFocus(); viewingMemory = true }
-                    .semantics { contentDescription = "查看和管理观影搭子的记忆" }
-                    .padding(horizontal = 3.dp, vertical = 13.dp),
-                style = Theme.Type.Label,
-                color = if (memorySnapshot.items.isNotEmpty()) Theme.Colors.Accent else Theme.Colors.Secondary,
-                maxLines = 1,
-            )
-            AppText(
-                if (persona.isCustomized) "人设·" else "人设",
-                Modifier.hapticClickable(enabled = !busy) { focus.clearFocus(); editingPersona = true }
-                    .semantics { contentDescription = "编辑观影搭子人设" }
-                    .padding(horizontal = 3.dp, vertical = 13.dp),
-                style = Theme.Type.Label,
-                color = if (persona.isCustomized) Theme.Colors.Accent else Theme.Colors.Secondary,
-                maxLines = 1,
-            )
-            AppText(if (configured) "密钥" else "设置密钥",
-                Modifier.hapticClickable(enabled = !busy) { focus.clearFocus(); settings = true }
-                    .padding(horizontal = 3.dp, vertical = 13.dp),
-                style = Theme.Type.Label, color = Theme.Colors.Accent)
+            IconAction("墨墨与隐私", Theme.IconPaths.Settings, {
+                focus.clearFocus()
+                preferences = true
+            }, enabled = !busy, jelly = false)
         }
         FilmDivider()
-        if (appToolHost != null && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0) {
+        if ((!lobby || shortcutResult != null) && appToolHost != null && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0) {
             MomoActionBar(watching, !busy, shortcutResult?.movieCards?.isNotEmpty() == true, ::perform)
         }
         val local = shortcutResult
@@ -851,7 +837,7 @@ internal fun AiChatPane(
                         AppText(if (local == null) "正在处理…" else "墨映快捷操作 · 未调用 AI",
                             Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                             style = Theme.Type.Caption, color = Theme.Colors.Secondary)
-                        if (local != null) AppText("回到聊天", Modifier.hapticClickable { shortcutResult = null }
+                        if (local != null) AppText(if (lobby) "回到墨墨" else "回到聊天", Modifier.hapticClickable { shortcutResult = null }
                             .padding(horizontal = 8.dp, vertical = 14.dp), color = Theme.Colors.Accent, style = Theme.Type.Label)
                     }
                     if (local != null) {
@@ -866,6 +852,16 @@ internal fun AiChatPane(
                         }
                         local.bookmarkCards.forEach { card -> AiBookmarkActionCard(card, onJumpBookmarkCard) }
                     }
+                }
+            }
+        } else if (lobby && !watching) {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CinemaLobby(catalog, annualRepository, chat.useHistory, historyAvailable, ::toggleHistory,
+                    chat.turns.isNotEmpty(), { lobby = false }, onOpenDiary,
+                    { annualYear = java.time.LocalDate.now().year }, ::perform) { movie ->
+                    if (onPlayMovieCard != null) onPlayMovieCard(AiMovieCard(movie.id, movie.title, ""))
+                    else searchTitle?.invoke(movie.title)
                 }
             }
         } else Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(vertical = 14.dp),
@@ -908,7 +904,7 @@ internal fun AiChatPane(
             }
             chat.error?.let { AppText(it, color = Theme.Colors.Danger, style = Theme.Type.Caption) }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
+        if (!lobby || local != null) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (watching) {
                 AiChip(if (chat.includeFrame) "✓ 附画面" else "＋ 附画面", chat.includeFrame, !busy) {
@@ -916,15 +912,7 @@ internal fun AiChatPane(
                 }
             } else if (historyAvailable) {
                 AiChip(if (chat.useHistory) "✓ 参考最近 " + films.size + " 部" else "＋ 参考最近 " + films.size + " 部",
-                    chat.useHistory, !busy) {
-                    shortcutResult = null
-                    chat.useHistory = !chat.useHistory
-                    if (!chat.useHistory) {
-                        val draft = chat.draft
-                        chat.clear()
-                        chat.draft = draft
-                    }
-                }
+                    chat.useHistory, !busy, ::toggleHistory)
             }
             if (companionLabel != null && onCycleCompanion != null) {
                 AiChip(companionLabel, selected = !companionLabel.contains("安静"), enabled = !busy) {
@@ -964,7 +952,8 @@ internal fun AiChatPane(
             val placeholder = if (watching) "和${aiName}聊聊这一幕…" else "告诉${aiName}今晚想看什么…"
             BasicTextField(
                 value = chat.draft, onValueChange = { chat.draft = it.take(600) },
-                modifier = Modifier.weight(1f).heightIn(min = 50.dp).semantics { contentDescription = placeholder },
+                modifier = Modifier.weight(1f).heightIn(min = 50.dp).onFocusChanged { if (it.isFocused) lobby = false }
+                    .semantics { contentDescription = placeholder },
                 enabled = !busy, maxLines = 2, textStyle = Theme.Type.Body.copy(color = Theme.Colors.Text),
                 cursorBrush = SolidColor(Theme.Colors.Accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),

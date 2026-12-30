@@ -121,6 +121,8 @@ internal fun HistoryScreen(
     }
     val offlinePanelState = offlineCache?.let { rememberOfflineCachePanelState(it) }
     var favoritesPosterWall by rememberSaveable { mutableStateOf(false) }
+    var historyWall by rememberSaveable { mutableStateOf(false) }
+    var statsExpanded by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val sectionNavigation = rememberScreenPagerState(sectionPager)
     val section = LibrarySection.entries[sectionPager.currentPage.coerceIn(LibrarySection.entries.indices)]
@@ -352,7 +354,7 @@ internal fun HistoryScreen(
         Box(Modifier.fillMaxWidth().weight(Theme.Size.Weight)) {
         HorizontalPager(
             state = sectionPager,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().padding(bottom = (bottomPadding - Theme.Space.Page).coerceAtLeast(0.dp)),
             beyondViewportPageCount = 1,
             userScrollEnabled = true,
             pageNestedScrollConnection = rememberHorizontalPageConnection(sectionPager),
@@ -361,34 +363,33 @@ internal fun HistoryScreen(
             when (LibrarySection.entries[pageIndex]) {
                 LibrarySection.HISTORY -> {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(Theme.Layout.HistoryCardMinWidth),
+                        columns = if (historyWall && !editing && !searchHistory) GridCells.Adaptive(96.dp) else GridCells.Adaptive(Theme.Layout.HistoryCardMinWidth),
                         Modifier.fillMaxSize().nestedScroll(scrollMotion.connection),
                         state = visibleHistoryGrid,
                         contentPadding = PaddingValues(
                             start = horizontalInset,
                             end = horizontalInset,
                             top = Theme.Space.Small,
-                            bottom = bottomPadding + if (showBatchDock) 76.dp else 0.dp,
+                            bottom = Theme.Space.Medium + if (showBatchDock) 76.dp else 0.dp,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                     ) {
-                        if (!searchHistory && !editing && onOpenTickets != null) {
-                            item(key = "screening-tickets", contentType = "tickets", span = { GridItemSpan(maxLineSpan) }) {
-                                TicketShelfLink(ticketCount, onOpenTickets, ticketItems)
+                        if (!searchHistory && !editing) {
+                            item(key = "cinema-library", contentType = "library", span = { GridItemSpan(maxLineSpan) }) {
+                                CinemaLibraryHeader(repository, history, favorites, dayStamp, ticketCount, ticketItems, diaryCount,
+                                    onOpenTickets, onOpenDiary, onAnnual, onOpenWatchReport, historyWall) { historyWall = !historyWall }
                             }
                         }
-                        if (!searchHistory && !editing && onAnnual != null) {
-                            item(key = "annual-report", span = { GridItemSpan(maxLineSpan) }) {
-                                AnnualReportLink(onAnnual)
+                        if (!searchHistory && !editing && watchReport != null && shouldShowWatchStatsSummary(watchReport.totalSeconds) && onOpenWatchReport != null) {
+                            item(key = "history-watch-toggle", span = { GridItemSpan(maxLineSpan) }) {
+                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    .hapticClickable { statsExpanded = !statsExpanded }, verticalAlignment = Alignment.CenterVertically) {
+                                    WallpaperText("近期观影统计", Modifier.weight(1f), style = Theme.Type.Label)
+                                    AppText(if (statsExpanded) "收起" else "展开", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                                }
                             }
-                        }
-                        if (!searchHistory && !editing && onOpenDiary != null) {
-                            item(key = "ai-viewing-diary", span = { GridItemSpan(maxLineSpan) }) {
-                                AiViewingDiaryLink(diaryCount, onOpenDiary)
-                            }
-                        }
-                        if (!searchHistory && watchReport != null && shouldShowWatchStatsSummary(watchReport.totalSeconds) && onOpenWatchReport != null) {
+                            if (statsExpanded)
                             item(key = "history-watch-stats", contentType = "watch-stats", span = { GridItemSpan(maxLineSpan) }) {
                                 WatchStatsSummaryCard(watchReport, scrollMotion, onOpenWatchReport)
                             }
@@ -456,7 +457,13 @@ internal fun HistoryScreen(
                             }
                             items(entries, key = { it.second.movieId }, contentType = { "watch-history" }) { (movie, record) ->
                                 val isSelected = record.movieId in selectedHistoryIds
-                                PlaybackHistoryGlassContainer(
+                                if (historyWall && !editing && !searchHistory) {
+                                    FavoritePosterWallTile(movie, null,
+                                        if (isHistoryWatched(record)) "已看完" else resolveResumeSubtitle(movie, record, compact = true),
+                                        deferHistoryPosters, heroState, onOpen = { onOpenMovie(movie, record) },
+                                        onManageCollections = { editing = true; selectedHistoryIds.add(record.movieId) },
+                                        slot = "history-wall")
+                                } else PlaybackHistoryGlassContainer(
                                     movie = movie,
                                     record = record,
                                     motion = scrollMotion,
@@ -509,7 +516,7 @@ internal fun HistoryScreen(
                             start = horizontalInset,
                             end = horizontalInset,
                             top = Theme.Space.Small,
-                            bottom = bottomPadding,
+                            bottom = Theme.Space.Medium,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(if (favoritesPosterWall) Theme.Space.Medium else Theme.ScrollGlass.ItemSpacing),
                         verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
@@ -584,7 +591,8 @@ internal fun HistoryScreen(
                                             customCollections.forEach { col ->
                                                 val key = "COL:${col.id}"
                                                 val cnt = favorites.count { it.id in col.movieIds }
-                                                PlayerChip("${col.name} $cnt", { selectedFavFilter = key }, selected = selectedFavFilter == key, glass = true)
+                                        CollectionCover(col.name, cnt, favorites.filter { it.id in col.movieIds }.take(3),
+                                            selectedFavFilter == key) { selectedFavFilter = key }
                                             }
                                             PlayerChip("+ 新建夹", {
                                                 onEditCollection?.invoke(null) { newId ->
@@ -833,7 +841,7 @@ internal fun HistoryScreen(
                                 start = horizontalInset,
                                 end = horizontalInset,
                                 top = Theme.Space.Small,
-                                bottom = bottomPadding,
+                                bottom = Theme.Space.Medium,
                             ),
                             horizontalArrangement = Arrangement.spacedBy(Theme.ScrollGlass.ItemSpacing),
                             verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
@@ -993,6 +1001,7 @@ private fun FavoritePosterWallTile(
     springWaveOffsetPx: () -> Float = { 0f },
     onOpen: () -> Unit,
     onManageCollections: (() -> Unit)?,
+    slot: String = "favorites",
 ) {
     val radius = if (Theme.stylePack.isSignature) Theme.Radius.Poster else 16.dp
     val shape = RoundedCornerShape(radius)
@@ -1007,7 +1016,7 @@ private fun FavoritePosterWallTile(
         Box(
             Modifier.fillMaxWidth()
                 .aspectRatio(Theme.Size.CoverAspect)
-                .heroPosterAnchor(heroState, movie.id, slot = "favorites", artwork = movie.poster, cornerRadius = radius)
+                .heroPosterAnchor(heroState, movie.id, slot = slot, artwork = movie.poster, cornerRadius = radius)
                 .clip(shape)
                 .background(Theme.Colors.Surface)
                 .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.35f), shape)

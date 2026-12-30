@@ -12,6 +12,11 @@ private val shareMarker = Regex("""(?i)https?://|www\.|复制.{0,10}打开|分�
 private val nicknames = mapOf("甄传" to "甄嬛传", "庆余" to "庆余年", "琅榜" to "琅琊榜", "大明1566" to "大明王朝1566")
 private val latinQuery = Regex("[a-z]{2,24}[0-9]*")
 
+internal fun String.withoutAudioSuffix(): String {
+    val suffix = versionSuffix.find(this)?.takeIf { it.range.first > 0 } ?: return this
+    return take(suffix.range.first).trimEnd()
+}
+
 internal fun looksLikeShare(text: String) = text.length > 80 || shareMarker.containsMatchIn(text)
 internal fun sharedFilmTitle(text: String): String {
     val part = text.trim().take(4096)

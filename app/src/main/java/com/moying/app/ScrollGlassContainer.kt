@@ -395,11 +395,11 @@ internal fun PlaybackHistoryGlassContainer(
                     }
                     WallpaperText(
                         progressText,
-                        style = if (compact) Theme.Type.Micro else Theme.Type.Caption,
-                        color = Theme.Colors.Secondary,
+                        style = Theme.Type.Caption,
+                        color = if (display.episodeFinished) Theme.Colors.Accent else Theme.Colors.Secondary,
                         maxLines = Playback.FirstEpisode,
                     )
-                    if (record.durationMillis > 0L || display.episodeFinished) {
+                    if (record.durationMillis > 0L && !display.episodeFinished) {
                         if (radio) LibraryTuningScale(display.visualProgress, Modifier.fillMaxWidth().height(9.dp))
                         else ThinProgressFraction(display.visualProgress)
                     }

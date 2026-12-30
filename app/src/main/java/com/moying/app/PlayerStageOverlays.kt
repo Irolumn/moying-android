@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -238,15 +239,15 @@ internal fun BoxScope.PlayerTopStageBadges(
         exit = ColorOs17Motion.popupExit(reducedMotion, targetScale = 0.92f, transformOrigin = TransformOrigin(1f, 0f)),
     ) {
         Box(
-            Modifier.then(
-                if (onOpenMoreSettings != null) Modifier.hapticClickable(onClick = onOpenMoreSettings)
+            Modifier.heightIn(min = 48.dp).then(
+                if (onOpenMoreSettings != null) Modifier.hapticClickable(onClick = onOpenMoreSettings).semantics { contentDescription = "播放信息与更多设置" }
                 else Modifier,
-            ),
+            ), contentAlignment = Alignment.Center,
         ) {
             EngineStatusCapsule(
-                badge = engineStatusLabel,
+                badge = streamSpecBadge?.takeIf { it.isNotBlank() } ?: "播放信息",
                 glass = true,
-                specBadge = streamSpecBadge,
+                specBadge = null,
                 highlightSpec = highlightStreamSpec,
             )
         }
