@@ -70,6 +70,8 @@ internal fun SearchPanelContent(
     sleepTimer: SleepTimerState? = null,
     onSelectSleepTimer: ((Int?) -> Unit)? = null,
     onOpenLocalMovie: ((Movie, WatchHistory?) -> Unit)? = null,
+    onOpenAiMovie: ((Movie, WatchHistory?) -> Unit)? = onOpenLocalMovie,
+    startWithMomo: Boolean = false,
     onOpenBookmark: ((MomentBookmark) -> Unit)? = null,
     onOpenAnnualMovie: ((String) -> Unit)? = null,
     onOpenDiary: (() -> Unit)? = null,
@@ -104,7 +106,7 @@ internal fun SearchPanelContent(
     val tvBoxRepo = repository as? TvBoxMovieRepository
     val canSearchAll = onSearchOtherSources != null
     val history = repository?.history?.toList().orEmpty()
-    var asking by remember(state) { mutableStateOf(false) }
+    var asking by remember(state, startWithMomo) { mutableStateOf(startWithMomo) }
     val ai = rememberAiConversation("search", persistKey = "search")
     val aiPersona = AiPersonaStore.rememberCurrent()
     val askAiLabel = if (aiPersona.displayName.length <= 3) "问${aiPersona.displayName}" else "问 AI"
@@ -220,7 +222,7 @@ internal fun SearchPanelContent(
                 onSelectSleepTimer = onSelectSleepTimer,
                 onOpenMovie = { targetMovie, targetHistory ->
                     onDismiss()
-                    if (onOpenLocalMovie != null) onOpenLocalMovie(targetMovie, targetHistory)
+                    if (onOpenAiMovie != null) onOpenAiMovie(targetMovie, targetHistory)
                     else {
                         state.recordSearchHistory(targetMovie.title)
                         state.setQuery(targetMovie.title)
@@ -234,30 +236,23 @@ internal fun SearchPanelContent(
                     state.recordSearchHistory(q)
                     state.setQuery(q)
                 },
-                onWriteDiary = { requestedTitle ->
-                    val target = requestedTitle?.takeIf { it.isNotBlank() }?.let { t ->
-                        repository?.history?.mapNotNull { repository.getMovie(it.movieId) }
-                            ?.firstOrNull { it.title.contains(t, ignoreCase = true) }
-                            ?: tvBoxRepo?.favorites?.firstOrNull { it.title.contains(t, ignoreCase = true) }
-                    } ?: repository?.history?.sortedByDescending { it.watchedAt }
-                        ?.firstNotNullOfOrNull { repository.getMovie(it.movieId)?.takeUnless { m -> m.id.isDeviceMovieId() } }
-                    if (target == null) "没有找到要写观影日记的作品，可以先告诉我具体片名。"
-                    else AiViewingDiaryStore.generateAndSave(appContext, target).fold(
+                onWriteDiary = { target ->
+                    AiViewingDiaryStore.generateAndSave(appContext, target).fold(
                         onSuccess = { "已为《${it.movieTitle}》写好并保存观影日记啦，随时可以在「观影日记」里翻看。" },
                         onFailure = { it.message ?: "生成观影日记失败，请稍后重试。" },
                     )
                 },
             )
         }
-        BackHandler { asking = false }
+        BackHandler { if (startWithMomo) onDismiss() else asking = false }
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().height(Theme.Size.Touch)
                 .padding(end = Theme.Size.Touch + Theme.Space.Small)
                 .background(Theme.Colors.Surface.copy(alpha = .82f), RoundedCornerShape(Theme.Radius.Pill))
                 .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                AppIcon(AiSpark, Modifier.size(19.dp), tint = Theme.Colors.Accent)
-                AppText(askAiLabel, Modifier.weight(1f).padding(start = 8.dp), style = Theme.Type.Label)
-                AppText("返回搜片", Modifier.hapticClickable { asking = false }.padding(10.dp),
+                MomoOrb(Modifier.size(29.dp), thinking = ai.pending != null)
+                AppText("观影搭子", Modifier.weight(1f).padding(start = 8.dp), style = Theme.Type.Label)
+                AppText(if (startWithMomo) "去搜片" else "返回搜片", Modifier.hapticClickable { asking = false }.padding(10.dp),
                     style = Theme.Type.Label, color = Theme.Colors.Accent)
             }
             Spacer(Modifier.height(Theme.Space.Medium))
@@ -266,28 +261,19 @@ internal fun SearchPanelContent(
                 style = CatalogGlassStyle.OSHIN_PANEL, lightResponse = false) {
                 AiChatPane(
                     ai, films, watchSignals = watchSignals, annualRepository = repository,
+                    catalog = movies,
                     openAnnualMovie = onOpenAnnualMovie,
                     appToolHost = appToolHost,
                     onPlayMovieCard = { card ->
                         val movie = repository?.getMovie(card.movieId)
-                        if (movie != null && onOpenLocalMovie != null) {
+                        if (movie != null && onOpenAiMovie != null) {
                             onDismiss()
-                            onOpenLocalMovie(movie, repository.historyFor(movie.id))
+                            onOpenAiMovie(movie, repository.historyFor(movie.id))
                         } else {
                             field = card.title.asSearchFieldValue()
                             state.recordSearchHistory(card.title)
                             state.setQuery(card.title)
                             asking = false
-                        }
-                    },
-                    onToggleFavoriteCard = tvBoxRepo?.let { box ->
-                        { card ->
-                            val m = box.getMovie(card.movieId)
-                            if (m != null) {
-                                val next = !box.isFavorite(m.id)
-                                box.setFavorite(m, next)
-                                box.isFavorite(m.id)
-                            } else card.isFavorite
                         }
                     },
                     onJumpBookmarkCard = { card ->

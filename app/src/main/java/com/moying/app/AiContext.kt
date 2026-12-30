@@ -95,6 +95,8 @@ internal data class AiTurn(
     val number: Long = 0L,
     val movieCards: List<AiMovieCard> = emptyList(),
     val bookmarkCards: List<AiBookmarkCard> = emptyList(),
+    // Zero means this is a legacy turn with no reliable date.
+    val sentYear: Int = 0,
 )
 
 internal fun aiMemory(turns: List<AiTurn>, scene: AiScene?, through: Long? = null): List<AiTurn> {

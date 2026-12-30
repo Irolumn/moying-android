@@ -31,6 +31,52 @@ class AiMomoAgentTest {
         cast = cast,
     )
 
+    @Test fun onlySingleExactEditionMayAutoPlay() {
+        val original = movie("tvbox:a", "重逢", episodes = 6)
+        val pool = listOf(original, original.copy(id = "tvbox:b"), original.copy(id = "tvbox:c", year = "2020"),
+            original.copy(id = "tvbox:d", title = "重逢第二季"), original.copy(id = "tvbox:e", title = "重逢以后"))
+        assertEquals(3, MomoTitle("重逢").candidates(pool).size)
+        assertEquals("tvbox:c", MomoTitle("《重逢》(2020)").candidates(pool).single().id)
+        assertEquals("tvbox:d", MomoTitle("重逢第2季").candidates(pool).single().id)
+        assertTrue(MomoTitle("重").candidates(pool).isEmpty())
+        assertTrue(MomoTitle("重逢第三季").candidates(pool).isEmpty())
+    }
+
+    @Test fun yearBelongsToTurnAndMixedOrUndatedSummariesAreExcluded() {
+        val old = AiTurn("去年", "旧", number = 1L, sentYear = 2025)
+        val now = AiTurn("今年", "新", number = 2L, sentYear = 2026)
+        val saved = AiSessionState(turns = listOf(old, now, AiTurn("不知道", "旧版")))
+            .withArchive(listOf(old), "往事")
+        assertEquals(listOf(now), saved.inYear(2026).turns)
+        assertEquals("往事", saved.inYear(2025).summary)
+        assertEquals("", saved.inYear(2026).summary)
+        assertEquals("", saved.withArchive(listOf(now), "混合").inYear(2026).summary)
+        assertEquals("", saved.copy(summaryYear = 0).inYear(2025).summary)
+    }
+
+    @Test fun pausedRecallAndDailyRequestGateAreIndependentOfManualStorage() {
+        val item = AiMemoryItem("1", AiMemoryCategory.TASTE, "喜欢科幻")
+        val paused = AiMemorySnapshot(false, listOf(item))
+        assertEquals(listOf(item), paused.items)
+        assertTrue(paused.recalled.isEmpty())
+        assertFalse(AiDailyPicksStore.canRequest(false, true, null, "today"))
+        assertFalse(AiDailyPicksStore.canRequest(true, false, null, "today"))
+        assertFalse(AiDailyPicksStore.canRequest(true, true, "today", "today"))
+        assertTrue(AiDailyPicksStore.canRequest(true, true, "yesterday", "today"))
+    }
+
+    @Test fun shortcutsRespectScreenAndOnlyInterceptExplicitCommands() {
+        assertEquals("resume_watching", momoShortcut("接着看", false)?.tool)
+        assertEquals("play", momoShortcut("继续播放", true)?.action)
+        assertEquals("重逢", momoShortcut("搜片 重逢", false)?.query)
+        assertEquals(-10, momoShortcut("快退10秒", true)?.amount)
+        assertEquals(30, momoShortcut("30分钟后暂停", true)?.amount)
+        assertEquals("save_moment_bookmark", momoShortcut("记下这幕", true)?.tool)
+        assertNull(momoShortcut("暂停", false))
+        assertNull(momoShortcut("别帮我换源", true))
+        assertNull(momoShortcut("这段为什么要暂停？", true))
+    }
+
     @Test fun toolConfirmationGuardProtectsDestructiveBatchAndDownloadOperations() {
         // Direct non-destructive ops require zero confirmation
         assertNull(AiToolPolicy.evaluateConfirmation("play_movie", ""))

@@ -233,6 +233,7 @@ internal fun FloatingSearchGlassButton(
     modifier: Modifier = Modifier,
     scrollState: ScrollNavigationState? = null,
     glassEnabled: Boolean = true,
+    momoName: String? = null,
 ) {
     val pillShape = RoundedCornerShape(Theme.Radius.Dock)
     val iconShadowColor = if (Theme.isDark) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.88f)
@@ -253,12 +254,18 @@ internal fun FloatingSearchGlassButton(
                 .background(Theme.NavGlass.ReadingVeil)
                 .dampedJellyClickable(tier = JellyPressTier.FULL, shape = pillShape, onClick = onClick)
                 .semantics {
-                    contentDescription = "搜索影片"
+                    contentDescription = if (momoName == null) "搜索影片" else "问$momoName，打开观影助手"
                     role = Role.Button
                 },
             contentAlignment = Alignment.Center,
         ) {
-            AppIcon(
+            if (momoName != null) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    MomoOrb(Modifier.size(31.dp))
+                    AppText(momoName.takeIf { it.length <= 3 } ?: "问 AI",
+                        style = Theme.Type.Micro, color = Theme.Colors.Accent, maxLines = 1)
+                }
+            } else AppIcon(
                 Theme.IconPaths.Search,
                 Modifier.size(22.dp),
                 tint = Theme.Colors.Text,

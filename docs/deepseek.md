@@ -1,6 +1,13 @@
 # 用 DeepSeek 找片、聊剧情
 
-在搜索框点「问 AI」，或在播放器的「影片资料」右边点「聊剧情」。首次使用时，点「设置密钥」，从 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 获取自己的 API Key，粘贴后保存。保存只检查格式。发送问题才会调用接口，费用由该账号按 [DeepSeek 用量](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) 结算。点「密钥」可替换或移除。
+从底栏或平板侧栏点「墨墨」可直达聊天，自定义名称会随人设显示。也可以在搜索框点「问墨墨」，或在播放器的「影片资料」右边打开剧情聊天。
+
+- 点「挑一部」从当前列表挑片，接着点可以换一部。点「接着看」恢复最近的在线影片，点「找书签」重看精彩片段。
+- 输入「搜片 大王别慌张」会查询配置的片源，点影片卡可以播放或收藏。遇到同名或不同季，先选版本。可以用《片名》(2024) 指定年份。
+- 看片时可点「记下这幕」「退 10 秒」「定时 30 分」，也可输入「跳过片头」「收藏这部」「换源」「取消定时」。以上快捷操作不调用 DeepSeek。片源检索、补全影片资料和播放仍需要联网。
+- 在「记忆」中可开启首页自动生成 AI 荐片理由。默认关闭，开启后每天最多发起一次，失败或换一批也不会重复请求。内容包含候选片、近期片名和口味记忆，可能产生费用。暂停记忆后停止自动请求，并清除已缓存的理由。
+
+首次使用 AI 对话时，点「设置密钥」，从 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 获取自己的 API Key，粘贴后保存。保存只检查格式。AI 请求的费用由该账号按 [DeepSeek 用量](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) 结算。点「密钥」可替换或移除。
 
 ## 年度观影报告
 
@@ -8,7 +15,7 @@
 
 - 基础报告在本机计算，无需密钥。实测时长来自播放计时，观看历史补充片单和最近观看日期。收藏数按当前收藏状态计算。本机视频不计入年报。
 - 从 3.1.12 起，按自然年保留当年和前两年的每日统计。升级前已经淘汰的计时不能还原。清空观影统计仍保留观看历史，清空历史也不会删除独立的观影统计。
-- 点击「写年度来信」或「按口味荐片」才会为年报调用 DeepSeek，发送统计摘要、至多三个代表片名和人设。年报请求不附原始历史、播放链接、截图、字幕或聊天记录。关闭报告后不保留生成的来信。分享长图会带上作品榜和已生成的来信。
+- 点击「写年度来信」或「按口味荐片」才会为年报调用 DeepSeek，发送人设、年度统计和最多 16 部作品。记忆开启时，还会参考按年份筛选的记忆、聊天摘录和日记片段。旧版未标年份的聊天和跨年的混合摘要会跳过。基础报告不变。来信按年保存在本机，分享长图时会带上已生成的来信。
 
 ## 找片
 
@@ -24,11 +31,15 @@
 
 ## 数据与实现
 
-密钥由 [Android Keystore](https://developer.android.com/privacy-and-security/keystore) 中的密钥加密，保存在应用私有存储，排除在墨映导出备份之外。开启自动记忆后，墨映在本机保存最近的对话和滚动摘要，并可调用 DeepSeek 整理记忆。普通聊天会参考近期对话和等待归档的文字，不会重复发送历史图片。暂停记忆后使用临时会话。停止生成会取消客户端请求，已发送的内容无法撤回。普通搜索和首页推荐不调用 DeepSeek。
+密钥由 [Android Keystore](https://developer.android.com/privacy-and-security/keystore) 中的密钥加密，保存在应用私有存储，排除在墨映导出备份之外。开启自动记忆后，墨映在本机保存最近的对话和滚动摘要，并可调用 DeepSeek 整理记忆。普通聊天会参考近期对话和等待归档的文字，不会重复发送历史图片。暂停记忆后使用临时会话，首页、陪看、日记和年报停止调用历史聊天和长期记忆。已保存的来信、日记、观影历史和收藏仍可查看。停止生成会取消客户端请求，已发送的内容无法撤回。普通搜片和默认的首页推荐不调用 DeepSeek。
 
 使用 [Chat Completions](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/) 和 [图像理解](https://api-docs.deepseek.com/zh-cn/guides/vision/) 接口，模型为 `deepseek-flash`。客户端仅请求官方 HTTPS 地址，不复用片源 Cookie 或请求头，不跟随重定向。没有内置共享 API Key，也无需自建中转服务器。
 
 ### 选型
+
+## 墨墨入口的设计参考
+
+参照 [UINice](https://uinice.com/) 的动效案例，用 [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) 的移动端触控、动效及 Jetpack Compose 指引核对入口和返回行为。参考了 [VoiceAIKit Android](https://github.com/Rishisinghwindows/VoiceAIKitAndroid)（MIT，早期项目）的渐变绘制思路，评估了维护活跃的 [Lottie Android](https://github.com/airbnb/lottie-android)（Apache 2.0）。光球仅需渐变、轨道和星芒，沿用 Compose 绘制并缓存笔刷和路径。无需动画文件、语音 SDK 或额外网络依赖，不改 Media3。低功耗、减少动效或窗口失焦时静止。
 
 年度报告参考了 [Compose 官方示例](https://github.com/android/compose-samples) 的状态管理方式，也评估了 [Vico](https://github.com/patrykandpatrick/vico) 图表库。两个项目均采用 Apache 2.0 许可。年报只需展示十二个可点选的月份，因此沿用现有的 Compose 布局、Android Canvas 与长图分享功能，无需引入额外依赖、网络服务或更改 Media3 播放流程。
 

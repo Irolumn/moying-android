@@ -82,7 +82,10 @@ internal data class AiMemorySnapshot(
     val autoEnabled: Boolean = true,
     val items: List<AiMemoryItem> = emptyList(),
     val bond: AiBondStats = AiBondStats(),
-)
+) {
+    // The management screen still lists saved entries when recall is paused.
+    val recalled: List<AiMemoryItem> get() = if (autoEnabled) items else emptyList()
+}
 
 internal data class AiMemoryOp(
     val op: String, // "add" | "update" | "delete"
@@ -101,7 +104,13 @@ internal data class AiSessionState(
     val through: Long = 0L,
     val summaryPosition: Long? = null,
     val threadId: String = java.util.UUID.randomUUID().toString(),
+    val summaryYear: Int = 0,
 ) {
+    fun inYear(year: Int): AiSessionState = copy(
+        turns = turns.filter { it.sentYear == year && year > 0 },
+        summary = if (summaryYear == year && year > 0) summary else "",
+    )
+
     // A sliding window's size cannot tell us which turns have been summarized.
     fun pendingArchive(): List<AiTurn> {
         val older = turns.dropLast(4).filter { it.number > through }
@@ -121,6 +130,7 @@ internal data class AiSessionState(
             summary = if (safe) summary else "",
             through = if (safe) through else 0L,
             summaryPosition = if (safe) summaryPosition else null,
+            summaryYear = if (safe) summaryYear else 0,
             threadId = if (rewound) java.util.UUID.randomUUID().toString() else threadId,
         )
     }
@@ -129,6 +139,10 @@ internal data class AiSessionState(
         if (text.isBlank() || batch.isEmpty() || batch.last().number <= through) return this
         return copy(
             summary = text.trim().take(AI_SESSION_SUMMARY_MAX),
+            // An incremental summary can span years. Only a wholly dated one can enter a letter.
+            summaryYear = batch.first().sentYear.takeIf { year ->
+                year > 0 && (summary.isBlank() || summaryYear == year) && batch.all { it.sentYear == year }
+            } ?: 0,
             through = batch.last().number,
             summaryPosition = listOfNotNull(summaryPosition, batch.mapNotNull { it.scene?.position }.maxOrNull()).maxOrNull(),
         )
@@ -557,6 +571,7 @@ internal object AiMemoryStore {
         val prefs = context.applicationContext.getSharedPreferences(AI_MEMORY_PREFS, Context.MODE_PRIVATE)
         if (enabled == prefs.getBoolean("auto_enabled", true)) return
         prefs.edit().putBoolean("auto_enabled", enabled).apply()
+        AiDailyPicksStore.clearReasons(context)
         generation++
         notifyChanged()
     }
@@ -616,6 +631,7 @@ internal object AiMemoryStore {
 
     fun clearAllMemories(context: Context) {
         generation++
+        AiDailyPicksStore.clearReasons(context)
         val prefs = context.applicationContext.getSharedPreferences(AI_MEMORY_PREFS, Context.MODE_PRIVATE)
         synchronized(this) {
             prefs.edit()
@@ -669,6 +685,7 @@ internal object AiMemoryStore {
                     add(
                         AiTurn(
                             number = t.optLong("n", i + 1L),
+                            sentYear = t.optInt("year", 0),
                             question = q,
                             answer = a,
                             scene = scene,
@@ -681,6 +698,7 @@ internal object AiMemoryStore {
             }
             AiSessionState(
                 turns = turns.takeLast(16), summary = summary, updatedAt = updatedAt,
+                summaryYear = obj.optInt("summaryYear", 0),
                 through = if (summary.isNotBlank()) obj.optLong("through", 0L) else 0L,
                 summaryPosition = if (obj.has("summaryPosition")) obj.optLong("summaryPosition") else null,
                 threadId = obj.optString("thread", "").ifBlank { java.util.UUID.randomUUID().toString() },
@@ -703,6 +721,7 @@ internal object AiMemoryStore {
             turns.takeLast(16).forEach { turn ->
                 val obj = JSONObject()
                     .put("n", turn.number)
+                    .put("year", turn.sentYear)
                     .put("q", turn.question.take(600))
                     .put("a", turn.answer.take(2400))
                     .put("f", turn.withFrame)
@@ -725,6 +744,7 @@ internal object AiMemoryStore {
             val payload = JSONObject()
                 .put("thread", state.threadId)
                 .put("through", state.through)
+                .put("summaryYear", state.summaryYear)
                 .put("summaryPosition", state.summaryPosition)
                 .put("updatedAt", now)
                 .put("summary", summary.trim().take(AI_SESSION_SUMMARY_MAX))
@@ -773,11 +793,9 @@ internal object AiMemoryStore {
         val zone = java.time.ZoneId.systemDefault()
         val sessions = readAllSavedSessions(context)
         val highlights = buildList {
-            for ((sessionKey, state) in sessions) {
-                val sessionYear = if (state.updatedAt > 0L) {
-                    java.time.Instant.ofEpochMilli(state.updatedAt).atZone(zone).year
-                } else year
-                if (sessionYear != year && state.updatedAt > 0L) continue
+            for ((sessionKey, saved) in sessions) {
+                val state = saved.inYear(year)
+                if (state.turns.isEmpty() && state.summary.isBlank()) continue
                 val filmTitle = state.turns.firstOrNull { !it.scene?.title.isNullOrBlank() }?.scene?.title.orEmpty()
                 val header = if (filmTitle.isNotBlank()) "聊《$filmTitle》" else if (sessionKey == "search") "找片闲聊" else "观影聊天"
                 if (state.summary.isNotBlank()) {
@@ -795,13 +813,17 @@ internal object AiMemoryStore {
             }
         }
         val cleanMemories = snapshot.items.filter { item ->
-            item.movieTitle != "本机视频" &&
+            item.updatedAt > 0L && java.time.Instant.ofEpochMilli(item.updatedAt).atZone(zone).year == year &&
+                item.movieTitle != "本机视频" &&
                 item.sourceTitle != "本机视频" &&
                 !memorySecretOrUrlPattern.containsMatchIn(item.content)
         }
         return AnnualPersonalContext(
             memories = cleanMemories,
-            bond = snapshot.bond,
+            bond = snapshot.bond.takeIf { it.firstChatAt > 0L &&
+                java.time.Instant.ofEpochMilli(it.firstChatAt).atZone(zone).year == year &&
+                java.time.Instant.ofEpochMilli(it.lastChatAt).atZone(zone).year == year
+            } ?: AiBondStats(),
             chatHighlights = highlights.take(14),
             diarySnippets = diarySnippets.take(6),
         )
@@ -809,23 +831,23 @@ internal object AiMemoryStore {
 
     /** Collects real chat turns & summaries for a specific work so Momo can write an authentic viewing diary. */
     fun collectMovieChatDigest(context: Context, movieTitle: String, workKey: String = ""): List<String> {
+        if (!readSnapshot(context).autoEnabled) return emptyList()
         val cleanTitle = sanitizeMemoryMovieTitle(movieTitle)
         if (cleanTitle.isBlank() || cleanTitle == "本机视频") return emptyList()
         val sessions = readAllSavedSessions(context)
         val out = mutableListOf<String>()
         for ((sessionKey, state) in sessions) {
-            val matchesWork = (workKey.isNotBlank() && sessionKey.contains(workKey)) ||
-                state.turns.any { it.scene?.title?.contains(cleanTitle, ignoreCase = true) == true } ||
-                state.turns.any { it.question.contains(cleanTitle, ignoreCase = true) }
-            if (!matchesWork) continue
-            if (state.summary.isNotBlank()) {
+            val sameWork = if (workKey.isNotBlank()) sessionKey.startsWith("film:$workKey:")
+                else state.turns.any { it.scene?.title.equals(cleanTitle, ignoreCase = true) }
+            val related = if (sameWork) state.turns else state.turns.filter { "《$cleanTitle》" in it.question }
+            if (sameWork && state.summary.isNotBlank()) {
                 out += "阶段回顾：${state.summary.take(260)}"
             }
-            state.turns.takeLast(8).forEach { turn ->
+            related.takeLast(8).forEach { turn ->
                 val epLabel = turn.scene?.label?.takeIf { it.isNotBlank() }?.let { "($it) " }.orEmpty()
                 val q = turn.question.replace(Regex("""\s+"""), " ").trim().take(120)
                 val a = formatAiDisplayText(turn.answer).replace(Regex("""\s+"""), " ").trim().take(180)
-                if (q.isNotBlank() && a.isNotBlank()) {
+                if (q.isNotBlank() && a.isNotBlank() && !memorySecretOrUrlPattern.containsMatchIn(q + a)) {
                     out += "${epLabel}观众：「$q」 -> 搭子：「$a」"
                 }
             }
@@ -847,6 +869,7 @@ internal object AiMemoryStore {
 
     /** Records viewer's drop-off reason without confusing source lag with plot dislike. */
     fun recordDropOffReason(context: Context, movieTitle: String, genres: String, plotDisliked: Boolean) {
+        if (!readSnapshot(context).autoEnabled) return
         val title = sanitizeMemoryMovieTitle(movieTitle)
         if (title.isBlank() || title == "本机视频") return
         val genreHint = genres.trim().take(24).let { if (it.isNotBlank()) "（$it）" else "" }
@@ -1025,6 +1048,7 @@ internal fun AiMemoryDialog(
                 }
             }
 
+            MomoDailyReasonSetting(snapshot.autoEnabled)
             // Quick manual memory input
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(

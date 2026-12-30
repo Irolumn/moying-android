@@ -1661,6 +1661,8 @@ class MainActivity : ComponentActivity() {
                             onPagerDragCancel = pageNavigation::cancelDrag,
                             onBrandClick = { navigateToPage(Theme.PagerMotion.HomePage) },
                             onOpenSearch = { panels.open(HomePanel.SEARCH, slot = CapsuleAnchorSlots.TabletRail) },
+                            onOpenMomo = { panels.open(HomePanel.SEARCH, slot = CapsuleAnchorSlots.MomoRail) },
+                            momoAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH, slot = CapsuleAnchorSlots.MomoRail),
                             searchAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH, slot = CapsuleAnchorSlots.TabletRail),
                             onOpenSettings = { panels.open(HomePanel.APPEARANCE, slot = CapsuleAnchorSlots.TabletRail) },
                             settingsAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.APPEARANCE, slot = CapsuleAnchorSlots.TabletRail),
@@ -1747,6 +1749,8 @@ class MainActivity : ComponentActivity() {
                                 null
                             },
                             onOpenSearch = { panels.open(HomePanel.SEARCH, slot = CapsuleAnchorSlots.BottomDock) },
+                            onOpenMomo = { panels.open(HomePanel.SEARCH, slot = CapsuleAnchorSlots.MomoDock) },
+                            momoAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH, slot = CapsuleAnchorSlots.MomoDock),
                             searchAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH, slot = CapsuleAnchorSlots.BottomDock),
                         )
                     }
@@ -1800,6 +1804,8 @@ class MainActivity : ComponentActivity() {
                             sleepTimer = sleepTimer,
                             onSelectSleepTimer = ::selectSleepTimer,
                             onOpenLocalMovie = ::openSearchResult,
+                            onOpenAiMovie = ::openMovie,
+                            startWithMomo = panels.openMomo,
                             onOpenBookmark = ::openBookmarkInPlayer,
                             onOpenAnnualMovie = { pendingOpenMovieId = it },
                             onOpenDiary = {

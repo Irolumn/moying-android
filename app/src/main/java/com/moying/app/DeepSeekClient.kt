@@ -473,6 +473,13 @@ internal class DeepSeekClient(
                                 outcome.stepLabel?.takeIf { it.isNotBlank() }?.let { onStep(it) }
                                 if (outcome.movieCards.isNotEmpty()) onMovieCards(outcome.movieCards)
                                 if (outcome.bookmarkCards.isNotEmpty()) onBookmarkCards(outcome.bookmarkCards)
+                                // Do not let the next model call guess on the viewer's behalf.
+                                if (outcome.needsViewer) {
+                                    onSearching(null)
+                                    trySend(outcome.toolOutput)
+                                    close()
+                                    return@launch
+                                }
                                 outcome.toolOutput
                             }
                             else -> "暂不支持工具 ${tc.name}。"

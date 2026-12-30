@@ -208,8 +208,8 @@ android {
         applicationId = "com.moying.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 207
-        versionName = "3.2.1"
+        versionCode = 208
+        versionName = "3.2.2"
         buildConfigField("String", "CLASH_CORE_VERSION", "\"$flClashVersion\"")
         buildConfigField("int", "INTEGRITY_MASK", "$moyingIntegrityMask")
         buildConfigField("String", "INTEGRITY_CERT_BLOB", "\"$moyingCertBlobHex\"")

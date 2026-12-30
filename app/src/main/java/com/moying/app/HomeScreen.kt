@@ -680,26 +680,32 @@ internal fun HomeScreen(
                     val momoAppCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
                     val momoPersona = AiPersonaStore.rememberCurrent()
                     val momoMemory = AiMemoryStore.rememberSnapshot()
+                    val memories = momoMemory.recalled
+                    val allowAuto = momoMemory.autoEnabled && AiDailyPicksStore.rememberAutomatic()
+                    val memoryRevision = AiMemoryStore.generation
                     val hasPersonalTaste = repository.history.any { !it.movieId.isDeviceMovieId() } ||
                         tvBox?.favorites?.isNotEmpty() == true ||
-                        momoMemory.items.isNotEmpty()
+                        memories.isNotEmpty()
                     if (hasPersonalTaste) {
                         var dailyOffset by remember(state.sourceId) { mutableIntStateOf(0) }
-                        val todayKey = remember { java.time.LocalDate.now().toString() }
-                        val favList = tvBox?.favorites.orEmpty()
-                        val watchedIds = remember(repository.history.size) {
-                            repository.history.mapTo(hashSetOf()) { it.movieId }
+                        val todayKey = java.time.LocalDate.now().toString()
+                        val favList = tvBox?.favorites.orEmpty().toList()
+                        val history = repository.history.toList()
+                        val watchedIds = remember(history) {
+                            history.mapTo(hashSetOf()) { it.movieId }
                         }
-                        val watchedTitleKeys = remember(repository.history.size) {
-                            repository.history.mapNotNull { repository.getMovie(it.movieId)?.recommendationTitleKey() }.toSet()
+                        val watchedTitleKeys = remember(history) {
+                            history.mapNotNull { repository.getMovie(it.movieId)?.recommendationTitleKey() }.toSet()
                         }
                         val candidateMovies = remember(
-                            state.movies.size,
+                            state.movies.toList(),
                             state.sourceId,
                             watchedIds,
-                            favList.size,
+                            watchedTitleKeys,
+                            favList,
                             feedbackSnapshot,
-                            momoMemory.items.size,
+                            memories,
+                            todayKey,
                             dailyOffset,
                         ) {
                             AiDailyPicksLogic.selectThreeCandidates(
@@ -708,12 +714,12 @@ internal fun HomeScreen(
                                 watchedTitleKeys = watchedTitleKeys,
                                 favoriteMovies = favList,
                                 feedback = feedbackSnapshot,
-                                memories = momoMemory.items,
+                                memories = memories,
                                 refreshOffset = dailyOffset,
                             )
                         }
-                        var dailyPicks by remember(candidateMovies, todayKey, state.sourceId, dailyOffset) {
-                            val cached = AiDailyPicksStore.loadCached(momoAppCtx, todayKey, state.sourceId, dailyOffset)
+                        var dailyPicks by remember(candidateMovies, todayKey, state.sourceId, dailyOffset, allowAuto, memoryRevision, favList) {
+                            val cached = if (allowAuto) AiDailyPicksStore.loadCached(momoAppCtx, todayKey, state.sourceId, dailyOffset) else null
                             val cachedValid = cached?.takeIf { list ->
                                 list.all { p -> candidateMovies.any { it.id == p.movieId } }
                             }
@@ -728,23 +734,24 @@ internal fun HomeScreen(
                                         movieId = m.id,
                                         title = m.title,
                                         meta = meta,
-                                        reason = AiDailyPicksLogic.fallbackReason(m, favList, momoMemory.items),
+                                        reason = AiDailyPicksLogic.fallbackReason(m, favList, memories),
                                         aiEnhanced = false,
                                     )
                                 },
                             )
                         }
-                        LaunchedEffect(candidateMovies, todayKey, state.sourceId, dailyOffset, momoPersona.displayName) {
-                            if (candidateMovies.isEmpty() || dailyPicks.all { it.aiEnhanced }) return@LaunchedEffect
+                        LaunchedEffect(active, allowAuto, memoryRevision, candidateMovies, todayKey, state.sourceId, dailyOffset, momoPersona.displayName) {
+                            if (!active || !allowAuto || candidateMovies.isEmpty() || dailyPicks.all { it.aiEnhanced }) return@LaunchedEffect
                             val recentNames = recentAiFilms(repository.history) { repository.getMovie(it) }
                             val enhanced = AiDailyPicksStore.enhanceWithMomo(
                                 context = momoAppCtx,
                                 candidates = candidateMovies,
                                 recentWatched = recentNames,
-                                memories = momoMemory.items,
+                                memories = memories,
                                 persona = momoPersona,
                             )
-                            if (enhanced.isNotEmpty()) {
+                            if (enhanced.isNotEmpty() && memoryRevision == AiMemoryStore.generation &&
+                                AiDailyPicksStore.automatic(momoAppCtx)) {
                                 val updated = dailyPicks.map { pick ->
                                     enhanced[pick.movieId]?.let { pick.copy(reason = it, aiEnhanced = true) } ?: pick
                                 }

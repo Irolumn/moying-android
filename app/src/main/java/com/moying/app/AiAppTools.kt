@@ -59,6 +59,7 @@ internal data class AiToolOutcome(
     val searchingLabel: String? = null,
     val movieCards: List<AiMovieCard> = emptyList(),
     val bookmarkCards: List<AiBookmarkCard> = emptyList(),
+    val needsViewer: Boolean = false,
 )
 
 /** Live bridge from PlayerScreen allowing Momo to control the active playback session. */
@@ -356,10 +357,31 @@ internal object AiToolPolicy {
         append("1. 若观众说「找一部像《xxx》一样的搞笑短剧，直接放吧」，可先调用 search_library 搜出真实可播片源，挑出最贴合口味与评分的一部，再调用 play_movie 直接开播，最后用自然松弛的一两句话告诉观众你挑了什么、为什么挑它、已经放上了。\n")
         append("2. 绝不假装已经完成操作：必须等工具返回成功结果后再告知观众；若工具返回需要确认并被观众取消，礼貌回应即可；若片库暂未搜到，坦诚说明并给出替代建议。\n")
         append("3. 普通搜片、播片、续播、收藏、存书签、换源、跳片头直接执行；涉及删除片单、移出条目、批量操作或大流量缓存下载时，系统会自动弹出确认卡片，你只需正常调用工具即可。\n")
+        append("同名、不同年份或多季时先让观众选，不自行猜 movie_id。明确年份时可传片名加括号年份，如《重逢》(2020)，季数保留在片名里。\n")
         if (webSearch) {
             append("4. 查站外剧情详解/影评/演员作品名用 web_search + read_webpage；在墨映里找可播片源/播片用 search_library + play_movie，可先联网查出演员或片名再搜墨映片库。")
         }
     }
+}
+
+private val momoReleaseYear = Regex("""[（(]\s*((?:19|20)\d{2})\s*[）)]$""")
+
+/** A fuzzy result is a suggestion. Only one unambiguous work can be acted upon. */
+internal class MomoTitle(raw: String) {
+    private val suffix = momoReleaseYear.find(raw.trim())
+    private val year = suffix?.groupValues?.get(1)
+    private val query = parseFilmQuery(raw.trim().removeSuffix(suffix?.value.orEmpty())
+        .trim().removeSurrounding("《", "》"))
+    val keyword = query.keyword
+    val episode = query.episode
+
+    fun matches(movie: Movie): Boolean =
+        keyword.isNotBlank() && parseFilmQuery(movie.title).keyword.equals(keyword, ignoreCase = true) &&
+            query.accepts(movie) && (year == null || movie.year.trim().take(4) == year)
+
+    fun candidates(pool: List<Movie>): List<Movie> = pool.filter {
+        !it.id.isDeviceMovieId() && "直播" !in it.status && matches(it)
+    }.distinctBy { it.workKey() }
 }
 
 /** Concrete runtime host bridging Momo's tool calls to real MoYing repositories, stores, and player controls. */
@@ -373,13 +395,16 @@ internal class MoyingAiAppHost(
     private val onOpenMovie: ((Movie, WatchHistory?) -> Unit)? = null,
     private val onOpenBookmark: ((MomentBookmark) -> Unit)? = null,
     private val onSearchInApp: ((String) -> Unit)? = null,
-    private val onWriteDiary: (suspend (movieTitle: String?) -> String)? = null,
+    private val onWriteDiary: (suspend (Movie) -> String)? = null,
     private val playerBridge: AiPlayerBridge? = null,
 ) : AiAppToolHost {
     override val watching: Boolean get() = playerBridge != null
     override val supportsDiary: Boolean get() = onWriteDiary != null
 
     private val tvBox: TvBoxMovieRepository? get() = repository as? TvBoxMovieRepository
+
+    // Also check the full result when a model asks for limit=1, then picks a movie_id.
+    private val ambiguousIds = mutableSetOf<String>()
 
     override suspend fun executeAppTool(
         name: String,
@@ -392,7 +417,21 @@ internal class MoyingAiAppHost(
                 return AiToolOutcome(
                     toolOutput = "用户取消了操作：${pendingConfirm.title}",
                     stepLabel = "已取消：${pendingConfirm.title}",
+                    needsViewer = true,
                 )
+            }
+        }
+        if (name == "play_movie" || name == "toggle_favorite") {
+            val id = args.optString("movie_id").trim()
+            if (id in ambiguousIds) {
+                val movie = repository?.getMovie(id) ?: return AiToolOutcome("这张影片卡已失效，请重新搜片。", needsViewer = true)
+                val action = if (name == "play_movie") "播放" else if (args.optBoolean("favorite", true)) "收藏" else "取消收藏"
+                val detail = listOf(movieToCard("", movie).subtitle, movie.director, movie.cast.take(22), movie.sourceCredit)
+                    .filter { it.isNotBlank() }.joinToString(" · ")
+                if (!confirm(AiPendingConfirmation(UUID.randomUUID().toString(), name,
+                        "有多个版本，确定$action《${movie.title}》吗？", detail, "确认$action"))) {
+                    return AiToolOutcome("已取消，可以在影片卡里选择你想要的版本。", needsViewer = true)
+                }
             }
         }
         return when (name) {
@@ -462,9 +501,10 @@ internal class MoyingAiAppHost(
             page?.items.orEmpty().forEach { addMatch("当前片源", it) }
         }
 
-        return collected.values
-            .sortedBy { it.second.searchMatchRank(keyword) }
-            .take(limit.coerceIn(1, 10))
+        val ranked = collected.values.sortedBy { it.second.searchMatchRank(keyword) }
+        ranked.groupBy { parseFilmQuery(it.second.title).keyword.lowercase(Locale.ROOT) }.values
+            .filter { it.size > 1 }.forEach { group -> group.forEach { ambiguousIds += it.second.id } }
+        return ranked
     }
 
     private fun movieToCard(sourceName: String, movie: Movie): AiMovieCard {
@@ -494,7 +534,7 @@ internal class MoyingAiAppHost(
         val query = args.optString("query").trim()
         if (query.isBlank()) return AiToolOutcome("请提供要搜索的片名、演员或关键词。")
         val limit = args.optInt("limit", 6).coerceIn(1, 10)
-        val hits = searchPlayableMovies(query, limit)
+        val hits = searchPlayableMovies(query, 10).take(limit)
         if (hits.isEmpty()) {
             return AiToolOutcome(
                 toolOutput = "墨映当前已配置的片源里暂未搜到与「$query」直接匹配的可播放影片。可以换更短的关键词再搜一次，或者给观众说明片库暂无该片。",
@@ -503,7 +543,7 @@ internal class MoyingAiAppHost(
         }
         val cards = hits.map { (src, m) -> movieToCard(src, m) }
         val summary = buildString {
-            appendLine("墨映片库搜到 ${hits.size} 部可播放影片（可直接用 movie_id 调用 play_movie 播放）：")
+            appendLine("墨映片库搜到 ${hits.size} 部可播放影片（版本明确时可用 movie_id 播放）：")
             hits.forEachIndexed { idx, (src, m) ->
                 val fav = if (tvBox?.isFavorite(m.id) == true) " [已收藏]" else ""
                 val hist = repository?.historyFor(m.id)?.let { " [看过第${it.displayEpisode}集 ${formatTime(it.positionMillis)}]" }.orEmpty()
@@ -518,40 +558,49 @@ internal class MoyingAiAppHost(
         )
     }
 
-    private suspend fun resolveMovieByArgs(args: JSONObject, allowCurrentFallback: Boolean): Movie? {
-        val repo = repository ?: return playerBridge?.currentMovie
-        val movieId = args.optString("movie_id").trim()
-        if (movieId.isNotBlank()) {
-            repo.getMovie(movieId)?.let { return it }
+    private fun askForMovie(title: String, alternatives: List<Movie>): AiToolOutcome {
+        val options = alternatives.distinctBy { it.workKey() }.take(6)
+        val label = if (options.isEmpty()) "没找到对应的影片" else "请确认影片版本"
+        val text = when (options.size) {
+            0 -> "没找到《$title》的准确版本，能再给我一个片名或年份吗？"
+            1 -> "只找到相似的《${options.first().title}》。是这部吗？"
+            else -> "《$title》有几个可能的版本。你想要哪部？可以点卡片，或告诉我年份、季数。"
         }
-        val title = args.optString("title").trim().removePrefix("《").removeSuffix("》")
-        if (title.isBlank()) {
-            return if (allowCurrentFallback) playerBridge?.currentMovie else null
+        return AiToolOutcome(text, stepLabel = label, needsViewer = true,
+            movieCards = options.map { movieToCard(it.director.take(16), it) })
+    }
+
+    private data class Target(val movie: Movie? = null, val alternatives: List<Movie> = emptyList())
+
+    private suspend fun resolveMovieByArgs(args: JSONObject, allowCurrentFallback: Boolean): Target {
+        val id = args.optString("movie_id").trim()
+        val title = args.optString("title").trim()
+        val request = MomoTitle(title)
+        if (id.isNotBlank()) {
+            val movie = repository?.getMovie(id)?.takeUnless { it.id.isDeviceMovieId() || "直播" in it.status }
+            if (movie == null || title.isBlank() || request.matches(movie)) return Target(movie)
+            return Target(alternatives = listOf(movie))
         }
-        if (playerBridge != null && playerBridge.currentMovie.title.contains(title, ignoreCase = true)) {
-            return playerBridge.currentMovie
-        }
-        return searchPlayableMovies(title, 3).firstOrNull()?.second
+        if (title.isBlank()) return Target(playerBridge?.currentMovie?.takeIf { allowCurrentFallback })
+        val pool = searchPlayableMovies(request.keyword, 10).map { it.second }.toMutableList()
+        playerBridge?.currentMovie?.takeIf(request::matches)?.let { pool.add(0, it) }
+        val matches = request.candidates(pool)
+        return Target(matches.singleOrNull(), matches.ifEmpty { pool.take(4) })
     }
 
     private suspend fun runPlayMovie(args: JSONObject): AiToolOutcome {
-        val movie = resolveMovieByArgs(args, allowCurrentFallback = false)
-            ?: return AiToolOutcome(
-                toolOutput = "没有在墨映片库找到对应的可播放影片，请先用 search_library 确认片名或换个关键词。",
-                stepLabel = "未找到目标影片",
-            )
-        val requestedEp = args.optInt("episode", 0).takeIf { it > 0 }
+        val target = resolveMovieByArgs(args, allowCurrentFallback = false)
+        val movie = target.movie ?: return askForMovie(args.optString("title").ifBlank { "指定影片" }, target.alternatives)
+        val requestedEp = args.optInt("episode", 0).takeIf { it > 0 } ?: MomoTitle(args.optString("title")).episode
         val existingHistory = repository?.historyFor(movie.id)
-        val launchHistory = when {
-            requestedEp != null -> WatchHistory(
-                movieId = movie.id,
-                episode = requestedEp,
-                positionMillis = 0L,
-                durationMillis = movie.durationMillis,
-                watchedAt = System.currentTimeMillis(),
-                routeId = existingHistory?.routeId,
-            )
-            else -> existingHistory
+        val launchHistory = if (requestedEp == null) existingHistory else {
+            if (tvBox?.getPlaybackRoutes(movie.id)?.isEmpty() == true) {
+                withContext(Dispatchers.IO) { runCatching { tvBox?.ensureMovieDetailLoaded(movie.id) } }
+            }
+            parseFilmQuery(movie.title).copy(episode = requestedEp)
+                .episodeTarget(movie, tvBox?.getPlaybackRoutes(movie.id).orEmpty(), existingHistory)
+                ?: return AiToolOutcome("还没核实到《${movie.title}》第 ${requestedEp} 集，你可以打开影片手动选集。",
+                    movieCards = listOf(movieToCard("", movie)), needsViewer = true)
         }
         val opener = onOpenMovie
         if (opener != null) {
@@ -577,7 +626,12 @@ internal class MoyingAiAppHost(
             .sortedByDescending { it.watchedAt }
             .mapNotNull { rec -> repo.getMovie(rec.movieId)?.let { it to rec } }
         val match = if (titleFilter.isNotBlank()) {
-            candidates.firstOrNull { (m, _) -> m.title.contains(titleFilter, ignoreCase = true) }
+            val request = MomoTitle(args.optString("title"))
+            val choices = request.candidates(candidates.map { it.first })
+            val selected = choices.singleOrNull() ?: return askForMovie(titleFilter, choices.ifEmpty {
+                candidates.map { it.first }.filter { it.title.contains(request.keyword, ignoreCase = true) }
+            })
+            candidates.firstOrNull { it.first.id == selected.id }
         } else {
             candidates.firstOrNull()
         }
@@ -604,15 +658,11 @@ internal class MoyingAiAppHost(
 
     private suspend fun runToggleFavorite(args: JSONObject): AiToolOutcome {
         val box = tvBox ?: return AiToolOutcome("当前片源模式不支持收藏操作。")
-        val movie = resolveMovieByArgs(args, allowCurrentFallback = true)
-            ?: return AiToolOutcome("请告诉我要收藏哪部影片（或先搜索片库）。")
+        val target = resolveMovieByArgs(args, allowCurrentFallback = true)
+        val movie = target.movie ?: return askForMovie(args.optString("title").ifBlank { "指定影片" }, target.alternatives)
         if (movie.id.isDeviceMovieId()) return AiToolOutcome("本机隐私视频不支持加入在线收藏夹。")
         val targetFav = if (args.has("favorite")) args.optBoolean("favorite", true) else true
-        // Ensure routes exist before saving favorite
-        if (targetFav && box.getPlaybackRoutes(movie.id).isEmpty()) {
-            withContext(Dispatchers.IO) { runCatching { box.ensureMovieDetailLoaded(movie.id) } }
-        }
-        val ok = withContext(Dispatchers.Main) { box.setFavorite(movie, targetFav) }
+        val ok = box.changeMomoFavorite(movie, targetFav)
         return if (ok) {
             val verb = if (targetFav) "已收藏" else "已取消收藏"
             AiToolOutcome(
@@ -659,22 +709,22 @@ internal class MoyingAiAppHost(
             }
             "add", "remove" -> {
                 if (colName.isBlank()) return AiToolOutcome("请指定片单名称。")
-                val targetCol = snap.collections.firstOrNull { it.name.equals(colName, ignoreCase = true) }
-                    ?: if (action == "add") withContext(Dispatchers.Main) { store.createCollection(colName) } else null
-                if (targetCol == null) return AiToolOutcome("没有找到片单「$colName」。")
                 val requestedTitles = AiToolPolicy.extractStringArray(args, "titles")
                 val movies = mutableListOf<Movie>()
                 if (requestedTitles.isEmpty() && playerBridge != null) {
                     movies += playerBridge.currentMovie
                 } else {
                     for (t in requestedTitles.take(10)) {
-                        val resolved = searchPlayableMovies(t, 1).firstOrNull()?.second
-                        if (resolved != null) movies += resolved
+                        val target = resolveMovieByArgs(JSONObject().put("title", t), false)
+                        movies += target.movie ?: return askForMovie(t, target.alternatives)
                     }
                 }
                 if (movies.isEmpty()) {
                     return AiToolOutcome("没有在片库匹配到要操作的具体影片，请先核对片名。")
                 }
+                val targetCol = snap.collections.firstOrNull { it.name.equals(colName, ignoreCase = true) }
+                    ?: if (action == "add") withContext(Dispatchers.Main) { store.createCollection(colName) } else null
+                if (targetCol == null) return AiToolOutcome("没有找到片单「$colName」。")
                 val touched = mutableListOf<String>()
                 withContext(Dispatchers.Main) {
                     movies.forEach { m ->
@@ -823,8 +873,19 @@ internal class MoyingAiAppHost(
 
     private suspend fun runWriteDiary(args: JSONObject): AiToolOutcome {
         val writer = onWriteDiary ?: return AiToolOutcome("当前暂未连接观影日记本。")
-        val title = args.optString("title").trim().ifBlank { playerBridge?.currentMovie?.title }
-        val result = writer(title)
+        val title = args.optString("title").trim()
+        val pool = (listOfNotNull(playerBridge?.currentMovie) +
+            repository?.history.orEmpty().sortedByDescending { it.watchedAt }.mapNotNull { repository?.getMovie(it.movieId) } +
+            tvBox?.favorites.orEmpty()).filterNot { it.id.isDeviceMovieId() || "直播" in it.status }
+        val movie = if (title.isBlank()) {
+            playerBridge?.currentMovie?.takeUnless { it.id.isDeviceMovieId() }
+                ?: pool.firstOrNull { repository?.historyFor(it.id) != null }
+                ?: return AiToolOutcome("没有找到要写日记的作品，可以先告诉我具体片名。", needsViewer = true)
+        } else {
+            val choices = MomoTitle(title).candidates(pool)
+            choices.singleOrNull() ?: return askForMovie(title, choices)
+        }
+        val result = writer(movie)
         return AiToolOutcome(toolOutput = result, stepLabel = "生成并保存观影日记")
     }
 }

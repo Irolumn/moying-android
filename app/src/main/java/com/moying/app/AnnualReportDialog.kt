@@ -222,7 +222,9 @@ private fun AnnualPages(
                 ActionButton(if (generating == true) "正在选片…" else "按口味荐片",
                     { write(true) }, Modifier.weight(1f), primary = false, enabled = generating == null)
             }
-            AppText("点上方按钮后，$aiName 会结合完整人格、本年片单记录、长期记忆与聊天摘录写一封不限字数的专属来信；不会发送本机私密视频或画面。",
+            AppText(if (AiMemoryStore.rememberSnapshot().autoEnabled)
+                "点击后，$aiName 会将人设、本年观影摘要及这一年的记忆、聊天和日记摘录发给 DeepSeek。来信保存在本机。"
+                else "记忆已暂停。点击后只将人设和本年观影摘要发给 DeepSeek。来信保存在本机。",
                 style = Theme.Type.Micro, color = secondary)
             error?.let {
                 AppText(it, color = Theme.Colors.Danger, style = Theme.Type.Caption)

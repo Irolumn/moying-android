@@ -191,11 +191,12 @@ internal object AiViewingDiaryStore {
     }
 
     fun annualSnippets(context: Context, year: Int): List<String> {
+        if (!AiMemoryStore.readSnapshot(context).autoEnabled) return emptyList()
         val zone = ZoneId.systemDefault()
         return readAll(context)
             .filter { entry ->
                 val y = entry.watchedDate.take(4).toIntOrNull()
-                    ?: if (entry.updatedAt > 0L) Instant.ofEpochMilli(entry.updatedAt).atZone(zone).year else year
+                    ?: if (entry.updatedAt > 0L) Instant.ofEpochMilli(entry.updatedAt).atZone(zone).year else 0
                 y == year
             }
             .take(6)
@@ -221,10 +222,10 @@ internal object AiViewingDiaryStore {
         }
         val workKey = movie.workKey()
         val meta = buildAiMovieMeta(movie)
-        val chatDigest = AiMemoryStore.collectMovieChatDigest(context, movie.title, workKey)
+        val memSnapshot = AiMemoryStore.readSnapshot(context)
+        val chatDigest = if (memSnapshot.autoEnabled) AiMemoryStore.collectMovieChatDigest(context, movie.title, workKey) else emptyList()
         val bookmarks = MomentBookmarksStore.get(context).bookmarks
             .filter { it.movieId == movie.id || it.movieTitle.equals(movie.title, ignoreCase = true) }
-        val memSnapshot = AiMemoryStore.readSnapshot(context)
         val relevantMemories = if (memSnapshot.autoEnabled) {
             retrieveRelevantMemories(memSnapshot.items, movie.title, movie.title, meta, limit = 8)
         } else emptyList()

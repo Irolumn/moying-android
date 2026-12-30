@@ -191,6 +191,42 @@ internal object AiDailyPicksLogic {
 }
 
 internal object AiDailyPicksStore {
+    private var revision by mutableIntStateOf(0)
+
+    fun automatic(context: Context): Boolean = context.applicationContext
+        .getSharedPreferences(AI_DAILY_PICKS_PREFS, Context.MODE_PRIVATE).getBoolean("auto_reasons", false)
+
+    @Composable
+    fun rememberAutomatic(): Boolean {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        return remember(context, revision) { automatic(context) }
+    }
+
+    fun setAutomatic(context: Context, enabled: Boolean) {
+        context.applicationContext.getSharedPreferences(AI_DAILY_PICKS_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean("auto_reasons", enabled).apply()
+        clearReasons(context)
+    }
+
+    fun clearReasons(context: Context) {
+        context.applicationContext.getSharedPreferences(AI_DAILY_PICKS_PREFS, Context.MODE_PRIVATE)
+            .edit().remove("cache_key").remove("picks_json").apply()
+        revision++
+    }
+
+    internal fun canRequest(automatic: Boolean, memory: Boolean, previous: String?, today: String) =
+        automatic && memory && previous != today
+
+    // Mark before dispatch so returning to the tab or a failed request cannot spend twice.
+    @Synchronized
+    private fun reserveToday(context: Context, day: String): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(AI_DAILY_PICKS_PREFS, Context.MODE_PRIVATE)
+        if (!canRequest(automatic(context), AiMemoryStore.readSnapshot(context).autoEnabled,
+                prefs.getString("last_auto_day", null), day)) return false
+        prefs.edit().putString("last_auto_day", day).apply()
+        return true
+    }
+
     fun loadCached(context: Context, dayKey: String, sourceId: String, offset: Int): List<AiDailyPick>? {
         val prefs = context.applicationContext.getSharedPreferences(AI_DAILY_PICKS_PREFS, Context.MODE_PRIVATE)
         if (prefs.getString("cache_key", "") != "$dayKey|$sourceId|$offset") return null
@@ -250,6 +286,7 @@ internal object AiDailyPicksStore {
         if (!keyStore.configured || candidates.isEmpty()) return@withContext emptyMap()
         val apiKey = runCatching { keyStore.read() }.getOrNull().orEmpty()
         if (apiKey.isBlank()) return@withContext emptyMap()
+        if (!reserveToday(context, LocalDate.now().toString())) return@withContext emptyMap()
         val (sys, user) = AiDailyPicksLogic.buildReasonsPrompt(persona, candidates, recentWatched, memories)
         val raw = runCatching {
             deepSeek.completeQuick(
@@ -262,6 +299,25 @@ internal object AiDailyPicksStore {
             )
         }.getOrDefault("")
         AiDailyPicksLogic.parseReasonsJson(raw, candidates)
+    }
+}
+
+@Composable
+internal fun MomoDailyReasonSetting(allowRecall: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val enabled = AiDailyPicksStore.rememberAutomatic()
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Theme.Glass.FieldFill)
+        .padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AppText("首页自动生成 AI 荐片理由", Modifier.weight(1f), style = Theme.Type.Label)
+            AppText(if (enabled) "已开" else "已关", Modifier.clip(RoundedCornerShape(24.dp))
+                .background(Theme.Colors.Accent.copy(alpha = .1f))
+                .hapticClickable { AiDailyPicksStore.setAutomatic(context, !enabled) }
+                .padding(horizontal = 14.dp, vertical = 14.dp), style = Theme.Type.Label, color = Theme.Colors.Accent)
+        }
+        AppText(if (!allowRecall) "记忆已暂停，首页只显示本机推荐。" else
+            "默认关闭。开启后每天最多请求一次 DeepSeek，会发送候选片、最近片名和偏好记忆，可能产生费用。",
+            style = Theme.Type.Caption, color = Theme.Colors.Secondary)
     }
 }
 
@@ -291,7 +347,7 @@ internal fun MomoDailyPicksSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            AppIcon(AiSpark, Modifier.size(16.dp), tint = accent)
+            MomoOrb(Modifier.size(24.dp), animate = false)
             AppText("${aiName}今天想给你看", style = Theme.Type.Section, modifier = Modifier.weight(1f), maxLines = 1)
             AppText(
                 "换三部",

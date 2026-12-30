@@ -5,6 +5,9 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.background
@@ -259,7 +262,7 @@ private fun AiThinkingCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                AppIcon(AiSpark, Modifier.size(13.dp), tint = Theme.Colors.Accent.copy(alpha = 0.85f))
+                MomoOrb(Modifier.size(16.dp), thinking = activelyThinking, animate = activelyThinking)
                 AppText(headerText, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1)
             }
             AppText(
@@ -395,10 +398,13 @@ private fun AiConfirmationCard(
 private fun AiMovieActionCard(
     card: AiMovieCard,
     onPlay: ((AiMovieCard) -> Unit)?,
-    onToggleFavorite: ((AiMovieCard) -> Boolean)?,
+    library: TvBoxMovieRepository?,
     fallbackSearch: ((String) -> Unit)?,
 ) {
-    var fav by remember(card.movieId, card.isFavorite) { mutableStateOf(card.isFavorite) }
+    val fav = library?.isFavorite(card.movieId) ?: card.isFavorite
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var saving by remember(card.movieId) { mutableStateOf(false) }
     val shape = RoundedCornerShape(14.dp)
     Row(
         Modifier
@@ -423,15 +429,30 @@ private fun AiMovieActionCard(
                 AppText(meta, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1)
             }
         }
-        if (onToggleFavorite != null) {
+        if (library != null) {
             AppText(
-                if (fav) "已藏" else "收藏",
+                if (saving) "稍候" else if (fav) "已藏" else "收藏",
                 Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .background(if (fav) Theme.Colors.Accent.copy(alpha = 0.14f) else Theme.Colors.Surface.copy(alpha = 0.6f))
-                    .hapticClickable { fav = onToggleFavorite(card) }
-                    .padding(horizontal = 9.dp, vertical = 5.dp),
-                style = Theme.Type.Micro,
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .hapticClickable(enabled = !saving) {
+                        val target = !fav
+                        saving = true
+                        scope.launch {
+                            try {
+                                val movie = library.getMovie(card.movieId)
+                                if (movie == null || !library.changeMomoFavorite(movie, target)) {
+                                    android.widget.Toast.makeText(context, "更新收藏失败，请检查片源", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    }
+                    .semantics { role = Role.Button; contentDescription = if (fav) "取消收藏" else "收藏影片" }
+                    .padding(horizontal = 12.dp, vertical = 16.dp),
+                style = Theme.Type.Caption,
                 color = if (fav) Theme.Colors.Accent else Theme.Colors.Secondary,
             )
         }
@@ -485,7 +506,7 @@ private fun AiExchange(
     chat: AiConversation? = null,
     searchTitle: ((String) -> Unit)?,
     onPlayMovieCard: ((AiMovieCard) -> Unit)? = null,
-    onToggleFavoriteCard: ((AiMovieCard) -> Boolean)? = null,
+    library: TvBoxMovieRepository? = null,
     onJumpBookmarkCard: ((AiBookmarkCard) -> Unit)? = null,
     aiName: String = AI_DEFAULT_NAME,
 ) {
@@ -530,11 +551,11 @@ private fun AiExchange(
             }
         }
         if (turn.movieCards.isNotEmpty()) {
-            turn.movieCards.take(4).forEach { card ->
+            turn.movieCards.take(6).forEach { card ->
                 AiMovieActionCard(
                     card = card,
                     onPlay = onPlayMovieCard,
-                    onToggleFavorite = onToggleFavoriteCard,
+                    library = library,
                     fallbackSearch = searchTitle,
                 )
             }
@@ -576,6 +597,37 @@ private fun AiHeaderSceneTitle(
 }
 
 @Composable
+private fun MomoActionBar(watching: Boolean, enabled: Boolean, canRefresh: Boolean, run: (MomoShortcut) -> Unit) {
+    val items = if (watching) listOf(
+        Triple("记下这幕", Theme.IconPaths.Camera, "记下这幕"),
+        Triple("退 10 秒", Theme.IconPaths.History, "快退10秒"),
+        Triple("定时 30 分", Theme.IconPaths.Timer, "定时30分钟"),
+    ) else listOf(
+        Triple(if (canRefresh) "换一部" else "挑一部", if (canRefresh) Theme.IconPaths.Refresh else AiSpark, "帮我挑一部"),
+        Triple("接着看", Theme.IconPaths.Play, "接着看"),
+        Triple("找书签", Theme.IconPaths.Bookmark, "最近书签"),
+    )
+    val shape = RoundedCornerShape(16.dp)
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.forEachIndexed { index, (label, icon, command) ->
+            val primary = index == 0
+            val ink = if (primary) Theme.Colors.OnAccent else Theme.Colors.Text
+            Column(Modifier.weight(1f).heightIn(min = 56.dp).clip(shape)
+                .background(if (primary) Theme.Colors.Accent else Theme.Glass.FieldFill)
+                .hapticClickable(enabled = enabled) { momoShortcut(command, watching)?.let(run) }
+                .semantics(mergeDescendants = true) { role = Role.Button; if (!enabled) disabled() }
+                .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+                val tint = ink.copy(alpha = if (enabled) 1f else .58f)
+                AppIcon(icon, Modifier.size(18.dp), tint = tint)
+                AppText(label, style = Theme.Type.Caption, color = tint, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
 internal fun AiChatPane(
     chat: AiConversation,
     films: List<String> = emptyList(),
@@ -585,7 +637,7 @@ internal fun AiChatPane(
     openAnnualMovie: ((String) -> Unit)? = null,
     appToolHost: AiAppToolHost? = null,
     onPlayMovieCard: ((AiMovieCard) -> Unit)? = null,
-    onToggleFavoriteCard: ((AiMovieCard) -> Boolean)? = null,
+    catalog: List<Movie> = emptyList(),
     onJumpBookmarkCard: ((AiBookmarkCard) -> Unit)? = null,
     companionLabel: String? = null,
     onCycleCompanion: (() -> Unit)? = null,
@@ -608,8 +660,33 @@ internal fun AiChatPane(
     var annualYear by remember(chat) { mutableStateOf<Int?>(null) }
     var configured by remember { mutableStateOf(chat.store.configured) }
     val pending = chat.pending
-    val busy = pending != null
+    val localScope = rememberCoroutineScope()
+    var localJob by remember(chat) { mutableStateOf<Job?>(null) }
+    var shortcutResult by remember(chat, AiMemoryStore.generation) { mutableStateOf<AiToolOutcome?>(null) }
+    var pickIndex by remember(chat) { mutableIntStateOf(0) }
+    val busy = pending != null || localJob?.isActive == true
     val empty = chat.turns.isEmpty() && !busy
+    fun perform(command: MomoShortcut) {
+        val host = appToolHost ?: return
+        if (busy) return
+        focus.clearFocus()
+        shortcutResult = null
+        val epoch = AiMemoryStore.generation
+        localJob = localScope.launch {
+            val result = try {
+                when (command.tool) {
+                    "pick_local" -> pickMomoMovie(appContext, annualRepository, catalog, pickIndex++, chat.useHistory)
+                    else -> host.executeAppTool(command.tool, command.arguments()) { false }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                AiToolOutcome("这次操作没完成，请稍后再试。")
+            }
+            if (epoch == AiMemoryStore.generation) shortcutResult = result
+            localJob = null
+        }
+    }
     val historyAvailable = !watching && films.isNotEmpty()
     fun send() {
         if (busy) return
@@ -621,10 +698,16 @@ internal fun AiChatPane(
                 return
             }
         }
+        if (appToolHost != null) momoShortcut(chat.draft, watching)?.let { command ->
+            chat.draft = ""
+            perform(command)
+            return
+        }
         if (!chat.store.configured) {
             settings = true
             return
         }
+        shortcutResult = null
         chat.send(chat.draft, films, scene?.invoke(), persona, watchSignals, appToolHost, capture)
     }
     if (annualRepository != null) annualYear?.let { year ->
@@ -715,7 +798,7 @@ internal fun AiChatPane(
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp).padding(bottom = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            AppIcon(AiSpark, Modifier.size(18.dp), tint = Theme.Colors.Accent)
+            if (watching) MomoOrb(Modifier.size(24.dp), thinking = busy)
             AiHeaderSceneTitle(
                 aiName = aiName,
                 watching = watching,
@@ -724,7 +807,7 @@ internal fun AiChatPane(
                 modifier = Modifier.weight(1f),
             )
             if (chat.turns.isNotEmpty() && !busy) {
-                AppText("清空", Modifier.hapticClickable { chat.clear() }.padding(horizontal = 4.dp, vertical = 9.dp),
+                AppText("清空", Modifier.hapticClickable { shortcutResult = null; chat.clear() }.padding(horizontal = 4.dp, vertical = 9.dp),
                     style = Theme.Type.Caption, color = Theme.Colors.Secondary)
             }
             AppText(
@@ -751,7 +834,41 @@ internal fun AiChatPane(
                 style = Theme.Type.Label, color = Theme.Colors.Accent)
         }
         FilmDivider()
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(vertical = 14.dp),
+        if (appToolHost != null && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0) {
+            MomoActionBar(watching, !busy, shortcutResult?.movieCards?.isNotEmpty() == true, ::perform)
+        }
+        val local = shortcutResult
+        if (local != null || localJob?.isActive == true) {
+            androidx.activity.compose.BackHandler {
+                localJob?.cancel()
+                localJob = null
+                shortcutResult = null
+            }
+            key(local) {
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        AppText(if (local == null) "正在处理…" else "墨映快捷操作 · 未调用 AI",
+                            Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                            style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                        if (local != null) AppText("回到聊天", Modifier.hapticClickable { shortcutResult = null }
+                            .padding(horizontal = 8.dp, vertical = 14.dp), color = Theme.Colors.Accent, style = Theme.Type.Label)
+                    }
+                    if (local != null) {
+                        val message = when {
+                            local.bookmarkCards.isNotEmpty() -> local.stepLabel ?: local.toolOutput
+                            local.movieCards.isNotEmpty() && local.stepLabel != null -> local.stepLabel
+                            else -> local.toolOutput
+                        }
+                        AppText(message, style = Theme.Type.Body)
+                        local.movieCards.forEach { card ->
+                            AiMovieActionCard(card, onPlayMovieCard, annualRepository as? TvBoxMovieRepository, searchTitle)
+                        }
+                        local.bookmarkCards.forEach { card -> AiBookmarkActionCard(card, onJumpBookmarkCard) }
+                    }
+                }
+            }
+        } else Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)) {
             if (empty) {
                 AppText(
@@ -759,18 +876,17 @@ internal fun AiChatPane(
                     style = Theme.Type.Section,
                 )
                 val hint = when {
-                    watching -> "我会结合影片资料、最近一分钟连续台词与你的口味记忆陪你拉片；开启「附画面」还能直接看这一帧，点右上角「记忆」「人设」随时查看或定制。"
-                    historyAvailable && chat.useHistory -> "我会结合你的完播/收藏线索与长期记忆帮你挑片，也能联网挖新片口碑；点右上角「记忆」「人设」可随时管理我记住的内容与性格。"
-                    else -> "说说你今晚的心情、偏爱的导演或风格，我还能联网帮你挖最新上映与口碑佳片；点右上角「记忆」「人设」可自由定制。"
+                    watching -> "可以直接输入「跳过片头」「换源」或「收藏这部」。想聊画面，点「附画面」让我看看这一帧。"
+                    else -> "快捷操作无需密钥。输入「搜片 大王别慌张」，就能在这里选片、播放或收藏。"
                 }
                 AppText(hint, style = Theme.Type.Body, color = Theme.Colors.Secondary)
                 if (historyAvailable && chat.useHistory) {
                     AppText(films.joinToString("  ·  "), style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                 }
                 val prompts = when {
-                    watching -> listOf("帮我跳过片头", "这一段太好笑了，帮我记下来", "拉片聊聊这一幕的细节", "这部挺好看的，收藏一下")
-                    historyAvailable && chat.useHistory -> listOf("接着昨天的看", "找一部像最近口味的搞笑短剧直接放", "上次存的搞笑书签片段在哪？")
-                    else -> listOf("找一部轻松解压的搞笑短剧直接放", "联网看看最近有什么高分新片", "看看我建了哪些个人片单")
+                    watching -> listOf("刚才那句台词有什么暗示？", "帮我梳理一下人物关系")
+                    historyAvailable && chat.useHistory -> listOf("找一部像最近口味的搞笑短剧", "上次存的搞笑片段在哪？")
+                    else -> listOf("找一部轻松解压的搞笑短剧", "最近有什么高分新片？")
                 }
                 prompts.forEach { prompt -> AiChip(prompt) { chat.draft = prompt } }
             }
@@ -784,7 +900,7 @@ internal fun AiChatPane(
                         chat = if (live) chat else null,
                         searchTitle = if (live) null else searchTitle,
                         onPlayMovieCard = onPlayMovieCard,
-                        onToggleFavoriteCard = onToggleFavoriteCard,
+                        library = annualRepository as? TvBoxMovieRepository,
                         onJumpBookmarkCard = onJumpBookmarkCard,
                         aiName = aiName,
                     )
@@ -801,6 +917,7 @@ internal fun AiChatPane(
             } else if (historyAvailable) {
                 AiChip(if (chat.useHistory) "✓ 参考最近 " + films.size + " 部" else "＋ 参考最近 " + films.size + " 部",
                     chat.useHistory, !busy) {
+                    shortcutResult = null
                     chat.useHistory = !chat.useHistory
                     if (!chat.useHistory) {
                         val draft = chat.draft
@@ -861,9 +978,15 @@ internal fun AiChatPane(
             )
             val enabled = busy || !configured || chat.draft.isNotBlank()
             Box(Modifier.clip(shape).background(Theme.Colors.Accent.copy(alpha = if (enabled) 1f else .36f))
-                .hapticClickable(enabled = enabled) { if (busy) chat.stop() else send() }
-                .heightIn(min = 40.dp).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                AppText(if (busy) "停止" else if (!configured && annualReportRequest(chat.draft) == null) "配置" else "发送",
+                .hapticClickable(enabled = enabled) {
+                    when {
+                        localJob?.isActive == true -> { localJob?.cancel(); localJob = null }
+                        busy -> chat.stop()
+                        else -> send()
+                    }
+                }
+                .heightIn(min = 48.dp).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                AppText(if (busy) "停止" else if (!configured && annualReportRequest(chat.draft) == null && momoShortcut(chat.draft, watching) == null) "配置" else "发送",
                     style = Theme.Type.Label, color = Theme.Colors.OnAccent)
             }
         }

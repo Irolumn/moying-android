@@ -1353,7 +1353,8 @@ fun PlayerScreen(
             companionRemark = null
         }
     }
-    LaunchedEffect(playbackKey, companionLevel, active) {
+    LaunchedEffect(playbackKey, companionLevel, active, pipMode, AiMemoryStore.generation) {
+        companionRemark = null
         if (!active || pipMode || movie.id.isDeviceMovieId() || companionLevel == AiCompanionLevel.QUIET) return@LaunchedEffect
         val appCtx = context.applicationContext
         val keyStore = AiKeyStore(appCtx)
@@ -1361,7 +1362,8 @@ fun PlayerScreen(
         var lastSpokeAt = 0L
         var familiarActorAnnounced = false
         var episodeWrapAnnounced = false
-        val watchedPool = repository.history
+        val allowRecall = AiMemoryStore.readSnapshot(appCtx).autoEnabled
+        val watchedPool = if (!allowRecall) emptyList() else repository.history
             .filterNot { it.movieId.isDeviceMovieId() || it.movieId == movie.id }
             .mapNotNull { repository.getMovie(it.movieId) } +
             (repository as? TvBoxMovieRepository)?.favorites.orEmpty()
@@ -1407,7 +1409,7 @@ fun PlayerScreen(
             val apiKey = withContext(Dispatchers.IO) { runCatching { keyStore.read() }.getOrDefault("") }
             if (apiKey.isBlank()) continue
             val sceneNow = AiScene(displayMovie.title, epNum, pos, dur, subNow, movieMeta, moviePremise, recentSub)
-            val mems = AiMemoryStore.readSnapshot(appCtx).items
+            val mems = AiMemoryStore.readSnapshot(appCtx).recalled.filter { it.visibleAt(sceneNow) }
             val (sys, usr) = AiCompanionEngine.buildRemarkRequest(
                 persona = AiPersonaStore.read(appCtx),
                 level = companionLevel,
@@ -2095,13 +2097,7 @@ fun PlayerScreen(
                         },
                         onOpenBookmark = { bm -> playerBridge.jumpToMomentBookmark(bm) },
                         onSearchInApp = onSearchPerson,
-                        onWriteDiary = { requestedTitle ->
-                            val target = if (requestedTitle.isNullOrBlank() || displayMovie.title.contains(requestedTitle, ignoreCase = true)) {
-                                displayMovie
-                            } else {
-                                repository.history.mapNotNull { repository.getMovie(it.movieId) }
-                                    .firstOrNull { it.title.contains(requestedTitle, ignoreCase = true) } ?: displayMovie
-                            }
+                        onWriteDiary = { target ->
                             AiViewingDiaryStore.generateAndSave(context.applicationContext, target).fold(
                                 onSuccess = { "已为《${it.movieTitle}》写好并保存观影日记啦，随时可以在「观影日记」里翻看。" },
                                 onFailure = { it.message ?: "生成观影日记失败，请稍后重试。" },
@@ -2123,15 +2119,6 @@ fun PlayerScreen(
                                     ?: WatchHistory(target.id, Playback.FirstEpisode, Playback.Start, target.durationMillis, System.currentTimeMillis()),
                             )
                         } else onSearchPerson?.invoke(card.title)
-                    },
-                    onToggleFavoriteCard = (repository as? TvBoxMovieRepository)?.let { box ->
-                        { card ->
-                            val m = box.getMovie(card.movieId)
-                            if (m != null) {
-                                box.setFavorite(m, !box.isFavorite(m.id))
-                                box.isFavorite(m.id)
-                            } else card.isFavorite
-                        }
                     },
                     onJumpBookmarkCard = { card ->
                         bookmarkStore.bookmarks.firstOrNull { it.id == card.bookmarkId }?.let { bm ->

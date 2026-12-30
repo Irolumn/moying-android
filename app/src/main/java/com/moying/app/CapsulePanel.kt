@@ -205,6 +205,8 @@ internal object CapsuleAnchorSlots {
     const val HomeCompact = "home-compact"
     const val LibraryHeader = "library-header"
     const val BottomDock = "bottom-dock"
+    const val MomoDock = "momo-dock"
+    const val MomoRail = "momo-rail"
     const val TabletRail = "tablet-rail"
 }
 
@@ -238,6 +240,8 @@ internal class CapsulePanelState(initial: HomePanel? = null) {
         private set
     internal var activeSlot by mutableStateOf<String?>(null)
         internal set
+    internal var openMomo by mutableStateOf(false)
+        private set
     internal var origin by mutableStateOf<Rect?>(null)
         private set
     internal var compact by mutableStateOf(false)
@@ -281,6 +285,7 @@ internal class CapsulePanelState(initial: HomePanel? = null) {
     fun openCompact(panel: HomePanel) = show(panel, slot = CapsuleAnchorSlots.HomeCompact, fromCompact = true)
 
     private fun show(panel: HomePanel, slot: String?, fromCompact: Boolean) {
+        openMomo = slot == CapsuleAnchorSlots.MomoDock || slot == CapsuleAnchorSlots.MomoRail
         if (presented != panel) frame = CapsuleFrame.Closed
         val resolved = resolveAnchorFor(panel, preferredSlot = slot)
         activeSlot = resolved?.first ?: slot
@@ -706,7 +711,8 @@ internal fun CapsulePanelHost(
                 ) {
                     when (panel) {
                         HomePanel.SOURCES -> SourceCapsuleLabel(sourceLabel, statusColor = sourceStatusColor)
-                        HomePanel.SEARCH -> AppIcon(Theme.IconPaths.Search)
+                        HomePanel.SEARCH -> if (state.openMomo) MomoOrb(Modifier.size(30.dp), animate = false)
+                            else AppIcon(Theme.IconPaths.Search)
                         HomePanel.APPEARANCE -> AppIcon(Theme.IconPaths.Settings)
                     }
                 }
@@ -802,7 +808,7 @@ internal fun CapsulePanelHost(
                     anchor = anchor,
                     barHeightPx = barHeight,
                     dockRadiusPx = Theme.Radius.Dock.toPx(),
-                    isBottomDock = state.activeSlot == CapsuleAnchorSlots.BottomDock,
+                    isBottomDock = state.activeSlot == CapsuleAnchorSlots.BottomDock || state.activeSlot == CapsuleAnchorSlots.MomoDock,
                     growth = settled,
                 )
                 DropBounds(

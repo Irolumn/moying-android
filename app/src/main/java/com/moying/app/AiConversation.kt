@@ -118,6 +118,7 @@ internal class AiConversation(
         val canSave = appContext != null && snapshot != null && scene?.title != "本机视频" && !persistKey.isNullOrBlank()
         val state = if (canSave) AiMemoryStore.loadSession(appContext, persistKey) else AiSessionState(turns)
         val turn = AiTurn(question.trim().take(600), "", scene, scene != null && includeFrame,
+            sentYear = java.time.LocalDate.now().year,
             number = maxOf(state.through, state.turns.lastOrNull()?.number ?: 0L) + 1L)
         val history = if (useHistory && scene == null) films else emptyList()
         val signals = if (useHistory && scene == null) watchSignals else emptyList()

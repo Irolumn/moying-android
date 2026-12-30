@@ -371,6 +371,8 @@ fun BottomNavigation(
     onPagerDragCancel: () -> Unit = {},
     glassEnabled: Boolean = true,
     pageScrollState: ScrollableState? = null,
+    onOpenMomo: (() -> Unit)? = null,
+    momoAnchorModifier: Modifier = Modifier,
     onOpenSearch: (() -> Unit)? = null,
     searchAnchorModifier: Modifier = Modifier,
 ) {
@@ -395,14 +397,18 @@ fun BottomNavigation(
     val lowPowerNav = LocalGlassPerformanceMode.current
     val navShadowRadius = with(LocalDensity.current) { 2.5.dp.toPx() }
     val navShadowColor = if (Theme.isDark) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.92f)
-    val dockHorizontalPadding = if (onOpenSearch != null) 28.dp else Theme.BottomTabsGlass.SideInset
+    val dockHorizontalPadding = when {
+        onOpenMomo != null -> if (LocalWindowLayout.current.widthDp < 350) 10.dp else 18.dp
+        onOpenSearch != null -> 28.dp
+        else -> Theme.BottomTabsGlass.SideInset
+    }
     Row(
         modifier = Modifier
             .then(if (isWide) Modifier.widthIn(max = Theme.Layout.NavMaxWidth) else Modifier.fillMaxWidth())
             .navigationBarsPadding()
             .padding(horizontal = dockHorizontalPadding, vertical = Theme.Space.Small),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(if (onOpenMomo != null) 8.dp else 12.dp, Alignment.CenterHorizontally),
     ) {
         val tabsModifier = when {
             isWide -> Modifier.widthIn(min = 216.dp, max = 264.dp).weight(1f, fill = false)
@@ -505,6 +511,15 @@ fun BottomNavigation(
                 }
             }
         }
+        if (onOpenMomo != null) {
+            FloatingSearchGlassButton(
+                onClick = onOpenMomo,
+                modifier = momoAnchorModifier,
+                scrollState = scrollState,
+                glassEnabled = glassEnabled,
+                momoName = AiPersonaStore.rememberCurrent().displayName,
+            )
+        }
         if (onOpenSearch != null) {
             FloatingSearchGlassButton(
                 onClick = onOpenSearch,
@@ -531,6 +546,8 @@ internal fun TabletNavigationRail(
     onPagerDragEnd: (Int, Float) -> Unit = { _, _ -> },
     onPagerDragCancel: () -> Unit = {},
     onBrandClick: (() -> Unit)? = null,
+    onOpenMomo: (() -> Unit)? = null,
+    momoAnchorModifier: Modifier = Modifier,
     onOpenSearch: (() -> Unit)? = null,
     searchAnchorModifier: Modifier = Modifier,
     onOpenSettings: (() -> Unit)? = null,
@@ -888,6 +905,17 @@ internal fun TabletNavigationRail(
                         .height(Theme.Space.Hairline)
                         .background(Theme.Colors.Border.copy(alpha = 0.55f)),
                 )
+                if (onOpenMomo != null && windowLayout.heightDp >= 460) {
+                    val name = AiPersonaStore.rememberCurrent().displayName
+                    Column(momoAnchorModifier.size(48.dp).clip(itemShape)
+                        .hapticClickable { onOpenMomo() }
+                        .semantics { contentDescription = "问$name"; role = Role.Button },
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        MomoOrb(Modifier.size(29.dp))
+                        AppText(name.takeIf { it.length <= 3 } ?: "问 AI", style = Theme.Type.Micro,
+                            color = Theme.Colors.Accent, maxLines = 1)
+                    }
+                }
                 onOpenSearch?.let { openSearch ->
                     Box(searchAnchorModifier) {
                         IconAction("搜索影片", Theme.IconPaths.Search, openSearch)
