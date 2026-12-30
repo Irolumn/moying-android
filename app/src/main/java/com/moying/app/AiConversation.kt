@@ -1,5 +1,6 @@
 package com.moying.app
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Base64
 import androidx.compose.runtime.*
@@ -26,10 +27,10 @@ internal suspend fun VideoFrameCapturer.aiFrame(): String {
 }
 
 @Composable
-internal fun rememberAiConversation(id: String): AiConversation = key(id) {
+internal fun rememberAiConversation(id: String, persistKey: String? = null): AiConversation = key(id, persistKey) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    remember { AiConversation(AiKeyStore(context), scope) }
+    remember { AiConversation(AiKeyStore(context), scope, appContext = context, persistKey = persistKey) }
 }
 
 // Owned above the tab so switching to details or fullscreen does not lose this episode's chat.
@@ -37,6 +38,8 @@ internal fun rememberAiConversation(id: String): AiConversation = key(id) {
 internal class AiConversation(
     val store: AiKeyStore,
     private val scope: CoroutineScope,
+    private val appContext: Context? = null,
+    private val persistKey: String? = null,
     private val client: () -> DeepSeekClient = { deepSeek },
 ) {
     var draft by mutableStateOf("")
@@ -45,6 +48,8 @@ internal class AiConversation(
     var webSearch by mutableStateOf(true)
     var turns by mutableStateOf(listOf<AiTurn>())
         private set
+    var sessionSummary by mutableStateOf("")
+        private set
     var pending by mutableStateOf<AiTurn?>(null)
         private set
     var searchingQuery by mutableStateOf<String?>(null)
@@ -52,20 +57,66 @@ internal class AiConversation(
     var error by mutableStateOf<String?>(null)
         private set
     private var job: Job? = null
+    private var maintenanceJob: Job? = null
+    private var summarizedTurnCount = 0
+
+    init {
+        val ctx = appContext
+        val key = persistKey
+        if (ctx != null && !key.isNullOrBlank()) {
+            val saved = AiMemoryStore.loadSession(ctx, key)
+            if (saved.turns.isNotEmpty() || saved.summary.isNotBlank()) {
+                turns = saved.turns
+                sessionSummary = saved.summary
+                summarizedTurnCount = (saved.turns.size - 4).coerceAtLeast(0)
+            }
+        }
+    }
 
     fun send(
         question: String,
         films: List<String>,
         scene: AiScene?,
         persona: AiPersonaProfile = AiPersonaProfile(),
+        watchSignals: List<String> = emptyList(),
         capture: suspend () -> String,
     ) {
         if (pending != null || question.isBlank()) return
         val turn = AiTurn(question.trim().take(600), "", scene, scene != null && includeFrame)
         val history = if (useHistory && scene == null) films else emptyList()
+        val signals = if (useHistory && scene == null) watchSignals else emptyList()
         val memory = aiMemory(turns, scene)
         val enableSearch = webSearch
         val aiName = persona.displayName
+        val currentSummary = sessionSummary
+        val snapshot = appContext?.let { AiMemoryStore.readSnapshot(it) }
+        val retrieved = if (snapshot != null && snapshot.items.isNotEmpty()) {
+            formatMemoriesForPrompt(
+                retrieveRelevantMemories(
+                    items = snapshot.items,
+                    query = turn.question,
+                    currentMovieTitle = scene?.title.orEmpty(),
+                    currentMovieMeta = scene?.meta.orEmpty(),
+                    limit = 8,
+                ),
+            )
+        } else emptyList()
+        val assessment = assessAiEmotion(
+            question = turn.question,
+            recentTurnCount = memory.size,
+            watching = scene != null,
+        )
+        val memoryContext = AiMemoryContext(
+            relevantMemories = retrieved,
+            sessionSummary = currentSummary,
+            watchSignals = signals,
+            bondStage = snapshot?.bond?.describeStage().orEmpty(),
+            emotionAnchor = buildAiEmotionAnchor(
+                assessment = assessment,
+                aiName = aiName,
+                customPersonaActive = persona.customPrompt.isNotBlank(),
+            ),
+        )
         error = null
         searchingQuery = null
         pending = turn
@@ -88,6 +139,7 @@ internal class AiConversation(
                     past = memory,
                     webSearch = enableSearch,
                     persona = persona,
+                    memory = memoryContext,
                     onSearching = { q -> scope.launch { searchingQuery = q } },
                 ).collect {
                     searchingQuery = null
@@ -95,9 +147,28 @@ internal class AiConversation(
                     pending = reply
                 }
                 // A rewind starts a new branch. Do not feed future dialogue back into following turns.
-                turns = (turns.filter { scene == null || (it.scene?.position ?: 0) <= scene.position } + reply).takeLast(16)
+                val updatedTurns = (turns.filter { scene == null || (it.scene?.position ?: 0) <= scene.position } + reply).takeLast(16)
+                turns = updatedTurns
                 searchingQuery = null
                 pending = null
+
+                val ctx = appContext
+                val pKey = persistKey
+                val isPrivateLocalVideo = scene?.title == "本机视频" || pKey == null
+                if (ctx != null && !pKey.isNullOrBlank()) {
+                    AiMemoryStore.saveSession(ctx, pKey, updatedTurns, sessionSummary)
+                }
+                if (ctx != null && !isPrivateLocalVideo) {
+                    AiMemoryStore.recordChatTurn(ctx, scene?.title)
+                    scheduleMemoryMaintenance(
+                        ctx = ctx,
+                        pKey = pKey,
+                        apiKey = key,
+                        latestTurn = reply,
+                        allTurns = updatedTurns,
+                        movieTitle = scene?.title.orEmpty(),
+                    )
+                }
             } catch (cancelled: CancellationException) {
                 searchingQuery = null
                 throw cancelled
@@ -116,6 +187,58 @@ internal class AiConversation(
         }
     }
 
+    private fun scheduleMemoryMaintenance(
+        ctx: Context,
+        pKey: String?,
+        apiKey: String,
+        latestTurn: AiTurn,
+        allTurns: List<AiTurn>,
+        movieTitle: String,
+    ) {
+        maintenanceJob?.cancel()
+        maintenanceJob = scope.launch(Dispatchers.IO) {
+            runCatching {
+                val snapshot = AiMemoryStore.readSnapshot(ctx)
+                // 1. Fold older turns beyond the 4-turn verbatim window into a rolling summary
+                val olderCount = (allTurns.size - 4).coerceAtLeast(0)
+                if (olderCount > summarizedTurnCount && (olderCount - summarizedTurnCount >= 2 || sessionSummary.isBlank())) {
+                    val dropped = allTurns.subList(summarizedTurnCount.coerceAtMost(olderCount), olderCount)
+                    if (dropped.isNotEmpty()) {
+                        val prompt = buildRollingSummaryPrompt(sessionSummary, dropped, movieTitle)
+                        val newSummary = withTimeoutOrNull(12_000L) {
+                            client().completeQuick(apiKey, prompt, maxTokens = 260)
+                        }.orEmpty().trim().take(AI_SESSION_SUMMARY_MAX)
+                        if (newSummary.isNotBlank()) {
+                            summarizedTurnCount = olderCount
+                            withContext(Dispatchers.Main.immediate) {
+                                sessionSummary = newSummary
+                            }
+                            if (!pKey.isNullOrBlank()) {
+                                AiMemoryStore.saveSession(ctx, pKey, allTurns, newSummary)
+                            }
+                        }
+                    }
+                }
+                // 2. Mem0-style asynchronous long-term fact extraction
+                if (snapshot.autoEnabled && shouldExtractMemoriesForTurn(latestTurn.question, allTurns.size)) {
+                    val extractPrompt = buildMemoryExtractionPrompt(
+                        existing = snapshot.items,
+                        question = latestTurn.question,
+                        answer = latestTurn.answer,
+                        movieTitle = movieTitle,
+                    )
+                    val rawJson = withTimeoutOrNull(12_000L) {
+                        client().completeQuick(apiKey, extractPrompt, maxTokens = 320)
+                    }.orEmpty()
+                    val ops = parseAiMemoryOpsJson(rawJson)
+                    if (ops.isNotEmpty()) {
+                        AiMemoryStore.applyOps(ctx, ops)
+                    }
+                }
+            }
+        }
+    }
+
     fun stop() {
         job?.cancel()
         draft = pending?.question ?: draft
@@ -125,8 +248,16 @@ internal class AiConversation(
 
     fun clear() {
         stop()
+        maintenanceJob?.cancel()
         turns = emptyList()
+        sessionSummary = ""
+        summarizedTurnCount = 0
         draft = ""
         error = null
+        val ctx = appContext
+        val pKey = persistKey
+        if (ctx != null && !pKey.isNullOrBlank()) {
+            AiMemoryStore.saveSession(ctx, pKey, emptyList(), "")
+        }
     }
 }

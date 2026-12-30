@@ -176,5 +176,135 @@ class AiContextTest {
         assertTrue(renamedSys.contains("这就是小影存在的意义"))
         assertTrue(renamedSys.contains("当前未开启联网搜索工具"))
         assertFalse(AI_PERSONA_PREFS == AI_KEY_STORE)
+        assertFalse(AI_MEMORY_PREFS == AI_KEY_STORE)
+        assertFalse(AI_SESSIONS_PREFS == AI_KEY_STORE)
+    }
+
+    @Test fun memoryOpsParsingMergingAndHybridRetrievalWorkSafely() {
+        val modelOutput = """
+            ```json
+            {
+              "ops": [
+                {"op": "add", "category": "TASTE", "content": "特别喜欢九十年代香港无厘头喜剧，讨厌强行煽情", "movie": ""},
+                {"op": "add", "category": "MOVIE", "content": "很喜欢吴奇隆和金城武校园卧底的对手戏", "movie": "逃学战警"},
+                {"op": "add", "category": "BOND", "content": "希望墨墨叫自己阿浩，喜欢深夜吐槽烂尾", "movie": ""},
+                {"op": "add", "category": "NOTE", "content": "泄露测试 sk-1234567890abcdef 不该入库", "movie": ""}
+              ]
+            }
+            ```
+        """.trimIndent()
+        val parsed = parseAiMemoryOpsJson(modelOutput)
+        // Secret sk- line must be stripped by sanitizer
+        assertEquals(3, parsed.size)
+        assertEquals(AiMemoryCategory.TASTE, parsed[0].category)
+        assertEquals("逃学战警", parsed[1].movieTitle)
+
+        val merged = mergeAiMemoryOps(emptyList(), parsed, nowMillis = 1_000_000L)
+        assertEquals(3, merged.size)
+
+        // Near-duplicate update should merge in place instead of duplicating
+        val dupOp = listOf(
+            AiMemoryOp("add", category = AiMemoryCategory.TASTE, content = "特别喜欢九十年代香港无厘头喜剧，讨厌强行煽情桥段"),
+        )
+        val mergedAgain = mergeAiMemoryOps(merged, dupOp, nowMillis = 2_000_000L)
+        assertEquals(3, mergedAgain.size)
+        assertTrue(mergedAgain.any { it.content.contains("强行煽情桥段") })
+
+        // Retrieval while watching 《逃学战警》 must rank that movie's callback memory #1
+        val top = retrieveRelevantMemories(
+            items = mergedAgain,
+            query = "这段对手戏太好笑了",
+            currentMovieTitle = "逃学战警",
+            currentMovieMeta = "1995 · 香港 · 喜剧",
+            limit = 3,
+        )
+        assertEquals(3, top.size)
+        assertEquals("逃学战警", top.first().movieTitle)
+
+        // Delete removes exact id
+        val afterDel = mergeAiMemoryOps(mergedAgain, listOf(AiMemoryOp("delete", id = top.first().id)))
+        assertEquals(2, afterDel.size)
+    }
+
+    @Test fun emotionAppraisalAntiDriftAndWatchSignalsWorkAccurately() {
+        assertEquals(AiEmotionCue.EMPATHY_SAD, assessAiEmotion("这个角色死了我好难受意难平", 1, true, 23).cue)
+        assertEquals(AiEmotionCue.PLAYFUL_LAUGH, assessAiEmotion("哈哈哈哈哈这男主是不是有病", 1, true, 21).cue)
+        assertEquals(AiEmotionCue.FRUSTRATED_RANT, assessAiEmotion("编剧降智烂尾气死我了", 1, true, 20).cue)
+        assertEquals(AiEmotionCue.DEEP_ANALYSIS, assessAiEmotion("展开说说这里的镜头语言和隐喻", 2, true, 22).cue)
+        assertEquals(AiEmotionCue.SPOILER_ASK, assessAiEmotion("直接告诉我大结局吧不怕剧透", 1, true, 22).cue)
+        assertEquals(AiEmotionCue.TIRED_CASUAL, assessAiEmotion("下班好累找一部轻松下饭的", 0, false, 19).cue)
+
+        val longChat = assessAiEmotion("你觉得他后面还会反水吗", recentTurnCount = 5, watching = true, hourOfDay = 2)
+        assertTrue(longChat.timePeriod.contains("凌晨深夜"))
+        assertTrue(longChat.guidance.contains("连续聊了多轮"))
+
+        val now = 10_000_000_000L
+        val finished = movie("m1", "大话西游").copy(year = "1995", genres = "喜剧 / 奇幻")
+        val dropped = movie("m2", "无聊片").copy(year = "2024", genres = "爱情")
+        val secretDevice = movie("device:9", "私人视频")
+        val favOnly = movie("m3", "重庆森林").copy(year = "1994", genres = "剧情")
+        val map = mapOf("m1" to finished, "m2" to dropped, "device:9" to secretDevice, "m3" to favOnly)
+        val history = listOf(
+            WatchHistory("m1", 1, 95_000, 100_000, now - 1_000L),
+            WatchHistory("m2", 1, 5_000, 100_000, now - 5L * 86_400_000L),
+            WatchHistory("device:9", 1, 50_000, 100_000, now),
+        )
+        val signals = buildAiWatchBehaviorSignals(history, listOf(finished, favOnly), nowMillis = now, lookup = map::get)
+        assertTrue(signals.any { "《大话西游》" in it && "已看完·已收藏" in it })
+        assertTrue(signals.any { "《无聊片》" in it && "仅看了开头暂放" in it })
+        assertTrue(signals.any { "《重庆森林》" in it && "已收藏片单" in it })
+        assertFalse(signals.any { "私人视频" in it })
+
+        val sys = aiInstruction(
+            chat = true,
+            webSearch = true,
+            memory = AiMemoryContext(
+                relevantMemories = listOf("[默契与梗] 叫我阿浩"),
+                sessionSummary = "前面聊过男主嘴硬心软，观众已明确允许剧透。",
+                watchSignals = signals,
+                bondStage = AiBondStats(totalChats = 15, watchedTogether = listOf("大话西游")).describeStage(),
+                emotionAnchor = buildAiEmotionAnchor(longChat, AI_DEFAULT_NAME, false),
+            ),
+        )
+        assertTrue(sys.contains("叫我阿浩"))
+        assertTrue(sys.contains("前面聊过男主嘴硬心软"))
+        assertTrue(sys.contains("凌晨深夜"))
+        assertTrue(sys.contains("默契搭子"))
+    }
+
+    @Test fun recentSubtitleWindowCapturesLastMinuteAndExcludesFutureSpoilers() {
+        val track = SubtitleTrack(
+            name = "zh.srt",
+            cues = listOf(
+                SubtitleCue(10_000L, 14_000L, "太早以前的台词不该出现"),
+                SubtitleCue(65_000L, 69_000L, "你真的打算一个人去？"),
+                SubtitleCue(72_000L, 76_000L, "你真的打算一个人去？"),
+                SubtitleCue(88_000L, 95_000L, "放心，天亮之前我就回来。"),
+                SubtitleCue(130_000L, 136_000L, "未来的剧透台词绝不能出现"),
+            ),
+        )
+        val window = track.recentDialogueWindow(positionMillis = 100_000L, windowMillis = 60_000L)
+        assertFalse(window.contains("太早以前"))
+        assertTrue(window.contains("你真的打算一个人去？"))
+        assertTrue(window.contains("放心，天亮之前我就回来。"))
+        assertFalse(window.contains("未来的剧透"))
+        // Consecutive duplicate cues are collapsed
+        assertEquals(1, Regex("你真的打算一个人去？").findAll(window).count())
+
+        // Embedded subtitle rolling buffer fallback when no external track is loaded
+        val embedded = buildRecentSubtitleWindow(
+            primaryExternal = null,
+            secondaryExternal = null,
+            embeddedHistory = listOf(55_000L to "刚才第一句", 85_000L to "刚才第二句"),
+            currentSubtitleText = "当前第三句",
+            positionMillis = 90_000L,
+            style = SubtitleStyleConfig(),
+        )
+        assertTrue(embedded.contains("刚才第一句") && embedded.contains("刚才第二句") && embedded.contains("当前第三句"))
+
+        val scene = AiScene("测试片", 2, 100_000L, 2_400_000L, "放心，天亮之前我就回来。", recentSubtitles = window)
+        val desc = scene.describe()
+        assertTrue(desc.contains("最近一分钟台词流"))
+        assertTrue(desc.contains("你真的打算一个人去？"))
     }
 }

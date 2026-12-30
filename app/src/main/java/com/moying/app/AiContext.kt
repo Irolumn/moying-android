@@ -58,6 +58,7 @@ internal data class AiScene(
     val subtitle: String = "",
     val meta: String = "",
     val premise: String = "",
+    val recentSubtitles: String = "",
 ) {
     val label: String get() = listOfNotNull(
         episode?.let { "第 " + it + " 集" },
@@ -69,7 +70,14 @@ internal data class AiScene(
         append(label)
         if (meta.isNotBlank()) append("\n影片资料：").append(meta.aiProse(180))
         if (premise.isNotBlank()) append("\n故事背景：").append(premise.aiProse(220))
-        if (subtitle.isNotBlank()) append("\n当前字幕：").append(subtitle.trim().take(320))
+        if (recentSubtitles.isNotBlank()) {
+            val cleanWindow = recentSubtitles.trim().take(560)
+            append("\n最近一分钟台词流：\n").append(cleanWindow)
+        }
+        val cleanSub = subtitle.trim().take(320)
+        if (cleanSub.isNotBlank() && cleanSub !in recentSubtitles) {
+            append("\n当前字幕：").append(cleanSub)
+        }
     }
 }
 
@@ -91,6 +99,7 @@ internal fun aiInstruction(
     chat: Boolean,
     webSearch: Boolean = false,
     persona: AiPersonaProfile = AiPersonaProfile(),
+    memory: AiMemoryContext = AiMemoryContext(),
 ): String {
     val name = persona.displayName
     val corePersona = if (persona.customPrompt.isNotBlank()) {
@@ -109,12 +118,32 @@ internal fun aiInstruction(
     }
     val modeRule = if (chat) {
         "\n\n【当前场景：陪伴观影模式】\n" +
-            "用户正在墨映播放页边看边聊。请充分利用提供的影片名称、影片资料、故事背景、当前剧集与进度、字幕、可选画面及近期对话上下文陪伴交流，遵循陪伴观影与灵活剧透尺度原则。"
+            "用户正在墨映播放页边看边聊。请充分利用提供的影片名称、影片资料、故事背景、当前剧集与进度、最近一分钟台词流、可选画面及近期对话上下文陪伴交流，遵循陪伴观影与灵活剧透尺度原则。"
     } else {
         "\n\n【当前场景：问${name}找片与影视聊天模式】\n" +
             "用户在搜索面板与你聊天或找片。推荐作品时片名统一用《准确中文片名》包裹以便用户一键搜片；日常闲聊或深度分析则自然展开。"
     }
-    return corePersona + searchRule + modeRule
+    val memoryBlock = if (memory.isEmpty) "" else buildString {
+        append("\n\n【你的记忆与当下共情线索（自然运用，不要机械复述）】")
+        if (memory.bondStage.isNotBlank()) {
+            append('\n').append(memory.bondStage)
+        }
+        if (memory.relevantMemories.isNotEmpty()) {
+            append("\n关于这位观众的长期记忆：")
+            memory.relevantMemories.forEach { append("\n- ").append(it) }
+        }
+        if (memory.sessionSummary.isNotBlank()) {
+            append("\n本话题较早聊过的要点摘要：").append(memory.sessionSummary.trim().take(AI_SESSION_SUMMARY_MAX))
+        }
+        if (memory.watchSignals.isNotEmpty()) {
+            append("\n观众观影行为线索（已看完/已收藏偏向真爱，仅看开头暂放不等于喜欢）：")
+            memory.watchSignals.take(8).forEach { append("\n- ").append(it) }
+        }
+        if (memory.emotionAnchor.isNotBlank()) {
+            append('\n').append(memory.emotionAnchor)
+        }
+    }
+    return corePersona + searchRule + modeRule + memoryBlock
 }
 
 internal fun aiQuestion(question: String, films: List<String>, scene: AiScene?): String = buildString {

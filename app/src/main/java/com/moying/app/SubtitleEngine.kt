@@ -84,6 +84,39 @@ internal data class SubtitleTrack(
         }
         return SubtitleSample(text, if (next == Long.MAX_VALUE) null else next - target)
     }
+
+    /** 抽取当前进度前 [windowMillis] 毫秒内的连续去重台词流，供 AI 伴看理解上下文对白。 */
+    fun recentDialogueWindow(
+        positionMillis: Long,
+        windowMillis: Long = 60_000L,
+        offsetMillis: Long = 0L,
+        maxChars: Int = 560,
+    ): String {
+        if (cues.isEmpty() || positionMillis < 0L) return ""
+        val targetEnd = positionMillis + offsetMillis
+        val targetStart = (targetEnd - windowMillis).coerceAtLeast(0L)
+        val lines = ArrayList<String>()
+        var lastLine = ""
+        for (cue in cues) {
+            if (cue.startMillis > targetEnd) break
+            if (cue.endMillis < targetStart) continue
+            val clean = cue.text.replace(Regex("""[\r\n]+"""), " ").replace(Regex("""\s{2,}"""), " ").trim()
+            if (clean.isEmpty() || clean == lastLine) continue
+            lines += clean
+            lastLine = clean
+        }
+        if (lines.isEmpty()) return ""
+        val kept = ArrayDeque<String>()
+        var total = 0
+        for (i in lines.lastIndex downTo 0) {
+            val line = lines[i]
+            val cost = line.length + if (kept.isEmpty()) 0 else 1
+            if (total + cost > maxChars && kept.isNotEmpty()) break
+            kept.addFirst(line.take(maxChars))
+            total += cost
+        }
+        return kept.joinToString("\n")
+    }
 }
 
 internal data class SubtitleSample(val text: String?, val untilChangeMillis: Long?)
@@ -418,6 +451,46 @@ internal fun resolveDualSubtitleTexts(
     val primary = primaryExternal?.activeTextAt(positionMillis, style.offsetMillis)
     val secondaryExt = secondaryExternal?.activeTextAt(positionMillis, style.secondaryOffsetMillis)
     return combineSubtitleTexts(primaryExternal != null, secondaryExternal != null, primary, secondaryExt, embeddedCueText, style)
+}
+
+/** 构造当前时刻前 60 秒的连续字幕流（优先外挂时间轴，无外挂时回退至内嵌字幕滑窗缓冲）。 */
+internal fun buildRecentSubtitleWindow(
+    primaryExternal: SubtitleTrack?,
+    secondaryExternal: SubtitleTrack?,
+    embeddedHistory: List<Pair<Long, String>>,
+    currentSubtitleText: String,
+    positionMillis: Long,
+    style: SubtitleStyleConfig,
+    windowMillis: Long = 60_000L,
+    maxChars: Int = 560,
+): String {
+    val fromPrimary = primaryExternal?.recentDialogueWindow(positionMillis, windowMillis, style.offsetMillis, maxChars).orEmpty()
+    if (fromPrimary.isNotBlank()) return fromPrimary
+    val fromSecondary = secondaryExternal?.recentDialogueWindow(positionMillis, windowMillis, style.secondaryOffsetMillis, maxChars).orEmpty()
+    if (fromSecondary.isNotBlank()) return fromSecondary
+    val startMs = (positionMillis - windowMillis).coerceAtLeast(0L)
+    val lines = ArrayList<String>()
+    var last = ""
+    for ((ts, text) in embeddedHistory) {
+        if (ts < startMs || ts > positionMillis + 1_500L) continue
+        val clean = text.replace(Regex("""[\r\n]+"""), " ").replace(Regex("""\s{2,}"""), " ").trim()
+        if (clean.isEmpty() || clean == last) continue
+        lines += clean
+        last = clean
+    }
+    val curClean = currentSubtitleText.replace(Regex("""[\r\n]+"""), " ").replace(Regex("""\s{2,}"""), " ").trim()
+    if (curClean.isNotEmpty() && curClean != last) lines += curClean
+    if (lines.size <= 1) return ""
+    val kept = ArrayDeque<String>()
+    var total = 0
+    for (i in lines.lastIndex downTo 0) {
+        val line = lines[i]
+        val cost = line.length + if (kept.isEmpty()) 0 else 1
+        if (total + cost > maxChars && kept.isNotEmpty()) break
+        kept.addFirst(line.take(maxChars))
+        total += cost
+    }
+    return kept.joinToString("\n")
 }
 
 internal fun combineSubtitleTexts(

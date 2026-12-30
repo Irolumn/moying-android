@@ -98,7 +98,7 @@ internal fun SearchPanelContent(
     val canSearchAll = onSearchOtherSources != null
     val history = repository?.history?.toList().orEmpty()
     var asking by remember(state) { mutableStateOf(false) }
-    val ai = rememberAiConversation("search")
+    val ai = rememberAiConversation("search", persistKey = "search")
     val aiPersona = AiPersonaStore.rememberCurrent()
     val askAiLabel = if (aiPersona.displayName.length <= 3) "问${aiPersona.displayName}" else "问 AI"
     val favorites = tvBoxRepo?.favorites.orEmpty()
@@ -199,6 +199,9 @@ internal fun SearchPanelContent(
 
     if (asking) {
         val films = remember(history, repository) { recentAiFilms(history) { repository?.getMovie(it) } }
+        val watchSignals = remember(history, favorites, repository) {
+            buildAiWatchBehaviorSignals(history, favorites) { repository?.getMovie(it) }
+        }
         BackHandler { asking = false }
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().height(Theme.Size.Touch)
@@ -214,7 +217,7 @@ internal fun SearchPanelContent(
             AmbientGlassSurface(Modifier.fillMaxWidth().heightIn(max = 580.dp),
                 shape = RoundedCornerShape(Theme.Appearance.PanelRadius),
                 style = CatalogGlassStyle.OSHIN_PANEL, lightResponse = false) {
-                AiChatPane(ai, films, searchTitle = { title ->
+                AiChatPane(ai, films, watchSignals = watchSignals, searchTitle = { title ->
                     field = title.asSearchFieldValue()
                     confirming = false
                     activeTab = SearchPanelTab.CURRENT_SOURCE

@@ -1316,7 +1316,33 @@ fun PlayerScreen(
     val highlightStreamSpec = activeStreamInfo?.isPremiumSignal == true
 
     val filmReader = rememberFilmReader(displayMovie)
-    val aiChat = rememberAiConversation(playbackKey)
+    val aiPersistKey = remember(movie.id, displayMovie, episode, episodes.size, currentEpisode) {
+        if (movie.id.isDeviceMovieId()) null
+        else {
+            val ep = if (episodes.size > 1 || displayMovie.episodeCount > 1) {
+                currentEpisode?.publishedIndex() ?: episode
+            } else 0
+            "film:${displayMovie.workKey()}:$ep"
+        }
+    }
+    val aiChat = rememberAiConversation(playbackKey, persistKey = aiPersistKey)
+    val embeddedSubtitleHistory = remember(playbackKey) { ArrayDeque<Pair<Long, String>>() }
+    LaunchedEffect(playbackKey, controller.activeEmbeddedCueText) {
+        val text = controller.activeEmbeddedCueText?.trim().orEmpty()
+        if (text.isEmpty()) return@LaunchedEffect
+        val nowMs = controller.getPosition()
+        while (embeddedSubtitleHistory.isNotEmpty() && embeddedSubtitleHistory.last().first > nowMs + 2_000L) {
+            embeddedSubtitleHistory.removeLast()
+        }
+        if (embeddedSubtitleHistory.lastOrNull()?.second != text) {
+            embeddedSubtitleHistory.addLast(nowMs to text)
+        }
+        while (embeddedSubtitleHistory.size > 40 ||
+            (embeddedSubtitleHistory.isNotEmpty() && nowMs - embeddedSubtitleHistory.first().first > 70_000L)
+        ) {
+            embeddedSubtitleHistory.removeFirst()
+        }
+    }
     // 画中画小窗模式：只保留纯视频画布，不渲染任何浮层、状态栏或详情列表。
     if (pipMode) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Theme.Colors.Black).clipToBounds()) {
@@ -1785,7 +1811,15 @@ fun PlayerScreen(
                         val subtitles = if (inSync) resolveDualSubtitleTexts(
                             externalSubtitle, secondarySubtitle, controller.activeEmbeddedCueText, now, subtitleStyle,
                         ).toList().filterNotNull().joinToString(" / ") else ""
-                        AiScene(title, publishedEpisode, now, knownDuration, subtitles, movieMeta, moviePremise)
+                        val recentSubtitles = if (inSync) buildRecentSubtitleWindow(
+                            primaryExternal = externalSubtitle,
+                            secondaryExternal = secondarySubtitle,
+                            embeddedHistory = embeddedSubtitleHistory.toList(),
+                            currentSubtitleText = subtitles,
+                            positionMillis = now,
+                            style = subtitleStyle,
+                        ) else ""
+                        AiScene(title, publishedEpisode, now, knownDuration, subtitles, movieMeta, moviePremise, recentSubtitles)
                     },
                     capture = {
                         if (!active || !videoFrameReady || !surfaceVisible || castDevice != null || latestPlaybackKey != playbackKey)

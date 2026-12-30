@@ -66,12 +66,13 @@ internal fun aiRequestBody(
     past: List<AiTurn>,
     webSearch: Boolean = false,
     persona: AiPersonaProfile = AiPersonaProfile(),
+    memory: AiMemoryContext = AiMemoryContext(),
 ): JSONObject {
     val messages = JSONArray()
     fun add(role: String, content: Any) {
         messages.put(JSONObject().put("role", role).put("content", content))
     }
-    add("system", aiInstruction(scene != null, webSearch, persona))
+    add("system", aiInstruction(scene != null, webSearch, persona, memory))
     for (turn in aiMemory(past, scene)) {
         // Previous images and captions are never uploaded again.
         add("user", (turn.scene?.label?.plus("\n") ?: "") + turn.question)
@@ -199,13 +200,14 @@ internal class DeepSeekClient(
         past: List<AiTurn>,
         webSearch: Boolean = false,
         persona: AiPersonaProfile = AiPersonaProfile(),
+        memory: AiMemoryContext = AiMemoryContext(),
         onSearching: (String?) -> Unit = {},
     ): Flow<String> = callbackFlow {
         val aiName = persona.displayName
         val activeCalls = mutableListOf<Call>()
         val job = launch(Dispatchers.IO) {
             try {
-                val firstBody = aiRequestBody(question, films, scene, frame, past, webSearch = webSearch, persona = persona)
+                val firstBody = aiRequestBody(question, films, scene, frame, past, webSearch = webSearch, persona = persona, memory = memory)
                 val firstResult = executeRound(key, firstBody, allowToolCalls = webSearch, aiName = aiName, activeCalls = activeCalls) { text ->
                     trySend(text)
                 }
@@ -289,6 +291,45 @@ internal class DeepSeekClient(
             if (!response.isSuccessful) throw aiHttpProblem(response.code)
             val responseBody = response.body ?: throw AiProblem("没有收到回答，请重试。")
             return readDeepSeekRound(responseBody.source(), allowToolCalls, aiName, update)
+        }
+    }
+
+    /** Lightweight non-streaming call for background rolling summaries and Mem0-style fact extraction. */
+    fun completeQuick(
+        key: String,
+        prompt: String,
+        maxTokens: Int = 320,
+    ): String {
+        val body = JSONObject()
+            .put("model", "deepseek-flash")
+            .put("thinking", JSONObject().put("type", "disabled"))
+            .put("safety_check", JSONObject().put("level", "high"))
+            .put("stream", false)
+            .put("temperature", 0.2)
+            .put("max_tokens", maxTokens)
+            .put(
+                "messages",
+                JSONArray().put(JSONObject().put("role", "user").put("content", prompt)),
+            )
+        val req = Request.Builder()
+            .url("https://api.deepseek.com/chat/completions")
+            .header("Authorization", "Bearer $key")
+            .header("Accept", "application/json")
+            .post(body.toString().toRequestBody(jsonMediaType))
+            .build()
+        http.newCall(req).execute().use { response ->
+            if (!response.isSuccessful) return ""
+            val raw = response.body?.string().orEmpty()
+            if (raw.isBlank()) return ""
+            return runCatching {
+                JSONObject(raw)
+                    .optJSONArray("choices")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("message")
+                    ?.optString("content", "")
+                    .orEmpty()
+                    .trim()
+            }.getOrDefault("")
         }
     }
 }

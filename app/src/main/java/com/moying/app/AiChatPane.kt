@@ -82,6 +82,7 @@ private fun AiExchange(
 internal fun AiChatPane(
     chat: AiConversation,
     films: List<String> = emptyList(),
+    watchSignals: List<String> = emptyList(),
     searchTitle: ((String) -> Unit)? = null,
     sceneLabel: String = "",
     scene: (() -> AiScene)? = null,
@@ -92,9 +93,11 @@ internal fun AiChatPane(
     val focus = LocalFocusManager.current
     val scroll = rememberScrollState()
     val persona = AiPersonaStore.rememberCurrent()
+    val memorySnapshot = AiMemoryStore.rememberSnapshot()
     val aiName = persona.displayName
     var settings by remember { mutableStateOf(false) }
     var editingPersona by remember { mutableStateOf(false) }
+    var viewingMemory by remember { mutableStateOf(false) }
     var configured by remember { mutableStateOf(chat.store.configured) }
     val pending = chat.pending
     val busy = pending != null
@@ -107,7 +110,7 @@ internal fun AiChatPane(
             settings = true
             return
         }
-        chat.send(chat.draft, films, scene?.invoke(), persona, capture)
+        chat.send(chat.draft, films, scene?.invoke(), persona, watchSignals, capture)
     }
     if (settings) {
         AiKeyDialog(chat.store, onChanged = {
@@ -130,6 +133,20 @@ internal fun AiChatPane(
             onDismiss = { editingPersona = false },
         )
     }
+    if (viewingMemory) {
+        AiMemoryDialog(
+            aiName = aiName,
+            snapshot = memorySnapshot,
+            onToggleAuto = { AiMemoryStore.setAutoEnabled(appContext, it) },
+            onAddManual = { cat, text -> AiMemoryStore.addManual(appContext, cat, text) },
+            onDeleteItem = { AiMemoryStore.deleteItem(appContext, it) },
+            onClearAll = {
+                AiMemoryStore.clearAllMemories(appContext)
+                chat.clear()
+            },
+            onDismiss = { viewingMemory = false },
+        )
+    }
     LaunchedEffect(pending?.question, chat.turns.size, chat.error, chat.searchingQuery) {
         withFrameNanos { }
         scroll.scrollTo(if (empty && chat.error == null) 0 else scroll.maxValue)
@@ -150,21 +167,30 @@ internal fun AiChatPane(
             AppText(if (watching) "$aiName · $sceneLabel" else "$aiName · 私人观影搭子", Modifier.weight(1f),
                 style = Theme.Type.NumericLabel, maxLines = 1)
             if (chat.turns.isNotEmpty() && !busy) {
-                AppText("清空", Modifier.hapticClickable { chat.clear() }.padding(horizontal = 6.dp, vertical = 9.dp),
+                AppText("清空", Modifier.hapticClickable { chat.clear() }.padding(horizontal = 4.dp, vertical = 9.dp),
                     style = Theme.Type.Caption, color = Theme.Colors.Secondary)
             }
+            AppText(
+                if (memorySnapshot.items.isNotEmpty()) "记忆·" else "记忆",
+                Modifier.hapticClickable(enabled = !busy) { focus.clearFocus(); viewingMemory = true }
+                    .semantics { contentDescription = "查看和管理观影搭子的记忆" }
+                    .padding(horizontal = 3.dp, vertical = 13.dp),
+                style = Theme.Type.Label,
+                color = if (memorySnapshot.items.isNotEmpty()) Theme.Colors.Accent else Theme.Colors.Secondary,
+                maxLines = 1,
+            )
             AppText(
                 if (persona.isCustomized) "人设·" else "人设",
                 Modifier.hapticClickable(enabled = !busy) { focus.clearFocus(); editingPersona = true }
                     .semantics { contentDescription = "编辑观影搭子人设" }
-                    .padding(horizontal = 4.dp, vertical = 13.dp),
+                    .padding(horizontal = 3.dp, vertical = 13.dp),
                 style = Theme.Type.Label,
                 color = if (persona.isCustomized) Theme.Colors.Accent else Theme.Colors.Secondary,
                 maxLines = 1,
             )
             AppText(if (configured) "密钥" else "设置密钥",
                 Modifier.hapticClickable(enabled = !busy) { focus.clearFocus(); settings = true }
-                    .padding(horizontal = 4.dp, vertical = 13.dp),
+                    .padding(horizontal = 3.dp, vertical = 13.dp),
                 style = Theme.Type.Label, color = Theme.Colors.Accent)
         }
         FilmDivider()
@@ -176,9 +202,9 @@ internal fun AiChatPane(
                     style = Theme.Type.Section,
                 )
                 val hint = when {
-                    watching -> "我会结合这部片的导演、主演、故事背景、当前进度与台词陪你拉片；开启「附画面」还能直接看这一帧，开启「联网搜索」可查幕后彩蛋与口碑（默认不主动剧透，主动问后续也会答；点右上角「人设」可自由改名与定制性格）。"
-                    historyAvailable && chat.useHistory -> "我会顺着你最近看过的这几部找口味暗线，还能帮你联网挖最新高分好片。点右上角「人设」可定制我的名字与说话风格，不想带观影记录可关闭下方「参考最近」。"
-                    else -> "说说你今晚的心情、偏爱的导演或风格，我还能联网帮你挖最新上映与口碑佳片；点右上角「人设」可自由定制我的名字与性格。"
+                    watching -> "我会结合影片资料、最近一分钟连续台词与你的口味记忆陪你拉片；开启「附画面」还能直接看这一帧，点右上角「记忆」「人设」随时查看或定制。"
+                    historyAvailable && chat.useHistory -> "我会结合你的完播/收藏线索与长期记忆帮你挑片，也能联网挖新片口碑；点右上角「记忆」「人设」可随时管理我记住的内容与性格。"
+                    else -> "说说你今晚的心情、偏爱的导演或风格，我还能联网帮你挖最新上映与口碑佳片；点右上角「记忆」「人设」可自由定制。"
                 }
                 AppText(hint, style = Theme.Type.Body, color = Theme.Colors.Secondary)
                 if (historyAvailable && chat.useHistory) {
