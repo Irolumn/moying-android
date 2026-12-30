@@ -553,6 +553,10 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         val batch = try { SourceImport.parse(text, origin) } catch (error: Exception) {
             return SourceImportResult(0, 0, 0, error.message ?: "无法识别导入内容")
         }
+        return importParsed(batch)
+    }
+
+    internal fun importParsed(batch: SourceImportBatch): SourceImportResult {
         synchronized(this) {
             val updated = sources.filter { it.id != "local" }.toMutableList()
             val keys = updated.map { SourceImport.sourceKey(it.api) }.toHashSet()

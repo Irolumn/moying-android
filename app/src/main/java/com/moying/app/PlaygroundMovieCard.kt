@@ -49,9 +49,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -103,6 +104,7 @@ internal fun PlaygroundMovieCard(
     watchProgress: Float? = null,
     recommendationReason: String? = null,
     onLongClick: (() -> Unit)? = null,
+    springWaveOffsetPx: () -> Float = { 0f },
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -121,6 +123,8 @@ internal fun PlaygroundMovieCard(
         if (needsBackdropMargin && !loadingDeferred) marginSample?.refresh(parentBackdrop)
     }
     val interaction = rememberGlassTouchInteraction(enabled = !loadingDeferred)
+    val touchSpotlight = remember { LiquidTouchSpotlight() }
+    val spreadLight = LocalGlassFeatures.current.spreadingLight && !reducedMotion
     val feedback = LocalInteractionHaptics.current
     val latestOnClick by rememberUpdatedState(onClick)
     val latestOnLongClick by rememberUpdatedState(onLongClick)
@@ -252,7 +256,8 @@ internal fun PlaygroundMovieCard(
                 scaleY = (entryScale * jellyY + chargeLift).coerceIn(0.88f, 1.08f)
                 rotationX = -normalizedY * Theme.PlaygroundGlass.TiltDegrees * pressure
                 rotationY = normalizedX * Theme.PlaygroundGlass.TiltDegrees * pressure
-                translationY = (Theme.Size.FullFraction - entry) * Theme.PlaygroundGlass.EnterLift.toPx()
+                translationY = (Theme.Size.FullFraction - entry) * Theme.PlaygroundGlass.EnterLift.toPx() +
+                    if (reducedMotion) 0f else springWaveOffsetPx()
                 cameraDistance = Theme.PlaygroundGlass.CameraDistance * density
                 alpha = if (hiddenByHero) 0f else entry
             },
@@ -261,27 +266,17 @@ internal fun PlaygroundMovieCard(
         val posterOverlay: @Composable () -> Unit = {
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.matchParentSize().drawWithCache {
+                    val rectOutline = Outline.Rectangle(Rect(Offset.Zero, size))
                     onDrawBehind {
-                        val pressure = interaction.pressProgress
-                        if (pressure > Theme.Size.EmptyFraction) {
-                            val point = interaction.touch ?: Offset(
-                                size.width * Theme.Size.CenterFraction,
-                                size.height * Theme.Size.CenterFraction,
-                            )
-                            val contact = Offset(
-                                point.x.coerceIn(Theme.Size.EmptyFraction, size.width),
-                                point.y.coerceIn(Theme.Size.EmptyFraction, size.height),
-                            )
-                            drawRect(Theme.Colors.OnMedia.copy(alpha = Theme.PlaygroundGlass.PressWash * pressure), blendMode = BlendMode.Plus)
-                            drawRect(
-                                Brush.radialGradient(
-                                    listOf(Theme.Colors.OnMedia.copy(alpha = Theme.PlaygroundGlass.PressSpotlight * pressure), Color.Transparent),
-                                    center = contact,
-                                    radius = size.minDimension * Theme.PlaygroundGlass.TouchRadius,
-                                ),
-                                blendMode = BlendMode.Plus,
-                            )
-                        }
+                        touchSpotlight.draw(
+                            scope = this,
+                            outline = rectOutline,
+                            progress = interaction.pressProgress,
+                            touch = interaction.touch,
+                            isDark = true,
+                            release = if (spreadLight) interaction.releaseProgress else 0f,
+                            intensity = 1.15f,
+                        )
                     }
                 })
                 val displayScore = remember(movie.score) { homePosterScore(movie.score) }
@@ -403,11 +398,12 @@ internal fun PlaygroundMovieCard(
                         }
                         drawContent()
                     }) {
+                        val innerPosterRadius = (Theme.PlaygroundGlass.PosterRadius - Theme.PlaygroundGlass.MaskInset).coerceAtLeast(0.dp)
                         AssetImage(
                             poster,
                             movie.title,
                             Modifier.fillMaxSize().clearAndSetSemantics { }.padding(Theme.PlaygroundGlass.MaskInset)
-                                .clip(RoundedCornerShape(Theme.PlaygroundGlass.PanelRadius)),
+                                .clip(RoundedCornerShape(innerPosterRadius)),
                             alignment = HeroPosterAlignment,
                             loadingDeferred = loadingDeferred,
                             placeholder = { CinemaStandIn(movie.id) },

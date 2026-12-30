@@ -433,32 +433,18 @@ uniform float2 lightDirection;
 uniform float tintAlpha;
 layout(color) uniform half4 tint;
 
+$COLOROS_G2_MATH_AGSL
+
 float radiusAt(float2 coord, float4 radii) {
-    if (coord.x >= 0.0) {
-        if (coord.y <= 0.0) return radii.y;
-        else return radii.z;
-    } else {
-        if (coord.y <= 0.0) return radii.x;
-        else return radii.w;
-    }
+    return coRadiusAt(coord, radii);
 }
 
 float sdRoundedRect(float2 coord, float2 halfSize, float radius) {
-    float2 cornerCoord = abs(coord) - (halfSize - float2(radius));
-    float outside = length(max(cornerCoord, 0.0)) - radius;
-    float inside = min(max(cornerCoord.x, cornerCoord.y), 0.0);
-    return outside + inside;
+    return coSdG2RoundedRect(coord, halfSize, radius);
 }
 
 float2 gradSdRoundedRect(float2 coord, float2 halfSize, float radius) {
-    float2 cornerCoord = abs(coord) - (halfSize - float2(radius));
-    if (cornerCoord.x >= 0.0 || cornerCoord.y >= 0.0) {
-        float2 outside = max(cornerCoord, 0.0);
-        return sign(coord) * outside / max(length(outside), 0.0001);
-    } else {
-        float gradX = step(cornerCoord.y, cornerCoord.x);
-        return sign(coord) * float2(gradX, 1.0 - gradX);
-    }
+    return coGradSdG2RoundedRect(coord, halfSize, radius);
 }
 
 float circleMap(float x) {

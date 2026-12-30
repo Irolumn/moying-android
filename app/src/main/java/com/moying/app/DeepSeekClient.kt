@@ -1,6 +1,7 @@
 package com.moying.app
 
 import java.io.IOException
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -55,7 +56,7 @@ internal fun aiRequestBody(
         .put("thinking", JSONObject().put("type", "disabled"))
         .put("safety_check", JSONObject().put("level", "high"))
         .put("stream", true)
-        .put("max_tokens", if (scene == null) 700 else 480)
+        .put("max_tokens", if (scene == null) 900 else 640)
         .put("messages", messages)
 }
 
@@ -73,27 +74,31 @@ private fun readDeepSeek(source: BufferedSource, update: (String) -> Unit) {
         val event = JSONObject(data)
         if (event.has("error")) throw AiProblem("DeepSeek 暂时无法回答，请稍后再试。")
         val choice = event.optJSONArray("choices")?.optJSONObject(0) ?: continue
+        val delta = choice.optJSONObject("delta")
+        if (delta != null && !delta.isNull("content")) {
+            val chunk = delta.optString("content")
+            if (chunk.isNotEmpty()) {
+                answer.append(chunk)
+                if (answer.length > 8192) throw AiProblem("回复过长，请换个问法。")
+                update(answer.toString())
+            }
+        }
         when (choice.optString("finish_reason")) {
             "content_filter" -> throw AiProblem("这条内容无法回答，换个话题试试。")
-            "length" -> throw AiProblem("回答达到长度限制，请缩小问题范围。")
+            "length" -> if (answer.isBlank()) throw AiProblem("回答达到长度限制，请缩小问题范围。")
             "insufficient_system_resource" -> throw AiProblem("DeepSeek 服务繁忙，请稍后再试。")
         }
-        val delta = choice.optJSONObject("delta") ?: continue
-        if (delta.isNull("content")) continue
-        val chunk = delta.optString("content")
-        if (chunk.isEmpty()) continue
-        answer.append(chunk)
-        if (answer.length > 8192) throw AiProblem("回复过长，请换个问法。")
-        update(answer.toString())
     }
     throw AiProblem("回复中断，请检查网络后再发一次。")
 }
 
-// Dedicated client, independent of playback cookies, source proxies and logging interceptors.
-internal class DeepSeekClient(private val http: OkHttpClient = OkHttpClient.Builder()
+// Dedicated direct client, independent of playback cookies, MoyingProxySelector / Clash source proxies and logging interceptors.
+internal fun createDefaultDeepSeekHttpClient(): OkHttpClient = OkHttpClient.Builder()
+    .proxy(Proxy.NO_PROXY)
     .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
     .callTimeout(75, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build()
-) {
+
+internal class DeepSeekClient(private val http: OkHttpClient = createDefaultDeepSeekHttpClient()) {
     fun reply(
         key: String, question: String, films: List<String>, scene: AiScene?, frame: String?, past: List<AiTurn>,
     ): Flow<String> = callbackFlow {

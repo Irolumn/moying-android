@@ -13,7 +13,7 @@
 [![Stars](https://img.shields.io/github/stars/Irolumn/moying-android?style=flat-square&color=F5C451&labelColor=0D1728&label=Stars)](https://github.com/Irolumn/moying-android/stargazers)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(Liquid%20Glass%2013%2B)-3DDC84?style=flat-square&labelColor=0D1728)](#快速安装与使用)
 [![Kotlin & Compose](https://img.shields.io/badge/Kotlin%20%2B%20Compose-Native-7F52FF?style=flat-square&labelColor=0D1728)](#技术与液态玻璃实现)
-[![License](https://img.shields.io/github/license/Irolumn/moying-android?style=flat-square&color=64748B&labelColor=0D1728)](LICENSE)
+[![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-D97706?style=flat-square&labelColor=0D1728)](LICENSE)
 
 [**下载最新 APK**](https://github.com/Irolumn/moying-android/releases/latest) · [核心亮点](#核心亮点) · [界面演示](#界面演示) · [片源与播放](#片源与播放能力) · [技术实现](#技术与液态玻璃实现) · [源码构建](#源码构建)
 
@@ -134,10 +134,12 @@
 # 输出位于 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## 更新日志与开源许可
+## 更新日志、正版校验与开源许可
 
-- **完整版本记录**：所有正式版更新日志、APK 校验值（SHA-256）与历史包请查看 [GitHub Releases](https://github.com/Irolumn/moying-android/releases)。
-- **开源协议**：墨映自有源码与文档采用 [MIT License](LICENSE)。第三方移植代码按原协议保留署名（其中光学透镜算法移植自 Kyant Backdrop，保留 [Apache 2.0 许可证](app/src/main/assets/licenses/Kyant-Backdrop-Apache-2.0.txt)）。详情见 [第三方声明](THIRD_PARTY_NOTICES.md) 与 [资源说明](ASSETS.md)。
+- **完整版本记录与正版核验**：所有官方正式版均唯一发布于 [GitHub Releases](https://github.com/Irolumn/moying-android/releases)，官方签名证书 SHA-256 指纹为 `6D:4A:F5:50:62:2F:76:EC:A7:53:DA:11:F8:04:B0:1D:DC:4D:DE:12:5E:33:70:B4:67:D8:17:73:DE:FC:01:07`（应用内「设置 → 存储 → 关于墨映」可直接查看正版签名校验结果）。墨映**永久免费、无广告**，请勿向任何第三方渠道付费购买。
+- **非商业开源许可**：墨映自有源码、着色器与文档采用 [PolyForm Noncommercial License 1.0.0](LICENSE)——允许个人学习、研究、提 PR 与非商业自编译使用，**明确禁止任何形式的二创盈利、插广告重打包、收费倒卖与商业套壳分发**。
+- **商标与品牌保留**：「墨映」「Moying」名称、Logo 及官方图标仅限官方未篡改版本使用，详见 [TRADEMARK.md](TRADEMARK.md)。
+- **第三方开源组件**：项目内引用的第三方组件保持各自原开源协议（其中光学透镜算法移植自 Kyant Backdrop，保留 [Apache 2.0 许可证](app/src/main/assets/licenses/Kyant-Backdrop-Apache-2.0.txt)；独立代理进程 `libmihomo.so` 与定制补丁 [app/moying-core](app/moying-core) 采用 [GNU GPL v3](app/src/main/assets/licenses/Clash.Meta-GPL-3.0.txt)）。详情见 [第三方声明](THIRD_PARTY_NOTICES.md) 与 [资源说明](ASSETS.md)。
 
 ## 参与贡献与反馈
 

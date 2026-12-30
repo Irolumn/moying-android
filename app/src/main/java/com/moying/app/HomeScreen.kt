@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -122,6 +123,7 @@ internal fun HomeScreen(
     onShowUpdates: () -> Unit = {},
     onMeal: () -> Unit = {},
     onOpenIssue: () -> Unit = {},
+    firstUse: FirstUseActions? = null,
 ) {
     fun inspect(film: Movie, history: WatchHistory?) {
         if (state.filmQuery.episode != null) return onOpenMovie(film, history)
@@ -236,11 +238,22 @@ internal fun HomeScreen(
     val canSearchOtherSources = tvBox != null && state.query.isNotBlank() && tvBox.sources.any { it.id != state.sourceId }
     val headerScrollScope = rememberCoroutineScope()
     val collapseThresholdPx = with(density) { 82.dp.toPx() }
+    val topScrimRampPx = with(density) { 64.dp.toPx() }
     val headerCollapsed by remember(state.gridState, collapseThresholdPx) {
         derivedStateOf {
             state.gridState.firstVisibleItemIndex > 0 || state.gridState.firstVisibleItemScrollOffset > collapseThresholdPx
         }
     }
+    val topEdgeScrimProgress by remember(state.gridState, topScrimRampPx) {
+        derivedStateOf {
+            resolveTopEdgeScrimProgress(
+                firstVisibleIndex = state.gridState.firstVisibleItemIndex,
+                firstVisibleOffsetPx = state.gridState.firstVisibleItemScrollOffset,
+                rampDistancePx = topScrimRampPx,
+            )
+        }
+    }
+    val gridSpringChain = rememberGridSpringChainState(enabled = active)
 
     BoxWithConstraints(Modifier.fillMaxSize().pointerInput(canPull, state.catalogKey, refreshTriggerPx, refreshMaxPx) {
         if (!canPull) return@pointerInput
@@ -304,7 +317,9 @@ internal fun HomeScreen(
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         state = state.gridState,
-        modifier = Modifier.fillMaxSize().graphicsLayer { translationY = pullIndicatorOffset * .35f },
+        modifier = Modifier.fillMaxSize()
+            .nestedScroll(gridSpringChain.connection)
+            .graphicsLayer { translationY = pullIndicatorOffset * .35f },
         contentPadding = PaddingValues(start = horizontalPadding, end = horizontalPadding, bottom = bottomPadding),
         horizontalArrangement = Arrangement.spacedBy(gridGap),
         verticalArrangement = Arrangement.spacedBy(Theme.Space.Page),
@@ -350,6 +365,9 @@ internal fun HomeScreen(
                             HomeGlassActions(panels, currentSourceName, currentSourceStatusColor)
                         }
                     }
+                }
+                if (firstUse != null && state.catalogKey.isRecommendation) {
+                    FirstUseCard(firstUse, enabled = !state.importBusy && !state.sourceCheckRunning)
                 }
                 if (state.importBusy || state.importMessage != null) {
                     WallpaperText(if (state.importBusy) "正在导入片源…" else state.importMessage.orEmpty(), style = Theme.Type.Caption, color = Theme.Colors.Secondary, modifier = Modifier.padding(top = Theme.Space.Small))
@@ -850,6 +868,15 @@ internal fun HomeScreen(
                             multiSource && displayed != null && !movie.id.startsWith("tvbox:${state.sourceId}:") && it.isNotBlank()
                         }?.removePrefix("片源：") ?: displayed?.getOrNull(index)?.reason,
                         onLongClick = onQuickActionMovie?.let { action -> { action(movie) } },
+                        springWaveOffsetPx = {
+                            computeGridSpringWaveOffsetPx(
+                                impulsePx = gridSpringChain.impulsePx,
+                                itemIndex = index,
+                                firstVisibleIndex = (state.gridState.firstVisibleItemIndex - 1).coerceAtLeast(0),
+                                columns = columns,
+                                density = density.density,
+                            )
+                        },
                         modifier = Modifier.animateItem(
                             fadeInSpec = if (reducedMotion) null else tween(220),
                             placementSpec = null,
@@ -908,6 +935,13 @@ internal fun HomeScreen(
             }
         }
     }
+
+    // ColorOS 17 顶部渐进边缘雾面：列表上滑时平滑淡入，让海报自然隐入顶部悬浮栏下方而非硬切。
+    TopProgressiveEdgeScrim(
+        intensity = topEdgeScrimProgress,
+        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+        scrimHeight = 72.dp,
+    )
 
     // iOS 风格滚动折叠大标题顶栏：大标题滑出视口后浮现精致的悬浮玻璃紧凑顶栏。
     AnimatedVisibility(

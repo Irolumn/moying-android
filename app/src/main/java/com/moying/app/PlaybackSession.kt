@@ -57,6 +57,10 @@ data class RetainedPlayback(
 ) {
     /** 内容身份键：原始地址不参与计算，缓存与播放去重共用。 */
     val key: String get() = ContentCacheKey.root(movieId, routeId, episode)
+
+    // Cache identity stays shared, but callbacks must also belong to this particular viewing request.
+    internal fun matches(expectedKey: String, expectedRequest: Int, expectedReplay: Boolean): Boolean =
+        requestId == expectedRequest && replay == expectedReplay && key == expectedKey
 }
 
 /** 输入：应用上下文；输出：跨页面与 Activity 重建复用的单一播放会话。 */

@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -672,9 +673,18 @@ private fun StorageAboutTabBody(
             )
         }
         AppearanceSection("关于墨映") {
+            val context = LocalContext.current
+            val integrityReport by produceState(
+                initialValue = AppIntegrityReport(AppIntegrityStatus.COMMUNITY_BUILD),
+                key1 = context,
+            ) {
+                value = withContext(Dispatchers.IO) {
+                    AppIntegrityGuard.verify(context)
+                }
+            }
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
-                verticalArrangement = Arrangement.spacedBy(Theme.Space.Tiny),
+                verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
             ) {
                 val ver = updateController?.let { "v${it.currentVersionName} (${it.currentVersionCode})" } ?: "墨映 3.0"
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -686,6 +696,7 @@ private fun StorageAboutTabBody(
                     style = Theme.Type.Caption,
                     color = Theme.Colors.Muted,
                 )
+                AboutAuthenticityBlock(report = integrityReport)
             }
         }
     }

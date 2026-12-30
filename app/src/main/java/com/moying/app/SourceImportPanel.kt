@@ -1,10 +1,5 @@
 package com.moying.app
 
-import android.content.Context
-import android.net.Uri
-import android.provider.OpenableColumns
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
@@ -30,16 +25,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 
 private enum class SourcePanelTab(val label: String) {
     MY_SOURCES("我的片源"),
@@ -90,11 +79,13 @@ internal fun isFailedSourceCheck(result: SourceCheckResult?): Boolean =
         )
 
 @Composable
-fun SourceImportPanel(
+internal fun SourceImportPanel(
     repository: MovieRepository,
     state: HomeState,
     appearance: AppAppearanceState,
     onOpenMovie: (Movie, WatchHistory?) -> Unit,
+    entry: MediaEntry,
+    firstUse: Boolean,
     modifier: Modifier = Modifier,
     onDismiss: () -> Unit,
 ) {
@@ -102,7 +93,7 @@ fun SourceImportPanel(
     val availabilityRepository = repository as? SourceAvailabilityRepository
     val importEnabled = !state.importBusy && !state.sourceCheckRunning
     val networkSourceCount = tvBox?.sources?.count { it.id != "local" } ?: 0
-    var activeTab by rememberSaveable { mutableStateOf(if (tvBox != null) SourcePanelTab.MY_SOURCES else SourcePanelTab.IMPORT) }
+    var activeTab by rememberSaveable { mutableStateOf(if (firstUse || networkSourceCount == 0) SourcePanelTab.IMPORT else SourcePanelTab.MY_SOURCES) }
     var managingSources by rememberSaveable { mutableStateOf(false) }
     var sourceFilter by rememberSaveable { mutableStateOf("") }
     var onlyAvailable by rememberSaveable { mutableStateOf(false) }
@@ -112,16 +103,6 @@ fun SourceImportPanel(
     var confirmClearSources by rememberSaveable { mutableStateOf(false) }
     var confirmCleanFailed by rememberSaveable { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current.applicationContext
-    val pickDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && tvBox != null) state.importSources {
-            withContext(Dispatchers.IO) {
-                val (text, origin) = readImportDocument(context, uri)
-                currentCoroutineContext().ensureActive()
-                tvBox.importSources(text, origin)
-            }
-        }
-    }
     val reducedMotion = LocalReducedMotion.current
     val failedSourceIds = remember(tvBox?.sources, state.sourceChecks.toMap()) {
         tvBox?.sources.orEmpty()
@@ -369,11 +350,12 @@ fun SourceImportPanel(
                 verticalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
             ) {
                 if (tvBox != null) {
-                    AppText("订阅链接 / 片源文本", style = Theme.Type.Label)
+                    AppText(if (firstUse) "粘贴链接后，确认再打开" else "订阅链接 / 片源文本", style = Theme.Type.Label)
                     ImportField(
                         value = state.importText,
                         onChange = { state.importText = it },
-                        label = "粘贴 TVBox 订阅 URL、JSON、M3U 或源文本",
+                        label = if (firstUse) "视频或订阅链接" else "粘贴 TVBox 订阅 URL、JSON、M3U 或源文本",
+                        placeholder = "https://…",
                         enabled = importEnabled,
                         multiline = true,
                         showClear = true,
@@ -383,18 +365,30 @@ fun SourceImportPanel(
                         },
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                        ActionButton(if (state.importBusy) "正在导入…" else "导入文本", {
-                            val text = state.importText.trim()
-                            state.importSources { withContext(Dispatchers.IO) { tvBox.importSources(text) } }
+                        ActionButton(if (state.importBusy) "正在识别…" else if (firstUse) "识别并打开" else "导入文本", {
+                            entry.submit(state.importText)
                         }, Modifier.weight(Theme.Size.Weight), enabled = importEnabled && state.importText.isNotBlank())
-                        ActionButton("选择文件", { pickDocument.launch(arrayOf("*/*")) }, Modifier.weight(Theme.Size.Weight), primary = false, enabled = importEnabled)
+                        ActionButton("选择文件", entry.document, Modifier.weight(Theme.Size.Weight), primary = false, enabled = importEnabled)
+                    }
+                    if (firstUse && SourceImport.validUrl(state.importText.trim())) {
+                        PlayerChip("直接作为视频播放", {
+                            val link = state.importText.trim()
+                            val movie = repository.addSource(SourceImport.titleFromUrl(link), link)
+                            if (movie == null) state.importMessage = "无法添加，请检查链接或本地片单容量"
+                            else {
+                                state.importText = ""
+                                onOpenMovie(movie, repository.historyFor(movie.id))
+                            }
+                        }, enabled = importEnabled)
                     }
                     if (state.importBusy) {
                         AppText("正在读取并解析，完成后片源列表会自动更新。", style = Theme.Type.Caption, color = Theme.Colors.Accent)
                     }
                     state.importMessage?.let { AppText(it, style = Theme.Type.Caption, color = Theme.Colors.Accent) }
+                    ActionButton("播放手机里的视频", entry.video, Modifier.fillMaxWidth(), primary = false, enabled = importEnabled)
                     AppText(
-                        "支持 JSON · M3U · M3U8 · TXT · XML，最大 ${SourceImport.MAX_BYTES / (1024 * 1024)} MiB，不兼容条目自动跳过。",
+                        if (firstUse) "选择文件可导入片单或墨映备份。恢复备份前会再次确认。"
+                        else "支持 JSON · M3U · M3U8 · TXT · XML，最大 ${SourceImport.MAX_BYTES / (1024 * 1024)} MiB，不兼容条目自动跳过。",
                         style = Theme.Type.Micro,
                         color = Theme.Colors.Muted,
                     )
@@ -556,25 +550,4 @@ private fun ImportField(
             )
         }
     }
-}
-
-/** 有界读取，取消时在下一次读取前退出，不无限分配未知文件大小的内存。 */
-private suspend fun readImportDocument(context: Context, uri: Uri): Pair<String, String> {
-    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else ""
-    }.orEmpty()
-    val text = context.contentResolver.openInputStream(uri)?.use { input ->
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(8 * 1024)
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val count = input.read(buffer)
-            if (count < 0) break
-            require(output.size() + count <= SourceImport.MAX_BYTES) { "文件过大，请选择不超过 ${SourceImport.MAX_BYTES / (1024 * 1024)} MiB 的片源文件" }
-            output.write(buffer, 0, count)
-        }
-        output.toString(Charsets.UTF_8.name()).trimStart('\uFEFF')
-    } ?: error("无法读取所选文件，请重新选择")
-    require(text.isNotBlank()) { "${name.ifBlank { "所选文件" }}内容为空" }
-    return text to uri.toString()
 }

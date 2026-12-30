@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -228,6 +229,23 @@ internal fun HistoryScreen(
         }
     }
     val scrollMotion = rememberScrollGlassMotion()
+    val gridSpringChain = rememberGridSpringChainState(enabled = isLibraryActive)
+    val density = LocalDensity.current
+    val libraryTopScrimRampPx = with(density) { 48.dp.toPx() }
+    val activeLibraryGrid = when (section) {
+        LibrarySection.HISTORY -> visibleHistoryGrid
+        LibrarySection.FAVORITES -> visibleFavoritesGrid
+        LibrarySection.OFFLINE -> offlineGridState
+    }
+    val libraryTopScrimProgress by remember(activeLibraryGrid, libraryTopScrimRampPx) {
+        derivedStateOf {
+            resolveTopEdgeScrimProgress(
+                firstVisibleIndex = activeLibraryGrid.firstVisibleItemIndex,
+                firstVisibleOffsetPx = activeLibraryGrid.firstVisibleItemScrollOffset,
+                rampDistancePx = libraryTopScrimRampPx,
+            )
+        }
+    }
     val deferHistoryPosters by remember(visibleHistoryGrid) { derivedStateOf { visibleHistoryGrid.isScrollInProgress } }
     val deferFavoritePosters by remember(visibleFavoritesGrid) { derivedStateOf { visibleFavoritesGrid.isScrollInProgress } }
 
@@ -326,9 +344,10 @@ internal fun HistoryScreen(
             }
         }
 
+        Box(Modifier.fillMaxWidth().weight(Theme.Size.Weight)) {
         HorizontalPager(
             state = sectionPager,
-            modifier = Modifier.fillMaxWidth().weight(Theme.Size.Weight),
+            modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = 1,
             userScrollEnabled = true,
             pageNestedScrollConnection = rememberHorizontalPageConnection(sectionPager),
@@ -463,9 +482,13 @@ internal fun HistoryScreen(
                     val updatedFavorites = remember(favorites, updatedIds) {
                         favorites.filter { it.id in updatedIds }
                     }
+                    val approxFavCols = ((windowLayout.contentWidthDp - horizontalInset.value * 2) / 112f)
+                        .toInt().coerceAtLeast(2)
                     LazyVerticalGrid(
                         columns = if (favoritesPosterWall) GridCells.Adaptive(112.dp) else GridCells.Adaptive(Theme.Layout.HistoryCardMinWidth),
-                        Modifier.fillMaxSize().nestedScroll(scrollMotion.connection),
+                        Modifier.fillMaxSize()
+                            .nestedScroll(scrollMotion.connection)
+                            .nestedScroll(gridSpringChain.connection),
                         state = visibleFavoritesGrid,
                         contentPadding = PaddingValues(
                             start = horizontalInset,
@@ -661,11 +684,11 @@ internal fun HistoryScreen(
                                     }
                                 }
                             }
-                            items(
+                            itemsIndexed(
                                 displayedFavorites,
-                                key = { "fav-${if (favoritesPosterWall) "wall" else "list"}-${it.id}" },
-                                contentType = { if (favoritesPosterWall) "favorite-poster" else "favorite-card" },
-                            ) { movie ->
+                                key = { _, it -> "fav-${if (favoritesPosterWall) "wall" else "list"}-${it.id}" },
+                                contentType = { _, _ -> if (favoritesPosterWall) "favorite-poster" else "favorite-card" },
+                            ) { favIndex, movie ->
                                 val rec = historyByMovieId[movie.id]
                                 val hasNew = movie.id in updatedIds
                                 val trackingBadge = repository.tracking(movie, rec, hasNew)
@@ -678,6 +701,15 @@ internal fun HistoryScreen(
                                         statusLabel = statusGroup?.label,
                                         loadingDeferred = deferFavoritePosters,
                                         heroState = heroState,
+                                        springWaveOffsetPx = {
+                                            computeGridSpringWaveOffsetPx(
+                                                impulsePx = gridSpringChain.impulsePx,
+                                                itemIndex = favIndex,
+                                                firstVisibleIndex = (visibleFavoritesGrid.firstVisibleItemIndex - 1).coerceAtLeast(0),
+                                                columns = approxFavCols,
+                                                density = density.density,
+                                            )
+                                        },
                                         onOpen = {
                                             heroState?.selectNextSlot("favorites")
                                             openFavorite(movie, rec)
@@ -811,6 +843,14 @@ internal fun HistoryScreen(
                 }
             }
         }
+        // ColorOS 17 顶部渐进边缘雾面：内容上滑至片库胶囊切换栏下方时柔和隐入。
+        TopProgressiveEdgeScrim(
+            intensity = libraryTopScrimProgress,
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+            scrimHeight = 28.dp,
+            maxAlphaOverride = if (Theme.isDark) 0.65f else 0.72f,
+        )
+        }
     }
 
     // 多选模式底部浮动批量操作条：支持批量加入收藏与批量删除（5 秒一键撤销全部恢复）。
@@ -937,14 +977,18 @@ private fun FavoritePosterWallTile(
     statusLabel: String?,
     loadingDeferred: Boolean,
     heroState: HeroTransitionState?,
+    springWaveOffsetPx: () -> Float = { 0f },
     onOpen: () -> Unit,
     onManageCollections: (() -> Unit)?,
 ) {
     val radius = if (Theme.stylePack.isSignature) Theme.Radius.Poster else 16.dp
     val shape = RoundedCornerShape(radius)
     val feedback = LocalInteractionHaptics.current
+    val reducedMotion = LocalReducedMotion.current
     Column(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().graphicsLayer {
+            if (!reducedMotion) translationY = springWaveOffsetPx()
+        },
         verticalArrangement = Arrangement.spacedBy(Theme.Space.XSmall),
     ) {
         Box(

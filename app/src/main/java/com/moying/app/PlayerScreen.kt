@@ -50,7 +50,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -608,14 +607,17 @@ fun PlayerScreen(
     }
 
     fun refreshProgress() {
-        if (loadedPlaybackKey == null || loadedPlaybackKey != latestPlaybackKey || loadedPlaybackKey != playbackSession.selection?.key) return
+        if (loadedPlaybackKey != latestPlaybackKey ||
+            playbackSession.selection?.matches(latestPlaybackKey, requestId, replay) != true) return
         val sampled = controller.getPosition().coerceAtLeast(Playback.Start)
         if (sampled > Playback.Start || position == Playback.Start || (!controller.isBuffering && controller.errorMessage == null)) position = sampled
         controller.getDuration().takeIf { it > Playback.Start }?.let { knownDuration = it }
     }
     fun saveProgress() {
         refreshProgress()
-        loadedPlaybackKey?.let { playbackSession.saveProgress(repository, it) }
+        loadedPlaybackKey?.let { key ->
+            if (playbackSession.selection?.matches(key, requestId, replay) == true) playbackSession.saveProgress(repository, key)
+        }
     }
     fun playOrRetry() {
         if (controller.errorMessage != null || effectiveResolutionError != null) {
@@ -704,7 +706,7 @@ fun PlayerScreen(
         introChecked = true
         autoNextCountdown = null
         handledCompletionForKey = null
-        controller.seek(target)
+        playbackSession.recordSeekIntent(target)
         position = target
         saveProgress()
     }
@@ -1178,13 +1180,16 @@ fun PlayerScreen(
             currentEpisode?.headers.orEmpty(), originalEpisode = currentEpisode, replay = replay, requestId = requestId)
         val resolved = if (currentEpisode != null && needsResolution) {
             val current = playbackSession.selection
-            if (current?.key == playbackKey && current.requestId == requestId && current.replay == replay && current.originalEpisode == currentEpisode &&
+            if (current?.matches(playbackKey, requestId, replay) == true && current.originalEpisode == currentEpisode &&
                 current.url.isNotBlank() && controller.errorMessage == null) {
                 current
             } else {
                 playbackSession.ensurePlayback(requested.copy(url = ""), movie.durationMillis, position)
                 try {
                     val media = resolvePlaybackEpisode(currentEpisode)
+                    currentCoroutineContext().ensureActive()
+                    if (!activeNow.value || latestPlaybackKey != playbackKey ||
+                        playbackSession.selection?.matches(playbackKey, requestId, replay) != true) return@LaunchedEffect
                     requested.copy(url = media.url, headers = media.headers)
                 } catch (error: PlaybackResolutionException) {
                     resolutionError = error.message ?: "无法解析这条线路"
@@ -1202,7 +1207,7 @@ fun PlayerScreen(
         var lastStatsUptime = SystemClock.uptimeMillis()
         var statsAccumMillis = 0L
         try {
-            while (true) {
+            while (playbackSession.selection?.matches(playbackKey, requestId, replay) == true) {
                 refreshProgress()
                 val nowUptime = SystemClock.uptimeMillis()
                 val stepMs = (nowUptime - lastStatsUptime).coerceIn(0L, 2_000L)
@@ -1230,8 +1235,9 @@ fun PlayerScreen(
                     playbackSession.preload(RetainedPlayback(movie.id, routeId, nextEpisode?.number ?: episode,
                         next?.url.orEmpty(), next?.headers.orEmpty()))
                 }
-                if (controller.isPlaying && System.currentTimeMillis() - lastSave >= Theme.Motion.HistorySaveMillis) {
-                    saveProgress(); lastSave = System.currentTimeMillis()
+                if (controller.isPlaying && (lastSave == Playback.Start || nowUptime - lastSave >= Theme.Motion.HistorySaveMillis)) {
+                    saveProgress()
+                    lastSave = nowUptime
                 }
                 delay(Theme.Motion.PlayerPollMillis)
             }
@@ -1242,121 +1248,40 @@ fun PlayerScreen(
             watchStats.flushAsync()
         }
     }
-    // 流畅播放满 18 秒后重置自动换源计数，避免偶发抖动消耗后续容错机会。
-    LaunchedEffect(playbackKey, controller.isPlaying, controller.isBuffering, active, effectiveResolutionError, controller.errorMessage) {
-        if (active && controller.isPlaying && !controller.isBuffering && effectiveResolutionError == null && controller.errorMessage == null) {
-            delay(AutoSourceFailoverTracker.HealthyResetMillis)
-            if (activeNow.value && controller.isPlaying && !controller.isBuffering) {
-                failoverTracker.markPlaybackHealthy(movie.id, routeId)
-                autoSwitchCancelToken = 0
-            }
-        }
-    }
-    // A disconnected device cannot reach an alternative either. Cancel any in-flight
-    // source search when a local retry, pause or a connectivity change takes priority.
-    val waitingForConnection = controller.waitingForConnection
-    val reconnectAttempt = controller.reconnectAttempt
-    val canSwitchAfterFailure = !movie.id.isDeviceMovieId() && !waitingForConnection && reconnectAttempt == 0 &&
-        (effectiveResolutionError != null || controller.playbackRequested)
-    suspend fun runAutoFailover(reasonLabel: String) {
-        if (!canSwitchAfterFailure) return
-        if (appearance?.autoSwitchSource != true || !activeNow.value || pipMode || routesOverride != null || autoSwitchingSource) return
-        val nowElapsed = SystemClock.elapsedRealtime()
-        if (!failoverTracker.canTrigger(nowElapsed)) return
-        failoverTracker.markCurrentTried(movie.id, routeId)
-        val resumePos = maxOf(position, controller.getPosition()).coerceAtLeast(Playback.Start)
-        val nextRouteMatch = failoverTracker.selectFallbackRoute(currentEpisode, routes)
-        if (nextRouteMatch != null) {
-            failoverTracker.recordAttempt(nowElapsed)
-            saveProgress()
+    PlaybackFailoverEffects(
+        controller, failoverTracker, repository, movie, routeId, currentEpisode, routes, playbackKey,
+        active = active, enabled = appearance?.autoSwitchSource == true && !pipMode &&
+            routesOverride == null && !movie.id.isDeviceMovieId() && panel != "换源" && pendingSwitch == null,
+        resolving = resolving, resolutionError = effectiveResolutionError,
+        cancelled = autoSwitchCancelToken != 0, allowOtherMovies = onSwitchMovie != null,
+        stillCurrent = {
+            activeNow.value && latestPlaybackKey == playbackKey && autoSwitchCancelToken == 0 &&
+                panel != "换源" && pendingSwitch == null && playbackSession.selection?.matches(playbackKey, requestId, replay) == true
+        },
+        onHealthy = { autoSwitchCancelToken = 0 },
+        onSearching = { autoSwitchingSource = it },
+        onUnavailable = { feedback = GestureFeedback("暂未找到更优可用线路，可手动换源") },
+    ) { pick, reason ->
+        // Re-sample at handoff, not before a possibly slow cross-source lookup.
+        saveProgress()
+        val target = pick.movie
+        val resume = position.coerceAtLeast(Playback.Start)
+        failoverTracker.expectSwitch(target.id, pick.episode.number)
+        if (target.id == movie.id) {
             loadedPlaybackKey = null
             resolutionError = null
-            position = resumePos
-            failoverTracker.expectSwitch(movie.id, nextRouteMatch.episode.number)
-            episode = nextRouteMatch.episode.number
-            routeId = nextRouteMatch.route.id
-            feedback = GestureFeedback("${reasonLabel}，已自动切至「${nextRouteMatch.route.name}」并恢复进度")
-            return
-        }
-        if (onSwitchMovie == null) return
-        failoverTracker.recordAttempt(nowElapsed)
-        autoSwitchingSource = true
-        var switched = false
-        try {
-            val found = kotlinx.coroutines.CompletableDeferred<Triple<Movie, PlaybackRoute, Episode>?>()
-            kotlinx.coroutines.coroutineScope {
-                val searchJob = launch {
-                    try {
-                        repository.findAlternatives(movie.id) { batch ->
-                            if (!found.isCompleted) {
-                                val pick = failoverTracker.selectFallbackMovie(currentEpisode, batch, repository::getPlaybackRoutes)
-                                if (pick != null) found.complete(pick)
-                            }
-                        }
-                        if (!found.isCompleted) found.complete(null)
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (_: Exception) {
-                        if (!found.isCompleted) found.complete(null)
-                    }
-                }
-                val pick = found.await()
-                searchJob.cancel()
-                if (pick != null && activeNow.value) {
-                    val (altMovie, altRoute, altEpisode) = pick
-                    failoverTracker.expectSwitch(altMovie.id, altEpisode.number)
-                    switched = true
-                    saveProgress()
-                    val sourceLabel = altMovie.sourceCredit.substringAfter("片源：").substringBefore('·').trim().ifBlank { altRoute.name }
-                    feedback = GestureFeedback("${reasonLabel}，已自动切换至「$sourceLabel」并恢复进度")
-                    onSwitchMovie(
-                        altMovie,
-                        WatchHistory(
-                            altMovie.id,
-                            altEpisode.number,
-                            resumePos,
-                            knownDuration.takeIf { it > Playback.Start } ?: altMovie.durationMillis,
-                            System.currentTimeMillis(),
-                            routeId = altRoute.id,
-                        ),
-                    )
-                }
-            }
-        } catch (c: CancellationException) {
-            throw c
-        } finally {
-            autoSwitchingSource = false
-            if (!switched && activeNow.value && currentCoroutineContext().isActive) {
-                feedback = GestureFeedback("暂未找到更优可用线路，可手动换源")
-            }
-        }
-    }
-    // 故障触发 1：解析或播放报错时延迟 1.4 秒自动尝试换源并恢复进度。
-    LaunchedEffect(effectiveResolutionError, controller.errorMessage, playbackKey, active, appearance?.autoSwitchSource, autoSwitchCancelToken, resolving, pipMode, canSwitchAfterFailure) {
-        if (!canSwitchAfterFailure) return@LaunchedEffect
-        val err = effectiveResolutionError ?: controller.errorMessage
-        if (!active || pipMode || resolving || err == null || appearance?.autoSwitchSource != true || autoSwitchCancelToken != 0) return@LaunchedEffect
-        delay(maxOf(AutoSourceFailoverTracker.ErrorTriggerDelayMillis, failoverTracker.remainingCooldown(SystemClock.elapsedRealtime())))
-        if (activeNow.value && (effectiveResolutionError != null || controller.errorMessage != null)) {
-            runAutoFailover("线路失效")
-        }
-    }
-    // 故障触发 2：连续缓冲卡顿超过 12 秒且进度未推进时自动尝试换源。
-    LaunchedEffect(controller.isBuffering, controller.isPlaying, controller.playbackRequested, playbackKey, active, appearance?.autoSwitchSource, autoSwitchCancelToken, resolving, pipMode, effectiveResolutionError, controller.errorMessage, canSwitchAfterFailure) {
-        if (!canSwitchAfterFailure) return@LaunchedEffect
-        if (!active || pipMode || resolving || appearance?.autoSwitchSource != true || autoSwitchCancelToken != 0) return@LaunchedEffect
-        if (!controller.playbackRequested || !controller.isBuffering || controller.isPlaying) return@LaunchedEffect
-        if (effectiveResolutionError != null || controller.errorMessage != null) return@LaunchedEffect
-        while (activeNow.value && controller.playbackRequested && controller.isBuffering && !controller.isPlaying) {
-            val startPos = controller.getPosition()
-            val startBuffered = controller.bufferedPosition
-            delay(maxOf(AutoSourceFailoverTracker.StallThresholdMillis, failoverTracker.remainingCooldown(SystemClock.elapsedRealtime())))
-            if (!controller.waitingForConnection && controller.reconnectAttempt == 0 &&
-                controller.isBuffering && !controller.isPlaying && controller.playbackRequested &&
-                controller.getPosition() <= startPos + 500L && controller.bufferedPosition <= startBuffered) {
-                runAutoFailover("持续卡顿")
-                break
-            }
+            position = resume
+            episode = pick.episode.number
+            routeId = pick.route.id
+            feedback = GestureFeedback("${reason.label}，已自动切至「${pick.route.name}」并恢复进度")
+        } else {
+            val label = target.sourceCredit.substringAfter("片源：").substringBefore('·').trim().ifBlank { pick.route.name }
+            feedback = GestureFeedback("${reason.label}，已自动切换至「$label」并恢复进度")
+            onSwitchMovie?.invoke(target, WatchHistory(
+                target.id, pick.episode.number, resume,
+                knownDuration.takeIf { it > Playback.Start } ?: target.durationMillis,
+                System.currentTimeMillis(), routeId = pick.route.id,
+            ))
         }
     }
     DisposableEffect(movie.id, playbackOwner, active) {
@@ -2174,8 +2099,8 @@ fun PlayerScreen(
                 currentUrl = currentUrl,
                 isBuffering = controller.isBuffering,
                 bufferingBytesPerSecond = controller.bufferingBytesPerSecond,
-                waitingForConnection = waitingForConnection,
-                reconnectAttempt = reconnectAttempt,
+                waitingForConnection = controller.waitingForConnection,
+                reconnectAttempt = controller.reconnectAttempt,
                 currentEngine = controller.engine,
                 reducedMotion = reducedMotion,
                 autoSwitching = autoSwitchingSource,

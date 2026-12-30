@@ -428,6 +428,8 @@ fun LiquidSlider(
         val trackColor = Theme.SliderGlass.TrackColor
         val playedColor = Theme.SliderGlass.ProgressColor
         val bufferColor = Theme.Colors.Buffered
+        val isDarkTrack = Theme.isDark
+        val conicLightPainter = remember { ConicLightTrackPainter() }
 
         fun physicalX(fraction: Float): Float = trackStart + trackWidth *
             if (isLtr) fraction else Theme.Size.FullFraction - fraction
@@ -465,6 +467,20 @@ fun LiquidSlider(
             drawLine(trackColor, Offset(trackStart, trackY), Offset(trackEnd, trackY), activeTrackHeightPx, StrokeCap.Round)
             drawLine(bufferColor, Offset(start, trackY), Offset(physicalX(bufferedFraction.coerceAtLeast(value)), trackY), activeTrackHeightPx, StrokeCap.Round)
             drawSkinnedPlayedTrack(resolvedSkin, start, playedEnd, trackY, activeTrackHeightPx, playedColor, p, flowPhase)
+            if (!useAnimatedSkin && enabled) {
+                conicLightPainter.draw(
+                    scope = this,
+                    fraction = value,
+                    trackStart = trackStart,
+                    trackEnd = trackEnd,
+                    trackY = trackY,
+                    trackHeightPx = activeTrackHeightPx,
+                    accentColor = playedColor,
+                    pressProgress = p,
+                    isLtr = isLtr,
+                    isDark = isDarkTrack,
+                )
+            }
             if (!trackMarkers.isEmpty) {
                 trackMarkers.introEndFraction?.takeIf { it in 0.01f..0.99f }?.let { introFrac ->
                     val introX = physicalX(introFrac)

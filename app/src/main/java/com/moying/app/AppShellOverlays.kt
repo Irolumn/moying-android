@@ -363,20 +363,37 @@ internal fun PlaybackWindowBridge(
     }
 }
 
-/** 柔和底部滚动边缘渐隐（Scroll Edge Effect）：位于 PageBackdropHost 内，使底栏液态玻璃采样到柔化后的内容，清晰可读又保留通透感。 */
+/**
+ * ColorOS 17 渐进滚动边缘渐隐（AppBarBlurParams 非线性 6 停靠点曲线）：
+ * - 位于 PageBackdropHost 内，使底栏液态玻璃采样到丝滑隐入的柔化内容，保留真实折射又杜绝底栏下方文字杂乱穿帮；
+ * - 纸媒/版画风格（墨映周刊/印样/入场券）底栏无需实景折射，采用更干爽的纸底渐隐收口，杜绝底部辅助字与搜索按钮打架。
+ */
 @Composable
 internal fun BottomNavigationScrim(dark: Boolean, modifier: Modifier = Modifier) {
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val tint = if (dark) Color.Black else Theme.Colors.Background
+    val usesPrint = Theme.stylePack.usesPrintNavigation
+    val tint = if (usesPrint || !dark) Theme.Colors.Background else Color.Black
+    val maxAlpha = when {
+        usesPrint -> if (dark) 0.84f else 0.90f
+        dark -> 0.56f
+        else -> 0.52f
+    }
+    val extraHeight = if (usesPrint) 34.dp else 30.dp
+    val midPos = if (usesPrint) 0.42f else 0.40f
+    val midAlpha = if (usesPrint) 0.66f else 0.64f
+    val brush = remember(tint, maxAlpha, midPos, midAlpha) {
+        buildProgressiveEdgeBrush(
+            baseColor = tint,
+            maxAlpha = maxAlpha,
+            fromTopToBottom = false,
+            midPos = midPos,
+            midAlpha = midAlpha,
+        )
+    }
     Box(
-        modifier.height(navBottom + Theme.Size.NavHeight + 24.dp)
-            .background(
-                Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    .52f to tint.copy(alpha = if (dark) .18f else .14f),
-                    1f to tint.copy(alpha = if (dark) .36f else .26f),
-                ),
-            ),
+        modifier
+            .height(navBottom + Theme.Size.NavHeight + extraHeight)
+            .background(brush),
     )
 }
 

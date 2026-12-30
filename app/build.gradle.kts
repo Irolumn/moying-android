@@ -1,5 +1,6 @@
 import java.net.URL
 import java.security.MessageDigest
+import java.util.Properties
 import javax.inject.Inject
 
 plugins {
@@ -31,6 +32,56 @@ fun sha256Of(file: File): String {
     }
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
+
+fun loadMoyingSigningConfig(rootDir: File): Map<String, String> {
+    val result = linkedMapOf<String, String>()
+    val propsFile = File(rootDir, "signing.properties")
+    if (propsFile.isFile) {
+        val props = Properties()
+        propsFile.inputStream().use { props.load(it.reader(Charsets.UTF_8)) }
+        props.stringPropertyNames().forEach { key ->
+            val v = props.getProperty(key)?.trim().orEmpty()
+            if (v.isNotEmpty()) result[key] = v
+        }
+    }
+    listOf(
+        "MOYING_KEYSTORE_PATH",
+        "MOYING_KEYSTORE_PASSWORD",
+        "MOYING_KEY_ALIAS",
+        "MOYING_KEY_PASSWORD",
+        "MOYING_OFFICIAL_CERT_SHA256",
+    ).forEach { envKey ->
+        val envVal = System.getenv(envKey)?.trim().orEmpty()
+        if (envVal.isNotEmpty()) result[envKey] = envVal
+    }
+    return result
+}
+
+fun xorEncodeBytesToHex(raw: ByteArray, mask: Int): String =
+    raw.mapIndexed { idx, b ->
+        val key = (mask + idx * 17 + (idx and 3) * 13) and 0xFF
+        "%02x".format((b.toInt() and 0xFF) xor key)
+    }.joinToString("")
+
+fun decodeNormalizedHexBytes(hex: String): ByteArray {
+    val clean = hex.replace(":", "").replace(" ", "").lowercase()
+    if (clean.length != 64 || !clean.all { it in '0'..'9' || it in 'a'..'f' }) return ByteArray(0)
+    return ByteArray(32) { i -> clean.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+}
+
+val moyingSigning = loadMoyingSigningConfig(rootProject.projectDir)
+val moyingKeystoreFile = moyingSigning["MOYING_KEYSTORE_PATH"]?.let(::File)?.takeIf { it.isFile }
+val moyingOfficialCertBytes = decodeNormalizedHexBytes(moyingSigning["MOYING_OFFICIAL_CERT_SHA256"].orEmpty())
+val moyingIntegrityMask = 0x5D
+val moyingCertBlobHex = if (moyingOfficialCertBytes.size == 32) {
+    xorEncodeBytesToHex(moyingOfficialCertBytes, moyingIntegrityMask)
+} else ""
+val moyingPkgBlobHex = xorEncodeBytesToHex("com.moying.app".toByteArray(Charsets.UTF_8), moyingIntegrityMask)
+val moyingHasOfficialReleaseSigning = moyingKeystoreFile != null &&
+    !moyingSigning["MOYING_KEYSTORE_PASSWORD"].isNullOrBlank() &&
+    !moyingSigning["MOYING_KEY_ALIAS"].isNullOrBlank() &&
+    !moyingSigning["MOYING_KEY_PASSWORD"].isNullOrBlank() &&
+    moyingOfficialCertBytes.size == 32
 
 interface CoreBuildOps {
     @get:Inject val archives: ArchiveOperations
@@ -157,10 +208,27 @@ android {
         applicationId = "com.moying.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 193
-        versionName = "3.1.0"
+        versionCode = 194
+        versionName = "3.1.1"
         buildConfigField("String", "CLASH_CORE_VERSION", "\"$flClashVersion\"")
+        buildConfigField("int", "INTEGRITY_MASK", "$moyingIntegrityMask")
+        buildConfigField("String", "INTEGRITY_CERT_BLOB", "\"$moyingCertBlobHex\"")
+        buildConfigField("String", "INTEGRITY_PKG_BLOB", "\"$moyingPkgBlobHex\"")
+        buildConfigField("boolean", "OFFICIAL_RELEASE_ENFORCED", "false")
         testInstrumentationRunner = "com.moying.app.SourceDeletionInstrumentation"
+    }
+    signingConfigs {
+        if (moyingHasOfficialReleaseSigning && moyingKeystoreFile != null) {
+            create("release") {
+                storeFile = moyingKeystoreFile
+                storePassword = moyingSigning["MOYING_KEYSTORE_PASSWORD"]
+                keyAlias = moyingSigning["MOYING_KEY_ALIAS"]
+                keyPassword = moyingSigning["MOYING_KEY_PASSWORD"]
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
     }
     buildFeatures {
         compose = true
@@ -179,12 +247,13 @@ android {
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
+            buildConfigField("boolean", "OFFICIAL_RELEASE_ENFORCED", "${moyingOfficialCertBytes.size == 32}")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // 本地分发沿用已有证书，覆盖安装时保留用户片源和观看记录。
-            signingConfig = signingConfigs.getByName("debug")
+            // 官方构建通过本地 signing.properties 或 CI 环境变量使用专属锁定证书；开源社区自编译无私钥时自动回退 debug 签名。
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {

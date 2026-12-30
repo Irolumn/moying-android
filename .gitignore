@@ -3,5 +3,11 @@
 _backup/
 **/build/
 local.properties
+signing.properties
+keystore/
+*.jks
+*.keystore
+*.p12
+*.pk8
 .idea/
 *.iml

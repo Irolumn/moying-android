@@ -1,0 +1,13 @@
+# 官方正式版签名与正版指纹配置模板（请勿将包含真实密码的 signing.properties 提交至 Git）
+# 社区开发者从源码本地自编译时无需创建此文件：未配置时自动以开源自编译模式构建。
+#
+# 使用方法：复制为项目根目录下的 signing.properties（已被 .gitignore 忽略）并填写实际路径与密码，
+# 或在 CI/CD 环境中通过同名环境变量注入。
+
+MOYING_KEYSTORE_PATH=C:/path/to/moying-release.jks
+MOYING_KEYSTORE_PASSWORD=change-me
+MOYING_KEY_ALIAS=moying-release
+MOYING_KEY_PASSWORD=change-me
+
+# 官方签名证书 SHA-256 指纹（64 位十六进制，可带冒号或纯小写）
+MOYING_OFFICIAL_CERT_SHA256=6d4af550622f76eca753da11f804b01ddc4dde125e3370b467d81773defc0107

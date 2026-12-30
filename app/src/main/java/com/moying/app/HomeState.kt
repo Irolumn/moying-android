@@ -500,7 +500,7 @@ class HomeState internal constructor(
         scope.launch {
             try {
                 val result = action()
-                importMessage = result.message
+                importMessage = result.message.takeIf { it.isNotBlank() }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

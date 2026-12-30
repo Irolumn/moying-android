@@ -434,6 +434,7 @@ private class LiquidGlassInnerShadowNode(
     override val shouldAutoInvalidate: Boolean = false
 
     private var shadowLayer: GraphicsLayer? = null
+    private var shadowEdgeShader: Any? = null
     private val paint = Paint().apply { isAntiAlias = true }
     private var clipPath: Path? = null
     private var lastSize = Size.Unspecified
@@ -454,10 +455,36 @@ private class LiquidGlassInnerShadowNode(
         if (current.alpha <= 0.001f || size.width <= 0f || size.height <= 0f) return
         val radiusPx = current.radius.toPx()
         if (radiusPx <= 0.01f) return
-        val layer = ensureLayer()
         val offsetX = current.offset.x.toPx()
         val offsetY = current.offset.y.toPx()
         val outline = shape().createOutline(size, layoutDirection, this)
+
+        // API 33+ 接入 ColorOS 17 ShadowEdge 单 Pass G2 防色带内阴影：零 Offscreen GraphicsLayer 分配，零 BlurEffect 显存带宽。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && outline !is Outline.Generic) {
+            val shader = (shadowEdgeShader as? RuntimeShader)
+                ?: runCatching { RuntimeShader(COLOROS_SHADOW_EDGE_INNER_SHADER) }.getOrNull().also { shadowEdgeShader = it }
+            if (shader != null) {
+                val radii = extractCornerRadii(outline, size)
+                val fadeInPx = (radiusPx * 1.45f).coerceAtLeast(2f)
+                val fadeOutPx = (radiusPx * 0.55f).coerceAtLeast(1.5f)
+                val effectiveAlpha = (current.color.alpha * current.alpha).coerceIn(0f, 1f)
+                shader.setFloatUniform("u_size", size.width, size.height)
+                shader.setFloatUniform("u_cornerRadii", radii)
+                shader.setFloatUniform(
+                    "u_shadowColorAndAlpha",
+                    current.color.red,
+                    current.color.green,
+                    current.color.blue,
+                    effectiveAlpha,
+                )
+                shader.setFloatUniform("u_fadeParams", fadeInPx, fadeOutPx, offsetX, offsetY)
+                shader.setFloatUniform("u_curveParams", 1.65f, 0.72f, 0.28f, 0.85f)
+                drawOutline(outline, ShaderBrush(shader), blendMode = current.blendMode)
+                return
+            }
+        }
+
+        val layer = ensureLayer()
         val path = if (outline is Outline.Rounded) {
             clipPath ?: Path().also { clipPath = it }
         } else null
@@ -503,6 +530,7 @@ private class LiquidGlassInnerShadowNode(
     override fun onDetach() {
         shadowLayer?.let { requireGraphicsContext().releaseGraphicsLayer(it) }
         shadowLayer = null
+        shadowEdgeShader = null
         clipPath = null
         lastOutline = null
         lastSize = Size.Unspecified
@@ -679,7 +707,7 @@ internal fun releaseGlow(progress: Float): Float {
 
 internal class LiquidTouchSpotlight {
     private val runtimeShader: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        runCatching { RuntimeShader(LIQUID_TOUCH_SPOTLIGHT_SHADER) }.getOrNull()
+        runCatching { RuntimeShader(COLOROS_TOUCH_SPOTLIGHT_SHADER) }.getOrNull()
     } else null
 
     fun draw(
@@ -693,51 +721,30 @@ internal class LiquidTouchSpotlight {
     ) {
         val clamped = maxOf(progress, releaseGlow(release)).coerceIn(0f, 1f) * intensity.coerceIn(0f, 1f)
         if (clamped <= 0.001f || scope.size.width <= 0f || scope.size.height <= 0f) return
-        val washAlpha = (if (isDark) 0.044f else 0.028f) * clamped
-        val spotAlpha = (if (isDark) 0.12f else 0.075f) * clamped
+        val washAlpha = (if (isDark) 0.040f else 0.024f) * clamped
+        val spotIntensity = (if (isDark) 0.130f else 0.088f) * clamped
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader is RuntimeShader) {
             scope.drawOutline(outline, Color.White.copy(alpha = washAlpha), blendMode = BlendMode.Plus)
             val point = touch ?: Offset(scope.size.width * 0.5f, scope.size.height * 0.5f)
-            val radius = (scope.size.minDimension * (.88f + 1.7f * release)).coerceAtLeast(1f)
-            runtimeShader.setFloatUniform("size", scope.size.width, scope.size.height)
-            runtimeShader.setColorUniform("color", Color.White.copy(alpha = spotAlpha).toArgb())
-            runtimeShader.setFloatUniform("radius", radius)
+            val radius = (scope.size.minDimension * (.92f + 1.65f * release)).coerceAtLeast(1f)
+            val lightHeight = (radius * 0.42f).coerceAtLeast(18f)
             runtimeShader.setFloatUniform(
-                "position",
+                "u_lightPosRadiusIntensity",
                 point.x.coerceIn(0f, scope.size.width),
                 point.y.coerceIn(0f, scope.size.height),
+                radius,
+                spotIntensity,
             )
+            runtimeShader.setFloatUniform("u_lightColorAmbient", 1f, 1f, 1f, 0.16f)
+            runtimeShader.setFloatUniform("u_lightingParams", 0.84f, lightHeight, 0.014f, 0.90f)
             scope.drawOutline(outline, ShaderBrush(runtimeShader), blendMode = BlendMode.Plus)
         } else {
-            scope.drawOutline(outline, Color.White.copy(alpha = (washAlpha + spotAlpha * 0.6f)), blendMode = BlendMode.Plus)
+            scope.drawOutline(outline, Color.White.copy(alpha = (washAlpha + spotIntensity * 0.55f)), blendMode = BlendMode.Plus)
         }
     }
 }
 
 // endregion
-
-private const val LIQUID_ROUNDED_RECT_SDF = """
-float radiusAt(float2 centeredCoord, float4 radii) {
-    if (centeredCoord.x >= 0.0) {
-        if (centeredCoord.y <= 0.0) return radii.y;
-        else return radii.z;
-    } else {
-        if (centeredCoord.y <= 0.0) return radii.x;
-        else return radii.w;
-    }
-}
-
-float2 gradSdRoundedRect(float2 coord, float2 halfSize, float radius) {
-    float2 cornerCoord = abs(coord) - (halfSize - float2(radius));
-    if (cornerCoord.x >= 0.0 || cornerCoord.y >= 0.0) {
-        float2 outside = max(cornerCoord, 0.0);
-        return sign(coord) * outside / max(length(outside), 0.0001);
-    } else {
-        float gradX = step(cornerCoord.y, cornerCoord.x);
-        return sign(coord) * float2(gradX, 1.0 - gradX);
-    }
-}
-"""
 
 private const val LIQUID_HIGHLIGHT_DEFAULT_SHADER = """
 uniform float2 size;
@@ -746,16 +753,18 @@ layout(color) uniform half4 color;
 uniform float2 lightDirection;
 uniform float falloff;
 
-$LIQUID_ROUNDED_RECT_SDF
+$COLOROS_G2_MATH_AGSL
 
 half4 main(float2 coord) {
     float2 halfSize = size * 0.5;
     float2 centeredCoord = coord - halfSize;
-    float radius = radiusAt(centeredCoord, cornerRadii);
-    float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
-    float2 grad = gradSdRoundedRect(centeredCoord, halfSize, gradRadius);
+    float radius = coRadiusAt(centeredCoord, cornerRadii);
+    float gradRadius = min(radius * 1.35, min(halfSize.x, halfSize.y));
+    float2 grad = coGradSdG2RoundedRect(centeredCoord, halfSize, gradRadius);
     float d = dot(grad, lightDirection);
-    float intensity = pow(smoothstep(0.02, 0.78, abs(d)), falloff);
+    float base = smoothstep(0.02, 0.78, abs(d));
+    float intensity = base > 0.001 ? exp2(log2(max(base, CO_EPS)) * falloff) : 0.0;
+    intensity = clamp(intensity + coDither(coord, 0.55) * step(0.004, intensity), 0.0, 1.0);
     return color * half(intensity);
 }
 """
@@ -767,30 +776,23 @@ uniform float2 lightDirection;
 uniform float falloff;
 uniform float darkWeight;
 
-$LIQUID_ROUNDED_RECT_SDF
+$COLOROS_G2_MATH_AGSL
 
 half4 main(float2 coord) {
     float2 halfSize = size * 0.5;
     float2 centeredCoord = coord - halfSize;
-    float radius = radiusAt(centeredCoord, cornerRadii);
-    float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
-    float2 grad = gradSdRoundedRect(centeredCoord, halfSize, gradRadius);
+    float radius = coRadiusAt(centeredCoord, cornerRadii);
+    float gradRadius = min(radius * 1.35, min(halfSize.x, halfSize.y));
+    float2 grad = coGradSdG2RoundedRect(centeredCoord, halfSize, gradRadius);
     float d = dot(grad, lightDirection);
-    float bright = pow(smoothstep(0.02, 0.74, d), falloff);
-    float dark = pow(smoothstep(0.02, 0.74, -d), max(falloff * 0.85, 1.1)) * darkWeight;
-    return half4(half(bright), half(bright), half(bright), half(clamp(bright + dark, 0.0, 1.0)));
-}
-"""
-
-private const val LIQUID_TOUCH_SPOTLIGHT_SHADER = """
-uniform float2 size;
-layout(color) uniform half4 color;
-uniform float radius;
-uniform float2 position;
-
-half4 main(float2 coord) {
-    float dist = distance(coord, position);
-    float intensity = 1.0 - smoothstep(0.0, radius, dist);
-    return color * half(intensity);
+    float brightBase = smoothstep(0.02, 0.74, d);
+    float darkBase = smoothstep(0.02, 0.74, -d);
+    float bright = brightBase > 0.001 ? exp2(log2(max(brightBase, CO_EPS)) * falloff) : 0.0;
+    float dark = darkBase > 0.001 ? exp2(log2(max(darkBase, CO_EPS)) * max(falloff * 0.85, 1.1)) * darkWeight : 0.0;
+    float dither = coDither(coord, 0.55) * step(0.004, bright + dark);
+    bright = clamp(bright + dither, 0.0, 1.0);
+    dark = clamp(dark + dither, 0.0, 1.0);
+    float a = clamp(max(bright, bright + dark), 0.0, 1.0);
+    return half4(half(bright), half(bright), half(bright), half(a));
 }
 """

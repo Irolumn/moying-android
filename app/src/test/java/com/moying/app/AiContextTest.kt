@@ -77,4 +77,11 @@ class AiContextTest {
         assertTrue(aiHttpProblem(429).hint.contains("频繁"))
         assertTrue(aiHttpProblem(503).hint.contains("繁忙"))
     }
+
+    @Test fun defaultDeepSeekHttpClientBypassesGlobalSourceProxy() {
+        val client = createDefaultDeepSeekHttpClient()
+        assertEquals(java.net.Proxy.NO_PROXY, client.proxy)
+        assertFalse(client.followRedirects)
+        assertFalse(client.followSslRedirects)
+    }
 }

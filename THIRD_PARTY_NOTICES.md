@@ -1,5 +1,10 @@
 # 第三方研究与许可说明
 
+## 许可边界说明
+
+- **墨映主程序与自有源码**：采用 [PolyForm Noncommercial License 1.0.0](LICENSE)（仅限非商业使用，禁止商业分发与二创盈利）；品牌标识受 [TRADEMARK.md](TRADEMARK.md) 保护。
+- **第三方独立开源组件**：下文列出的独立进程（GNU GPL v3）与移植代码（Apache License 2.0）分别严格遵循各自上游开源许可，不受主程序非商业条款限制。
+
 ## 内置代理进程 · Clash.Meta
 
 墨映 2.2.36 随包提供由 [chen08209/Clash.Meta 的 FlClash 分支源码](https://github.com/chen08209/Clash.Meta/tree/fea29264f541cba170bb8b7dda84697aa1dbcc3b) 和[墨映定制代码](app/moying-core)编译的独立 Android arm64 可执行程序。该进程及定制代码使用 [GNU GPL v3](app/src/main/assets/licenses/Clash.Meta-GPL-3.0.txt)，保留 Clash、Mihomo 和 FlClash 各贡献者的权利。墨映通过回环 HTTP 控制器与进程通信，未引入 Flutter UI。

@@ -17,7 +17,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Rational
 import android.view.KeyEvent
@@ -115,7 +114,7 @@ class MainActivity : ComponentActivity() {
     private var floatingAccentColor = 0xFF7EAEFF.toInt()
     private var openPlayerOnResume by mutableStateOf(false)
     private var pendingOpenMovieId by mutableStateOf<String?>(null)
-    private var pendingExternalMediaUri by mutableStateOf<Pair<String, String>?>(null)
+    private var pendingExternalMediaUri by mutableStateOf<Uri?>(null)
     private var pipNextSignal by mutableIntStateOf(0)
     private var returningFromFloating by mutableStateOf(false)
     private var hardwareKeyPlaybackActive = false
@@ -331,21 +330,14 @@ class MainActivity : ComponentActivity() {
                 android.widget.Toast.makeText(this, "请从文件管理器授权读取视频后重试", android.widget.Toast.LENGTH_SHORT).show()
                 return
             }
-            val displayName = resolveExternalUriTitle(uri)
-            pendingExternalMediaUri = displayName to uri.toString()
+            pendingExternalMediaUri = uri
         }
     }
 
     private fun resolveExternalUriTitle(uri: Uri): String {
         if (uri.scheme.equals("content", ignoreCase = true)) {
-            runCatching {
-                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val name = cursor.getString(0)?.trim().orEmpty()
-                        if (name.isNotBlank()) return name.substringBeforeLast('.')
-                    }
-                }
-            }
+            val title = applicationContext.documentName(uri).substringBeforeLast('.').trim()
+            if (title.isNotBlank()) return title
         }
         val seg = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')?.trim().orEmpty()
         return seg.ifBlank { "外部视频" }
@@ -478,6 +470,8 @@ class MainActivity : ComponentActivity() {
         val windowLayout = remember(configuration.screenWidthDp, configuration.screenHeightDp, configuration.smallestScreenWidthDp) {
             WindowLayout(configuration.screenWidthDp, configuration.screenHeightDp, configuration.smallestScreenWidthDp)
         }
+        // Evaluate before the appearance initializer records the new-install theme.
+        var firstUse by rememberSaveable { mutableStateOf(isFirstOpen(applicationContext)) }
         val appearance = rememberAppAppearance(applicationContext)
         val offlineCache = remember { OfflineCacheManager.get(applicationContext) }
         val collectionsStore = remember { LibraryCollectionsStore.get(applicationContext) }
@@ -962,6 +956,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         fun startMovie(selected: Movie, history: WatchHistory?, rewatch: Boolean) {
+            firstUse = false
             rememberPlayerOrigin()
             panels.dismiss()
             focusManager.clearFocus()
@@ -989,6 +984,44 @@ class MainActivity : ComponentActivity() {
             startMovie(selected, history, false)
         }
 
+        val entry = rememberMediaEntry(
+            applicationContext, repository, homeState, firstUse,
+            beforePicker = { suppressNextLeaveHint = true },
+            onError = { suppressNextLeaveHint = false; toastHost.show(it) },
+            onBackup = { snapshot ->
+                panels.dismiss()
+                pendingRestoreBackup = snapshot
+            },
+            onVideo = { uri -> pendingExternalMediaUri = uri },
+            onPlay = { film ->
+                if (!playerOpen && panels.active == HomePanel.SOURCES) openMovie(film, repository.historyFor(film.id))
+                else toastHost.show("已添加到本地片单")
+            },
+            onImported = { result ->
+                if (firstUse && !playerOpen) {
+                    if (result.addedSources > 0) {
+                        repository.sources.filterNot { it.id == "local" }.takeLast(result.addedSources).firstOrNull()?.let {
+                            repository.selectSource(it.id)
+                            homeState.selectSource(it.id)
+                        }
+                    }
+                    firstUse = false
+                    if (panels.active == HomePanel.SOURCES) panels.dismiss()
+                }
+            },
+        )
+        @Suppress("DEPRECATION")
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        val firstUseActions = if (!firstUse) null else FirstUseActions(
+            video = entry.video,
+            paste = {
+                val text = runCatching { clipboard.getText()?.text?.trim() }.getOrNull()
+                if (!text.isNullOrBlank()) homeState.importText = text
+                panels.open(HomePanel.SOURCES)
+            },
+            document = entry.document,
+            skip = { firstUse = false },
+        )
         fun openSearchResult(film: Movie, history: WatchHistory?) {
             val intent = homeState.filmQuery
             if (intent.episode == null) return openMovie(film, history)
@@ -1109,9 +1142,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(pendingExternalMediaUri) {
-            val (extTitle, extUri) = pendingExternalMediaUri ?: return@LaunchedEffect
+            val uri = pendingExternalMediaUri ?: return@LaunchedEffect
+            val title = withContext(Dispatchers.IO) { resolveExternalUriTitle(uri) }
+            if (pendingExternalMediaUri != uri) return@LaunchedEffect
             pendingExternalMediaUri = null
-            val added = repository.addExternalMediaUri(extTitle, extUri)
+            val added = repository.addExternalMediaUri(title, uri.toString())
             if (added != null) {
                 details = null
                 quickActionMovie = null
@@ -1367,6 +1402,7 @@ class MainActivity : ComponentActivity() {
                                 LocalPageActive provides (pageNavigation.activePage == index && !playerOpen && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && collectionEditorState == null && !watchReportVisible && !ticketVisible && !issueVisible),
                             ) {
                                 HomeScreen(repository, homeState, ::openSearchResult, panels,
+                                    firstUse = firstUseActions,
                                     onMeal = { mealVisible = true },
                                     onOpenIssue = { issueVisible = true },
                                     onShowUpdates = {
@@ -1693,7 +1729,7 @@ class MainActivity : ComponentActivity() {
                       sourceStatusColor = currentSourceStatusColor,
                   ) { panel, ready ->
                     when (panel) {
-                        HomePanel.SOURCES -> SourceImportPanel(repository, homeState, appearance, ::openMovie, onDismiss = dismissPanel)
+                        HomePanel.SOURCES -> SourceImportPanel(repository, homeState, appearance, ::openMovie, entry, firstUse, onDismiss = dismissPanel)
                         HomePanel.SEARCH -> SearchPanelContent(
                             state = homeState,
                             onViewResults = {
@@ -1946,6 +1982,7 @@ class MainActivity : ComponentActivity() {
                                 withContext(Dispatchers.IO) {
                                     AppBackupManager.restoreToPreferences(applicationContext, snapshot)
                                 }
+                                firstUse = false
                                 repository.reloadFromPreferences()
                                 appearance.reloadFromPreferences()
                                 collectionsStore.reloadFromPreferences()
@@ -1972,6 +2009,31 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                 )
+            }
+            val integrityReport by produceState(
+                initialValue = AppIntegrityReport(AppIntegrityStatus.COMMUNITY_BUILD),
+                key1 = applicationContext,
+            ) {
+                value = withContext(Dispatchers.IO) { AppIntegrityGuard.verify(applicationContext) }
+            }
+            var tamperDialogDismissed by rememberSaveable { mutableStateOf(false) }
+            if (!fullscreen && !inPipMode && integrityReport.status == AppIntegrityStatus.TAMPERED) {
+                TamperedBuildWarningBanner(
+                    report = integrityReport,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+                if (!tamperDialogDismissed) {
+                    GlassConfirmDialog(
+                        title = "检测到非官方篡改安装包",
+                        body = "当前安装包未通过正版签名校验（${integrityReport.reasons.joinToString("；")}），可能被第三方植入了广告、付费弹窗或恶意代码。",
+                        secondaryNote = "墨映（Moying）永久免费无广告、遵循 PolyForm Noncommercial 1.0.0 非商业协议，官方唯一发布仓库：github.com/Irolumn/moying-android。切勿向任何渠道付费购买！",
+                        confirmLabel = "我已知晓风险",
+                        dismissLabel = "退出应用",
+                        onDismiss = { tamperDialogDismissed = true },
+                        onDismissButton = { finish() },
+                        onConfirm = { tamperDialogDismissed = true },
+                    )
+                }
             }
             AppToastOverlay(
                 toastHost = toastHost,

@@ -13,7 +13,7 @@
 [![Stars](https://img.shields.io/github/stars/Irolumn/moying-android?style=flat-square&color=F5C451&labelColor=0D1728&label=Stars)](https://github.com/Irolumn/moying-android/stargazers)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(Liquid%20Glass%2013%2B)-3DDC84?style=flat-square&labelColor=0D1728)](#download--install)
 [![Kotlin & Compose](https://img.shields.io/badge/Kotlin%20%2B%20Compose-Native-7F52FF?style=flat-square&labelColor=0D1728)](#architecture--liquid-glass-engine)
-[![License](https://img.shields.io/github/license/Irolumn/moying-android?style=flat-square&color=64748B&labelColor=0D1728)](LICENSE)
+[![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-D97706?style=flat-square&labelColor=0D1728)](LICENSE)
 
 [**Download Latest APK**](https://github.com/Irolumn/moying-android/releases/latest) · [Highlights](#highlights) · [Screenshots](#screenshots) · [Liquid Glass Engine](#architecture--liquid-glass-engine) · [Build](#build-from-source)
 
@@ -95,7 +95,9 @@ Built for Android engineers exploring custom Compose rendering without heavy thi
 .\build-debug.ps1 -JdkPath 'C:\path\to\jdk-17' -SkipInstall
 ```
 
-## License & Contributing
+## License, Authenticity & Contributing
 
-- Licensed under the [MIT License](LICENSE). Third-party notices and adapted Apache-2.0 optical lens attribution (Kyant Backdrop) are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [Kyant-Backdrop-Apache-2.0.txt](app/src/main/assets/licenses/Kyant-Backdrop-Apache-2.0.txt).
+- **Source License**: Moying’s original source code, shaders, and documentation are licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) — open for personal study, experimentation, PRs, and noncommercial use; **commercial redistribution, ad-injected repackaging, and paid forks are strictly prohibited** without prior written authorization.
+- **Trademarks & Official Builds**: The "墨映" / "Moying" name, icon, and package identity (`com.moying.app`, signing certificate SHA-256 `6D:4A:F5:50:62:2F:76:EC:A7:53:DA:11:F8:04:B0:1D:DC:4D:DE:12:5E:33:70:B4:67:D8:17:73:DE:FC:01:07`) are reserved for official unmodified builds. See [TRADEMARK.md](TRADEMARK.md).
+- **Third-Party Components**: Third-party notices and upstream licenses (Apache-2.0 for adapted Kyant Backdrop optical lens code; GNU GPL v3 for the standalone `libmihomo.so` executable and `app/moying-core`) are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `app/src/main/assets/licenses/`.
 - Bug reports, feature ideas, and pull requests are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) or join [GitHub Discussions](https://github.com/Irolumn/moying-android/discussions).
