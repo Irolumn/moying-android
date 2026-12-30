@@ -44,6 +44,16 @@
 
 ## Screenshots
 
+### v3.1.8 Real-Device Showcase (Journal Light · Liquid Glass)
+
+| Home & Liquid Glass Dock | Light Liquid Glass Settings | Global Search · Ask Momo | In-Player Scene Chat |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/v3.1.8/home-light.jpg" width="210" alt="Moying v3.1.8 Light Journal home screen and Liquid Glass dock"> | <img src="docs/screenshots/v3.1.8/settings-light.jpg" width="210" alt="Moying v3.1.8 Light Liquid Glass appearance settings"> | <img src="docs/screenshots/v3.1.8/ask-momo-light.jpg" width="210" alt="Moying v3.1.8 Ask Momo floating glass search sheet"> | <img src="docs/screenshots/v3.1.8/momo-reply-light.jpg" width="210" alt="Moying v3.1.8 in-player Momo chat with collapsible thinking chain"> |
+
+| Live Thinking & Multi-Site Search | On-Device Memory Bank | Customizable Persona Editor |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/v3.1.8/momo-thinking-light.jpg" width="210" alt="Moying v3.1.8 expanded thinking chain showing memory recall and multi-site web search"> | <img src="docs/screenshots/v3.1.8/momo-memory-light.jpg" width="210" alt="Moying v3.1.8 on-device editable memory bank"> | <img src="docs/screenshots/v3.1.8/momo-persona-light.jpg" width="210" alt="Moying v3.1.8 customizable AI companion persona dialog"> |
+
 [**2.7.0 playback changes and test results (Chinese)**](docs/experience-review/playback-2.7.0.md) · Gesture guide, bilingual subtitles, timed comments and glass sampling
 
 [2.6.0 design review (Chinese)](docs/experience-review/README.md) · [Before and after](docs/experience-review/validation.md) · [64 task walkthroughs](docs/experience-review/walkthrough.md) · [Component index](docs/experience-review/inventory.md)

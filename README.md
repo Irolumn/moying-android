@@ -51,6 +51,16 @@
 
 ## 界面演示
 
+### v3.1.8 实机演示（墨映周刊 · 浅色液态玻璃）
+
+| 墨映周刊首页与液态底栏 | 浅色液态玻璃设置面板 | 全局搜索「问墨墨」 | 「墨墨聊片」影评级回复 |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/v3.1.8/home-light.jpg" width="210" alt="墨映 v3.1.8 浅色墨映周刊首页与液态玻璃底栏"> | <img src="docs/screenshots/v3.1.8/settings-light.jpg" width="210" alt="墨映 v3.1.8 浅色液态玻璃外观与主题设置面板"> | <img src="docs/screenshots/v3.1.8/ask-momo-light.jpg" width="210" alt="墨映 v3.1.8 搜索页问墨墨悬浮玻璃面板"> | <img src="docs/screenshots/v3.1.8/momo-reply-light.jpg" width="210" alt="墨映 v3.1.8 播放页墨墨聊片回复与思考链路收纳态"> |
+
+| 展开的实时思考链路与多站检索 | 端侧可控「墨墨的记忆库」 | 自由定制「观影搭子人设」 |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/v3.1.8/momo-thinking-light.jpg" width="210" alt="墨映 v3.1.8 实时思考链路卡片展示多轮跨站检索与记忆召回"> | <img src="docs/screenshots/v3.1.8/momo-memory-light.jpg" width="210" alt="墨映 v3.1.8 端侧自动记忆库与分类管理面板"> | <img src="docs/screenshots/v3.1.8/momo-persona-light.jpg" width="210" alt="墨映 v3.1.8 编辑观影搭子人设与一键风格模板"> |
+
 [**2.7.0 播放器实测与改版记录**](docs/experience-review/playback-2.7.0.md) · 手势指南、双语字幕、弹幕避让和液态玻璃取样
 
 **[墨映 2.6.0 体验评审与改版记录](docs/experience-review/README.md)** · [新旧对照](docs/experience-review/validation.md) · [64 项操作走查](docs/experience-review/walkthrough.md) · [组件索引](docs/experience-review/inventory.md)
