@@ -1,9 +1,9 @@
 {
-  "versionName": "3.3.0",
-  "versionCode": 209,
-  "apkSize": 19532860,
-  "apkSha256": "7b667d3f1492e3892da12b81d1ce6ff7a1b6028f0b2a1e00fbb1069c517189d2",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.3.0/moying-3.3.0.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.3.0",
-  "notes": "## 墨映 3.3 · 个人影院\n\n- 首页精简轮播与续播，三张海报并排展示墨墨的推荐。同一作品的不同配音尽量只占一个推荐位，点片名看理由，点海报打开影片。\n- 底栏直达墨墨首页。可选「今天有点累」找轻松片，或用「只有 20 分钟」筛选可在 20 分钟内看完的续播记录。支持随机播放、接着聊、查看观影足迹。\n- 竖屏播放把选集放在简介和演职员之前。保留倍速、字幕、弹幕与更多，点清晰度查看播放信息和缓冲状态。\n- 片库整合年度概览、票根、日记与年度报告。历史可切换列表和海报墙，收藏分组增加封面。\n- 新增设置搜索和「墨墨与隐私」。保留全部 13 款主题，改进主题预览、底栏和减少动态效果时的显示。\n- 推荐筛选使用本机数据。AI 聊天沿用个人 DeepSeek 密钥和原有开关，调用可能产生费用。可直接覆盖升级，无需卸载。\n\n### 构建信息\n- versionCode 209\n- 提交 `685af297f40039af0b911190841831e2dd06ddb5`\n- APK 大小 19532860 字节\n- SHA-256 `7b667d3f1492e3892da12b81d1ce6ff7a1b6028f0b2a1e00fbb1069c517189d2`"
+    "versionName":  "3.3.1",
+    "versionCode":  210,
+    "apkSize":  19531504,
+    "apkSha256":  "85946c3d4693ec9956081490edfa446d6a77865f2528e8bdb5cdc9491e6e67c0",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.3.1/moying-3.3.1.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.3.1",
+    "notes":  "### 墨映 v3.3.1 · 底栏液态玻璃修复与 3.3 细节补全\n\n- **彻底恢复底栏 AGSL 实时液态玻璃折射**：移除 `v3.3.0` 中首页与片库滚动容器外层的底部裁剪，还原全出血滚动配合内部 `contentPadding`，让滚动海报完整流经悬浮底栏与迷你播控胶囊后方并呈现真实光学折射与边缘色散。\n- **清除过重底栏遮挡层**：减轻底部手势区渐隐遮罩与 `ReadingVeil` 不透明度，同时让包括「墨映周刊」在内的全部 13 款主题底栏统一启用真实 AGSL 实时液态玻璃（周刊主题继续保留精致圆角、纸墨细边与朱红透色选中框）。\n- **底栏四项视觉齐平**：「首页 · 片库 · 墨墨 · 搜索」四个入口统一图标尺寸、垂直间距与文字基线，恢复轻柔可读文字微影。\n- **墨映 3.3 细节补全**：片库顶部搜索明确标注「搜索片库」以区分全局搜索；外观设置列表顶部新增独立「墨墨与隐私」入口；新增底栏液态玻璃透明度回归单元测试（326/326 全部通过）。\n- **建立持久交接规范**：新增根目录 `HANDOFF.md` 并在 `AGENTS.md` / `GEMINI.md` 登记强制交接记录规则。\n\n- `versionCode`: 210\n- 提交: `ae9665c2cb066fe4cbabb476c0dc54713c4bed9f`\n- APK 大小: `19531504` bytes\n- APK SHA-256: `85946c3d4693ec9956081490edfa446d6a77865f2528e8bdb5cdc9491e6e67c0`"
 }
