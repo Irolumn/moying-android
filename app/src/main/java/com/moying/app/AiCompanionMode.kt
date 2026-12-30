@@ -221,11 +221,22 @@ internal fun AiCompanionBubble(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val reduced = LocalReducedMotion.current
     AnimatedVisibility(
         visible = remark != null,
         modifier = modifier,
-        enter = fadeIn() + slideInVertically { -it / 2 },
-        exit = fadeOut() + slideOutVertically { -it / 2 },
+        enter = ColorOs17Motion.popupEnter(
+            reduced = reduced,
+            initialScale = 0.90f,
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f),
+            slideOffsetY = { -it / 3 },
+        ),
+        exit = ColorOs17Motion.popupExit(
+            reduced = reduced,
+            targetScale = 0.92f,
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f),
+            slideOffsetY = { -it / 3 },
+        ),
     ) {
         val current = remark ?: return@AnimatedVisibility
         val shape = RoundedCornerShape(16.dp)

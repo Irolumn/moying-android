@@ -1058,7 +1058,7 @@ internal fun GlassConfirmDialog(
     }
     val shape = RoundedCornerShape(Theme.Appearance.PanelRadius)
     val rim = Brush.verticalGradient(listOf(Theme.Glass.RimLight, Theme.Colors.Border.copy(alpha = .5f), Theme.Glass.RimBottom))
-    Dialog(onDismissRequest = onDismiss) {
+    ColorOs17Dialog(onDismissRequest = onDismiss) { animateDismiss ->
         Box(
             Modifier.fillMaxWidth()
                 .appleFloatingShadow(shape, elevation = 24.dp)
@@ -1083,7 +1083,7 @@ internal fun GlassConfirmDialog(
                     AppText(secondaryNote, style = Theme.Type.Caption, color = Theme.Colors.Muted)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small)) {
-                    ActionButton(dismissLabel, onDismissButton ?: onDismiss, Modifier.weight(Theme.Size.Weight), primary = false)
+                    ActionButton(dismissLabel, onDismissButton ?: animateDismiss, Modifier.weight(Theme.Size.Weight), primary = false)
                     ActionButton(
                         confirmLabel,
                         onConfirm,

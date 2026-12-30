@@ -91,13 +91,13 @@ internal fun MealDialog(
     LaunchedEffect(films, replay) { picks = repository.mealPicks(films, replay) }
     val choices = remember(picks, minutes) { mealCandidates(picks.orEmpty(), minutes) }
     var pick by remember(choices, minutes) { mutableStateOf(choices.randomOrNull()) }
-    Dialog(onDismissRequest = onDismiss) {
+    ColorOs17Dialog(onDismissRequest = onDismiss) { animateDismiss ->
         Column(Modifier.fillMaxWidth().heightIn(max = 620.dp).clip(RoundedCornerShape(24.dp))
             .background(Theme.Colors.Background).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AppText("下饭模式", Modifier.weight(1f), Theme.Type.Title)
-                IconAction("关闭下饭模式", Theme.IconPaths.Close, onDismiss)
+                IconAction("关闭下饭模式", Theme.IconPaths.Close, animateDismiss)
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {

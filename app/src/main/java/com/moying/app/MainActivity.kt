@@ -1405,7 +1405,11 @@ class MainActivity : ComponentActivity() {
                     panels.presented == HomePanel.SEARCH && panels.active == null &&
                         event.nativeKeyEvent.keyCode.let { it == KeyEvent.KEYCODE_ENTER || it == KeyEvent.KEYCODE_NUMPAD_ENTER }
                 }
-                .onSizeChanged { heroTransition.updateViewportSize(Size(it.width.toFloat(), it.height.toFloat())) },
+                .onSizeChanged {
+                    val viewport = Size(it.width.toFloat(), it.height.toFloat())
+                    heroTransition.updateViewportSize(viewport)
+                    panels.updateViewportSize(viewport)
+                },
         ) {
             PageBackdropHost(pageBackdrop, Modifier.fillMaxSize().then(depthBlurModifier).nestedScroll(scrollNavigation.connection)
                 .then(if (panels.active != null || playerOpen || details != null) Modifier.clearAndSetSemantics { } else Modifier)) {
@@ -1499,7 +1503,8 @@ class MainActivity : ComponentActivity() {
                                     onOpenTickets = { newTicketWork = null; ticketVisible = true },
                                     onManageMovieCollections = { collectionPickerMovie = it },
                                     onEditCollection = { editing, onCreated -> collectionEditorState = editing to onCreated },
-                                    onOpenSettings = { panels.open(HomePanel.APPEARANCE) },
+                                    onOpenSettings = { panels.open(HomePanel.APPEARANCE, slot = CapsuleAnchorSlots.LibraryHeader) },
+                                    settingsAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.APPEARANCE, slot = CapsuleAnchorSlots.LibraryHeader),
                                     onNotice = toastHost::show,
                                     onUndoNotice = toastHost::showUndo,
                                     downloadConcurrencyLabel = appearance.downloadConcurrency.label,
@@ -1522,14 +1527,8 @@ class MainActivity : ComponentActivity() {
             AnimatedVisibility(
                 visible = playerOpen && movie != null,
                 modifier = Modifier.fillMaxSize(),
-                enter = if (activeHeroOpening) EnterTransition.None else {
-                    fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-                        slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { (it * 0.08f).roundToInt() }
-                },
-                exit = if (activeHeroClosing) ExitTransition.None else {
-                    fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-                        slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { (it * 0.08f).roundToInt() }
-                },
+                enter = if (activeHeroOpening) EnterTransition.None else ColorOs17Motion.pageOverlayEnter(reducedMotion),
+                exit = if (activeHeroClosing) ExitTransition.None else ColorOs17Motion.pageOverlayExit(reducedMotion),
             ) {
                 movie?.let { selected ->
                     val stageTouchBlocker = remember { MutableInteractionSource() }
@@ -1661,10 +1660,10 @@ class MainActivity : ComponentActivity() {
                             },
                             onPagerDragCancel = pageNavigation::cancelDrag,
                             onBrandClick = { navigateToPage(Theme.PagerMotion.HomePage) },
-                            onOpenSearch = { panels.open(HomePanel.SEARCH) },
-                            searchAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH),
-                            onOpenSettings = { panels.open(HomePanel.APPEARANCE) },
-                            settingsAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.APPEARANCE),
+                            onOpenSearch = { panels.open(HomePanel.SEARCH, slot = CapsuleAnchorSlots.TabletRail) },
+                            searchAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH, slot = CapsuleAnchorSlots.TabletRail),
+                            onOpenSettings = { panels.open(HomePanel.APPEARANCE, slot = CapsuleAnchorSlots.TabletRail) },
+                            settingsAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.APPEARANCE, slot = CapsuleAnchorSlots.TabletRail),
                         )
                     }
                 }
@@ -1747,8 +1746,8 @@ class MainActivity : ComponentActivity() {
                             } else {
                                 null
                             },
-                            onOpenSearch = { panels.open(HomePanel.SEARCH) },
-                            searchAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH),
+                            onOpenSearch = { panels.open(HomePanel.SEARCH, slot = CapsuleAnchorSlots.BottomDock) },
+                            searchAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH, slot = CapsuleAnchorSlots.BottomDock),
                         )
                     }
                 }
@@ -1886,56 +1885,66 @@ class MainActivity : ComponentActivity() {
                 onNotInterested = if (homeState.catalogKey.isRecommendation) ::dismissRecommendation else null,
                 modifier = Modifier.matchParentSize(),
             )
-            details?.takeIf { !inPipMode && !fullscreen }?.let { selected ->
-                FilmDetails(
-                    first = selected,
-                    repository = repository,
-                    state = homeState,
-                    hero = heroTransition,
-                    dismiss = { details = null },
-                    play = { film ->
-                        details = null
-                        openMovie(film, repository.historyFor(film.id))
-                    },
-                    playEpisode = { film, episodeNumber, routeId ->
-                        details = null
-                        val existing = repository.historyFor(film.id)
-                        val targetHistory = if (existing != null && existing.episode == episodeNumber &&
-                            (routeId == null || existing.routeId == routeId)
-                        ) {
-                            existing
-                        } else {
-                            WatchHistory(
-                                movieId = film.id,
-                                episode = episodeNumber,
-                                positionMillis = routeId?.let { repository.episodeProgress(film.id, it, episodeNumber)?.resumeAt } ?: Playback.Start,
-                                durationMillis = film.durationMillis,
-                                watchedAt = System.currentTimeMillis(),
-                                routeId = routeId,
-                            )
-                        }
-                        openMovie(film, targetHistory)
-                    },
-                    onManageCollections = { film -> collectionPickerMovie = film },
-                    onNotInterested = ::dismissRecommendation,
-                    onSearchPerson = { personName ->
-                        details = null
-                        homeState.searchPerson(personName, repository)
-                        pageNavigation.showListPage(Theme.PagerMotion.HomePage)
-                    },
-                    onSearchOtherSources = if (repository.sources.any { it.id != homeState.sourceId }) {
-                        { film ->
+            var displayedDetails by remember { mutableStateOf<Movie?>(null) }
+            LaunchedEffect(details) { if (details != null) displayedDetails = details }
+            val detailsVisible = details != null && displayedDetails != null && !inPipMode && !fullscreen
+            AnimatedVisibility(
+                visible = detailsVisible,
+                modifier = Modifier.matchParentSize(),
+                enter = ColorOs17Motion.pageOverlayEnter(reducedMotion),
+                exit = ColorOs17Motion.pageOverlayExit(reducedMotion),
+            ) {
+                (details ?: displayedDetails)?.let { selected ->
+                    FilmDetails(
+                        first = selected,
+                        repository = repository,
+                        state = homeState,
+                        hero = heroTransition,
+                        dismiss = { details = null },
+                        play = { film ->
                             details = null
-                            homeState.recordSearchHistory(film.title)
-                            homeState.setQuery(film.title)
+                            openMovie(film, repository.historyFor(film.id))
+                        },
+                        playEpisode = { film, episodeNumber, routeId ->
+                            details = null
+                            val existing = repository.historyFor(film.id)
+                            val targetHistory = if (existing != null && existing.episode == episodeNumber &&
+                                (routeId == null || existing.routeId == routeId)
+                            ) {
+                                existing
+                            } else {
+                                WatchHistory(
+                                    movieId = film.id,
+                                    episode = episodeNumber,
+                                    positionMillis = routeId?.let { repository.episodeProgress(film.id, it, episodeNumber)?.resumeAt } ?: Playback.Start,
+                                    durationMillis = film.durationMillis,
+                                    watchedAt = System.currentTimeMillis(),
+                                    routeId = routeId,
+                                )
+                            }
+                            openMovie(film, targetHistory)
+                        },
+                        onManageCollections = { film -> collectionPickerMovie = film },
+                        onNotInterested = ::dismissRecommendation,
+                        onSearchPerson = { personName ->
+                            details = null
+                            homeState.searchPerson(personName, repository)
                             pageNavigation.showListPage(Theme.PagerMotion.HomePage)
-                            homeState.searchOtherSources(repository)
-                        }
-                    } else null,
-                    offlineCache = offlineCache,
-                    onNotice = toastHost::show,
-                    feedback = recommendationFeedback.snapshot,
-                )
+                        },
+                        onSearchOtherSources = if (repository.sources.any { it.id != homeState.sourceId }) {
+                            { film ->
+                                details = null
+                                homeState.recordSearchHistory(film.title)
+                                homeState.setQuery(film.title)
+                                pageNavigation.showListPage(Theme.PagerMotion.HomePage)
+                                homeState.searchOtherSources(repository)
+                            }
+                        } else null,
+                        offlineCache = offlineCache,
+                        onNotice = toastHost::show,
+                        feedback = recommendationFeedback.snapshot,
+                    )
+                }
             }
             if (issueVisible && !inPipMode) {
                 WeeklyDialog(repository, collectionsStore, tickets, watchStatsStore, { issueVisible = false }) { row ->
@@ -2002,18 +2011,29 @@ class MainActivity : ComponentActivity() {
                     onDismiss = { diaryVisible = false; diaryFocusMovie = null },
                 )
             }
-            val currentDropOff = dropOffCandidate
-            if (currentDropOff != null && !playerOpen && !fullscreen && !inPipMode && panels.active == null) {
+            var displayedDropOff by remember { mutableStateOf<AiDropOffCandidate?>(null) }
+            LaunchedEffect(dropOffCandidate) { if (dropOffCandidate != null) displayedDropOff = dropOffCandidate }
+            val dropOffVisible = dropOffCandidate != null && displayedDropOff != null &&
+                !playerOpen && !fullscreen && !inPipMode && panels.active == null
+            AnimatedVisibility(
+                visible = dropOffVisible,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = pageBottomPadding + 78.dp),
+                enter = ColorOs17Motion.verticalBarEnter(reducedMotion, fromTop = false, withScale = true),
+                exit = ColorOs17Motion.verticalBarExit(reducedMotion, toTop = false, withScale = true),
+            ) {
+                val activeDropOff = dropOffCandidate ?: displayedDropOff ?: return@AnimatedVisibility
                 val dropAiName = AiPersonaStore.rememberCurrent().displayName
                 AiDropOffCheckInBanner(
                     aiName = dropAiName,
-                    candidate = currentDropOff,
+                    candidate = activeDropOff,
                     onPlotDislike = {
-                        recommendationFeedback.markNotInterested(currentDropOff.movie)
+                        recommendationFeedback.markNotInterested(activeDropOff.movie)
                         AiMemoryStore.recordDropOffReason(
                             applicationContext,
-                            currentDropOff.movie.title,
-                            currentDropOff.movie.genres,
+                            activeDropOff.movie.title,
+                            activeDropOff.movie.genres,
                             plotDisliked = true,
                         )
                         dropOffCandidate = null
@@ -2022,17 +2042,14 @@ class MainActivity : ComponentActivity() {
                     onSourceLag = {
                         AiMemoryStore.recordDropOffReason(
                             applicationContext,
-                            currentDropOff.movie.title,
-                            currentDropOff.movie.genres,
+                            activeDropOff.movie.title,
+                            activeDropOff.movie.genres,
                             plotDisliked = false,
                         )
                         dropOffCandidate = null
                         toastHost.show("${dropAiName}懂了，不扣它的分，下次帮你换流畅线路")
                     },
                     onDismiss = { dropOffCandidate = null },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = pageBottomPadding + 78.dp),
                 )
             }
             watchReport?.let { report -> WatchReportOverlay(

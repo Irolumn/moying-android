@@ -30,6 +30,7 @@ internal fun LibraryHeader(
     editing: Boolean,
     onToggleEditing: () -> Unit,
     onOpenSettings: (() -> Unit)?,
+    settingsAnchorModifier: Modifier = Modifier,
     query: String?,
     onQueryChange: (String?) -> Unit,
     matchCount: Int,
@@ -99,7 +100,7 @@ internal fun LibraryHeader(
                     }
                 }
                 if (onOpenSettings != null && !window.useTabletSideRail) {
-                    LibraryHeaderButton {
+                    LibraryHeaderButton(modifier = settingsAnchorModifier) {
                         IconAction("设置", Theme.IconPaths.Settings, onOpenSettings, jelly = false)
                     }
                 }
@@ -110,8 +111,12 @@ internal fun LibraryHeader(
 }
 
 @Composable
-private fun LibraryHeaderButton(content: @Composable BoxScope.() -> Unit) {
+private fun LibraryHeaderButton(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
     AmbientGlassSurface(
+        modifier = modifier,
         shape = RoundedCornerShape(Theme.Radius.Pill),
         style = CatalogGlassStyle.SCROLL,
         pressDeformation = true,

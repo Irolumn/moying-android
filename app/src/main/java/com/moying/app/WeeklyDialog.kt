@@ -54,8 +54,14 @@ internal fun WeeklyDialog(
     val issue = shelf
     val picks = remember(issue, minutes) { issue?.within(minutes).orEmpty() }
     val image = preview
-    fun dismiss() { if (image != null) preview = null else close() }
-    Dialog(onDismissRequest = ::dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    ColorOs17Dialog(
+        onDismissRequest = close,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        onInterceptDismiss = { animateDismiss ->
+            if (image != null) preview = null else animateDismiss()
+        },
+    ) { animateDismiss ->
+        val dismiss: () -> Unit = { if (image != null) preview = null else animateDismiss() }
         Column(Modifier.widthIn(max = 540.dp).fillMaxWidth().heightIn(max = 780.dp)
             .systemBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp)
             .clip(RoundedCornerShape(8.dp)).background(Theme.Colors.Background)
@@ -66,7 +72,7 @@ internal fun WeeklyDialog(
                     AppText(issueNumber(digest.monday) + "    " + issueDates(digest.monday),
                         style = Theme.Type.NumericCaption, color = Theme.Colors.Accent)
                 }
-                IconAction(if (image == null) "关闭周刊" else "返回周刊", Theme.IconPaths.Close, ::dismiss)
+                IconAction(if (image == null) "关闭周刊" else "返回周刊", Theme.IconPaths.Close, dismiss)
             }
             Spacer(Modifier.padding(top = 8.dp).fillMaxWidth().height(2.dp).background(Theme.Colors.Text))
             if (image == null) {

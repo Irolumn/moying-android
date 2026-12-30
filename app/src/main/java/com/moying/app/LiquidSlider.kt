@@ -598,8 +598,16 @@ fun LiquidSlider(
                         translationX = clampedCenter - halfBubble
                         translationY = trackY + bubbleYOffsetPx
                     },
-                enter = fadeIn(AppleMotion.floatSnappy(reduced)) + scaleIn(initialScale = 0.88f, animationSpec = AppleMotion.floatSnappy(reduced)),
-                exit = fadeOut(AppleMotion.floatSnappy(reduced)) + scaleOut(targetScale = 0.90f, animationSpec = AppleMotion.floatSnappy(reduced)),
+                enter = ColorOs17Motion.popupEnter(
+                    reduced = reduced,
+                    initialScale = 0.88f,
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f),
+                ),
+                exit = ColorOs17Motion.popupExit(
+                    reduced = reduced,
+                    targetScale = 0.90f,
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f),
+                ),
             ) {
                 Row(
                     Modifier.clip(bubbleShape)

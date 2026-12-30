@@ -607,8 +607,8 @@ internal fun WatchReportOverlay(
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.scrimEnter(reducedMotion),
+        exit = ColorOs17Motion.scrimExit(reducedMotion),
     ) {
         val activeScope = report.scopeFor(selectedRange)
         val (durationNumber, durationUnit) = WatchStatsEngine.splitDurationParts(activeScope.seconds)
@@ -629,6 +629,10 @@ internal fun WatchReportOverlay(
             CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
                 AmbientGlassSurface(
                     Modifier.widthIn(max = 460.dp).fillMaxWidth()
+                        .animateEnterExit(
+                            enter = ColorOs17Motion.dialogCardEnter(reducedMotion),
+                            exit = ColorOs17Motion.dialogCardExit(reducedMotion),
+                        )
                         .clickable(interactionSource = cardInteraction, indication = null) {},
                     shape = shape,
                     lightResponse = false,

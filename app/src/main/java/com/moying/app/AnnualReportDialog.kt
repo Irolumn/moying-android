@@ -73,7 +73,7 @@ internal fun AnnualReportDialog(
             AiMemoryStore.loadAnnualLetter(context, year)?.let { saved -> letters[year] = saved }
         }
     }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    ColorOs17Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) { animateDismiss ->
         CompositionLocalProvider(LocalVideoBackdrop provides null, LocalAmbientBackdrop provides null) {
             val shape = RoundedCornerShape(26.dp)
             Column(
@@ -84,7 +84,7 @@ internal fun AnnualReportDialog(
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 9.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     AppText("年度观影报告", Modifier.weight(1f), style = Theme.Type.Title)
-                    IconAction("关闭年度报告", Theme.IconPaths.Close, onDismiss)
+                    IconAction("关闭年度报告", Theme.IconPaths.Close, animateDismiss)
                 }
                 val years = remember(archive, initialYear) {
                     (listOf(initialYear) + archive?.years.orEmpty()).distinct()

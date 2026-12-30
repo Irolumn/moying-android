@@ -350,7 +350,7 @@ internal fun AiViewingDiaryDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    ColorOs17Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) { animateDismiss ->
         CompositionLocalProvider(LocalVideoBackdrop provides null, LocalAmbientBackdrop provides null) {
             val shape = RoundedCornerShape(26.dp)
             val selected = entries.firstOrNull { it.id == selectedId }
@@ -382,7 +382,7 @@ internal fun AiViewingDiaryDialog(
                         style = Theme.Type.Title,
                         maxLines = 1,
                     )
-                    IconAction("关闭观影日记", Theme.IconPaths.Close, onDismiss)
+                    IconAction("关闭观影日记", Theme.IconPaths.Close, animateDismiss)
                 }
                 FilmDivider()
                 Column(

@@ -97,6 +97,7 @@ internal fun HistoryScreen(
     onManageMovieCollections: ((Movie) -> Unit)? = null,
     onEditCollection: ((CustomCollection?, onCreated: (String) -> Unit) -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
+    settingsAnchorModifier: Modifier = Modifier,
     onNotice: ((String) -> Unit)? = null,
     onUndoNotice: ((String, () -> Unit) -> Unit)? = null,
     downloadConcurrencyLabel: String = "",
@@ -315,6 +316,7 @@ internal fun HistoryScreen(
             editing = editing,
             onToggleEditing = { editing = !editing; confirmClear = false },
             onOpenSettings = onOpenSettings,
+            settingsAnchorModifier = settingsAnchorModifier,
             query = query,
             onQueryChange = { next ->
                 if (next != null && query != null && next != query) {
@@ -866,16 +868,14 @@ internal fun HistoryScreen(
         }
     }
 
-    // 多选模式底部浮动批量操作条：支持批量加入收藏与批量删除（5 秒一键撤销全部恢复）。
+    // 多选模式底部浮动批量操作条：统一采用 ColorOS 17 零过冲底部展开/收回物理逻辑。
     AnimatedVisibility(
         visible = showBatchDock,
         modifier = Modifier.align(Alignment.BottomCenter)
             .padding(horizontal = horizontalInset)
             .padding(bottom = bottomPadding + Theme.Space.Small),
-        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
-            slideInVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 },
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-            slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 },
+        enter = ColorOs17Motion.verticalBarEnter(reducedMotion, fromTop = false, withScale = true),
+        exit = ColorOs17Motion.verticalBarExit(reducedMotion, toTop = false, withScale = true),
     ) {
         val count = selectedHistoryIds.size
         val dockShape = RoundedCornerShape(Theme.Radius.Pill)

@@ -278,7 +278,9 @@ private class Api33LiquidMorphEffect(private val density: Float) : LiquidMorphEf
         shader.setFloatUniform("panelTintAlpha", resolvedPanelTint)
         shader.setFloatUniform("shadowRadius", if (geometry.buttonRow) 0f else 15f * density)
         shader.setFloatUniform("shadowOffsetY", if (geometry.buttonRow) 0f else 4f * density)
-        shader.setFloatUniform("shadowStrength", if (geometry.buttonRow) 0f else if (Theme.isDark) 0.34f else 0.16f)
+        // 浮起阴影随展开进度平滑消长：落回圆形按钮末帧归零，与静止按钮交接零阴影跳变。
+        val baseShadowStrength = if (Theme.isDark) 0.34f else 0.16f
+        shader.setFloatUniform("shadowStrength", if (geometry.buttonRow) 0f else baseShadowStrength * smoothExp)
         shader.setColorUniform("tint", tint.toArgb())
 
         val lens = RenderEffect.createRuntimeShaderEffect(shader, "content")

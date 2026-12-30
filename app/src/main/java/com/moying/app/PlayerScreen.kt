@@ -2675,8 +2675,16 @@ fun PlayerScreen(
                 visible = active && !locked && lockedHoldSpeed != null && !holdSpeedActive && panel == null,
                 modifier = Modifier.align(Alignment.TopCenter)
                     .padding(top = if (fullscreen) cutoutTop + Theme.Space.Small else Theme.Space.Small),
-                enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)),
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+                enter = ColorOs17Motion.popupEnter(
+                    reducedMotion,
+                    initialScale = 0.90f,
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f),
+                ),
+                exit = ColorOs17Motion.popupExit(
+                    reducedMotion,
+                    targetScale = 0.92f,
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f),
+                ),
             ) {
                 lockedHoldSpeed?.let { sp ->
                     val spLabel = if (sp % 1f == 0f) "${sp.toInt()}×" else "${sp}×"

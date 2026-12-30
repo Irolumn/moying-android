@@ -325,8 +325,8 @@ internal fun LibraryCollectionPickerOverlay(
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.scrimEnter(reducedMotion),
+        exit = ColorOs17Motion.scrimExit(reducedMotion),
     ) {
         val target = movie ?: displayed ?: return@AnimatedVisibility
         val aliases = repository.aliases(target.id)
@@ -352,6 +352,10 @@ internal fun LibraryCollectionPickerOverlay(
             CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
                 AmbientGlassSurface(
                     Modifier.widthIn(max = 420.dp).fillMaxWidth()
+                        .animateEnterExit(
+                            enter = ColorOs17Motion.dialogCardEnter(reducedMotion),
+                            exit = ColorOs17Motion.dialogCardExit(reducedMotion),
+                        )
                         .clickable(interactionSource = cardInteraction, indication = null) {},
                     shape = shape,
                     lightResponse = false,
@@ -477,8 +481,8 @@ internal fun CollectionEditorOverlay(
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.scrimEnter(reducedMotion),
+        exit = ColorOs17Motion.scrimExit(reducedMotion),
     ) {
         var draft by remember(editingCollection?.id, visible) { mutableStateOf(editingCollection?.name.orEmpty()) }
         val title = if (editingCollection != null) "重命名收藏夹" else "新建收藏夹"
@@ -498,6 +502,10 @@ internal fun CollectionEditorOverlay(
             CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.PANELS)) {
                 AmbientGlassSurface(
                     Modifier.widthIn(max = 380.dp).fillMaxWidth()
+                        .animateEnterExit(
+                            enter = ColorOs17Motion.dialogCardEnter(reducedMotion),
+                            exit = ColorOs17Motion.dialogCardExit(reducedMotion),
+                        )
                         .clickable(interactionSource = cardInteraction, indication = null) {},
                     shape = dialogShape,
                     lightResponse = false,

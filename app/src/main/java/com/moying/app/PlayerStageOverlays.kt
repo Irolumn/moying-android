@@ -208,8 +208,8 @@ internal fun BoxScope.PlayerTopStageBadges(
     AnimatedVisibility(
         visible = showPortraitBack,
         modifier = Modifier.align(Alignment.TopStart).padding(Theme.Space.Medium),
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.popupEnter(reducedMotion, initialScale = 0.88f, transformOrigin = TransformOrigin(0f, 0f)),
+        exit = ColorOs17Motion.popupExit(reducedMotion, targetScale = 0.90f, transformOrigin = TransformOrigin(0f, 0f)),
     ) {
         GlassSurface(
             Modifier.size(38.dp),
@@ -234,8 +234,8 @@ internal fun BoxScope.PlayerTopStageBadges(
     AnimatedVisibility(
         visible = !fullscreen && active && playbackControlsVisible && !heroOpeningActive,
         modifier = Modifier.align(Alignment.TopEnd).padding(Theme.Space.Medium),
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.popupEnter(reducedMotion, initialScale = 0.90f, transformOrigin = TransformOrigin(1f, 0f)),
+        exit = ColorOs17Motion.popupExit(reducedMotion, targetScale = 0.92f, transformOrigin = TransformOrigin(1f, 0f)),
     ) {
         Box(
             Modifier.then(
@@ -265,8 +265,8 @@ internal fun BoxScope.PlayerTopStageBadges(
                 end = Theme.Space.Medium,
                 bottom = Theme.Space.Medium,
             ),
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.popupEnter(reducedMotion, initialScale = 0.90f, transformOrigin = TransformOrigin(0f, 0f)),
+        exit = ColorOs17Motion.popupExit(reducedMotion, targetScale = 0.92f, transformOrigin = TransformOrigin(0f, 0f)),
     ) {
         castDevice?.let { activeTv ->
             GlassSurface(
@@ -303,8 +303,8 @@ internal fun BoxScope.PlayerCenterPausePlayButton(
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.align(Alignment.Center).offset(y = -lift),
-        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) + scaleIn(initialScale = 0.80f, animationSpec = AppleMotion.floatBouncy(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) + scaleOut(targetScale = 0.86f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.popupEnter(reducedMotion, initialScale = 0.84f),
+        exit = ColorOs17Motion.popupExit(reducedMotion, targetScale = 0.88f),
     ) {
         GlassSurface(
             Modifier.size(Theme.Size.CenterPlayButton),
@@ -351,11 +351,8 @@ internal fun BoxScope.PlayerScreenLockButton(
                 start = if (onRight) Theme.Space.None else startInset,
                 end = if (onRight) endInset else Theme.Space.None,
             ),
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-            slideInHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { if (onRight) it / 3 else -it / 3 } +
-            scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
-            slideOutHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { if (onRight) it / 3 else -it / 3 },
+        enter = ColorOs17Motion.horizontalEdgeEnter(reducedMotion, fromEnd = onRight),
+        exit = ColorOs17Motion.horizontalEdgeExit(reducedMotion, toEnd = onRight),
     ) {
         GlassSurface(
             Modifier.then(if (locked) Modifier.height(50.dp) else Modifier.size(50.dp)),
@@ -396,11 +393,8 @@ internal fun BoxScope.PlayerQuickCaptureButton(
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.align(Alignment.CenterEnd).padding(end = maxOf(Theme.Space.Large, rightCutoutInset)),
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-            slideInHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { it / 3 } +
-            scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
-            slideOutHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { it / 3 },
+        enter = ColorOs17Motion.horizontalEdgeEnter(reducedMotion, fromEnd = true),
+        exit = ColorOs17Motion.horizontalEdgeExit(reducedMotion, toEnd = true),
     ) {
         GlassSurface(
             Modifier.size(50.dp),
@@ -448,10 +442,8 @@ internal fun BoxScope.PlayerFullscreenTopBar(
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-            slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { -it / 2 },
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-            slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { -it / 2 },
+        enter = ColorOs17Motion.verticalBarEnter(reducedMotion, fromTop = true),
+        exit = ColorOs17Motion.verticalBarExit(reducedMotion, toTop = true),
     ) {
         val titleStart = if (landscape) fullscreenBackStartPadding(cutoutTop) else Theme.Space.XSmall
         val topBarBlocker = remember { MutableInteractionSource() }
@@ -575,10 +567,8 @@ internal fun BoxScope.PlayerFullscreenBottomDock(
         visible = visible,
         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             .onSizeChanged { onDockMeasured(it.height) },
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-            slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { it / 2 },
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-            slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 },
+        enter = ColorOs17Motion.verticalBarEnter(reducedMotion, fromTop = false),
+        exit = ColorOs17Motion.verticalBarExit(reducedMotion, toTop = false),
     ) {
         val dockBlocker = remember { MutableInteractionSource() }
         Box(
@@ -659,11 +649,8 @@ internal fun BoxScope.PlayerAutoNextCard(
             end = Theme.Space.Medium,
             bottom = if (fullscreen && playbackControlsVisible) Theme.Size.PlayerControlsHeight + Theme.Space.Large + dockExtra else Theme.Space.Medium,
         ),
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-            slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { it / 2 } +
-            scaleIn(initialScale = 0.94f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
-            slideOutVertically(AppleMotion.offsetSmooth(reducedMotion)) { it / 2 },
+        enter = ColorOs17Motion.verticalBarEnter(reducedMotion, fromTop = false, withScale = true),
+        exit = ColorOs17Motion.verticalBarExit(reducedMotion, toTop = false, withScale = true),
     ) {
         upcomingEpisode?.let { upcoming ->
             GlassSurface(
@@ -716,10 +703,8 @@ internal fun BoxScope.PlayerIntroSkipAndNextBufferOverlays(
             bottom = if (fullscreen && playbackControlsVisible)
                 Theme.Size.PlayerControlsHeight + Theme.Space.Large + dockExtra else Theme.Space.Small,
         ),
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-            slideInHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { it / 3 },
-        exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
-            slideOutHorizontally(AppleMotion.offsetSmooth(reducedMotion)) { it / 3 },
+        enter = ColorOs17Motion.horizontalEdgeEnter(reducedMotion, fromEnd = true),
+        exit = ColorOs17Motion.horizontalEdgeExit(reducedMotion, toEnd = true),
     ) {
         if (showIntroSkip) {
             IntroSkipButton(onClick = onSkipIntro)
@@ -729,8 +714,8 @@ internal fun BoxScope.PlayerIntroSkipAndNextBufferOverlays(
         visible = showNextBufferPill,
         modifier = Modifier.align(Alignment.BottomStart)
             .padding(start = Theme.Space.Page, bottom = Theme.Size.PlayerControlsHeight + Theme.Space.Large + dockExtra),
-        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.scrimEnter(reducedMotion),
+        exit = ColorOs17Motion.scrimExit(reducedMotion),
     ) {
         GlassSurface(
             shape = RoundedCornerShape(Theme.Radius.Pill),
@@ -765,10 +750,8 @@ internal fun BoxScope.PlayerSpeedPickerOverlay(
             end = Theme.Space.Small,
             bottom = if (fullscreen) Theme.Size.PlayerControlsHeight + Theme.Space.Large + dockExtra else Theme.Space.Small,
         ),
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-            scaleIn(initialScale = 0.92f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
-            scaleOut(targetScale = 0.94f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)),
+        enter = ColorOs17Motion.popupEnter(reducedMotion, initialScale = 0.90f, transformOrigin = TransformOrigin(1f, 1f)),
+        exit = ColorOs17Motion.popupExit(reducedMotion, targetScale = 0.92f, transformOrigin = TransformOrigin(1f, 1f)),
     ) {
         val pickerBlocker = remember { MutableInteractionSource() }
         GlassSurface(
@@ -818,10 +801,16 @@ internal fun BoxScope.PlayerGestureFeedbackOverlay(
     AnimatedVisibility(
         visible = visible && hud != null,
         modifier = Modifier.align(if (isTopIsland) Alignment.TopCenter else Alignment.Center).then(feedbackPlacement),
-        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
-            scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-            scaleOut(targetScale = 0.95f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.popupEnter(
+            reducedMotion,
+            initialScale = 0.90f,
+            transformOrigin = if (isTopIsland) TransformOrigin(0.5f, 0f) else TransformOrigin.Center,
+        ),
+        exit = ColorOs17Motion.popupExit(
+            reducedMotion,
+            targetScale = 0.93f,
+            transformOrigin = if (isTopIsland) TransformOrigin(0.5f, 0f) else TransformOrigin.Center,
+        ),
     ) {
         hud?.let { activeHud ->
             val pillTextStyle = Theme.Type.NumericMicro.copy(shadow = VideoOverlayTokens.CompactPillTextShadow)

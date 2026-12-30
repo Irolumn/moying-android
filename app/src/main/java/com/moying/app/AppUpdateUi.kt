@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -445,16 +446,16 @@ internal fun AppUpdateDialogOverlay(
     modifier: Modifier = Modifier,
 ) {
     val release = controller.dialogRelease
+    var displayedRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    LaunchedEffect(release) { if (release != null) displayedRelease = release }
     BackHandler(enabled = release != null) { controller.dismissDialog() }
     AnimatedVisibility(
-        visible = release != null,
+        visible = release != null && displayedRelease != null,
         modifier = modifier,
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-            scaleIn(initialScale = 0.94f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-            scaleOut(targetScale = 0.96f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.scrimEnter(reducedMotion),
+        exit = ColorOs17Motion.scrimExit(reducedMotion),
     ) {
-        val info = release ?: return@AnimatedVisibility
+        val info = release ?: displayedRelease ?: return@AnimatedVisibility
         val scrimInteraction = remember { MutableInteractionSource() }
         val cardInteraction = remember { MutableInteractionSource() }
         val dialogWash = Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.54f else 0.72f)
@@ -472,6 +473,10 @@ internal fun AppUpdateDialogOverlay(
                 AmbientGlassSurface(
                     Modifier.widthIn(max = 420.dp)
                         .fillMaxWidth()
+                        .animateEnterExit(
+                            enter = ColorOs17Motion.dialogCardEnter(reducedMotion),
+                            exit = ColorOs17Motion.dialogCardExit(reducedMotion),
+                        )
                         .clickable(interactionSource = cardInteraction, indication = null) {},
                     shape = RoundedCornerShape(Theme.Appearance.PanelRadius),
                     lightResponse = false,

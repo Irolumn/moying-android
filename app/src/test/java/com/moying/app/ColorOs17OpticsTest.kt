@@ -74,4 +74,32 @@ class ColorOs17OpticsTest {
         assertTrue(COLOROS_CONIC_LIGHT_SHADER.contains("half4 main(float2"))
         assertTrue(COLOROS_CONIC_LIGHT_SHADER.contains("coConicBloom("))
     }
+
+    @Test
+    fun colorOs17Motion_matchesCouiSpringPhysicsAndCriticallyDampedCollapseInvariants() {
+        // 精确校验 ColorOS 17 COUISpringForce 公式：stiffness = (2π / response)^2, damping = 1 - bounce
+        val expectedStiffness = ((2.0 * Math.PI / 0.35) * (2.0 * Math.PI / 0.35)).toFloat()
+        assertEquals(expectedStiffness, ColorOs17Motion.stiffnessFromResponse(0.35f), 0.05f)
+        assertEquals(0.84f, ColorOs17Motion.dampingFromBounce(0.16f), 1e-5f)
+        assertEquals(1.0f, ColorOs17Motion.dampingFromBounce(0.0f), 1e-5f)
+
+        // 所有收回/收起动效必须严格零过冲（bounce == 0f）且响应快于对应展开动效
+        assertEquals(0f, ColorOs17Motion.PopupCollapseBounce, 1e-5f)
+        assertEquals(0f, ColorOs17Motion.SearchCollapseBounce, 1e-5f)
+        assertEquals(0f, ColorOs17Motion.DialogCollapseBounce, 1e-5f)
+        assertEquals(0f, ColorOs17Motion.SheetCollapseBounce, 1e-5f)
+        assertEquals(0f, ColorOs17Motion.InlineCollapseBounce, 1e-5f)
+        assertEquals(0f, ColorOs17Motion.HeroCollapseBounce, 1e-5f)
+
+        assertTrue(ColorOs17Motion.PopupCollapseResponse < ColorOs17Motion.PopupExpandResponse)
+        assertTrue(ColorOs17Motion.SearchCollapseResponse < ColorOs17Motion.SearchExpandResponse)
+        assertTrue(ColorOs17Motion.DialogCollapseResponse < ColorOs17Motion.DialogExpandResponse)
+        assertTrue(ColorOs17Motion.SheetCollapseResponse < ColorOs17Motion.SheetExpandResponse)
+        assertTrue(ColorOs17Motion.InlineCollapseResponse < ColorOs17Motion.InlineExpandResponse)
+        assertTrue(ColorOs17Motion.HeroCollapseResponse < ColorOs17Motion.HeroExpandResponse)
+
+        // 透明度退场快于几何收缩（杜绝关闭末帧残留空壳）
+        assertTrue(ColorOs17Motion.PopupAlphaExitResponse < ColorOs17Motion.PopupCollapseResponse)
+        assertTrue(ColorOs17Motion.PopupAlphaExitResponse < ColorOs17Motion.DialogCollapseResponse)
+    }
 }

@@ -1040,14 +1040,12 @@ internal fun HomeScreen(
         scrimHeight = 72.dp,
     )
 
-    // iOS 风格滚动折叠大标题顶栏：大标题滑出视口后浮现精致的悬浮玻璃紧凑顶栏。
+    // ColorOS 17 风格滚动折叠大标题顶栏：大标题滑出视口后浮现悬浮玻璃紧凑顶栏，统一零过冲收放。
     AnimatedVisibility(
         visible = headerCollapsed && (panels.active == null || panels.compact),
         modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = horizontalPadding, vertical = Theme.Space.Small),
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-            slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { -it / 2 },
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-            slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { -it / 2 },
+        enter = ColorOs17Motion.verticalBarEnter(reducedMotion, fromTop = true),
+        exit = ColorOs17Motion.verticalBarExit(reducedMotion, toTop = true),
     ) {
         CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
             val pillShape = RoundedCornerShape(Theme.Radius.Pill)
@@ -1074,8 +1072,7 @@ internal fun HomeScreen(
                         Modifier.align(Alignment.CenterStart)
                             .heightIn(min = Theme.Size.Touch)
                             .widthIn(max = collapsedMetrics.sourceMaxWidthDp.dp)
-                            .onGloballyPositioned { panels.compactAnchors[HomePanel.SOURCES] = it.boundsInRoot() }
-                            .graphicsLayer { alpha = if (panels.presented == HomePanel.SOURCES) 0f else 1f }
+                            .capsuleAnchor(panels, HomePanel.SOURCES, slot = CapsuleAnchorSlots.HomeCompact)
                             .dampedJellyClickable(tier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true, shape = pillShape) {
                                 panels.openCompact(HomePanel.SOURCES)
                             }
@@ -1116,13 +1113,11 @@ internal fun HomeScreen(
                             Modifier.align(Alignment.CenterEnd),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.onGloballyPositioned { panels.compactAnchors[HomePanel.SEARCH] = it.boundsInRoot() }
-                                .graphicsLayer { alpha = if (panels.presented == HomePanel.SEARCH) 0f else 1f }) {
+                            Box(Modifier.capsuleAnchor(panels, HomePanel.SEARCH, slot = CapsuleAnchorSlots.HomeCompact)) {
                                 IconAction("搜索影片", Theme.IconPaths.Search, { panels.openCompact(HomePanel.SEARCH) },
                                     jellyTier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true)
                             }
-                            Box(Modifier.onGloballyPositioned { panels.compactAnchors[HomePanel.APPEARANCE] = it.boundsInRoot() }
-                                .graphicsLayer { alpha = if (panels.presented == HomePanel.APPEARANCE) 0f else 1f }) {
+                            Box(Modifier.capsuleAnchor(panels, HomePanel.APPEARANCE, slot = CapsuleAnchorSlots.HomeCompact)) {
                                 IconAction("设置", Theme.IconPaths.Settings, { panels.openCompact(HomePanel.APPEARANCE) },
                                     jellyTier = JellyPressTier.COMPACT_FULL, cancelOnDrag = true)
                             }
@@ -1138,8 +1133,8 @@ internal fun HomeScreen(
     AnimatedVisibility(
         visible = showPullPill,
         modifier = Modifier.align(Alignment.TopCenter).padding(top = Theme.Space.Medium),
-        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.scrimEnter(reducedMotion),
+        exit = ColorOs17Motion.scrimExit(reducedMotion),
     ) {
         val pullFraction = (pullIndicatorOffset / refreshTriggerPx).coerceIn(0f, 1f)
         val spinAngleState: State<Float>? = if (refreshingPill && !reducedMotion) {

@@ -120,8 +120,8 @@ internal fun PlayerStatusCompactCluster(modifier: Modifier = Modifier) {
     // 下拉系统状态栏时自动淡隐自绘时间与电量，彻底避免双时钟重叠。
     AnimatedVisibility(
         visible = !systemStatusVisible,
-        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.scrimEnter(reducedMotion),
+        exit = ColorOs17Motion.scrimExit(reducedMotion),
     ) {
         Row(
             modifier.padding(start = Theme.Space.XSmall)

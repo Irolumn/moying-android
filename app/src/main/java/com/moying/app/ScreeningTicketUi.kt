@@ -69,14 +69,24 @@ internal fun TicketDialog(store: ScreeningTickets, initialWork: String?, dismiss
     var work by rememberSaveable(initialWork) { mutableStateOf(initialWork) }
     val ticket = store.items[work]
     var deleting by remember(ticket?.work) { mutableStateOf(false) }
-    val close: () -> Unit = {
-        when {
-            deleting -> deleting = false
-            work != null && initialWork == null -> work = null
-            else -> dismiss()
+    ColorOs17Dialog(
+        onDismissRequest = dismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        onInterceptDismiss = { animateDismiss ->
+            when {
+                deleting -> deleting = false
+                work != null && initialWork == null -> work = null
+                else -> animateDismiss()
+            }
+        },
+    ) { animateDismiss ->
+        val close: () -> Unit = {
+            when {
+                deleting -> deleting = false
+                work != null && initialWork == null -> work = null
+                else -> animateDismiss()
+            }
         }
-    }
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .52f))
             .systemBarsPadding().padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
             val height = maxHeight

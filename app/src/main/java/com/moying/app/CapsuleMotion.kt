@@ -51,30 +51,52 @@ internal class CapsuleTransition(
     private val opening: Boolean,
     private val search: Boolean,
 ) {
+    // 统一接入 ColorOS 17 展开/收缩物理法则（BasePopupMenuAnimationController & IconExpandToEdit/CollapseToNormal）：
+    // - 展开：轻弹弹簧（bounce = 0.16..0.18，dampingRatio = 0.82..0.84），从触发钮精准起势舒展；
+    // - 收回：临界阻尼零过冲（bounce = 0.00，dampingRatio = 1.00）且响应更快，末帧精准落回触发图标，绝不飞过目标再回弹。
     val duration = when {
         search && opening -> 360
         search -> 340
         opening -> 380
-        else -> 340
+        else -> 320
     }
     private val target = if (opening) CapsuleFrame.Open else CapsuleFrame.Closed
     private val distance = abs(target.growth - from.growth).coerceAtMost(1f)
-    private val travel = when {
-        search && opening -> FloatSpringSpec(.82f, 440f)
-        search -> FloatSpringSpec(.84f, 480f)
-        opening -> FloatSpringSpec(.80f, 430f)
-        else -> FloatSpringSpec(.86f, 460f)
+    private val travel: FloatSpringSpec = when {
+        search && opening -> ColorOs17Motion.floatSpringSpec(
+            response = ColorOs17Motion.SearchExpandResponse,
+            bounce = ColorOs17Motion.SearchExpandBounce,
+        )
+        search -> ColorOs17Motion.floatSpringSpec(
+            response = ColorOs17Motion.SearchCollapseResponse,
+            bounce = ColorOs17Motion.SearchCollapseBounce,
+        )
+        opening -> ColorOs17Motion.floatSpringSpec(
+            response = ColorOs17Motion.PopupExpandResponse,
+            bounce = ColorOs17Motion.PopupExpandBounce,
+        )
+        else -> ColorOs17Motion.floatSpringSpec(
+            response = ColorOs17Motion.PopupCollapseResponse,
+            bounce = ColorOs17Motion.PopupCollapseBounce,
+        )
     }
-    // Limit momentum inherited by the return so a quick reversal cannot fling a panel offscreen.
-    private val initialSpeed = if (search) from.velocity.coerceIn(-6f, 6f) else from.velocity.coerceIn(-4f, 4f)
+    // Limit momentum inherited by the return so a quick reversal cannot fling a panel offscreen or past its anchor.
+    private val initialSpeed = when {
+        search && opening -> from.velocity.coerceIn(-6f, 6f)
+        search -> from.velocity.coerceIn(-2.5f, 4f)
+        opening -> from.velocity.coerceIn(-4f, 4f)
+        else -> from.velocity.coerceIn(-2.0f, 3.5f)
+    }
 
     fun at(ms: Float): CapsuleFrame {
         if (ms <= 0f) return from
         if (ms >= duration) return target
         val nanos = (ms.coerceAtLeast(0f) * 1_000_000f).toLong()
-        val tail = ramp(ms, duration - 75, duration)
+        val tail = ramp(ms, duration - 64, duration)
         val raw = travel.getValueFromNanos(nanos, from.growth, target.growth, initialSpeed)
-        val growth = mix(raw, target.growth, tail).coerceIn(-.03f, 1.03f)
+        val blended = mix(raw, target.growth, tail)
+        // 收回态严格禁止 growth < 0 越过触发锚点；展开态允许极克制（<= 1.025）的有机呼吸微弹。
+        val growth = if (opening) blended.coerceIn(0f, 1.025f) else blended.coerceIn(0f, 1.02f)
         val velocity = travel.getVelocityFromNanos(nanos, from.growth, target.growth, initialSpeed) * (1f - tail)
         val clampedGrowth = growth.coerceIn(0f, 1f)
         val fade = 1f - ramp(ms, 0, 90)
@@ -91,17 +113,19 @@ internal class CapsuleTransition(
                 fieldLift = (from.fieldLift * fade + lift * distance).coerceIn(0f, 1f),
             )
         }
-        // 单体连续玻璃展开/收起：内容随玻璃尺寸同步缩放淡入淡出，关闭时不出现长时间空白壳，角标在收口瞬间无缝回归。
+        // ColorOS 17 单体连续玻璃展开/收回：
+        // - 展开时图标快速让位，正文随玻璃同步绽放；
+        // - 收回时正文快于外框轻盈淡出（alphaExit < geometryExit），角标在最后贴合段无缝回归并与真实按钮 1:1 衔接。
         val roundness = (1f - clampedGrowth).coerceIn(0f, 1f)
         val contentAlpha = if (opening) {
-            mix(from.content, 1f, smoothstep(0.14f, 0.84f, clampedGrowth))
+            mix(from.content, 1f, smoothstep(0.12f, 0.80f, clampedGrowth))
         } else {
-            min(from.content, smoothstep(0.22f, 0.90f, clampedGrowth))
+            min(from.content, smoothstep(0.18f, 0.86f, clampedGrowth))
         }
         val glyphAlpha = if (opening) {
             from.glyph * (1f - ramp(ms, 0, 72))
         } else {
-            max(from.glyph, 1f - smoothstep(0.06f, 0.40f, clampedGrowth))
+            max(from.glyph, 1f - smoothstep(0.04f, 0.34f, clampedGrowth))
         }
         return CapsuleFrame(
             growth = growth,
@@ -154,4 +178,23 @@ internal fun CapsuleFrame.searchBounds(anchor: Rect, field: Rect, density: Float
     val w = mix(anchor.width, field.width, growth).coerceAtLeast(1f)
     val h = mix(anchor.height, field.height, growth).coerceAtLeast(1f)
     return centered(anchor.center + (field.center - anchor.center) * growth, w, h).inflate(extra)
+}
+
+/**
+ * 连续插值搜索胶囊的圆角半径：
+ * 底栏搜索钮在墨映周刊/印样/剧场等主题下采用主题专属圆角（Theme.Radius.Dock，例如 5dp 方角），
+ * 展开/收回期间随 growth 平滑在「触发钮真实圆角 ↔ 顶部搜索胶囊圆角」之间过渡，杜绝末帧由圆突变成方角。
+ */
+internal fun resolveSearchCornerRadiusPx(
+    anchor: Rect,
+    barHeightPx: Float,
+    dockRadiusPx: Float,
+    isBottomDock: Boolean,
+    growth: Float,
+): Float {
+    val maxAnchorRadius = min(anchor.width, anchor.height) * 0.5f
+    val anchorRadius = if (isBottomDock) dockRadiusPx.coerceIn(0f, maxAnchorRadius) else maxAnchorRadius
+    val barRadius = (barHeightPx * 0.5f).coerceAtLeast(0f)
+    val t = growth.coerceIn(0f, 1f)
+    return mix(anchorRadius, barRadius, t)
 }

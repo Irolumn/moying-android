@@ -268,10 +268,11 @@ private fun AiThinkingCard(
                 color = Theme.Colors.Accent,
             )
         }
+        val reduced = LocalReducedMotion.current
         AnimatedVisibility(
             visible = expanded,
             enter = EnterTransition.None,
-            exit = shrinkVertically(animationSpec = tween(200), shrinkTowards = Alignment.Top),
+            exit = ColorOs17Motion.inlineCollapseExit(reduced, shrinkTowards = Alignment.Top),
         ) {
             // Keep the live geometry through the exit. Show all steps on manual expansion.
             val liveLayout = remember { activelyThinking } && (activelyThinking || !expanded)

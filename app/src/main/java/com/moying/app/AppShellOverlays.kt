@@ -172,12 +172,8 @@ internal fun AppToastOverlay(
             .imePadding()
             .padding(horizontal = 20.dp)
             .padding(bottom = bottomPadding),
-        enter = fadeIn(AppleMotion.floatSnappy(reducedMotion)) +
-            slideInVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 } +
-            scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.floatBouncy(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-            slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 } +
-            scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.verticalBarEnter(reducedMotion, fromTop = false, withScale = true),
+        exit = ColorOs17Motion.verticalBarExit(reducedMotion, toTop = false, withScale = true),
     ) {
         val shown = active ?: toastHost.displayed ?: return@AnimatedVisibility
         val toastShape = RoundedCornerShape(Theme.Radius.Pill)
@@ -429,8 +425,8 @@ internal fun MovieQuickActionOverlay(
     AnimatedVisibility(
         visible = quickMenuVisible,
         modifier = modifier,
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.scrimEnter(reducedMotion),
+        exit = ColorOs17Motion.scrimExit(reducedMotion),
     ) {
         val scrimInteraction = remember { MutableInteractionSource() }
         val scrimColor = if (Theme.isDark) Color.Black.copy(alpha = 0.48f) else Color(0xFF141824).copy(alpha = 0.26f)
@@ -616,14 +612,8 @@ internal fun MovieQuickActionOverlay(
                                 .widthIn(max = 680.dp)
                                 .fillMaxWidth()
                                 .animateEnterExit(
-                                    enter = scaleIn(
-                                        initialScale = 0.90f,
-                                        animationSpec = AppleMotion.floatBouncy(reducedMotion),
-                                    ),
-                                    exit = scaleOut(
-                                        targetScale = 0.94f,
-                                        animationSpec = AppleMotion.floatSnappy(reducedMotion),
-                                    ),
+                                    enter = ColorOs17Motion.dialogCardEnter(reducedMotion, initialScale = 0.90f),
+                                    exit = ColorOs17Motion.dialogCardExit(reducedMotion, targetScale = 0.92f),
                                 ),
                             horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
                             verticalAlignment = Alignment.CenterVertically,
@@ -638,14 +628,15 @@ internal fun MovieQuickActionOverlay(
                                 .fillMaxWidth()
                                 .verticalScroll(rememberScrollState())
                                 .animateEnterExit(
-                                    enter = scaleIn(
-                                        initialScale = 0.88f,
+                                    enter = ColorOs17Motion.dialogCardEnter(
+                                        reducedMotion,
+                                        initialScale = ColorOs17Motion.DialogInitialScale,
                                         transformOrigin = TransformOrigin(0.5f, 0.38f),
-                                        animationSpec = AppleMotion.floatBouncy(reducedMotion),
                                     ),
-                                    exit = scaleOut(
-                                        targetScale = 0.93f,
-                                        animationSpec = AppleMotion.floatSnappy(reducedMotion),
+                                    exit = ColorOs17Motion.dialogCardExit(
+                                        reducedMotion,
+                                        targetScale = ColorOs17Motion.DialogExitScale,
+                                        transformOrigin = TransformOrigin(0.5f, 0.38f),
                                     ),
                                 ),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -727,8 +718,8 @@ internal fun LiquidConfirmDialogOverlay(
     AnimatedVisibility(
         visible = current != null && displayed != null,
         modifier = modifier,
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.scrimEnter(reducedMotion),
+        exit = ColorOs17Motion.scrimExit(reducedMotion),
     ) {
         val request = current ?: displayed ?: return@AnimatedVisibility
         val isDark = Theme.isDark
@@ -753,14 +744,8 @@ internal fun LiquidConfirmDialogOverlay(
                         .widthIn(max = 400.dp)
                         .fillMaxWidth()
                         .animateEnterExit(
-                            enter = scaleIn(
-                                initialScale = 0.90f,
-                                animationSpec = AppleMotion.floatBouncy(reducedMotion),
-                            ),
-                            exit = scaleOut(
-                                targetScale = 0.94f,
-                                animationSpec = AppleMotion.floatSnappy(reducedMotion),
-                            ),
+                            enter = ColorOs17Motion.dialogCardEnter(reducedMotion),
+                            exit = ColorOs17Motion.dialogCardExit(reducedMotion),
                         )
                         .clickable(interactionSource = cardInteraction, indication = null) {},
                     shape = dialogShape,

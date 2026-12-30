@@ -24,11 +24,13 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -40,6 +42,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -195,6 +198,34 @@ internal val LocalSheetHeaderDrag = compositionLocalOf<Modifier> { Modifier }
 /** 暴露给设置子页的两档高度控制（进入深层子页时可自动升至 Large 92% 充裕视野）。 */
 internal val LocalSheetDetentControl = compositionLocalOf<SheetDetentControl?> { null }
 
+/** 胶囊面板多入口槽位常量：隔离首页顶栏、首页紧凑栏、片库顶栏、底栏搜索与平板侧轨，彻底杜绝 HorizontalPager 离屏页互踩锚点。 */
+internal object CapsuleAnchorSlots {
+    const val Default = "default"
+    const val HomeHeader = "home-header"
+    const val HomeCompact = "home-compact"
+    const val LibraryHeader = "library-header"
+    const val BottomDock = "bottom-dock"
+    const val TabletRail = "tablet-rail"
+}
+
+internal data class CapsuleAnchorKey(
+    val panel: HomePanel,
+    val slot: String,
+)
+
+/** 判断胶囊锚点是否真实落在当前可视视口内（过滤 HorizontalPager 两侧离屏页与已滑出视口的触发按钮）。 */
+internal fun isCapsuleAnchorVisibleInViewport(rect: Rect, viewport: Size): Boolean {
+    if (rect.isEmpty || rect.width <= 0f || rect.height <= 0f) return false
+    if (viewport.width <= 0f || viewport.height <= 0f) return true
+    val clippedLeft = rect.left.coerceIn(0f, viewport.width)
+    val clippedRight = rect.right.coerceIn(0f, viewport.width)
+    val clippedTop = rect.top.coerceIn(0f, viewport.height)
+    val clippedBottom = rect.bottom.coerceIn(0f, viewport.height)
+    val visibleW = (clippedRight - clippedLeft).coerceAtLeast(0f)
+    val visibleH = (clippedBottom - clippedTop).coerceAtLeast(0f)
+    return visibleW >= rect.width * 0.50f && visibleH >= rect.height * 0.50f
+}
+
 @Stable
 internal class CapsulePanelState(initial: HomePanel? = null) {
     var active by mutableStateOf(initial)
@@ -202,24 +233,64 @@ internal class CapsulePanelState(initial: HomePanel? = null) {
     var presented by mutableStateOf(initial)
         internal set
     internal var frame by mutableStateOf(if (initial == null) CapsuleFrame.Closed else CapsuleFrame.Open)
-    internal val anchors = mutableStateMapOf<HomePanel, Rect>()
-    internal val compactAnchors = mutableStateMapOf<HomePanel, Rect>()
+    internal val slotAnchors = mutableStateMapOf<CapsuleAnchorKey, Rect>()
+    internal var viewportSize by mutableStateOf(Size.Zero)
+        private set
+    internal var activeSlot by mutableStateOf<String?>(null)
+        internal set
     internal var origin by mutableStateOf<Rect?>(null)
         private set
     internal var compact by mutableStateOf(false)
         private set
 
-    fun open(panel: HomePanel) = show(panel, false)
-    fun openCompact(panel: HomePanel) = show(panel, true)
+    fun updateViewportSize(size: Size) {
+        if (size.width > 0f && size.height > 0f) {
+            viewportSize = size
+        }
+    }
 
-    private fun show(panel: HomePanel, fromCompact: Boolean) {
+    fun recordAnchor(panel: HomePanel, rect: Rect, slot: String = CapsuleAnchorSlots.Default) {
+        if (!rect.isEmpty && rect.width > 0f && rect.height > 0f) {
+            slotAnchors[CapsuleAnchorKey(panel, slot)] = rect
+        }
+    }
+
+    fun clearAnchor(panel: HomePanel, slot: String = CapsuleAnchorSlots.Default) {
+        slotAnchors.remove(CapsuleAnchorKey(panel, slot))
+    }
+
+    /** 仅隐藏真正触发本次展开的那个按钮槽位，避免片库打开设置时误隐首页按钮、或底栏打开搜索时误隐顶栏搜索。 */
+    fun isHidingAnchor(panel: HomePanel, slot: String = CapsuleAnchorSlots.Default): Boolean {
+        if (presented != panel) return false
+        val currentSlot = activeSlot
+        return currentSlot == null || currentSlot == slot
+    }
+
+    internal fun resolveAnchorFor(panel: HomePanel, preferredSlot: String? = activeSlot): Pair<String, Rect>? {
+        if (preferredSlot != null) {
+            slotAnchors[CapsuleAnchorKey(panel, preferredSlot)]
+                ?.takeIf { isCapsuleAnchorVisibleInViewport(it, viewportSize) }
+                ?.let { return preferredSlot to it }
+        }
+        return slotAnchors.entries
+            .firstOrNull { it.key.panel == panel && isCapsuleAnchorVisibleInViewport(it.value, viewportSize) }
+            ?.let { it.key.slot to it.value }
+    }
+
+    fun open(panel: HomePanel, slot: String? = null) = show(panel, slot = slot, fromCompact = slot == CapsuleAnchorSlots.HomeCompact)
+    fun openCompact(panel: HomePanel) = show(panel, slot = CapsuleAnchorSlots.HomeCompact, fromCompact = true)
+
+    private fun show(panel: HomePanel, slot: String?, fromCompact: Boolean) {
         if (presented != panel) frame = CapsuleFrame.Closed
-        // Freeze before the header gives up the button. Its live bounds change during that movement.
-        origin = (if (fromCompact) compactAnchors else anchors)[panel]
-        compact = fromCompact
+        val resolved = resolveAnchorFor(panel, preferredSlot = slot)
+        activeSlot = resolved?.first ?: slot
+        // Freeze exact trigger rect in root coordinates before the trigger button yields its slot.
+        origin = resolved?.second
+        compact = fromCompact || activeSlot == CapsuleAnchorSlots.HomeCompact
         presented = panel
         active = panel
     }
+
     fun dismiss() { active = null }
 
     companion object {
@@ -233,10 +304,18 @@ internal class CapsulePanelState(initial: HomePanel? = null) {
 @Composable
 internal fun rememberCapsulePanelState() = rememberSaveable(saver = CapsulePanelState.StateSaver) { CapsulePanelState() }
 
-/** Record the real capsule, keeping its layout slot while the travelling glass replaces it. */
-internal fun Modifier.capsuleAnchor(state: CapsulePanelState, panel: HomePanel): Modifier =
-    onGloballyPositioned { state.anchors[panel] = it.boundsInRoot() }
-        .graphicsLayer { alpha = if (state.presented == panel) 0f else 1f }
+/** Record the real capsule under its unique slot, keeping its layout slot while the travelling glass replaces only that trigger. */
+internal fun Modifier.capsuleAnchor(
+    state: CapsulePanelState,
+    panel: HomePanel,
+    slot: String = CapsuleAnchorSlots.Default,
+): Modifier = composed {
+    DisposableEffect(state, panel, slot) {
+        onDispose { state.clearAnchor(panel, slot) }
+    }
+    onGloballyPositioned { state.recordAnchor(panel, it.boundsInRoot(), slot) }
+        .graphicsLayer { alpha = if (state.isHidingAnchor(panel, slot)) 0f else 1f }
+}
 
 internal fun Modifier.searchNeighbors(state: CapsulePanelState, actions: Boolean = false): Modifier =
     graphicsLayer {
@@ -301,6 +380,7 @@ internal fun CapsulePanelHost(
     val reducedMotion = LocalReducedMotion.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
     val feedback = LocalInteractionHaptics.current
     val dismissThresholdPx = with(density) { 132.dp.toPx() }
     val expandThresholdPx = with(density) { 64.dp.toPx() }
@@ -313,19 +393,18 @@ internal fun CapsulePanelHost(
     var sheetDetent by remember { mutableStateOf(SheetDetent.MEDIUM) }
     var rawDragOffset by remember { mutableFloatStateOf(0f) }
     var lastContainerHeightPx by remember { mutableFloatStateOf(0f) }
-    // 持久化宿主坐标系原点，并用状态栏+外边距做首帧精确兜底，彻底消灭展开第 1 帧按钮跳位的错觉。
-    var measuredContainerOrigin by remember { mutableStateOf<Offset?>(null) }
+    // 全屏根坐标系原点（恒定为 Offset.Zero，绝不因切换不同呈现模式的边距而跳变或错位）。
+    var measuredRootOrigin by remember { mutableStateOf(Offset.Zero) }
     val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat()
-    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+    val safeLeftPx = WindowInsets.safeDrawing.getLeft(density, layoutDirection).toFloat()
+    val safeRightPx = WindowInsets.safeDrawing.getRight(density, layoutDirection).toFloat()
+    val imeBottomPx = WindowInsets.ime.getBottom(density).toFloat()
+    val imeVisible = imeBottomPx > 0f
 
     val widePanel = LocalWindowLayout.current.isWide
     val activePresentation = state.presented?.let { resolveCapsulePresentationMode(it, widePanel) }
     val horizontalPad = if (activePresentation == CapsulePresentationMode.BOTTOM_SHEET) 6.dp else Theme.Space.Medium
-    val fallbackContainerOrigin = Offset(
-        with(density) { horizontalPad.toPx() },
-        statusTopPx + with(density) { Theme.Space.Small.toPx() },
-    )
-    val containerOrigin = measuredContainerOrigin ?: fallbackContainerOrigin
 
     LaunchedEffect(state.active, reducedMotion) {
         val opening = state.active != null
@@ -348,6 +427,7 @@ internal fun CapsulePanelHost(
             sheetDetent = SheetDetent.MEDIUM
             sheetHeightFraction.snapTo(SheetDetent.MEDIUM.heightFraction)
             state.presented = null
+            state.activeSlot = null
         } else if (startDrag != 0f) {
             sheetDragOffset.snapTo(0f)
         }
@@ -387,13 +467,13 @@ internal fun CapsulePanelHost(
         scope.launch {
             sheetDragOffset.animateTo(
                 0f,
-                if (reducedMotion) snap() else spring(Spring.DampingRatioNoBouncy, 440f),
+                if (reducedMotion) snap() else ColorOs17Motion.springSpec(ColorOs17Motion.SheetCollapseResponse, 0f),
             )
         }
         scope.launch {
             sheetHeightFraction.animateTo(
                 target.heightFraction,
-                if (reducedMotion) snap() else spring(0.82f, 420f),
+                if (reducedMotion) snap() else ColorOs17Motion.springSpec(ColorOs17Motion.SheetDetentResponse, 0f),
                 initialVelocity = fractionVelocity,
             )
         }
@@ -491,7 +571,7 @@ internal fun CapsulePanelHost(
                     scope.launch {
                         sheetDragOffset.animateTo(
                             0f,
-                            if (reducedMotion) snap() else spring(Spring.DampingRatioNoBouncy, 440f),
+                            if (reducedMotion) snap() else ColorOs17Motion.springSpec(ColorOs17Motion.SheetCollapseResponse, 0f),
                             initialVelocity = velocity,
                         )
                     }
@@ -530,21 +610,13 @@ internal fun CapsulePanelHost(
             alpha = state.frame.growth.coerceIn(0f, 1f) * dragFade
         }.background(Theme.Appearance.PanelScrim).then(scrimAction))
 
-        val hostInsets = Modifier.fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-            .statusBarsPadding()
-            .then(if (isBottomSheet) Modifier else Modifier.navigationBarsPadding())
-            .imePadding()
-            .padding(
-                start = horizontalPad,
-                end = horizontalPad,
-                top = Theme.Space.Small,
-                bottom = if (isBottomSheet) 0.dp else Theme.Space.Small,
-            )
-            .onGloballyPositioned { measuredContainerOrigin = it.localToRoot(Offset.Zero) }
+        // 全屏零边距宿主 Layout：保证与所有页面触发按钮的 boundsInRoot() 处于完全同一像素坐标系，
+        // 彻底消除不同呈现模式切换水平边距、系统栏或边缘裁剪导致的任何像素偏移与首尾帧跳位。
+        val hostRootModifier = Modifier.fillMaxSize()
+            .onGloballyPositioned { measuredRootOrigin = it.localToRoot(Offset.Zero) }
 
         Layout(
-            modifier = hostInsets,
+            modifier = hostRootModifier,
             content = {
                 LiquidMorphGlassSurface(
                     geometry = morphGeometry,
@@ -640,48 +712,66 @@ internal fun CapsulePanelHost(
                 }
             },
         ) { measurables, constraints ->
-            val width = constraints.maxWidth
-            val height = constraints.maxHeight
+            val rootWidth = constraints.maxWidth
+            val rootHeight = constraints.maxHeight
             // 分屏 + 输入法将可用高度压到 0 时直接返回空布局，防止 coerceIn(1, 0) 触发崩溃。
-            if (width <= 0 || height <= 0) {
+            if (rootWidth <= 0 || rootHeight <= 0) {
                 morphGeometry.active = false
-                return@Layout layout(width.coerceAtLeast(0), height.coerceAtLeast(0)) {}
+                return@Layout layout(rootWidth.coerceAtLeast(0), rootHeight.coerceAtLeast(0)) {}
             }
-            lastContainerHeightPx = height.toFloat()
+            val horizontalPadPx = horizontalPad.toPx()
+            val smallPadPx = Theme.Space.Small.toPx()
+            val slotLeft = (safeLeftPx + horizontalPadPx).coerceIn(0f, rootWidth.toFloat())
+            val slotRight = (rootWidth.toFloat() - safeRightPx - horizontalPadPx).coerceAtLeast(slotLeft + 1f)
+            val slotTop = (statusTopPx + smallPadPx).coerceIn(0f, rootHeight.toFloat())
+            val bottomSystemInset = if (isBottomSheet) imeBottomPx else max(navBottomPx, imeBottomPx)
+            val bottomPadPx = if (isBottomSheet) 0f else smallPadPx
+            val slotBottom = (rootHeight.toFloat() - bottomSystemInset - bottomPadPx).coerceAtLeast(slotTop + 1f)
+            val slotWidth = (slotRight - slotLeft).coerceAtLeast(1f)
+            val slotHeight = (slotBottom - slotTop).coerceAtLeast(1f)
+            val slotWidthInt = slotWidth.roundToInt().coerceAtLeast(1)
+            val slotHeightInt = slotHeight.roundToInt().coerceAtLeast(1)
+
+            lastContainerHeightPx = slotHeight
             val touch = Theme.Size.Touch.toPx()
-            val source = state.origin ?: state.anchors[panel]
-            source?.translate(-containerOrigin)
-                ?.takeIf { !it.isEmpty && it.bottom > 0f && it.top < height && it.right > 0f && it.left < width }
+            // 优先读取本次锁定槽位的实时在屏锚点（支持微调后精准回落），槽位离开视口时平滑回退到打开瞬间冻结的 origin。
+            val liveAnchor = state.activeSlot?.let { slot ->
+                state.slotAnchors[CapsuleAnchorKey(panel, slot)]
+                    ?.takeIf { isCapsuleAnchorVisibleInViewport(it, Size(rootWidth.toFloat(), rootHeight.toFloat())) }
+            }
+            val source = liveAnchor ?: state.origin ?: state.resolveAnchorFor(panel)?.second
+            source?.translate(-measuredRootOrigin)
+                ?.takeIf { !it.isEmpty && it.bottom > 0f && it.top < rootHeight && it.right > 0f && it.left < rootWidth }
                 ?.let { lastGeometry.anchor = it }
-            val anchor = lastGeometry.anchor ?: Rect(width - touch, 0f, width.toFloat(), touch)
-            val targetWidth = width.coerceAtMost(Theme.PanelMotion.MaxWidth.roundToPx()).coerceAtLeast(1)
-            val targetX = (width - targetWidth) / 2f
-            val barHeight = touch.coerceAtMost(height.toFloat())
-            val barY = resolveSearchBarTopPx(anchor.center.y, barHeight, height.toFloat(), Theme.Space.Small.toPx())
-            val gap = Theme.Space.Small.toPx()
+            val anchor = lastGeometry.anchor ?: Rect(slotRight - touch, slotTop, slotRight, slotTop + touch)
+            val targetWidth = slotWidthInt.coerceAtMost(Theme.PanelMotion.MaxWidth.roundToPx()).coerceAtLeast(1)
+            val targetX = slotLeft + (slotWidth - targetWidth) / 2f
+            val barHeight = touch.coerceAtMost(slotHeight)
+            val barY = slotTop + resolveSearchBarTopPx(anchor.center.y - slotTop, barHeight, slotHeight, 0f)
+            val gap = smallPadPx
             val panelRadius = Theme.Appearance.PanelRadius.toPx()
-            val wideMaxPanel = min(Theme.Layout.PanelMaxHeightWide.roundToPx(), (height * 0.88f).roundToInt()).coerceAtLeast(1)
+            val wideMaxPanel = min(Theme.Layout.PanelMaxHeightWide.roundToPx(), (slotHeight * 0.88f).roundToInt()).coerceAtLeast(1)
             val popoverSlot = resolveTopPopoverLayout(
-                anchorBottomPx = anchor.bottom,
-                containerHeightPx = height.toFloat(),
+                anchorBottomPx = anchor.bottom - slotTop,
+                containerHeightPx = slotHeight,
                 gapPx = 10.dp.toPx(),
                 maxPanelPx = Theme.Appearance.PanelMaxHeight.toPx(),
                 minReadablePx = 220.dp.toPx(),
             )
             val limit = when (presentation) {
-                CapsulePresentationMode.SEARCH_BAR -> (height - barY).roundToInt().coerceIn(1, height)
-                CapsulePresentationMode.CENTERED_DIALOG -> wideMaxPanel.coerceIn(1, height)
+                CapsulePresentationMode.SEARCH_BAR -> (slotBottom - barY).roundToInt().coerceIn(1, slotHeightInt)
+                CapsulePresentationMode.CENTERED_DIALOG -> wideMaxPanel.coerceIn(1, slotHeightInt)
                 CapsulePresentationMode.BOTTOM_SHEET -> resolveBottomSheetHeightPx(
-                    containerHeightPx = height.toFloat(),
+                    containerHeightPx = slotHeight,
                     heightFraction = sheetHeightFraction.value,
                     imeVisible = imeVisible,
                 )
-                CapsulePresentationMode.TOP_POPOVER -> popoverSlot.maxHeightPx.roundToInt().coerceIn(1, height)
+                CapsulePresentationMode.TOP_POPOVER -> popoverSlot.maxHeightPx.roundToInt().coerceIn(1, slotHeightInt)
             }
             val body = if (bodyVisible) {
                 val bodyConstraints = if (isActive) {
                     if (isBottomSheet) {
-                        val minSheet = min(limit, (height * SheetDetent.MEDIUM.heightFraction * 0.72f).roundToInt().coerceAtLeast(1))
+                        val minSheet = min(limit, (slotHeight * SheetDetent.MEDIUM.heightFraction * 0.72f).roundToInt().coerceAtLeast(1))
                         Constraints(targetWidth, targetWidth, minSheet, limit)
                     } else {
                         Constraints(targetWidth, targetWidth, 0, limit)
@@ -694,9 +784,9 @@ internal fun CapsulePanelHost(
             val bodyHeight = lastGeometry.bodyHeight.coerceIn(1, limit)
             val targetY = when (presentation) {
                 CapsulePresentationMode.SEARCH_BAR -> barY
-                CapsulePresentationMode.CENTERED_DIALOG -> (height - bodyHeight) / 2f
-                CapsulePresentationMode.BOTTOM_SHEET -> (height - bodyHeight).toFloat()
-                CapsulePresentationMode.TOP_POPOVER -> popoverSlot.topPx.coerceAtMost((height - bodyHeight).toFloat().coerceAtLeast(0f))
+                CapsulePresentationMode.CENTERED_DIALOG -> slotTop + (slotHeight - bodyHeight) / 2f
+                CapsulePresentationMode.BOTTOM_SHEET -> (slotBottom - bodyHeight).coerceAtLeast(slotTop)
+                CapsulePresentationMode.TOP_POPOVER -> (slotTop + popoverSlot.topPx).coerceAtMost((slotBottom - bodyHeight).coerceAtLeast(slotTop))
             }
             val pose = state.frame
             val settled = pose.growth.coerceIn(0f, 1f)
@@ -708,10 +798,17 @@ internal fun CapsulePanelHost(
             val frame = if (search) {
                 val half = cancelSize * pose.cancel * .5f
                 val shift = Offset(half, half)
+                val searchRadius = resolveSearchCornerRadiusPx(
+                    anchor = anchor,
+                    barHeightPx = barHeight,
+                    dockRadiusPx = Theme.Radius.Dock.toPx(),
+                    isBottomDock = state.activeSlot == CapsuleAnchorSlots.BottomDock,
+                    growth = settled,
+                )
                 DropBounds(
                     pose.searchBounds(anchor, field, density.density),
                     Rect(cancelCenter - shift, cancelCenter + shift),
-                    touch,
+                    searchRadius,
                 )
             } else {
                 val top = targetY + sheetDragOffset.value
@@ -748,9 +845,10 @@ internal fun CapsulePanelHost(
             } else null
             val glyph = measurables.last().measure(Constraints.fixed(
                 anchor.width.roundToInt().coerceAtLeast(1), anchor.height.roundToInt().coerceAtLeast(1)))
-            val iconBounds = if (search) anchor.inflate(pose.swell * 2.8.dp.toPx()) else surface
+            // 搜索按钮位于底栏或顶栏，收回途中放大镜图标必须随玻璃胶囊本体同步飞行落位，杜绝与玻璃外壳脱节悬空。
+            val iconBounds = surface
             val blur = if (search || reducedMotion) 0f else 3.dp.toPx() * (1f - pose.content)
-            layout(width, height) {
+            layout(rootWidth, rootHeight) {
                 glass.place(left, top)
                 if (body != null && pose.content > .001f) {
                     if (search) {
@@ -795,14 +893,18 @@ internal fun CapsulePanelHost(
                     }
                 }
                 if (pose.glyph > .001f) {
-                    val glyphScaleX = if (search) iconBounds.width / glyph.width.coerceAtLeast(1)
-                    else (iconBounds.width / glyph.width.coerceAtLeast(1)).coerceIn(0.82f, 1.15f)
-                    val glyphScaleY = if (search) iconBounds.height / glyph.height.coerceAtLeast(1)
-                    else (iconBounds.height / glyph.height.coerceAtLeast(1)).coerceIn(0.82f, 1.15f)
-                    glyph.placeWithLayer((iconBounds.center.x - glyph.width * .5f).roundToInt(),
-                        (iconBounds.center.y - glyph.height * .5f).roundToInt()) {
-                        scaleX = glyphScaleX
-                        scaleY = glyphScaleY
+                    val glyphScale = if (search) {
+                        1f + pose.swell * 0.08f
+                    } else {
+                        1f + 0.12f * (settled / 0.34f).coerceIn(0f, 1f)
+                    }
+                    val gx = iconBounds.center.x - glyph.width * .5f
+                    val gy = iconBounds.center.y - glyph.height * .5f
+                    glyph.placeWithLayer(gx.roundToInt(), gy.roundToInt()) {
+                        translationX = gx - gx.roundToInt()
+                        translationY = gy - gy.roundToInt()
+                        scaleX = glyphScale
+                        scaleY = glyphScale
                         alpha = pose.glyph
                     }
                 }

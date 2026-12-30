@@ -10,20 +10,41 @@ package com.moying.app
 import android.graphics.RuntimeShader
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FloatSpringSpec
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -31,13 +52,19 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -652,6 +679,397 @@ internal fun rememberGridSpringChainState(enabled: Boolean): GridSpringChainStat
     SideEffect { state.configure(enabled && !reduced, density) }
     DisposableEffect(state) { onDispose { state.dispose() } }
     return state
+}
+
+// endregion
+
+// region 6. ColorOS 17 Unified Expand & Collapse Physics Engine (COUI Spring + Interpolators)
+
+/**
+ * ColorOS 17 统一展开/收缩动效物理引擎：
+ * 精确移植自 ColorOS 17 `COUISpringForce`、`BasePopupMenuAnimationController`、
+ * `COUIBottomSheetDialog`、`IconExpandToEditParams` / `IconCollapseToNormalParams` 与四套 `COUI*EaseInterpolator`：
+ *
+ * 1. 弹簧参数严格遵循 COUI 原生公式：`stiffness = (2π / response)²`，`dampingRatio = 1 - bounce`；
+ * 2. 展开态（Expand）：带克制有机轻弹（`bounce = 0.12..0.18`），顺势起势自然舒展；
+ * 3. 收回态（Collapse）：严格临界阻尼零过冲（`bounce = 0.0` → `dampingRatio = 1.0`）且响应更快，
+ *    确保所有浮层、抽屉、弹窗、图标胶囊在收回末帧精准落位，绝不越过触发锚点产生回弹错位；
+ * 4. 透明度退场快于几何形变（`alphaExitResponse < geometryExitResponse`），彻底杜绝关闭后留空壳或双图标重影。
+ */
+internal object ColorOs17Motion {
+    private const val TwoPi = 6.283185307179586
+
+    // ColorOS 17 原生贝塞尔曲线（COUIEase / COUIMoveEase / COUIInEase / COUIOutEase）
+    val Ease = CubicBezierEasing(0.33f, 0.0f, 0.67f, 1.0f)
+    val MoveEase = CubicBezierEasing(0.30f, 0.0f, 0.10f, 1.0f)
+    val InEase = CubicBezierEasing(0.0f, 0.0f, 0.10f, 1.0f)
+    val OutEase = CubicBezierEasing(0.30f, 0.0f, 1.0f, 1.0f)
+
+    // 1. 锚点弹出浮层（BasePopupMenuAnimationController: enter r=0.35 b=0.20, exit r=0.30 b=0.0, alphaExit r=0.25）
+    const val PopupExpandResponse = 0.35f
+    const val PopupExpandBounce = 0.16f
+    const val PopupCollapseResponse = 0.28f
+    const val PopupCollapseBounce = 0.0f
+    const val PopupAlphaEnterResponse = 0.26f
+    const val PopupAlphaExitResponse = 0.20f
+
+    // 2. 搜索胶囊展开/收起（IconExpandToEditParamsHigh / IconCollapseToNormalParamsHigh）
+    const val SearchExpandResponse = 0.35f
+    const val SearchExpandBounce = 0.18f
+    const val SearchCollapseResponse = 0.30f
+    const val SearchCollapseBounce = 0.0f
+
+    // 3. 居中弹窗 / 长按菜单 / 更新弹窗 / 独立 Dialog（COUIBottomSheetDialog center & dialog）
+    const val DialogExpandResponse = 0.32f
+    const val DialogExpandBounce = 0.14f
+    const val DialogCollapseResponse = 0.24f
+    const val DialogCollapseBounce = 0.0f
+    const val DialogInitialScale = 0.88f
+    const val DialogExitScale = 0.90f
+
+    // 4. 底部抽屉 / 竖屏抽屉 / 悬浮栏（COUIBottomSheetDialog translation show/hide）
+    const val SheetExpandResponse = 0.35f
+    const val SheetExpandBounce = 0.0f
+    const val SheetCollapseResponse = 0.26f
+    const val SheetCollapseBounce = 0.0f
+    const val SheetDetentResponse = 0.38f
+
+    // 5. 内联展开折叠（筛选区 / 多源对比 / 思考链路）
+    const val InlineExpandResponse = 0.34f
+    const val InlineExpandBounce = 0.0f
+    const val InlineCollapseResponse = 0.25f
+    const val InlineCollapseBounce = 0.0f
+
+    // 6. 海报共享元素展开与回落（HeroPosterTransition）
+    const val HeroExpandResponse = 0.36f
+    const val HeroExpandBounce = 0.12f
+    const val HeroCollapseResponse = 0.30f
+    const val HeroCollapseBounce = 0.0f
+
+    fun stiffnessFromResponse(responseSec: Float): Float {
+        val safe = responseSec.coerceAtLeast(0.05f).toDouble()
+        val omega = TwoPi / safe
+        return (omega * omega).toFloat()
+    }
+
+    fun dampingFromBounce(bounce: Float): Float =
+        (1f - bounce).coerceIn(0.05f, 1.5f)
+
+    fun floatSpringSpec(response: Float, bounce: Float): FloatSpringSpec =
+        FloatSpringSpec(
+            dampingRatio = dampingFromBounce(bounce),
+            stiffness = stiffnessFromResponse(response),
+        )
+
+    fun <T> springSpec(
+        response: Float,
+        bounce: Float,
+        visibilityThreshold: T? = null,
+    ): SpringSpec<T> = spring(
+        dampingRatio = dampingFromBounce(bounce),
+        stiffness = stiffnessFromResponse(response),
+        visibilityThreshold = visibilityThreshold,
+    )
+
+    fun floatExpand(reduced: Boolean, response: Float = PopupExpandResponse, bounce: Float = PopupExpandBounce) =
+        if (reduced) snap<Float>() else springSpec<Float>(response, bounce)
+
+    fun floatCollapse(reduced: Boolean, response: Float = PopupCollapseResponse) =
+        if (reduced) snap<Float>() else springSpec<Float>(response, 0f)
+
+    fun offsetExpand(reduced: Boolean, response: Float = SheetExpandResponse, bounce: Float = SheetExpandBounce) =
+        if (reduced) snap<IntOffset>() else springSpec<IntOffset>(response, bounce)
+
+    fun offsetCollapse(reduced: Boolean, response: Float = SheetCollapseResponse) =
+        if (reduced) snap<IntOffset>() else springSpec<IntOffset>(response, 0f)
+
+    fun sizeExpand(reduced: Boolean, response: Float = InlineExpandResponse) =
+        if (reduced) snap<IntSize>() else springSpec<IntSize>(response, InlineExpandBounce)
+
+    fun sizeCollapse(reduced: Boolean, response: Float = InlineCollapseResponse) =
+        if (reduced) snap<IntSize>() else springSpec<IntSize>(response, InlineCollapseBounce)
+
+    /** 遮罩淡入淡出：淡出略快于主体缩放收拢，避免关闭后短暂发暗。 */
+    fun scrimEnter(reduced: Boolean): EnterTransition =
+        fadeIn(floatExpand(reduced, response = PopupAlphaEnterResponse, bounce = 0f))
+
+    fun scrimExit(reduced: Boolean): ExitTransition =
+        fadeOut(floatCollapse(reduced, response = PopupAlphaExitResponse))
+
+    /** 居中卡片 / 弹窗主体展开与收回（展开轻弹，收回零过冲紧致收敛）。 */
+    fun dialogCardEnter(
+        reduced: Boolean,
+        initialScale: Float = DialogInitialScale,
+        transformOrigin: TransformOrigin = TransformOrigin.Center,
+    ): EnterTransition =
+        fadeIn(floatExpand(reduced, response = PopupAlphaEnterResponse, bounce = 0f)) +
+            scaleIn(
+                initialScale = initialScale,
+                transformOrigin = transformOrigin,
+                animationSpec = floatExpand(reduced, response = DialogExpandResponse, bounce = DialogExpandBounce),
+            )
+
+    fun dialogCardExit(
+        reduced: Boolean,
+        targetScale: Float = DialogExitScale,
+        transformOrigin: TransformOrigin = TransformOrigin.Center,
+    ): ExitTransition =
+        fadeOut(floatCollapse(reduced, response = PopupAlphaExitResponse)) +
+            scaleOut(
+                targetScale = targetScale,
+                transformOrigin = transformOrigin,
+                animationSpec = floatCollapse(reduced, response = DialogCollapseResponse),
+            )
+
+    /** 锚点悬浮气泡 / 右侧抽屉 / 控速条展开与收回。 */
+    fun popupEnter(
+        reduced: Boolean,
+        initialScale: Float = 0.90f,
+        transformOrigin: TransformOrigin = TransformOrigin.Center,
+        slideOffsetY: ((fullHeight: Int) -> Int)? = null,
+    ): EnterTransition {
+        var transition = fadeIn(floatExpand(reduced, response = PopupAlphaEnterResponse, bounce = 0f)) +
+            scaleIn(
+                initialScale = initialScale,
+                transformOrigin = transformOrigin,
+                animationSpec = floatExpand(reduced, response = PopupExpandResponse, bounce = PopupExpandBounce),
+            )
+        if (slideOffsetY != null) {
+            transition += slideInVertically(
+                animationSpec = offsetExpand(reduced, response = PopupExpandResponse, bounce = 0f),
+                initialOffsetY = slideOffsetY,
+            )
+        }
+        return transition
+    }
+
+    fun popupExit(
+        reduced: Boolean,
+        targetScale: Float = 0.92f,
+        transformOrigin: TransformOrigin = TransformOrigin.Center,
+        slideOffsetY: ((fullHeight: Int) -> Int)? = null,
+    ): ExitTransition {
+        var transition = fadeOut(floatCollapse(reduced, response = PopupAlphaExitResponse)) +
+            scaleOut(
+                targetScale = targetScale,
+                transformOrigin = transformOrigin,
+                animationSpec = floatCollapse(reduced, response = PopupCollapseResponse),
+            )
+        if (slideOffsetY != null) {
+            transition += slideOutVertically(
+                animationSpec = offsetCollapse(reduced, response = PopupCollapseResponse),
+                targetOffsetY = slideOffsetY,
+            )
+        }
+        return transition
+    }
+
+    /** 顶部/底部滑出抽屉与悬浮栏（严格临界阻尼，杜绝边缘漏缝与过冲抖动）。 */
+    fun verticalBarEnter(
+        reduced: Boolean,
+        fromTop: Boolean = false,
+        fractionDivisor: Int = 2,
+        withScale: Boolean = false,
+    ): EnterTransition {
+        val sign = if (fromTop) -1 else 1
+        var transition = fadeIn(floatExpand(reduced, response = PopupAlphaEnterResponse, bounce = 0f)) +
+            slideInVertically(offsetExpand(reduced, response = SheetExpandResponse, bounce = 0f)) {
+                sign * (it / fractionDivisor.coerceAtLeast(1))
+            }
+        if (withScale) {
+            transition += scaleIn(
+                initialScale = 0.94f,
+                transformOrigin = TransformOrigin(0.5f, if (fromTop) 0f else 1f),
+                animationSpec = floatExpand(reduced, response = SheetExpandResponse, bounce = 0.08f),
+            )
+        }
+        return transition
+    }
+
+    fun verticalBarExit(
+        reduced: Boolean,
+        toTop: Boolean = false,
+        fractionDivisor: Int = 2,
+        withScale: Boolean = false,
+    ): ExitTransition {
+        val sign = if (toTop) -1 else 1
+        var transition = fadeOut(floatCollapse(reduced, response = PopupAlphaExitResponse)) +
+            slideOutVertically(offsetCollapse(reduced, response = SheetCollapseResponse)) {
+                sign * (it / fractionDivisor.coerceAtLeast(1))
+            }
+        if (withScale) {
+            transition += scaleOut(
+                targetScale = 0.95f,
+                transformOrigin = TransformOrigin(0.5f, if (toTop) 0f else 1f),
+                animationSpec = floatCollapse(reduced, response = SheetCollapseResponse),
+            )
+        }
+        return transition
+    }
+
+    /** 侧边滑出浮钮（全屏锁屏、抓拍、跳过片头）。 */
+    fun horizontalEdgeEnter(reduced: Boolean, fromEnd: Boolean): EnterTransition {
+        val sign = if (fromEnd) 1 else -1
+        return fadeIn(floatExpand(reduced, response = PopupAlphaEnterResponse, bounce = 0f)) +
+            slideInHorizontally(offsetExpand(reduced, response = SheetExpandResponse, bounce = 0f)) { sign * (it / 3) } +
+            scaleIn(
+                initialScale = 0.92f,
+                transformOrigin = TransformOrigin(if (fromEnd) 1f else 0f, 0.5f),
+                animationSpec = floatExpand(reduced, response = PopupExpandResponse, bounce = 0.10f),
+            )
+    }
+
+    fun horizontalEdgeExit(reduced: Boolean, toEnd: Boolean): ExitTransition {
+        val sign = if (toEnd) 1 else -1
+        return fadeOut(floatCollapse(reduced, response = PopupAlphaExitResponse)) +
+            slideOutHorizontally(offsetCollapse(reduced, response = SheetCollapseResponse)) { sign * (it / 3) } +
+            scaleOut(
+                targetScale = 0.94f,
+                transformOrigin = TransformOrigin(if (toEnd) 1f else 0f, 0.5f),
+                animationSpec = floatCollapse(reduced, response = PopupCollapseResponse),
+            )
+    }
+
+    /** 列表内联展开与收缩（筛选面板、已选条件条、多源对比、思考链路）。 */
+    fun inlineExpandEnter(reduced: Boolean, expandFrom: Alignment.Vertical = Alignment.Top): EnterTransition =
+        fadeIn(floatExpand(reduced, response = PopupAlphaEnterResponse, bounce = 0f)) +
+            expandVertically(
+                animationSpec = sizeExpand(reduced, response = InlineExpandResponse),
+                expandFrom = expandFrom,
+            )
+
+    fun inlineCollapseExit(reduced: Boolean, shrinkTowards: Alignment.Vertical = Alignment.Top): ExitTransition =
+        fadeOut(floatCollapse(reduced, response = PopupAlphaExitResponse)) +
+            shrinkVertically(
+                animationSpec = sizeCollapse(reduced, response = InlineCollapseResponse),
+                shrinkTowards = shrinkTowards,
+            )
+
+    /** 全页级覆层展开与收回（影片详情页、非共享元素回退播放舞台）。 */
+    fun pageOverlayEnter(reduced: Boolean): EnterTransition =
+        fadeIn(floatExpand(reduced, response = PopupAlphaEnterResponse, bounce = 0f)) +
+            slideInVertically(offsetExpand(reduced, response = SheetExpandResponse, bounce = 0f)) { (it * 0.06f).toInt() } +
+            scaleIn(
+                initialScale = 0.97f,
+                animationSpec = floatExpand(reduced, response = SheetExpandResponse, bounce = 0f),
+            )
+
+    fun pageOverlayExit(reduced: Boolean): ExitTransition =
+        fadeOut(floatCollapse(reduced, response = PopupAlphaExitResponse)) +
+            slideOutVertically(offsetCollapse(reduced, response = SheetCollapseResponse)) { (it * 0.06f).toInt() } +
+            scaleOut(
+                targetScale = 0.97f,
+                animationSpec = floatCollapse(reduced, response = SheetCollapseResponse),
+            )
+}
+
+/**
+ * 独立 `Dialog(...)` 窗口专用的 ColorOS 17 展开/收回容器：
+ * 首次挂载时以 ColorOS 17 居中弹窗轻弹弹簧（scale 0.88 → 1.0, bounce=0.14）绽放；
+ * 触发 `animateDismiss()` 时以零过冲临界阻尼（scale → 0.90, bounce=0.0）收口后再真正销毁窗口。
+ */
+@Composable
+internal fun ColorOs17DialogSurface(
+    onDismissFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+    transformOrigin: TransformOrigin = TransformOrigin.Center,
+    content: @Composable BoxScope.(animateDismiss: () -> Unit) -> Unit,
+) {
+    val reduced = LocalReducedMotion.current
+    val scope = rememberCoroutineScope()
+    val latestOnDismiss by rememberUpdatedState(onDismissFinished)
+    val scale = remember { Animatable(if (reduced) 1f else ColorOs17Motion.DialogInitialScale) }
+    val alpha = remember { Animatable(if (reduced) 1f else 0f) }
+    var dismissing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(reduced) {
+        if (reduced) {
+            scale.snapTo(1f)
+            alpha.snapTo(1f)
+        } else {
+            launch {
+                alpha.animateTo(
+                    1f,
+                    ColorOs17Motion.springSpec(ColorOs17Motion.PopupAlphaEnterResponse, 0f),
+                )
+            }
+            scale.animateTo(
+                1f,
+                ColorOs17Motion.springSpec(ColorOs17Motion.DialogExpandResponse, ColorOs17Motion.DialogExpandBounce),
+            )
+        }
+    }
+
+    val animateDismiss: () -> Unit = remember(reduced, scope) {
+        {
+            if (!dismissing) {
+                dismissing = true
+                if (reduced) {
+                    latestOnDismiss()
+                } else {
+                    scope.launch {
+                        val fadeJob = launch {
+                            alpha.animateTo(
+                                0f,
+                                ColorOs17Motion.springSpec(ColorOs17Motion.PopupAlphaExitResponse, 0f),
+                            )
+                        }
+                        scale.animateTo(
+                            ColorOs17Motion.DialogExitScale,
+                            ColorOs17Motion.springSpec(ColorOs17Motion.DialogCollapseResponse, 0f),
+                        )
+                        fadeJob.join()
+                        latestOnDismiss()
+                    }
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier.graphicsLayer {
+            this.transformOrigin = transformOrigin
+            scaleX = scale.value
+            scaleY = scale.value
+            this.alpha = alpha.value.coerceIn(0f, 1f)
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        content(animateDismiss)
+    }
+}
+
+/**
+ * 封装系统 `Dialog` 的 ColorOS 17 统一展开/收回弹窗宿主：
+ * 拦截返回键与空白处点击，先完成 ColorOS 17 零过冲弹簧收缩后再关闭窗口，消除生硬闪现/闪退。
+ */
+@Composable
+internal fun ColorOs17Dialog(
+    onDismissRequest: () -> Unit,
+    properties: DialogProperties = DialogProperties(),
+    transformOrigin: TransformOrigin = TransformOrigin.Center,
+    onInterceptDismiss: ((animateDismiss: () -> Unit) -> Unit)? = null,
+    content: @Composable BoxScope.(animateDismiss: () -> Unit) -> Unit,
+) {
+    var dismissTrigger by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val latestIntercept by rememberUpdatedState(onInterceptDismiss)
+    val latestFinish by rememberUpdatedState(onDismissRequest)
+    Dialog(
+        onDismissRequest = {
+            val trigger = dismissTrigger ?: latestFinish
+            val intercept = latestIntercept
+            if (intercept != null) intercept(trigger) else trigger()
+        },
+        properties = properties,
+    ) {
+        ColorOs17DialogSurface(
+            onDismissFinished = { latestFinish() },
+            transformOrigin = transformOrigin,
+        ) { animateDismiss ->
+            SideEffect { dismissTrigger = animateDismiss }
+            content(animateDismiss)
+        }
+    }
 }
 
 // endregion

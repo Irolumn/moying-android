@@ -388,10 +388,10 @@ internal fun AiPersonaDialog(
     var prompt by remember(initial) { mutableStateOf(initial.customPrompt) }
     val fieldShape = RoundedCornerShape(14.dp)
 
-    Dialog(
+    ColorOs17Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    ) { animateDismiss ->
         Column(
             Modifier
                 .fillMaxWidth()
@@ -554,7 +554,7 @@ internal fun AiPersonaDialog(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionButton("取消", onDismiss, Modifier.weight(1f), primary = false)
+                ActionButton("取消", animateDismiss, Modifier.weight(1f), primary = false)
                 ActionButton("保存人设", {
                     onSave(sanitizeAiPersonaProfile(name, prompt))
                 }, Modifier.weight(1f))

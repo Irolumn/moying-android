@@ -95,11 +95,17 @@ internal fun BoxScope.PlayerDrawerOverlay(
         modifier = Modifier.align(Alignment.BottomEnd)
             .imePadding()
             .padding(end = Theme.Space.Small, bottom = panelControlsClearance),
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-            scaleIn(initialScale = 0.94f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)) +
-            slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { 16 },
-        exit = fadeOut(AppleMotion.floatSmooth(reducedMotion)) +
-            scaleOut(targetScale = 0.95f, transformOrigin = TransformOrigin(1f, 1f), animationSpec = AppleMotion.floatSmooth(reducedMotion)),
+        enter = ColorOs17Motion.popupEnter(
+            reduced = reducedMotion,
+            initialScale = 0.92f,
+            transformOrigin = TransformOrigin(1f, 1f),
+            slideOffsetY = { 16 },
+        ),
+        exit = ColorOs17Motion.popupExit(
+            reduced = reducedMotion,
+            targetScale = 0.94f,
+            transformOrigin = TransformOrigin(1f, 1f),
+        ),
     ) {
         val topClearance = if (fullscreen) cutoutTop + Theme.Size.PlayerStatusHeight + Theme.Space.Small
             else Theme.Space.Small

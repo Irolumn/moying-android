@@ -339,9 +339,15 @@ internal fun HeroPosterOverlay(state: HeroTransitionState, modifier: Modifier = 
     }
     LaunchedEffect(flight.id) {
         val spec = if (flight.opening) {
-            spring<Float>(dampingRatio = 0.86f, stiffness = 380f)
+            ColorOs17Motion.springSpec<Float>(
+                response = ColorOs17Motion.HeroExpandResponse,
+                bounce = ColorOs17Motion.HeroExpandBounce,
+            )
         } else {
-            spring<Float>(dampingRatio = 0.88f, stiffness = 440f)
+            ColorOs17Motion.springSpec<Float>(
+                response = ColorOs17Motion.HeroCollapseResponse,
+                bounce = ColorOs17Motion.HeroCollapseBounce,
+            )
         }
         progress.animateTo(1f, spec)
         state.finish(flight.id)

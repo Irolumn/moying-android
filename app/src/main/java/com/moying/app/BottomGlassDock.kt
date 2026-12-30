@@ -237,11 +237,12 @@ internal fun FloatingSearchGlassButton(
     val pillShape = RoundedCornerShape(Theme.Radius.Dock)
     val iconShadowColor = if (Theme.isDark) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.88f)
     PageBackdropGlassSurface(
-        modifier = modifier
-            .size(Theme.Size.NavHeight)
+        modifier = Modifier
             .graphicsLayer {
                 translationY = scrollState?.offsetY ?: 0f
-            },
+            }
+            .then(modifier)
+            .size(Theme.Size.NavHeight),
         cornerRadius = Theme.Radius.Dock,
         glassEnabled = glassEnabled,
         style = CatalogGlassStyle.BOTTOM_TABS,
@@ -298,12 +299,8 @@ internal fun LiquidMiniPlayerBar(
     AnimatedVisibility(
         visible = visible && movie != null,
         modifier = modifier,
-        enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-            slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { it / 2 } +
-            scaleIn(initialScale = 0.94f, animationSpec = AppleMotion.floatSmooth(reducedMotion)),
-        exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-            slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 2 } +
-            scaleOut(targetScale = 0.95f, animationSpec = AppleMotion.floatSnappy(reducedMotion)),
+        enter = ColorOs17Motion.verticalBarEnter(reducedMotion, fromTop = false, withScale = true),
+        exit = ColorOs17Motion.verticalBarExit(reducedMotion, toTop = false, withScale = true),
     ) {
         val currentMovie = movie ?: return@AnimatedVisibility
         val capsuleShape = RoundedCornerShape(Theme.Radius.Pill)

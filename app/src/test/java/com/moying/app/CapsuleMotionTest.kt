@@ -1,7 +1,9 @@
 package com.moying.app
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -59,6 +61,64 @@ class CapsuleMotionTest {
         assertEquals(1f, end.glyph, .001f)
     }
 
+    @Test fun colorOs17CollapseIsCriticallyDampedMonotonicWithZeroOvershootPastAnchor() {
+        for (searchMode in listOf(false, true)) {
+            val close = CapsuleTransition(CapsuleFrame.Open, opening = false, search = searchMode)
+            var previousGrowth = 1.001f
+            for (ms in 0..close.duration step 2) {
+                val frame = close.at(ms.toFloat())
+                assertTrue(
+                    "Collapse must never overshoot past anchor (search=$searchMode, ms=$ms, growth=${frame.growth})",
+                    frame.growth >= 0f,
+                )
+                assertTrue(
+                    "Collapse growth must decrease monotonically (search=$searchMode, ms=$ms, prev=$previousGrowth, cur=${frame.growth})",
+                    frame.growth <= previousGrowth + 1e-4f,
+                )
+                previousGrowth = frame.growth
+            }
+            assertEquals(0f, close.at(close.duration.toFloat()).growth, 1e-5f)
+        }
+    }
+
+    @Test fun multiSlotCapsuleAnchorsIsolateHomeAndLibraryPagerPages() {
+        val state = CapsulePanelState()
+        val viewport = Size(1240f, 2772f)
+        state.updateViewportSize(viewport)
+
+        // 用户切到片库页：首页设置按钮已随 HorizontalPager 移到左屏外，片库设置按钮在屏内右上角。
+        val offscreenHomeSettings = Rect(-224f, 152f, -80f, 296f)
+        val visibleLibrarySettings = Rect(1016f, 195f, 1184f, 363f)
+        state.recordAnchor(HomePanel.APPEARANCE, offscreenHomeSettings, slot = CapsuleAnchorSlots.HomeHeader)
+        state.recordAnchor(HomePanel.APPEARANCE, visibleLibrarySettings, slot = CapsuleAnchorSlots.LibraryHeader)
+
+        // 即使显式或通用方式打开设置，也绝不能落到离屏首页锚点，必须精准锁定片库按钮并只隐藏片库按钮。
+        state.open(HomePanel.APPEARANCE, slot = CapsuleAnchorSlots.LibraryHeader)
+        assertEquals(CapsuleAnchorSlots.LibraryHeader, state.activeSlot)
+        assertEquals(visibleLibrarySettings, state.origin)
+        assertTrue(state.isHidingAnchor(HomePanel.APPEARANCE, CapsuleAnchorSlots.LibraryHeader))
+        assertFalse(state.isHidingAnchor(HomePanel.APPEARANCE, CapsuleAnchorSlots.HomeHeader))
+
+        // 不带槽位打开时，视口守卫仍自动过滤左屏外首页锚点并命中屏内片库锚点。
+        state.dismiss()
+        state.presented = null
+        state.activeSlot = null
+        state.open(HomePanel.APPEARANCE)
+        assertEquals(CapsuleAnchorSlots.LibraryHeader, state.activeSlot)
+        assertEquals(visibleLibrarySettings, state.origin)
+
+        // 切回首页：片库锚点移到右屏外，首页锚点回到屏内。
+        val visibleHomeSettings = Rect(1048f, 152f, 1192f, 296f)
+        val offscreenLibrarySettings = Rect(2256f, 195f, 2424f, 363f)
+        state.recordAnchor(HomePanel.APPEARANCE, visibleHomeSettings, slot = CapsuleAnchorSlots.HomeHeader)
+        state.recordAnchor(HomePanel.APPEARANCE, offscreenLibrarySettings, slot = CapsuleAnchorSlots.LibraryHeader)
+        state.open(HomePanel.APPEARANCE, slot = CapsuleAnchorSlots.HomeHeader)
+        assertEquals(CapsuleAnchorSlots.HomeHeader, state.activeSlot)
+        assertEquals(visibleHomeSettings, state.origin)
+        assertTrue(state.isHidingAnchor(HomePanel.APPEARANCE, CapsuleAnchorSlots.HomeHeader))
+        assertFalse(state.isHidingAnchor(HomePanel.APPEARANCE, CapsuleAnchorSlots.LibraryHeader))
+    }
+
     @Test fun searchExpandsAlongTheBarImmediatelyAndReturnsSmoothly() {
         val open = CapsuleTransition(CapsuleFrame.Closed, true, true)
         assertTrue(open.at(40f).growth > 0f)
@@ -94,5 +154,22 @@ class CapsuleMotionTest {
                 pose = move.at(90f + i * 7f)
             }
         }
+    }
+
+    @Test fun searchCornerRadiusMorphsContinuouslyBetweenThemeDockRadiusAndBarPill() {
+        val dockBtn = Rect(918f, 2464f, 1110f, 2656f)
+        val barH = 144f
+
+        // 墨映周刊主题：底栏搜索钮为 5dp (15px) 圆角方块，展开/收回连续插值，杜绝末帧由圆突变成方角。
+        assertEquals(15f, resolveSearchCornerRadiusPx(dockBtn, barH, dockRadiusPx = 15f, isBottomDock = true, growth = 0f), 1e-4f)
+        assertEquals(43.5f, resolveSearchCornerRadiusPx(dockBtn, barH, dockRadiusPx = 15f, isBottomDock = true, growth = 0.5f), 1e-4f)
+        assertEquals(72f, resolveSearchCornerRadiusPx(dockBtn, barH, dockRadiusPx = 15f, isBottomDock = true, growth = 1f), 1e-4f)
+
+        // 液态玻璃主题：底栏搜索钮为正圆，自动钳制为短边一半。
+        assertEquals(96f, resolveSearchCornerRadiusPx(dockBtn, barH, dockRadiusPx = 150f, isBottomDock = true, growth = 0f), 1e-4f)
+        assertEquals(72f, resolveSearchCornerRadiusPx(dockBtn, barH, dockRadiusPx = 150f, isBottomDock = true, growth = 1f), 1e-4f)
+
+        // 紧凑顶栏 / 平板侧轨触发钮本身为圆形，不受底栏方形主题圆角影响。
+        assertEquals(96f, resolveSearchCornerRadiusPx(dockBtn, barH, dockRadiusPx = 15f, isBottomDock = false, growth = 0f), 1e-4f)
     }
 }

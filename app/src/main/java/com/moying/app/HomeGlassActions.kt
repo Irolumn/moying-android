@@ -41,7 +41,7 @@ internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String, sou
                 AmbientGlassSurface(
                     Modifier.then(
                         if (!useTabletRail && action == HomePanel.SOURCES) Modifier.weight(1f, fill = false) else Modifier,
-                    ).capsuleAnchor(panels, action),
+                    ).capsuleAnchor(panels, action, slot = CapsuleAnchorSlots.HomeHeader),
                     shape = RoundedCornerShape(Theme.Radius.Pill),
                     style = CatalogGlassStyle.SCROLL,
                     pressDeformation = true,
@@ -62,12 +62,12 @@ internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String, sou
             geometry = geometry,
             modifier = Modifier.matchParentSize(),
             beforeDraw = {
-                // The open panel draws its own anchor. Exclude that shape until the collapse has settled.
-                val hidden = panels.presented
-                fun amount(i: Int) = if (hidden == headerActions[i]) 0f else touches[i].pressProgress.coerceIn(0f, 1f)
+                // 仅在首页顶栏自身触发的面板展开期间让出对应胶囊槽位，避免在片库或紧凑栏打开设置时误隐首页按钮。
+                fun isHidden(i: Int) = panels.isHidingAnchor(headerActions[i], CapsuleAnchorSlots.HomeHeader)
+                fun amount(i: Int) = if (isHidden(i)) 0f else touches[i].pressProgress.coerceIn(0f, 1f)
                 fun capsule(i: Int, pressure: Float): Rect {
                     val rect = bounds[i]
-                    if (hidden == headerActions[i] || rect.isEmpty) return Rect.Zero
+                    if (isHidden(i) || rect.isEmpty) return Rect.Zero
                     return rect.inflate(pressure * 2.4f * density)
                 }
                 val left = amount(0)
@@ -92,7 +92,7 @@ internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String, sou
                     ).onGloballyPositioned {
                         val rect = Rect(it.positionInParent(), it.size.toSize())
                         if (bounds[i] != rect) bounds[i] = rect
-                    }.capsuleAnchor(panels, action)
+                    }.capsuleAnchor(panels, action, slot = CapsuleAnchorSlots.HomeHeader)
                         .observeGlassTouch(touch, cancelOnDrag = true)
                         .liquidGlassJelly(touch)
                         .drawWithCache {
@@ -115,7 +115,7 @@ internal fun HomeGlassActions(panels: CapsulePanelState, sourceName: String, sou
 
 @Composable
 private fun HeaderAction(action: HomePanel, panels: CapsulePanelState, sourceName: String, sourceStatusColor: Color?) {
-    val open = { panels.open(action) }
+    val open = { panels.open(action, slot = CapsuleAnchorSlots.HomeHeader) }
     when (action) {
         HomePanel.SOURCES -> SourceCapsuleLabel(sourceName, statusColor = sourceStatusColor, onClick = open)
         HomePanel.SEARCH -> IconAction("搜索影片", Theme.IconPaths.Search, open, jelly = false)

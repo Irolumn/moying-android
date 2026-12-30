@@ -203,8 +203,8 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
         key(state.sourceId, state.category) {
             AnimatedVisibility(
                 visible = showFilters,
-                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) + expandVertically(expandSizeSpec),
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) + shrinkVertically(expandSizeSpec),
+                enter = ColorOs17Motion.inlineExpandEnter(reducedMotion),
+                exit = ColorOs17Motion.inlineCollapseExit(reducedMotion),
             ) {
                 AmbientGlassSurface(
                     Modifier.fillMaxWidth().padding(top = Theme.Space.Small),
@@ -247,8 +247,8 @@ internal fun CatalogBrowseHeader(state: HomeState, modifier: Modifier = Modifier
             }
             AnimatedVisibility(
                 visible = !showFilters && appliedChips.isNotEmpty(),
-                enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) + expandVertically(expandSizeSpec),
-                exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) + shrinkVertically(expandSizeSpec),
+                enter = ColorOs17Motion.inlineExpandEnter(reducedMotion),
+                exit = ColorOs17Motion.inlineCollapseExit(reducedMotion),
             ) {
                 val chipsScroll = rememberScrollState()
                 Row(
@@ -466,8 +466,8 @@ internal fun CrossSourceResult(
         }
         AnimatedVisibility(
             visible = expanded && count > 1,
-            enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) + expandVertically(expandSpec),
-            exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) + shrinkVertically(expandSpec),
+            enter = ColorOs17Motion.inlineExpandEnter(reducedMotion),
+            exit = ColorOs17Motion.inlineCollapseExit(reducedMotion),
         ) {
             val containerShape = RoundedCornerShape(18.dp)
             AmbientGlassSurface(

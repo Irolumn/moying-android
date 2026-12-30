@@ -940,10 +940,10 @@ internal fun AiMemoryDialog(
     var confirmingClear by remember { mutableStateOf(false) }
     val fieldShape = RoundedCornerShape(14.dp)
 
-    Dialog(
+    ColorOs17Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    ) { animateDismiss ->
         Column(
             Modifier
                 .fillMaxWidth()
@@ -1165,7 +1165,7 @@ internal fun AiMemoryDialog(
                 }
             }
 
-            ActionButton("完成", onDismiss, Modifier.fillMaxWidth())
+            ActionButton("完成", animateDismiss, Modifier.fillMaxWidth())
         }
     }
 }

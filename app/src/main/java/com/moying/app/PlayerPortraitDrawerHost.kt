@@ -133,19 +133,19 @@ internal fun BoxScope.PlayerPortraitDrawerHost(
         )
         val animatedTop by animateDpAsState(
             targetValue = insets.topPaddingDp.dp,
-            animationSpec = if (reducedMotion) snap() else spring(Spring.DampingRatioNoBouncy, 520f),
+            animationSpec = if (reducedMotion) snap() else ColorOs17Motion.springSpec(ColorOs17Motion.SheetCollapseResponse, 0f),
             label = "portrait-drawer-top",
         )
         val scrimTop by animateDpAsState(
             targetValue = if (imeOpen) 0.dp else controlsBottom.coerceAtLeast(0.dp),
-            animationSpec = if (reducedMotion) snap() else spring(Spring.DampingRatioNoBouncy, 520f),
+            animationSpec = if (reducedMotion) snap() else ColorOs17Motion.springSpec(ColorOs17Motion.SheetCollapseResponse, 0f),
             label = "portrait-drawer-scrim-top",
         )
         AnimatedVisibility(
             visible = visible,
             modifier = Modifier.matchParentSize().padding(top = scrimTop),
-            enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)),
-            exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)),
+            enter = ColorOs17Motion.scrimEnter(reducedMotion),
+            exit = ColorOs17Motion.scrimExit(reducedMotion),
         ) {
             Box(
                 Modifier.fillMaxSize()
@@ -167,10 +167,8 @@ internal fun BoxScope.PlayerPortraitDrawerHost(
                     top = animatedTop,
                     bottom = insets.bottomPaddingDp.dp,
                 ),
-            enter = fadeIn(AppleMotion.floatSmooth(reducedMotion)) +
-                slideInVertically(AppleMotion.offsetSmooth(reducedMotion)) { it / 3 },
-            exit = fadeOut(AppleMotion.floatSnappy(reducedMotion)) +
-                slideOutVertically(AppleMotion.offsetSnappy(reducedMotion)) { it / 3 },
+            enter = ColorOs17Motion.verticalBarEnter(reducedMotion, fromTop = false, fractionDivisor = 3),
+            exit = ColorOs17Motion.verticalBarExit(reducedMotion, toTop = false, fractionDivisor = 3),
         ) {
             val shape = RoundedCornerShape(24.dp)
             val panelWash = Theme.Colors.Surface.copy(alpha = if (Theme.isDark) 0.34f else 0.44f)

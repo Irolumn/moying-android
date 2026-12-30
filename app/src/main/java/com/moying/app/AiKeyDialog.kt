@@ -59,8 +59,11 @@ internal fun AiKeyDialog(store: AiKeyStore, onChanged: () -> Unit, onDismiss: ()
             } finally { saving = false }
         }
     }
-    Dialog(onDismissRequest = { if (!saving) onDismiss() },
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
+    ColorOs17Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        onInterceptDismiss = { animateDismiss -> if (!saving) animateDismiss() },
+    ) { animateDismiss ->
         Column(
             Modifier.fillMaxWidth().background(Theme.Colors.Background, RoundedCornerShape(24.dp))
                 .verticalScroll(rememberScrollState()).padding(20.dp),
@@ -103,7 +106,7 @@ internal fun AiKeyDialog(store: AiKeyStore, onChanged: () -> Unit, onDismiss: ()
             AppText("仅在点击发送时，请求才会发往 DeepSeek。会附上最近几轮对话，以及你选择的观影记录或当前剧集、进度、字幕和可选画面。回答由 AI 生成，可能有误或含剧透。",
                 style = Theme.Type.Caption, color = Theme.Colors.Secondary)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionButton("取消", onDismiss, Modifier.weight(1f), primary = false, enabled = !saving)
+                ActionButton("取消", animateDismiss, Modifier.weight(1f), primary = false, enabled = !saving)
                 ActionButton(if (saving) "处理中" else "保存", { update(false) }, Modifier.weight(1f),
                     enabled = !saving && text.isNotBlank())
             }
