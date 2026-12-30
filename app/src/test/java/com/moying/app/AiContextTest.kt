@@ -466,4 +466,58 @@ class AiContextTest {
         assertTrue(AiWebSearch.isSafePublicHttpUrl("https://www.moviewikia.com/movies/resident-evil-2026/"))
         assertTrue(sys.contains("read_webpage"))
     }
+
+    @Test fun dsmlShieldParsesAndStripsLeakedTagsAndMemoryUnicodeFallbackWorks() {
+        val leaked = """
+            先帮你核对一下顺序：
+            <｜DSML｜calls>
+            <｜DSML｜invoke name="web_search">
+            <｜DSML｜parameter name="query" string="true">生化危机 爆发夜 剧情 布莱恩 金婚夫妇 隧道 房车</｜DSML｜parameter>
+            </｜DSML｜invoke>
+            </｜DSML｜calls>
+        """.trimIndent()
+
+        // 1. Streaming and final stripping remove all DSML XML including partial streaming tails
+        assertEquals("先帮你核对一下顺序：", stripLeakedDsml(leaked, hidePartialTail = false).trim())
+        assertEquals("正在思考", stripLeakedDsml("正在思考<｜DS", hidePartialTail = true))
+        assertEquals("先帮你核对一下顺序：", formatAiDisplayText(leaked))
+
+        // 2. Leaked DSML invoke tags (both single-bar & double-bar spaced variants) are cleanly rescued
+        val rescued = parseLeakedDsmlToolCalls(leaked)
+        assertEquals(1, rescued.size)
+        assertEquals("web_search", rescued[0].first)
+        assertEquals("生化危机 爆发夜 剧情 布莱恩 金婚夫妇 隧道 房车", rescued[0].second["query"])
+
+        val doubleBarLeaked = """
+            < | | DSML | | calls>
+            < | | DSML | | invoke name="web_search">
+            < | | DSML | | parameter name="query" string="true">生化危机 爆发夜 剧情 布莱恩 金婚夫妇 隧道 房车 小孩 下水道 产房 顺序</ | | DSML | | parameter>
+            </ | | DSML | | invoke>
+            </ | | DSML | | calls>
+        """.trimIndent()
+        assertEquals("", formatAiDisplayText(doubleBarLeaked))
+        val rescuedDouble = parseLeakedDsmlToolCalls(doubleBarLeaked)
+        assertEquals(1, rescuedDouble.size)
+        assertEquals("web_search", rescuedDouble[0].first)
+        assertTrue(rescuedDouble[0].second["query"]!!.contains("产房 顺序"))
+
+        val jinaClean = AiWebSearch.cleanJinaReaderText(
+            "Title: Demo\nURL Source: https://example.com\nMarkdown Content:\n![img](https://a/b.png)\n[布莱恩](https://example.com)开着破车驶入浣熊市。",
+        )
+        assertEquals("布莱恩开着破车驶入浣熊市。", jinaClean)
+
+        // 3. Memory JSON parser decodes \uXXXX unicode escapes cleanly
+        val unicodeJson = """{"ops":[{"op":"add","category":"TASTE","content":"\u559c\u6b22\u60ca\u609a\u4e27\u5c38\u7247\uff0c\u7231\u770b\u8be6\u7ec6\u5267\u60c5","movie":"\u751f\u5316\u5371\u673a"}]}"""
+        val ops = parseAiMemoryOpsJson(unicodeJson)
+        assertEquals(1, ops.size)
+        assertEquals("喜欢惊悚丧尸片，爱看详细剧情", ops[0].content)
+        assertEquals("生化危机", ops[0].movieTitle)
+
+        // 4. Fallback movie memory activates after >=2 turns and skips private device media
+        val twoTurns = listOf(AiTurn("详细讲一下这部电影", "答1"), AiTurn("讲的不够详细", "答2"))
+        val fb = buildFallbackMovieMemoryOp(emptyList(), "生化危机：爆发夜", "2026 · 惊悚 · 剧情", twoTurns)
+        assertNotNull(fb)
+        assertTrue(fb!!.content.contains("生化危机：爆发夜") && fb.content.contains("细致完整"))
+        assertNull(buildFallbackMovieMemoryOp(emptyList(), "本机视频", "", twoTurns))
+    }
 }

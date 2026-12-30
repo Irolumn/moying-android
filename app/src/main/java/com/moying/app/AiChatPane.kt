@@ -27,10 +27,10 @@ private val markdownBoldPattern = Regex("""\*\*(.+?)\*\*""")
 private val markdownHeadingPattern = Regex("""(?m)^\s{0,3}#{1,6}\s+""")
 private val markdownRulePattern = Regex("""(?m)^\s*[-_*]{3,}\s*$""")
 
-/** Clean stray Markdown symbols (**bold**, ### heading, ---) so chat bubbles always read naturally. */
+/** Clean stray Markdown symbols (**bold**, ### heading, ---) and any leaked DSML tags. */
 internal fun formatAiDisplayText(raw: String): String {
     if (raw.isBlank()) return raw
-    return raw
+    return stripLeakedDsml(raw, hidePartialTail = false)
         .let { markdownBoldPattern.replace(it, "$1") }
         .let { markdownHeadingPattern.replace(it, "") }
         .let { markdownRulePattern.replace(it, "") }
@@ -53,6 +53,87 @@ private fun AiChip(text: String, selected: Boolean = false, enabled: Boolean = t
 }
 
 @Composable
+private fun AiThinkingCard(
+    reasoning: String,
+    steps: List<String>,
+    streaming: Boolean,
+    hasAnswer: Boolean,
+) {
+    val cleanReasoning = remember(reasoning) { formatAiDisplayText(reasoning) }
+    if (cleanReasoning.isBlank() && steps.isEmpty()) return
+    // Auto-expand while actively thinking/searching before the answer starts, then allow toggle anytime
+    var userToggled by remember { mutableStateOf<Boolean?>(null) }
+    val expanded = userToggled ?: (streaming && !hasAnswer)
+    val cardShape = RoundedCornerShape(14.dp)
+    val headerText = when {
+        streaming && !hasAnswer -> if (steps.isNotEmpty()) "思考与检索中 · 已执行 ${steps.size} 步" else "正在深度思考…"
+        steps.isNotEmpty() && cleanReasoning.isNotBlank() -> "思考链路 · 检索 ${steps.size} 步"
+        steps.isNotEmpty() -> "检索链路 · ${steps.size} 步"
+        else -> "思考链路"
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(Theme.Glass.FieldFill)
+            .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.45f), cardShape),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .hapticClickable { userToggled = !expanded }
+                .semantics {
+                    role = Role.Button
+                    contentDescription = if (expanded) "收起思考链路" else "展开思考链路"
+                }
+                .padding(horizontal = 11.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                AppIcon(AiSpark, Modifier.size(13.dp), tint = Theme.Colors.Accent.copy(alpha = 0.85f))
+                AppText(headerText, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1)
+            }
+            AppText(
+                if (expanded) "收起" else "展开",
+                style = Theme.Type.Micro,
+                color = Theme.Colors.Accent,
+            )
+        }
+        if (expanded) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier
+                        .width(2.dp)
+                        .heightIn(min = 18.dp)
+                        .background(Theme.Colors.Accent.copy(alpha = 0.35f), RoundedCornerShape(1.dp)),
+                )
+                Column(
+                    Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    steps.forEach { step ->
+                        AppText("· $step", style = Theme.Type.Micro, color = Theme.Colors.Secondary)
+                    }
+                    if (cleanReasoning.isNotBlank()) {
+                        AppText(cleanReasoning, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AiExchange(
     turn: AiTurn,
     streaming: Boolean,
@@ -70,6 +151,15 @@ private fun AiExchange(
                 RoundedCornerShape(15.dp, 15.dp, 4.dp, 15.dp)).padding(horizontal = 13.dp, vertical = 9.dp))
         }
         AppText(aiName, style = Theme.Type.Caption, color = Theme.Colors.Accent)
+        val displayAnswer = remember(turn.answer) { formatAiDisplayText(turn.answer) }
+        if (turn.reasoning.isNotBlank() || turn.steps.isNotEmpty()) {
+            AiThinkingCard(
+                reasoning = turn.reasoning,
+                steps = turn.steps,
+                streaming = streaming,
+                hasAnswer = displayAnswer.isNotBlank(),
+            )
+        }
         val thinkingFallback = when {
             !searchingQuery.isNullOrBlank() && (
                 searchingQuery.startsWith("翻看") ||
@@ -77,12 +167,14 @@ private fun AiExchange(
                     searchingQuery.startsWith("精读网页")
                 ) -> "正在${searchingQuery.take(34)}…"
             !searchingQuery.isNullOrBlank() -> "正在全网查资料：「${searchingQuery.take(26)}」…"
+            turn.reasoning.isNotBlank() -> "正在整理思路准备回复…"
             turn.withFrame -> "正结合剧情盯着这一帧琢磨…"
             turn.scene != null -> "正在翻看影片线索…"
             else -> "正在帮你翻片单…"
         }
-        val displayAnswer = remember(turn.answer) { formatAiDisplayText(turn.answer) }
-        AppText(displayAnswer.ifBlank { thinkingFallback })
+        if (displayAnswer.isNotBlank() || streaming) {
+            AppText(displayAnswer.ifBlank { thinkingFallback })
+        }
         if (!streaming && searchTitle != null) {
             val titles = remember(turn.answer) { recommendedTitles(turn.answer) }
             titles.forEach { title ->
@@ -261,6 +353,9 @@ internal fun AiChatPane(
             }
             AiChip(if (chat.webSearch) "✓ 联网搜索" else "＋ 联网搜索", chat.webSearch, !busy) {
                 chat.webSearch = !chat.webSearch
+            }
+            AiChip(if (chat.deepThinking) "✓ 深度思考" else "＋ 深度思考", chat.deepThinking, !busy) {
+                chat.deepThinking = !chat.deepThinking
             }
             AppText(when {
                 watching && chat.includeFrame -> "抓一帧发给$aiName"

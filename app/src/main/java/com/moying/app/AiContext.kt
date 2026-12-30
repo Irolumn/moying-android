@@ -86,6 +86,8 @@ internal data class AiTurn(
     val answer: String,
     val scene: AiScene? = null,
     val withFrame: Boolean = false,
+    val reasoning: String = "",
+    val steps: List<String> = emptyList(),
 )
 
 internal fun aiMemory(turns: List<AiTurn>, scene: AiScene?): List<AiTurn> =

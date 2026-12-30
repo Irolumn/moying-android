@@ -93,6 +93,7 @@ internal fun aiRequestBody(
     webSearch: Boolean = false,
     persona: AiPersonaProfile = AiPersonaProfile(),
     memory: AiMemoryContext = AiMemoryContext(),
+    thinking: Boolean = false,
 ): JSONObject {
     val messages = JSONArray()
     fun add(role: String, content: Any) {
@@ -113,11 +114,11 @@ internal fun aiRequestBody(
     } else add("user", text)
     return JSONObject()
         .put("model", "deepseek-flash")
-        .put("thinking", JSONObject().put("type", "disabled"))
+        .put("thinking", JSONObject().put("type", if (thinking) "enabled" else "disabled"))
         .put("safety_check", JSONObject().put("level", "high"))
         .put("stream", true)
         .put("temperature", 0.65)
-        .put("max_tokens", 2400)
+        .put("max_tokens", if (thinking) 4096 else 2400)
         .put("messages", messages)
         .apply { if (webSearch) put("tools", webSearchToolSpec()) }
 }
@@ -130,28 +131,110 @@ private data class PendingToolCall(
 
 private data class StreamRoundResult(
     val answer: String,
+    val reasoning: String,
     val toolCalls: List<PendingToolCall>,
+    val hadLeakedDsml: Boolean = false,
 )
+
+private val dsmlStartRegex = Regex("""<\s*/?\s*(?:[｜|]\s*){1,2}DSML\s*(?:[｜|]\s*){1,2}""", RegexOption.IGNORE_CASE)
+private val dsmlPartialTailRegex = Regex("""<\s*/?\s*(?:[｜|]\s*){1,2}(?:D(?:S(?:M(?:L(?:\s*(?:[｜|]\s*){0,2})?)?)?)?)?$""", RegexOption.IGNORE_CASE)
+private val dsmlInvokeRegex = Regex(
+    """<\s*(?:[｜|]\s*){1,2}DSML\s*(?:[｜|]\s*){1,2}invoke\s+name="([^"]+)"\s*>([\s\S]*?)</\s*(?:[｜|]\s*){1,2}DSML\s*(?:[｜|]\s*){1,2}invoke\s*>""",
+    RegexOption.IGNORE_CASE,
+)
+private val dsmlParamRegex = Regex(
+    """<\s*(?:[｜|]\s*){1,2}DSML\s*(?:[｜|]\s*){1,2}parameter\s+name="([^"]+)"[^>]*>([\s\S]*?)</\s*(?:[｜|]\s*){1,2}DSML\s*(?:[｜|]\s*){1,2}parameter\s*>""",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun stripLeakedDsml(text: String, hidePartialTail: Boolean = false): String {
+    if (text.isEmpty()) return ""
+    var cut = text
+    val startMatch = dsmlStartRegex.find(cut)
+    if (startMatch != null) {
+        cut = cut.substring(0, startMatch.range.first)
+    }
+    if (hidePartialTail) {
+        val tailMatch = dsmlPartialTailRegex.find(cut)
+        if (tailMatch != null) {
+            cut = cut.substring(0, tailMatch.range.first)
+        }
+    }
+    return cut
+}
+
+internal fun parseLeakedDsmlToolCalls(text: String): List<Pair<String, Map<String, String>>> {
+    if (!dsmlStartRegex.containsMatchIn(text)) return emptyList()
+    val out = mutableListOf<Pair<String, Map<String, String>>>()
+    for (m in dsmlInvokeRegex.findAll(text)) {
+        val name = m.groupValues[1].trim()
+        if (name.isBlank()) continue
+        val body = m.groupValues[2]
+        val params = LinkedHashMap<String, String>()
+        for (pm in dsmlParamRegex.findAll(body)) {
+            val k = pm.groupValues[1].trim()
+            val v = pm.groupValues[2].trim()
+            if (k.isNotBlank()) params[k] = v
+        }
+        out += name to params
+    }
+    return out
+}
+
+private fun buildArgsJsonString(params: Map<String, String>): String {
+    val obj = JSONObject()
+    params.forEach { (k, v) -> obj.put(k, v) }
+    return obj.toString()
+}
 
 private fun readDeepSeekRound(
     source: BufferedSource,
     allowToolCalls: Boolean,
+    allowEmptyAnswer: Boolean = false,
     aiName: String = AI_DEFAULT_NAME,
+    onReasoning: (String) -> Unit = {},
     update: (String) -> Unit,
 ): StreamRoundResult {
     val answer = StringBuilder()
+    val reasoning = StringBuilder()
     val toolCallsByIndex = linkedMapOf<Int, PendingToolCall>()
+    var lastEmitted = ""
+    var lastReasoningEmitted = ""
+    fun buildFinalResult(): StreamRoundResult {
+        val rawText = answer.toString()
+        val rawReasoning = reasoning.toString()
+        val hadDsml = dsmlStartRegex.containsMatchIn(rawText) || dsmlStartRegex.containsMatchIn(rawReasoning)
+        val cleanAnswer = stripLeakedDsml(rawText, hidePartialTail = false).trim()
+        val cleanReasoning = stripLeakedDsml(rawReasoning, hidePartialTail = false).trim()
+        val structuredCalls = toolCallsByIndex.values.filter { it.id.isNotBlank() && it.name.isNotBlank() }
+        val resolvedCalls = when {
+            structuredCalls.isNotEmpty() && allowToolCalls -> structuredCalls
+            allowToolCalls && hadDsml -> {
+                val rescued = parseLeakedDsmlToolCalls(rawText).ifEmpty { parseLeakedDsmlToolCalls(rawReasoning) }
+                rescued.mapIndexed { idx, (name, params) ->
+                    PendingToolCall(
+                        id = "dsml_call_$idx",
+                        name = name,
+                        arguments = StringBuilder(buildArgsJsonString(params)),
+                    )
+                }
+            }
+            else -> emptyList()
+        }
+        return StreamRoundResult(cleanAnswer, cleanReasoning, resolvedCalls, hadLeakedDsml = hadDsml)
+    }
+
     while (!source.exhausted()) {
         val line = source.readUtf8LineStrict(64 * 1024L)
         if (!line.startsWith("data:")) continue
         val data = line.substring(5).trim()
         if (data == "[DONE]") {
-            val calls = toolCallsByIndex.values.filter { it.id.isNotBlank() && it.name.isNotBlank() }
-            if (calls.isNotEmpty() && allowToolCalls) {
-                return StreamRoundResult(answer.toString(), calls)
+            val res = buildFinalResult()
+            if (res.toolCalls.isNotEmpty() && allowToolCalls) return res
+            if (res.answer.isBlank() && !allowEmptyAnswer) {
+                throw AiProblem("${aiName}刚刚走神了，没收到回复，换个问法试试。")
             }
-            if (answer.isBlank()) throw AiProblem("${aiName}刚刚走神了，没收到回复，换个问法试试。")
-            return StreamRoundResult(answer.toString(), emptyList())
+            return res
         }
         if (data.isEmpty()) continue
         val event = JSONObject(data)
@@ -159,12 +242,27 @@ private fun readDeepSeekRound(
         val choice = event.optJSONArray("choices")?.optJSONObject(0) ?: continue
         val delta = choice.optJSONObject("delta")
         if (delta != null) {
+            if (!delta.isNull("reasoning_content")) {
+                val rChunk = delta.optString("reasoning_content")
+                if (rChunk.isNotEmpty() && reasoning.length < 16384) {
+                    reasoning.append(rChunk)
+                    val visReason = stripLeakedDsml(reasoning.toString(), hidePartialTail = true)
+                    if (visReason.isNotBlank() && visReason != lastReasoningEmitted) {
+                        lastReasoningEmitted = visReason
+                        onReasoning(visReason)
+                    }
+                }
+            }
             if (!delta.isNull("content")) {
                 val chunk = delta.optString("content")
                 if (chunk.isNotEmpty()) {
                     answer.append(chunk)
                     if (answer.length > 16384) throw AiProblem("回复过长，请换个问法。")
-                    update(answer.toString())
+                    val visible = stripLeakedDsml(answer.toString(), hidePartialTail = true)
+                    if (visible.isNotBlank() && visible != lastEmitted) {
+                        lastEmitted = visible
+                        update(visible)
+                    }
                 }
             }
             if (allowToolCalls) {
@@ -192,8 +290,8 @@ private fun readDeepSeekRound(
             "insufficient_system_resource" -> throw AiProblem("DeepSeek 服务繁忙，请稍后再试。")
         }
     }
-    val calls = toolCallsByIndex.values.filter { it.id.isNotBlank() && it.name.isNotBlank() }
-    if (calls.isNotEmpty() && allowToolCalls) return StreamRoundResult(answer.toString(), calls)
+    val res = buildFinalResult()
+    if (res.toolCalls.isNotEmpty() && allowToolCalls) return res
     throw AiProblem("回复中断，请检查网络后再发一次。")
 }
 
@@ -228,16 +326,49 @@ internal class DeepSeekClient(
         webSearch: Boolean = false,
         persona: AiPersonaProfile = AiPersonaProfile(),
         memory: AiMemoryContext = AiMemoryContext(),
+        thinking: Boolean = false,
+        onReasoning: (String) -> Unit = {},
+        onStep: (String) -> Unit = {},
         onSearching: (String?) -> Unit = {},
     ): Flow<String> = callbackFlow {
         val aiName = persona.displayName
         val activeCalls = mutableListOf<Call>()
         val job = launch(Dispatchers.IO) {
             try {
-                val workingBody = aiRequestBody(question, films, scene, frame, past, webSearch = webSearch, persona = persona, memory = memory)
+                val workingBody = aiRequestBody(
+                    question = question,
+                    films = films,
+                    scene = scene,
+                    frame = frame,
+                    past = past,
+                    webSearch = webSearch,
+                    persona = persona,
+                    memory = memory,
+                    thinking = thinking,
+                )
                 val messages = workingBody.getJSONArray("messages")
-                var roundResult = executeRound(key, workingBody, allowToolCalls = webSearch, aiName = aiName, activeCalls = activeCalls) { text ->
+                val gatheredNotes = mutableListOf<String>()
+                var reasoningPrefix = ""
+                fun emitRoundReasoning(currentRoundText: String) {
+                    val combined = if (reasoningPrefix.isBlank()) currentRoundText
+                    else "$reasoningPrefix\n\n$currentRoundText"
+                    onReasoning(combined)
+                }
+
+                var roundResult = executeRound(
+                    key = key,
+                    body = workingBody,
+                    allowToolCalls = webSearch,
+                    allowEmptyAnswer = false,
+                    aiName = aiName,
+                    activeCalls = activeCalls,
+                    onReasoning = ::emitRoundReasoning,
+                ) { text ->
                     trySend(text)
+                }
+                if (roundResult.reasoning.isNotBlank()) {
+                    reasoningPrefix = roundResult.reasoning
+                    onReasoning(reasoningPrefix)
                 }
 
                 // Agentic multi-round research loop (up to 2 autonomous tool rounds: search -> read_webpage / refine search -> final answer)
@@ -265,13 +396,18 @@ internal class DeepSeekClient(
                                 ),
                         )
                     }
-                    messages.put(
-                        JSONObject()
-                            .put("role", "assistant")
-                            .put("content", roundResult.answer)
-                            .put("tool_calls", assistantToolCalls),
-                    )
-                    for (tc in callsToRun) {
+                    // DeepSeek Thinking Mode requires passing reasoning_content back on intermediate assistant tool-call messages.
+                    val assistantMsg = JSONObject()
+                        .put("role", "assistant")
+                        .put("content", roundResult.answer)
+                        .put("tool_calls", assistantToolCalls)
+                    if (thinking) {
+                        assistantMsg.put("reasoning_content", roundResult.reasoning)
+                    }
+                    messages.put(assistantMsg)
+
+                    val isLastRound = toolRound >= 2
+                    callsToRun.forEachIndexed { idx, tc ->
                         val toolOutput = when (tc.name) {
                             "read_webpage" -> {
                                 val parsedUrl = runCatching {
@@ -279,9 +415,11 @@ internal class DeepSeekClient(
                                 }.getOrDefault("")
                                 val hostLabel = AiWebSearch.extractHostLabel(parsedUrl).ifBlank { "网页" }
                                 onSearching("精读网页（$hostLabel）")
-                                withTimeoutOrNull(9_500L) {
+                                val pageText = withTimeoutOrNull(9_500L) {
                                     runCatching { webpageReader(parsedUrl) }.getOrDefault("")
                                 }.orEmpty().ifBlank { "该网页暂时无法读取，请换一个来源或结合其他结果作答。" }
+                                onStep("精读网页正文（$hostLabel · ${pageText.length} 字）")
+                                pageText
                             }
                             else -> {
                                 val parsedQuery = runCatching {
@@ -291,25 +429,76 @@ internal class DeepSeekClient(
                                 val snippets = withTimeoutOrNull(9_500L) {
                                     runCatching { webSearcher(parsedQuery) }.getOrDefault(emptyList())
                                 }.orEmpty()
+                                val sites = snippets.mapNotNull { it.source.takeIf { s -> s.isNotBlank() } }.distinct().take(3)
+                                val siteLabel = if (sites.isNotEmpty()) "（${sites.joinToString("/")}）" else ""
+                                onStep("全网搜索「${parsedQuery.take(24)}」→ 命中 ${snippets.size} 条$siteLabel")
                                 AiWebSearch.formatResultsForModel(parsedQuery, snippets)
                             }
                         }
+                        gatheredNotes += toolOutput.take(2400)
+                        val finalToolContent = if (isLastRound && idx == callsToRun.lastIndex) {
+                            toolOutput + "\n\n【重要提醒】以上已是本轮全部联网搜索结果，现在禁止再调用工具或输出任何 DSML 标签，请直接用自然流畅的中文回答观众。"
+                        } else toolOutput
                         messages.put(
                             JSONObject()
                                 .put("role", "tool")
                                 .put("tool_call_id", tc.id)
-                                .put("content", toolOutput),
+                                .put("content", finalToolContent),
                         )
                     }
                     onSearching(null)
-                    val isLastRound = toolRound >= 2
-                    // Always keep tools schema in body (with tool_choice="none" on final round) so DeepSeek-V4.1-Flash never leaks DSML tags.
                     val nextBody = JSONObject(workingBody.toString()).apply {
                         put("messages", messages)
                         if (isLastRound) put("tool_choice", "none") else remove("tool_choice")
                     }
-                    roundResult = executeRound(key, nextBody, allowToolCalls = !isLastRound, aiName = aiName, activeCalls = activeCalls) { text ->
+                    roundResult = executeRound(
+                        key = key,
+                        body = nextBody,
+                        allowToolCalls = !isLastRound,
+                        allowEmptyAnswer = isLastRound,
+                        aiName = aiName,
+                        activeCalls = activeCalls,
+                        onReasoning = ::emitRoundReasoning,
+                    ) { text ->
                         trySend(text)
+                    }
+                    if (roundResult.reasoning.isNotBlank()) {
+                        reasoningPrefix = if (reasoningPrefix.isBlank()) roundResult.reasoning
+                        else "$reasoningPrefix\n\n${roundResult.reasoning}"
+                        onReasoning(reasoningPrefix)
+                    }
+                    // Layer 3 safety net: if final round leaked ONLY DSML tags with zero visible text,
+                    // synthesize cleanly in a 100% tool-free request with all gathered research notes embedded!
+                    if (isLastRound && roundResult.answer.isBlank()) {
+                        onStep("已整合多站资料，切换纯净合成回答")
+                        val mergedNotes = gatheredNotes.joinToString("\n\n").take(5000)
+                        val fallbackMemory = memory.copy(
+                            filmDossier = listOf(memory.filmDossier, mergedNotes)
+                                .filter { it.isNotBlank() }
+                                .joinToString("\n\n")
+                                .take(5800),
+                        )
+                        val cleanBody = aiRequestBody(
+                            question = question,
+                            films = films,
+                            scene = scene,
+                            frame = frame,
+                            past = past,
+                            webSearch = false,
+                            persona = persona,
+                            memory = fallbackMemory,
+                            thinking = false,
+                        )
+                        executeRound(
+                            key = key,
+                            body = cleanBody,
+                            allowToolCalls = false,
+                            allowEmptyAnswer = false,
+                            aiName = aiName,
+                            activeCalls = activeCalls,
+                        ) { text ->
+                            trySend(text)
+                        }
                     }
                 }
                 onSearching(null)
@@ -329,8 +518,10 @@ internal class DeepSeekClient(
         key: String,
         body: JSONObject,
         allowToolCalls: Boolean,
+        allowEmptyAnswer: Boolean = false,
         aiName: String,
         activeCalls: MutableList<Call>,
+        onReasoning: (String) -> Unit = {},
         update: (String) -> Unit,
     ): StreamRoundResult {
         val call = http.newCall(buildRequest(key, body))
@@ -338,7 +529,7 @@ internal class DeepSeekClient(
         call.execute().use { response ->
             if (!response.isSuccessful) throw aiHttpProblem(response.code)
             val responseBody = response.body ?: throw AiProblem("没有收到回答，请重试。")
-            return readDeepSeekRound(responseBody.source(), allowToolCalls, aiName, update)
+            return readDeepSeekRound(responseBody.source(), allowToolCalls, allowEmptyAnswer, aiName, onReasoning, update)
         }
     }
 
@@ -346,19 +537,23 @@ internal class DeepSeekClient(
     fun completeQuick(
         key: String,
         prompt: String,
-        maxTokens: Int = 320,
+        maxTokens: Int = 420,
+        jsonObject: Boolean = false,
     ): String {
         val body = JSONObject()
             .put("model", "deepseek-flash")
             .put("thinking", JSONObject().put("type", "disabled"))
             .put("safety_check", JSONObject().put("level", "high"))
             .put("stream", false)
-            .put("temperature", 0.2)
+            .put("temperature", 0.25)
             .put("max_tokens", maxTokens)
             .put(
                 "messages",
                 JSONArray().put(JSONObject().put("role", "user").put("content", prompt)),
             )
+            .apply {
+                if (jsonObject) put("response_format", JSONObject().put("type", "json_object"))
+            }
         val req = Request.Builder()
             .url("https://api.deepseek.com/chat/completions")
             .header("Authorization", "Bearer $key")

@@ -6,6 +6,8 @@
 package com.moying.app
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -339,6 +341,10 @@ private fun extractJsonStringField(obj: String, key: String): String {
                             'r' -> {}
                             't' -> sb.append(' ')
                             '"', '\\', '/' -> sb.append(c)
+                            'u' -> if (pos + 4 < obj.length) {
+                                obj.substring(pos + 1, pos + 5).toIntOrNull(16)?.let { sb.append(it.toChar()) }
+                                pos += 4
+                            }
                             else -> sb.append(c)
                         }
                         esc = false
@@ -379,9 +385,44 @@ private val memoryTriggerHints = listOf(
 
 internal fun shouldExtractMemoriesForTurn(question: String, totalTurnsInSession: Int): Boolean {
     val q = question.trim()
-    if (q.length < 4) return false
+    if (q.length < 2) return false
     if (memoryTriggerHints.any { it in q }) return true
-    return totalTurnsInSession > 0 && totalTurnsInSession % 2 == 0
+    return totalTurnsInSession >= 1
+}
+
+internal fun buildMemoryExtractionPrompt(
+    existing: List<AiMemoryItem>,
+    recentTurns: List<AiTurn>,
+    movieTitle: String,
+    movieMeta: String = "",
+): String = buildString {
+    appendLine("你是墨映观影搭子「墨墨」的长期记忆整理器。请像一个细心的老朋友一样，从下面最近的观影对话里，提炼 1～2 条值得本机长期记住的观众特点、口味倾向、观影经历或聊天习惯。")
+    appendLine("哪些值得记：")
+    appendLine("- 口味与题材倾向（如：爱看丧尸/惊悚/港片喜剧/悬疑，或讨厌拖沓/烂尾/强行煽情）")
+    appendLine("- 聊片习惯与剧透偏好（如：喜欢听完整细致的剧情梳理、爱追问伏笔与顺序、不介意剧透/严防剧透）")
+    appendLine("- 一起看过的影片印象（如：一起看过《片名》，对某角色/某场戏印象深或觉得有槽点）")
+    appendLine("- 称呼、个人梗、作息与情绪习惯（如：希望叫自己什么、爱熬夜追剧等）")
+    appendLine("哪怕观众没有直白说出“我喜欢XX”，也可以根据他正在看的影片类型和追问方式温和准确地提炼（不要编造对话里没有的私事）。只有在已有记忆已完整覆盖、完全没有新增量时才返回 {\"ops\":[]}。")
+    appendLine("严格只输出合法 JSON 对象，格式如下：")
+    appendLine("""{"ops":[{"op":"add","category":"TASTE|MOVIE|BOND|NOTE","content":"15~55字自然简洁的中文记忆","movie":"相关片名或空"},{"op":"update","id":"已有id","category":"...","content":"合并更新后的记忆","movie":""},{"op":"delete","id":"已有id"}]}""")
+    if (existing.isNotEmpty()) {
+        appendLine("\n已有记忆（若新内容与旧记忆同类或有补充，优先用 update 合并，避免重复 add）：")
+        existing.take(24).forEach {
+            append("- id=").append(it.id).append(" [").append(it.category.code).append("] ")
+            if (it.movieTitle.isNotBlank()) append("《").append(it.movieTitle).append("》 ")
+            appendLine(it.content)
+        }
+    }
+    appendLine("\n最近对话片段：")
+    if (movieTitle.isNotBlank()) {
+        append("当前正在看：《").append(movieTitle).append("》")
+        if (movieMeta.isNotBlank()) append("（").append(movieMeta.take(90)).append("）")
+        appendLine()
+    }
+    recentTurns.takeLast(4).forEach { t ->
+        append("观众：").appendLine(t.question.take(300))
+        append("墨墨：").appendLine(t.answer.take(360))
+    }
 }
 
 internal fun buildMemoryExtractionPrompt(
@@ -389,24 +430,39 @@ internal fun buildMemoryExtractionPrompt(
     question: String,
     answer: String,
     movieTitle: String,
-): String = buildString {
-    appendLine("你是墨映观影搭子「墨墨」的长期记忆整理器。请从下面这轮对话中，判断是否有值得长期记住的观众信息。")
-    appendLine("只提取长期有效、后续聊天能派上用场的要点（如：观影口味/雷点、对某部影片的强烈评价或共同槽点、观众希望被怎么称呼、生活习惯与情绪偏好、明确表达的剧透偏好）。")
-    appendLine("如果只是普通闲聊或一次性问题，请返回 {\"ops\":[]}，不要硬凑。")
-    appendLine("严格输出合法 JSON，不要附带任何解释。格式：")
-    appendLine("""{"ops":[{"op":"add","category":"TASTE|MOVIE|BOND|NOTE","content":"20~50字精炼中文事实","movie":"相关片名或空"},{"op":"update","id":"已有id","category":"...","content":"更新后的事实","movie":""},{"op":"delete","id":"已有id"}]}""")
-    if (existing.isNotEmpty()) {
-        appendLine("\n已有记忆（若新信息与旧记忆重复或冲突，请用 update/delete 更新，不要重复 add）：")
-        existing.take(20).forEach {
-            append("- id=").append(it.id).append(" [").append(it.category.code).append("] ")
-            if (it.movieTitle.isNotBlank()) append("《").append(it.movieTitle).append("》 ")
-            appendLine(it.content)
-        }
+): String = buildMemoryExtractionPrompt(
+    existing = existing,
+    recentTurns = listOf(AiTurn(question, answer)),
+    movieTitle = movieTitle,
+)
+
+/** Local zero-network fallback memory when the viewer has chatted multiple turns about a movie. */
+internal fun buildFallbackMovieMemoryOp(
+    existing: List<AiMemoryItem>,
+    movieTitle: String,
+    movieMeta: String,
+    recentTurns: List<AiTurn>,
+): AiMemoryOp? {
+    val cleanTitle = sanitizeMemoryMovieTitle(movieTitle)
+    if (cleanTitle.isBlank() || cleanTitle == "本机视频" || recentTurns.size < 2) return null
+    if (existing.any { it.category == AiMemoryCategory.MOVIE && it.movieTitle.equals(cleanTitle, ignoreCase = true) }) {
+        return null
     }
-    appendLine("\n最新对话：")
-    if (movieTitle.isNotBlank()) appendLine("正在看：《$movieTitle》")
-    appendLine("观众：${question.take(400)}")
-    appendLine("墨墨：${answer.take(500)}")
+    val wantsDetail = recentTurns.any { q ->
+        listOf("详细", "仔细", "展开", "剧情", "结局", "剧透").any { it in q.question }
+    }
+    val genreHint = movieMeta.split("·").map { it.trim() }.firstOrNull { it.length in 2..14 && !it.all(Char::isDigit) }.orEmpty()
+    val detailText = buildString {
+        append("一起看过并聊过《").append(cleanTitle).append("》")
+        if (genreHint.isNotBlank()) append("（").append(genreHint).append("）")
+        append(if (wantsDetail) "，喜欢深挖细致完整的剧情脉络与细节" else "，边看边聊过片中情节")
+    }
+    return AiMemoryOp(
+        op = "add",
+        category = AiMemoryCategory.MOVIE,
+        content = detailText,
+        movieTitle = cleanTitle,
+    )
 }
 
 internal fun buildRollingSummaryPrompt(
@@ -427,6 +483,15 @@ internal fun buildRollingSummaryPrompt(
 
 internal object AiMemoryStore {
     private var revision by mutableIntStateOf(0)
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    private fun notifyChanged() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            revision++
+        } else {
+            mainHandler.post { revision++ }
+        }
+    }
 
     fun readSnapshot(context: Context): AiMemorySnapshot {
         val prefs = context.applicationContext.getSharedPreferences(AI_MEMORY_PREFS, Context.MODE_PRIVATE)
@@ -444,7 +509,7 @@ internal object AiMemoryStore {
     fun setAutoEnabled(context: Context, enabled: Boolean) {
         val prefs = context.applicationContext.getSharedPreferences(AI_MEMORY_PREFS, Context.MODE_PRIVATE)
         prefs.edit().putBoolean("auto_enabled", enabled).apply()
-        revision++
+        notifyChanged()
     }
 
     fun addManual(
@@ -474,7 +539,7 @@ internal object AiMemoryStore {
             val merged = mergeAiMemoryOps(current, ops, nowMillis)
             prefs.edit().putString("items_json", encodeItems(merged)).apply()
         }
-        revision++
+        notifyChanged()
     }
 
     fun recordChatTurn(context: Context, movieTitle: String?, nowMillis: Long = System.currentTimeMillis()) {
@@ -495,7 +560,7 @@ internal object AiMemoryStore {
                 .putString("bond_titles", encodeStringList(titles.take(30)))
                 .apply()
         }
-        revision++
+        notifyChanged()
     }
 
     fun clearAllMemories(context: Context) {
@@ -511,7 +576,7 @@ internal object AiMemoryStore {
         }
         val sessionPrefs = context.applicationContext.getSharedPreferences(AI_SESSIONS_PREFS, Context.MODE_PRIVATE)
         sessionPrefs.edit().clear().apply()
-        revision++
+        notifyChanged()
     }
 
     // ---- Cross-session thread persistence (turns + rolling summary) ----
@@ -541,7 +606,24 @@ internal object AiMemoryStore {
                             duration = it.optLong("d", 0L),
                         )
                     }
-                    add(AiTurn(question = q, answer = a, scene = scene, withFrame = t.optBoolean("f", false)))
+                    val stepsArr = t.optJSONArray("st")
+                    val steps = buildList {
+                        if (stepsArr != null) {
+                            for (si in 0 until stepsArr.length()) {
+                                stepsArr.optString(si, "").takeIf { it.isNotBlank() }?.let(::add)
+                            }
+                        }
+                    }
+                    add(
+                        AiTurn(
+                            question = q,
+                            answer = a,
+                            scene = scene,
+                            withFrame = t.optBoolean("f", false),
+                            reasoning = t.optString("r", "").take(1800),
+                            steps = steps.take(8),
+                        ),
+                    )
                 }
             }
             AiSessionState(turns = turns.takeLast(16), summary = summary, updatedAt = updatedAt)
@@ -563,6 +645,12 @@ internal object AiMemoryStore {
                     .put("q", turn.question.take(600))
                     .put("a", turn.answer.take(2400))
                     .put("f", turn.withFrame)
+                if (turn.reasoning.isNotBlank()) obj.put("r", turn.reasoning.take(1800))
+                if (turn.steps.isNotEmpty()) {
+                    val sArr = JSONArray()
+                    turn.steps.take(8).forEach { sArr.put(it.take(120)) }
+                    obj.put("st", sArr)
+                }
                 turn.scene?.let { sc ->
                     val sObj = JSONObject()
                         .put("t", sc.title.take(60))

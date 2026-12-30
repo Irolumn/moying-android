@@ -257,18 +257,35 @@ internal object AiWebSearch {
         if (!isSafePublicHttpUrl(url)) {
             return@withContext "无法读取该地址（仅支持公开的 http/https 网页链接）。"
         }
-        val html = withTimeoutOrNull(8_000L) {
+        val html = withTimeoutOrNull(7_000L) {
             httpGet(url, ua = DESKTOP_UA, navHeaders = true)
         }.orEmpty()
-        if (html.isBlank()) {
-            return@withContext "该网页暂时无法打开或返回为空，请换一个搜索结果链接或换关键词继续搜索。"
+        val directBody = if (html.isNotBlank()) extractArticleBodyText(html, maxChars = maxChars) else ""
+        val body = if (directBody.length >= 80) {
+            directBody
+        } else {
+            // Fallback to open-source Jina Reader (jina-ai/reader, used by RikkaHub & Cherry Studio) for JS-rendered pages
+            val jinaRaw = withTimeoutOrNull(7_000L) {
+                httpGet("https://r.jina.ai/$url", ua = BGM_UA)
+            }.orEmpty()
+            cleanJinaReaderText(jinaRaw, maxChars = maxChars).ifBlank { directBody }
         }
-        val body = extractArticleBodyText(html, maxChars = maxChars)
         if (body.length < 40) {
-            return@withContext "该网页正文需要脚本渲染或受访问限制，未能提取出有效文章段落，请换一个网页链接或继续用 web_search 查证。"
+            return@withContext "该网页正文受访问限制或需要脚本渲染，未能提取出有效文章段落，请换一个网页链接或继续用 web_search 查证。"
         }
         val host = extractHostLabel(url)
         "网页正文摘录（来源：$host，仅供参考，聊剧情时注意遵守剧透尺度，且不要在回复里贴网址）：\n$body"
+    }
+
+    internal fun cleanJinaReaderText(raw: String, maxChars: Int = 2200): String {
+        if (raw.isBlank()) return ""
+        val afterMarker = raw.substringAfter("Markdown Content:", raw)
+        return afterMarker
+            .replace(Regex("""!\[[^\]]*]\([^)]+\)"""), "")
+            .replace(Regex("""\[([^\]]+)]\([^)]+\)"""), "$1")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .trim()
+            .take(maxChars)
     }
 
     internal fun isSafePublicHttpUrl(rawUrl: String): Boolean {
