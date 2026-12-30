@@ -1,9 +1,9 @@
 {
-  "versionName": "3.1.12",
-  "versionCode": 205,
-  "apkSize": 19408033,
-  "apkSha256": "22705c346e4b7e960c8e4942f32bb861ba83f040bd20b8c2f42d7ef37967dd96",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.1.12/moying-3.1.12.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.1.12",
-  "notes": "## 墨映 v3.1.12 · 这一年，和墨墨一起回看\n\n- 在「片库 → 历史」打开年度观影报告，也可以在搜索或播放页问墨墨“帮我生成去年的观影报告”。\n- 切换年份、点选月份，查看实测播放时长、观影天数、连续纪录、常看类型和作品榜。片库与搜索页支持直接重温。\n- 点「写年度来信」或「按口味荐片」，让墨墨读懂这份片单。可以把年报与来信一起分享成长图。\n\n基础年报在本机生成，无需密钥。来信和荐片需要 DeepSeek，按需发送统计摘要、至多 3 个片名和人设，不附原始历史或画面。年报不含本机视频。\n\n从本版起，播放统计按自然年保留当年和前两年。旧版未保留的时长无法补算，历史仅补充作品和最近观看日期。\n\n### 构建信息\n- versionCode 205\n- 提交 `dbd8f7528c649b58c8d8a59f8c40ba8099218b24`\n- APK 大小 19408033 字节\n- SHA-256 `22705c346e4b7e960c8e4942f32bb861ba83f040bd20b8c2f42d7ef37967dd96`"
+    "versionName":  "3.2.0",
+    "versionCode":  206,
+    "apkSize":  19484797,
+    "apkSha256":  "d5088d5ac2be988ee96a9c09ec8157dd1da7af23ba48196abcee400af4eae324",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.2.0/moying-3.2.0.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.2.0",
+    "notes":  "## 墨映 v3.2.0 更新说明 · 墨墨全面进化为「真正生活在墨映里的观影搭子」\n\n### 一、墨墨直接操作墨映（Function Calling 工具引擎 + 安全确认门控）\n不需要再去翻菜单，在「问墨墨」或播放页「墨墨聊片」里直接跟墨墨说就行：\n- **全源找片与直播开播**：支持 `search_library`、`play_movie`、`resume_watching`（如「帮我找一下《大王别慌张》」「找一部像《大王别慌张》一样的搞笑短剧直接放吧」「接着昨天的看」「找刚才那个演员的其他电影」），对话中直接渲染可点击播放/收藏的影片卡片。\n- **收藏与个人片单管理**：支持 `toggle_favorite`、`manage_collection`（如「这部挺好看的，收藏一下」「把这几部放进下饭剧片单」），直连 `LibraryCollectionsStore`。\n- **播放器控制与观影定时**：播放页支持 `control_player`（跳过片头、跳转进度、快进快退、暂停/播放、选集/下一集、卡顿换源保留进度、打开离线缓存选集）与 `set_sleep_timer`（如「今晚看两个小时就提醒我」）。\n- **智能观影书签**：支持 `save_moment_bookmark`（说一句「这一段太好笑了，帮我记下来」，自动抓帧+记录时间/字幕/描述）与 `find_moment_bookmarks`（说一句「上次那个熊猫被误认为大王的搞笑片段在哪？」，模糊语义命中书签并直接跳转播放）。\n- **安全确认门控**：普通搜片、播放、续播、收藏、跳片头、换源直接执行；涉及**删除片单、移出条目、批量加入（\u003e3部）、打开离线缓存下载**时自动弹出内嵌确认卡片，由你点选「确认」后执行。\n\n### 二、年度来信完整解封与人格/记忆深度继承\n- **完整人格与真实记忆驱动**：年度来信与推荐全面继承完整的墨墨默认人格（或你的自定义人设），真实注入本机长期记忆（`AiMemoryStore`）、熟悉度阶段、本年聊过的真实对话摘录与观影日记片段，不再仅塞入 3 部片名。\n- **取消一切人为短文束缚**：采用全新的书信提示词，取消 120～180 字与 600 Tokens 限制（提升至 `3200 Tokens`、温度 `0.78`），自动保存已生成的年度来信；**分享年度长图取消 14 行截断**，画布随来信篇幅自动向下延伸。\n\n### 三、主动陪看模式 · AI 观影日记 · 首页「墨墨今天想给你看」\n- **主动陪看模式**：支持 4 档陪伴强度切换（**安静陪伴 · 偶尔搭话 · 一起吐槽 · 深度拉片**）。自动识别熟面孔演员（提醒你以前在哪部片见过他）、搞笑吐槽点、伏笔细节与单集/完结收尾，并在**情绪高潮与密集对白期自动保持安静**；轻触浮窗气泡可一键进「墨墨聊片」续聊或写成观影日记。\n- **AI 观影日记**：结合真实聊天记录、精彩书签与长期记忆，随时一键或开口让墨墨为看过的作品写下个人观影手账，可在片库/历史页「墨墨的观影日记」中随时重温。\n- **首页「墨墨今天想给你看」与弃剧温柔询问**：首页每日根据真实观看记录、收藏、长期记忆与当前时段精选 3 部片库可播好片并附上墨墨专属理由；中途低进度退出在线影片时偶尔轻声询问「是剧情没对上胃口，还是这个播放源太卡了？」，区分口味偏好与片源卡顿分别记录。\n\n---\n\n### 界面实拍预览（浅色 · 墨映周刊）\n\n| 首页推荐 | 墨墨深度思考链路 | 墨墨本机长期记忆 |\n| :---: | :---: | :---: |\n| ![首页](https://raw.githubusercontent.com/Irolumn/moying-android/main/docs/screenshots/v3.1.8/home-light.jpg) | ![思考链路](https://raw.githubusercontent.com/Irolumn/moying-android/main/docs/screenshots/v3.1.8/momo-thinking-light.jpg) | ![记忆库](https://raw.githubusercontent.com/Irolumn/moying-android/main/docs/screenshots/v3.1.8/momo-memory-light.jpg) |"
 }
