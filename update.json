@@ -1,9 +1,9 @@
 {
-  "versionName": "3.1.11",
-  "versionCode": 204,
-  "apkSize": 19385073,
-  "apkSha256": "8b812082e29fd9b244966a080abd6595341bfa4c2de23fc0a160ba2ca9192b1f",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.1.11/moying-3.1.11.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.1.11",
-  "notes": "## 墨映 v3.1.11\n\n### 墨墨陪看\n- 思考时固定正文区域，检索进度保持单行。出现回答时平滑收起，展开可查看完整步骤。\n- 统一聊天页的跟随滚动，向上翻读时暂停跟随。停止后重新提问，上一轮的更新不会混进新回答。\n\n### 记忆与续聊\n- 修复长对话超过 16 轮后摘要停止更新的问题。摘要完成前保留尚未归档的上下文，迟到的结果不会覆盖新消息。\n- 不同影片的相似记录分开保存，减少与当前话题无关的回忆。跨集和回看时按进度筛选记忆，明确问结局时仍可展开聊。\n- 暂停自动记忆后使用临时会话，不再自动保存、统计、生成摘要或召回历史记忆。重新开启可恢复原有记录。清空会让先前的后台写入失效。\n\n### 构建信息\n- versionCode 204\n- 提交 `465f2f517d8689d827e00457895da564c3ffe659`\n- APK 大小 19385073 字节\n- SHA-256 `8b812082e29fd9b244966a080abd6595341bfa4c2de23fc0a160ba2ca9192b1f`"
+  "versionName": "3.1.12",
+  "versionCode": 205,
+  "apkSize": 19408033,
+  "apkSha256": "22705c346e4b7e960c8e4942f32bb861ba83f040bd20b8c2f42d7ef37967dd96",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.1.12/moying-3.1.12.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.1.12",
+  "notes": "## 墨映 v3.1.12 · 这一年，和墨墨一起回看\n\n- 在「片库 → 历史」打开年度观影报告，也可以在搜索或播放页问墨墨“帮我生成去年的观影报告”。\n- 切换年份、点选月份，查看实测播放时长、观影天数、连续纪录、常看类型和作品榜。片库与搜索页支持直接重温。\n- 点「写年度来信」或「按口味荐片」，让墨墨读懂这份片单。可以把年报与来信一起分享成长图。\n\n基础年报在本机生成，无需密钥。来信和荐片需要 DeepSeek，按需发送统计摘要、至多 3 个片名和人设，不附原始历史或画面。年报不含本机视频。\n\n从本版起，播放统计按自然年保留当年和前两年。旧版未保留的时长无法补算，历史仅补充作品和最近观看日期。\n\n### 构建信息\n- versionCode 205\n- 提交 `dbd8f7528c649b58c8d8a59f8c40ba8099218b24`\n- APK 大小 19408033 字节\n- SHA-256 `22705c346e4b7e960c8e4942f32bb861ba83f040bd20b8c2f42d7ef37967dd96`"
 }
