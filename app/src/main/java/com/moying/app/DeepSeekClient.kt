@@ -200,6 +200,7 @@ private fun readDeepSeekRound(
     val toolCallsByIndex = linkedMapOf<Int, PendingToolCall>()
     var lastEmitted = ""
     var lastReasoningEmitted = ""
+    var lastReasoningEmitAt = 0L
     fun buildFinalResult(): StreamRoundResult {
         val rawText = answer.toString()
         val rawReasoning = reasoning.toString()
@@ -246,10 +247,14 @@ private fun readDeepSeekRound(
                 val rChunk = delta.optString("reasoning_content")
                 if (rChunk.isNotEmpty() && reasoning.length < 16384) {
                     reasoning.append(rChunk)
-                    val visReason = stripLeakedDsml(reasoning.toString(), hidePartialTail = true)
-                    if (visReason.isNotBlank() && visReason != lastReasoningEmitted) {
-                        lastReasoningEmitted = visReason
-                        onReasoning(visReason)
+                    val nowMs = System.currentTimeMillis()
+                    if (lastReasoningEmitAt == 0L || nowMs - lastReasoningEmitAt >= 65L) {
+                        val visReason = stripLeakedDsml(reasoning.toString(), hidePartialTail = true)
+                        if (visReason.isNotBlank() && visReason != lastReasoningEmitted) {
+                            lastReasoningEmitted = visReason
+                            lastReasoningEmitAt = nowMs
+                            onReasoning(visReason)
+                        }
                     }
                 }
             }

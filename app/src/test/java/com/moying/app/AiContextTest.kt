@@ -405,12 +405,12 @@ class AiContextTest {
         )
         assertTrue(fullBody.contains("金婚女") && fullBody.contains("隧道房车") && !fullBody.contains("<p>"))
 
-        // 7. Markdown symbol cleaner strips raw ** and ### without breaking titles
-        val cleaned = formatAiDisplayText("### **一、故事骨架**\n---\n《生化危机：爆发夜》讲的是**布莱恩**雪夜送快递。")
+        // 7. Markdown symbol cleaner strips raw ** (including mid-stream unclosed **) and ### without breaking titles
+        val cleaned = formatAiDisplayText("### **一、故事骨架**\n---\n《生化危机：爆发夜》讲的是**布莱恩**雪夜送**快递")
         assertFalse(cleaned.contains("**"))
         assertFalse(cleaned.contains("###"))
         assertFalse(cleaned.contains("---"))
-        assertTrue(cleaned.contains("一、故事骨架") && cleaned.contains("《生化危机：爆发夜》") && cleaned.contains("布莱恩"))
+        assertTrue(cleaned.contains("一、故事骨架") && cleaned.contains("《生化危机：爆发夜》") && cleaned.contains("布莱恩") && cleaned.contains("送快递"))
 
         // 8. Baidu Web Search parser strips <!--s-data--> comments & extracts real URLs
         val baiduHtml = """

@@ -127,16 +127,18 @@ internal class AiConversation(
         )
         error = null
         searchingQuery = null
-        var reply = turn.copy(steps = initialSteps.toList())
-        pending = reply
+        pending = turn.copy(steps = initialSteps.toList())
         draft = ""
         job = scope.launch {
+            fun updatePending(transform: (AiTurn) -> AiTurn) {
+                val current = pending ?: return
+                pending = transform(current)
+            }
             try {
                 val frame = if (turn.withFrame) capture() else null
                 if (frame != null) {
                     initialSteps += "已截取当前播放画面帧"
-                    reply = reply.copy(steps = initialSteps.toList())
-                    pending = reply
+                    updatePending { it.copy(steps = initialSteps.toList()) }
                 }
                 val key = withContext(Dispatchers.IO) {
                     try { store.read() } catch (_: Exception) {
@@ -163,12 +165,13 @@ internal class AiConversation(
                     searchingQuery = null
                     if (fetched != null && fetched.summaryText.isNotBlank()) {
                         initialSteps += "跨站预研《$shortTitle》${epSuffix}剧情与角色资料（${fetched.summaryText.length} 字）"
-                        reply = reply.copy(steps = initialSteps.toList())
-                        pending = reply
+                        updatePending { it.copy(steps = initialSteps.toList()) }
                     }
                     fetched?.summaryText.orEmpty()
                 } else ""
                 val memoryContext = baseMemoryContext.copy(filmDossier = filmDossierText)
+                val latestReasoning = java.util.concurrent.atomic.AtomicReference<String?>(null)
+                var reasoningFlushJob: Job? = null
                 client().reply(
                     key = key,
                     question = turn.question,
@@ -181,26 +184,42 @@ internal class AiConversation(
                     memory = memoryContext,
                     thinking = enableThinking,
                     onReasoning = { r ->
-                        scope.launch {
-                            reply = reply.copy(reasoning = r)
-                            pending = reply
+                        latestReasoning.set(r)
+                        if (reasoningFlushJob?.isActive != true) {
+                            reasoningFlushJob = scope.launch {
+                                val latest = latestReasoning.getAndSet(null) ?: return@launch
+                                updatePending { cur ->
+                                    if (latest.length >= cur.reasoning.length) cur.copy(reasoning = latest) else cur
+                                }
+                            }
                         }
                     },
                     onStep = { step ->
                         scope.launch {
                             if (step.isNotBlank() && step != initialSteps.lastOrNull()) {
                                 initialSteps += step
-                                reply = reply.copy(steps = initialSteps.toList())
-                                pending = reply
+                                updatePending { it.copy(steps = initialSteps.toList()) }
                             }
                         }
                     },
                     onSearching = { q -> scope.launch { searchingQuery = q } },
                 ).collect {
                     searchingQuery = null
-                    reply = reply.copy(answer = it)
-                    pending = reply
+                    val trailingReason = latestReasoning.getAndSet(null)
+                    updatePending { cur ->
+                        val mergedReason = if (trailingReason != null && trailingReason.length >= cur.reasoning.length) {
+                            trailingReason
+                        } else cur.reasoning
+                        cur.copy(answer = it, reasoning = mergedReason)
+                    }
                 }
+                val finalReason = latestReasoning.getAndSet(null)
+                if (finalReason != null) {
+                    updatePending { cur ->
+                        if (finalReason.length >= cur.reasoning.length) cur.copy(reasoning = finalReason) else cur
+                    }
+                }
+                val reply = pending ?: turn
                 // A rewind starts a new branch. Do not feed future dialogue back into following turns.
                 val updatedTurns = (turns.filter { scene == null || (it.scene?.position ?: 0) <= scene.position } + reply).takeLast(16)
                 turns = updatedTurns

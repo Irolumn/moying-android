@@ -23,15 +23,14 @@ import androidx.compose.ui.unit.dp
 
 internal const val AiSpark = "M10 3 Q11.5 11 19 12 Q11.5 13 10 21 Q8.5 13 1 12 Q8.5 11 10 3 Z M19 2 V8 M16 5 H22"
 
-private val markdownBoldPattern = Regex("""\*\*(.+?)\*\*""")
 private val markdownHeadingPattern = Regex("""(?m)^\s{0,3}#{1,6}\s+""")
 private val markdownRulePattern = Regex("""(?m)^\s*[-_*]{3,}\s*$""")
 
-/** Clean stray Markdown symbols (**bold**, ### heading, ---) and any leaked DSML tags. */
+/** Clean stray Markdown symbols (**bold**, ### heading, ---) and any leaked DSML tags without mid-stream reflow flicker. */
 internal fun formatAiDisplayText(raw: String): String {
     if (raw.isBlank()) return raw
     return stripLeakedDsml(raw, hidePartialTail = false)
-        .let { markdownBoldPattern.replace(it, "$1") }
+        .replace("**", "")
         .let { markdownHeadingPattern.replace(it, "") }
         .let { markdownRulePattern.replace(it, "") }
         .replace(Regex("""\n{3,}"""), "\n\n")
@@ -105,9 +104,18 @@ private fun AiThinkingCard(
             )
         }
         if (expanded) {
+            val thinkingScroll = rememberScrollState()
+            val activelyThinking = streaming && !hasAnswer
+            LaunchedEffect(activelyThinking, cleanReasoning.length, steps.size) {
+                if (activelyThinking && !thinkingScroll.isScrollInProgress) {
+                    thinkingScroll.scrollTo(thinkingScroll.maxValue)
+                }
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .heightIn(max = if (activelyThinking) 220.dp else 360.dp)
+                    .verticalScroll(thinkingScroll)
                     .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
