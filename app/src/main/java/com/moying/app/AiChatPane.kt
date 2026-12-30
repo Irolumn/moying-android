@@ -56,8 +56,9 @@ private fun AiExchange(
         }
         AppText(aiName, style = Theme.Type.Caption, color = Theme.Colors.Accent)
         val thinkingFallback = when {
-            !searchingQuery.isNullOrBlank() -> "正在联网翻资料：「${searchingQuery.take(26)}」…"
-            turn.withFrame -> "正盯着这一帧琢磨…"
+            !searchingQuery.isNullOrBlank() && searchingQuery.startsWith("翻看") -> "正在${searchingQuery.take(30)}…"
+            !searchingQuery.isNullOrBlank() -> "正在联网查资料：「${searchingQuery.take(26)}」…"
+            turn.withFrame -> "正结合剧情盯着这一帧琢磨…"
             turn.scene != null -> "正在翻看影片线索…"
             else -> "正在帮你翻片单…"
         }

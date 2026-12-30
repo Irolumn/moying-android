@@ -112,35 +112,48 @@ internal fun aiInstruction(
     }
     val searchRule = if (webSearch) {
         "\n\n【当前可用工具：联网搜索（web_search）】\n" +
-            "当前已开启联网搜索功能。遇到新片上映、实时豆瓣口碑评分、演员与角色资料、配乐插曲、导演幕后花絮或拿不准的细节时，请主动调用 web_search 查证后再用「$name」自己的口吻自然融入回复，不要生硬贴出搜索原文或网址。"
+            "当前已开启多源联网搜索（已打通豆瓣详情/角色表/热评、百科、剧集分集库与剧情解析专栏）。" +
+            "当观众聊到具体桥段、某集分集剧情、角色真实身份、经典台词/名场面、新片口碑评分或幕后彩蛋，而下方已知资料里信息不够细时，请主动调用 web_search 查清再聊（搜索词优先用「片名 角色/分集/关键情节」）；用「$name」自己的口吻自然融进聊天，不要生硬贴搜索原文或网址。"
     } else {
         "\n\n【当前联网状态】\n当前未开启联网搜索工具，不要假装自己刚刚搜索了网络。"
     }
     val modeRule = if (chat) {
         "\n\n【当前场景：陪伴观影模式】\n" +
-            "用户正在墨映播放页边看边聊。请充分利用提供的影片名称、影片资料、故事背景、当前剧集与进度、最近一分钟台词流、可选画面及近期对话上下文陪伴交流，遵循陪伴观影与灵活剧透尺度原则。"
+            "用户正在墨映播放页边看边聊。请充分利用提供的影片名称、联网查到的详细剧情与角色表、故事背景、当前剧集与进度、最近一分钟台词流、可选画面及近期对话上下文陪伴交流，遵循陪伴观影与灵活剧透尺度原则。\n" +
+            "【识图与情节对齐要求】当观众附上当前视频画面时，绝不能只机械复述画面表面（例如只说“画面里有两个穿校服的人在说话”）；你必须把画面里的人物表情/动作/场景，和已知的「完整剧情、演员与角色对照表、当前集剧情、最近一分钟台词与进度位置」对应起来，直接认出具体是谁、演到哪段情节或名场面，再顺着真实剧情跟观众唠；若画面细节对应不到具体桥段且已开联网，主动调用 web_search 补查相关情节后再答。"
     } else {
         "\n\n【当前场景：问${name}找片与影视聊天模式】\n" +
             "用户在搜索面板与你聊天或找片。推荐作品时片名统一用《准确中文片名》包裹以便用户一键搜片；日常闲聊或深度分析则自然展开。"
     }
     val memoryBlock = if (memory.isEmpty) "" else buildString {
-        append("\n\n【你的记忆与当下共情线索（自然运用，不要机械复述）】")
-        if (memory.bondStage.isNotBlank()) {
-            append('\n').append(memory.bondStage)
+        if (memory.filmDossier.isNotBlank()) {
+            append("\n\n【已联网查到的当前影片/分集详细剧情、角色表与热议看点（供你精准认出画面人物与具体情节；默认仍遵循剧透尺度，未到进度不主动剧透后续反转，观众主动问才答）】\n")
+            append(memory.filmDossier.trim().take(2400))
         }
-        if (memory.relevantMemories.isNotEmpty()) {
-            append("\n关于这位观众的长期记忆：")
-            memory.relevantMemories.forEach { append("\n- ").append(it) }
-        }
-        if (memory.sessionSummary.isNotBlank()) {
-            append("\n本话题较早聊过的要点摘要：").append(memory.sessionSummary.trim().take(AI_SESSION_SUMMARY_MAX))
-        }
-        if (memory.watchSignals.isNotEmpty()) {
-            append("\n观众观影行为线索（已看完/已收藏偏向真爱，仅看开头暂放不等于喜欢）：")
-            memory.watchSignals.take(8).forEach { append("\n- ").append(it) }
-        }
-        if (memory.emotionAnchor.isNotBlank()) {
-            append('\n').append(memory.emotionAnchor)
+        val hasPersonalOrEmotion = memory.bondStage.isNotBlank() ||
+            memory.relevantMemories.isNotEmpty() ||
+            memory.sessionSummary.isNotBlank() ||
+            memory.watchSignals.isNotEmpty() ||
+            memory.emotionAnchor.isNotBlank()
+        if (hasPersonalOrEmotion) {
+            append("\n\n【你的记忆与当下共情线索（自然运用，不要机械复述）】")
+            if (memory.bondStage.isNotBlank()) {
+                append('\n').append(memory.bondStage)
+            }
+            if (memory.relevantMemories.isNotEmpty()) {
+                append("\n关于这位观众的长期记忆：")
+                memory.relevantMemories.forEach { append("\n- ").append(it) }
+            }
+            if (memory.sessionSummary.isNotBlank()) {
+                append("\n本话题较早聊过的要点摘要：").append(memory.sessionSummary.trim().take(AI_SESSION_SUMMARY_MAX))
+            }
+            if (memory.watchSignals.isNotEmpty()) {
+                append("\n观众观影行为线索（已看完/已收藏偏向真爱，仅看开头暂放不等于喜欢）：")
+                memory.watchSignals.take(8).forEach { append("\n- ").append(it) }
+            }
+            if (memory.emotionAnchor.isNotBlank()) {
+                append('\n').append(memory.emotionAnchor)
+            }
         }
     }
     return corePersona + searchRule + modeRule + memoryBlock

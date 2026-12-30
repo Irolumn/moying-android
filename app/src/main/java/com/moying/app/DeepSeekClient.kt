@@ -39,7 +39,7 @@ internal fun webSearchToolSpec(): JSONArray = JSONArray().put(
             "function",
             JSONObject()
                 .put("name", "web_search")
-                .put("description", "联网搜索实时影视资讯、新片上映、豆瓣口碑评分、演员与角色资料、配乐插曲、导演风格或幕后花絮。")
+                .put("description", "多源联网搜索影视分集剧情、具体情节桥段、名场面与人物关系解析、演员与角色对照、豆瓣口碑热评、配乐插曲、幕后花絮或最新上映影片。")
                 .put(
                     "parameters",
                     JSONObject()
@@ -50,7 +50,7 @@ internal fun webSearchToolSpec(): JSONArray = JSONArray().put(
                                 "query",
                                 JSONObject()
                                     .put("type", "string")
-                                    .put("description", "简洁精准的中文或英文搜索关键词，例如：逃学战警 1995 角色 幕后花絮"),
+                                    .put("description", "简洁精准的影视搜索关键词，例如：狂飙 第5集 分集剧情，或 逃学战警 角色 五浪真言 名场面"),
                             ),
                         )
                         .put("required", JSONArray().put("query")),

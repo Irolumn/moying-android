@@ -106,7 +106,7 @@ internal class AiConversation(
             recentTurnCount = memory.size,
             watching = scene != null,
         )
-        val memoryContext = AiMemoryContext(
+        val baseMemoryContext = AiMemoryContext(
             relevantMemories = retrieved,
             sessionSummary = currentSummary,
             watchSignals = signals,
@@ -129,6 +129,27 @@ internal class AiConversation(
                         throw AiProblem("无法读取密钥，请重新设置 DeepSeek API Key。")
                     }
                 }
+                val filmDossierText = if (
+                    appContext != null &&
+                    enableSearch &&
+                    scene != null &&
+                    scene.title.isNotBlank() &&
+                    scene.title != "本机视频"
+                ) {
+                    val shortTitle = scene.title.take(12)
+                    val epSuffix = scene.episode?.let { "第${it}集" }.orEmpty()
+                    searchingQuery = "翻看《$shortTitle》${epSuffix}剧情与角色资料"
+                    val fetched = runCatching {
+                        AiWebSearch.fetchFilmDossier(
+                            rawTitle = scene.title,
+                            episode = scene.episode,
+                            metaHint = scene.meta,
+                        )
+                    }.getOrNull()
+                    searchingQuery = null
+                    fetched?.summaryText.orEmpty()
+                } else ""
+                val memoryContext = baseMemoryContext.copy(filmDossier = filmDossierText)
                 var reply = turn
                 client().reply(
                     key = key,

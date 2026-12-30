@@ -1803,6 +1803,11 @@ fun PlayerScreen(
                 val title = if (movie.id.isDeviceMovieId()) "本机视频" else displayMovie.title
                 val movieMeta = remember(displayMovie) { buildAiMovieMeta(displayMovie) }
                 val moviePremise = remember(displayMovie) { buildAiMoviePremise(displayMovie) }
+                LaunchedEffect(title, displayMovie.year, publishedEpisode, aiChat.webSearch) {
+                    if (aiChat.webSearch && !movie.id.isDeviceMovieId() && title.isNotBlank()) {
+                        AiWebSearch.fetchFilmDossier(title, displayMovie.year, publishedEpisode, movieMeta)
+                    }
+                }
                 val time = AiScene(title, publishedEpisode, position, knownDuration).label
                 AiChatPane(aiChat, sceneLabel = if (publishedEpisode == null) title.take(10) + " · " + time else time,
                     scene = {

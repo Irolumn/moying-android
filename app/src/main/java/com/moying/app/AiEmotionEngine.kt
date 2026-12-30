@@ -30,13 +30,15 @@ internal data class AiMemoryContext(
     val watchSignals: List<String> = emptyList(),
     val bondStage: String = "",
     val emotionAnchor: String = "",
+    val filmDossier: String = "",
 ) {
     val isEmpty: Boolean
         get() = relevantMemories.isEmpty() &&
             sessionSummary.isBlank() &&
             watchSignals.isEmpty() &&
             bondStage.isBlank() &&
-            emotionAnchor.isBlank()
+            emotionAnchor.isBlank() &&
+            filmDossier.isBlank()
 }
 
 private val sadMarkers = listOf(

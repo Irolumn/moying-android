@@ -307,4 +307,86 @@ class AiContextTest {
         assertTrue(desc.contains("最近一分钟台词流"))
         assertTrue(desc.contains("你真的打算一个人去？"))
     }
+
+    @Test fun multiSourceFilmSearchParsersAndRelevanceFiltersRejectBingGarbage() {
+        // 1. Relevance filter rejects Bing 1-char dictionary & diaper spam, accepts real matches
+        assertEquals("大王别慌张", AiWebSearch.extractCoreQuerySubject("大王别慌张 第14集 分集剧情"))
+        assertEquals("庆余年", AiWebSearch.extractCoreQuerySubject("《庆余年》 2019 第1集 剧情详解"))
+        assertFalse(AiWebSearch.isSnippetRelevant("大王纸尿裤官网", "日本大王制纸婴儿纸尿裤", "大王别慌张"))
+        assertFalse(AiWebSearch.isSnippetRelevant("庆（汉语文字）_百度百科", "字义名词化表示可庆贺", "庆余年"))
+        assertFalse(AiWebSearch.isSnippetRelevant("大王别慌张2 4K高清完整版网盘资源", "百度网盘提取码", "大王别慌张"))
+        assertTrue(AiWebSearch.isSnippetRelevant("狂飙第5集分集剧情_电视猫", "高启强失手电死徐雷惹麻烦", "狂飙"))
+
+        // 2. Douban Rexxar detail + actor->character credits + reviews + comments parsers
+        val detail = AiWebSearch.parseDoubanDetailJson(
+            """{"title":"周处除三害","rating":{"value":8.1},"intro":"通缉犯陈桂林决定仿效周处除三害。"}""",
+        )
+        assertEquals("周处除三害", detail.title)
+        assertEquals("8.1", detail.rating)
+        assertTrue(detail.intro.contains("陈桂林"))
+
+        val credits = AiWebSearch.parseDoubanCreditsJson(
+            """{"items":[{"name":"黄精甫","character":"导演 Director"},{"name":"阮经天","character":"演员 Actor (饰 陈桂林)"},{"name":"陈以文","character":"演员 Actor (饰 尊者 / 林禄和)"}]}""",
+        )
+        assertEquals(listOf("黄精甫（导演）", "阮经天 饰 陈桂林", "陈以文 饰 尊者 / 林禄和"), credits)
+
+        val reviews = AiWebSearch.parseDoubanReviewsJson(
+            """{"reviews":[{"title":"好汉的身价","abstract":"宗教外衣之下电影在讲好汉的身价与自我救赎的故事。"}]}""",
+        )
+        assertEquals(1, reviews.size)
+        assertEquals("好汉的身价", reviews[0].first)
+
+        val comments = AiWebSearch.parseDoubanInterestsJson(
+            """{"interests":[{"comment":"看点全在五浪真言了，浪花浪漫浪费太好笑了！"},{"comment":"短"}]}""",
+        )
+        assertEquals(1, comments.size)
+        assertTrue(comments[0].contains("五浪真言"))
+
+        // 3. Baike relevance guard rejects historical idiom unless film keywords/year match
+        val idiomCard = AiWebSearch.parseBaikeCardJson(
+            """{"title":"周处除三害","desc":"历史典故","abstract":"周处除三害是出自《晋书·周处传》和《世说新语》的历史典故，讲述周处杀虎斩蛟。"}""",
+        )!!
+        assertFalse(AiWebSearch.isBaikeFilmRelevant(idiomCard, "2023", "黄精甫"))
+
+        val filmCard = AiWebSearch.parseBaikeCardJson(
+            """{"title":"逃学战警","desc":"1995年朱延平执导的电影","abstract":"《逃学战警》是由朱延平执导，吴奇隆、金城武主演的动作喜剧电影，讲述蒜头卧底学校保护江美丽。"}""",
+        )!!
+        assertTrue(AiWebSearch.isBaikeFilmRelevant(filmCard, "1995", "朱延平"))
+
+        // 4. Bangumi episode + Bilibili spam-filtered parser + TVMao page text extraction
+        val bgmId = AiWebSearch.parseBangumiBestSubjectId(
+            """{"list":[{"id":400602,"type":2,"name":"葬送のフリーレン","name_cn":"葬送的芙莉莲"}]}""",
+            "葬送的芙莉莲",
+        )
+        assertEquals("400602", bgmId)
+        val ep = AiWebSearch.parseBangumiEpisodeJson(
+            """{"data":[{"sort":2,"name_cn":"不见得一定是靠魔法…","desc":"芙莉莲拜访海塔并收菲伦为徒，踏上新旅程。"}]}""",
+            2,
+        )!!
+        assertTrue(ep.name.contains("魔法") && ep.desc.contains("菲伦"))
+
+        val bili = AiWebSearch.parseBilibiliSearchJson(
+            """{"code":0,"data":{"result":[{"title":"2026《大王别慌张》4K网盘资源下载","desc":"百度网盘免费在线观看提取码1234"},{"title":"《大王别慌张》第14集结局深度解析","desc":"花脖子山大圣收尾与鼹师的忠诚伏笔全梳理。"}]}}""",
+            "大王别慌张",
+            3,
+        )
+        assertEquals(1, bili.size)
+        assertTrue(bili[0].title.contains("第14集"))
+
+        val epPage = AiWebSearch.extractEpisodePageText(
+            "<html><body><p>导航登录</p><p>第5集：高启强在鱼塘边失手电死徐雷，随后陷入白江波与徐江的连环追查危机。</p><p>版权所有 ICP备</p></body></html>",
+            "狂飙",
+            5,
+        )
+        assertTrue(epPage.contains("高启强") && epPage.contains("徐雷") && !epPage.contains("版权所有"))
+
+        // 5. Film dossier & vision-to-plot alignment enter system instruction
+        val sys = aiInstruction(
+            chat = true,
+            webSearch = true,
+            memory = AiMemoryContext(filmDossier = "主创与角色对照：吴奇隆 饰 蒜头、金城武 饰 绰头"),
+        )
+        assertTrue(sys.contains("识图与情节对齐要求"))
+        assertTrue(sys.contains("吴奇隆 饰 蒜头"))
+    }
 }
