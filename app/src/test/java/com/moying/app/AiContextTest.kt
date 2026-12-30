@@ -180,6 +180,59 @@ class AiContextTest {
         assertFalse(AI_SESSIONS_PREFS == AI_KEY_STORE)
     }
 
+    @Test fun rollingSummaryContinuesAfterWindowFillsAndLateSavesKeepNewerMessages() {
+        var session = AiSessionState()
+        val archived = mutableListOf<Long>()
+        for (n in 1L..50L) {
+            session = session.append(AiTurn("问$n", "答$n", number = n))
+            val batch = session.pendingArchive()
+            if (batch.isNotEmpty()) {
+                archived.addAll(batch.map { it.number })
+                session = session.withArchive(batch, "摘要$n")
+            }
+            assertEquals((1L..n).toList(), archived + aiMemory(session.turns, null, session.through).map { it.number })
+        }
+        assertEquals(16, session.turns.size)
+        assertEquals(45L, session.through)
+        val pending = session.append(AiTurn("51", "答", number = 51))
+        val batch = pending.pendingArchive()
+        val newer = pending.append(AiTurn("52", "答", number = 52))
+        assertEquals(52L, newer.withArchive(batch, "新摘要").turns.last().number)
+        assertEquals(batch, pending.withArchive(batch, "").pendingArchive())
+    }
+
+    @Test fun movieMemoriesAreScopedAndDoNotFillUnrelatedPrompts() {
+        val turns = listOf(AiTurn("问", "答"), AiTurn("再问", "答"))
+        val ops = listOf("狂飙", "繁花").map {
+            buildFallbackMovieMemoryOp(emptyList(), it, "", turns)!!
+        }
+        val items = mergeAiMemoryOps(emptyList(), ops)
+        assertEquals(setOf("狂飙", "繁花"), items.map { it.movieTitle }.toSet())
+        assertTrue(retrieveRelevantMemories(items, "他在干嘛", "大王别慌张").isEmpty())
+        assertEquals("繁花", retrieveRelevantMemories(items, "繁花怎么样").single().movieTitle)
+        val removed = mergeAiMemoryOps(items, listOf(AiMemoryOp("delete", id = items.first().id)))
+        assertEquals(removed, mergeAiMemoryOps(removed, listOf(ops.first().copy(op = "update", id = items.first().id))))
+    }
+
+    @Test fun rewindingGuardsBothMemoriesAndSummariesWithoutBlockingExplicitQuestions() {
+        val later = AiScene("繁花", 14, 600000L, 1200000L)
+        val earlier = later.copy(position = 120000L)
+        val item = mergeAiMemoryOps(emptyList(), listOf(AiMemoryOp("add",
+            category = AiMemoryCategory.MOVIE, content = "这段对手戏很精彩", source = later))).single()
+        assertFalse(item.visibleAt(earlier))
+        assertFalse(item.visibleAt(later.copy(episode = 3)))
+        assertTrue(item.visibleAt(later.copy(episode = 15, position = 100L)))
+        assertFalse(item.copy(sourceTitle = "", position = null).visibleAt(later))
+        val late = AiSessionState(summary = "后来的事", through = 4L, summaryPosition = later.position)
+        val branch = late.append(AiTurn("再看这里", "好", earlier, number = 6))
+        assertFalse(late.canUseSummary(earlier))
+        assertTrue(branch.summary.isEmpty())
+        assertTrue(branch.threadId != late.threadId)
+        assertFalse(asksForSpoilers("别告诉我结局"))
+        assertFalse(asksForSpoilers("展开说说但不要剧透后面发生的事情"))
+        assertTrue(asksForSpoilers("可以剧透，告诉我大结局"))
+    }
+
     @Test fun memoryOpsParsingMergingAndHybridRetrievalWorkSafely() {
         val modelOutput = """
             ```json

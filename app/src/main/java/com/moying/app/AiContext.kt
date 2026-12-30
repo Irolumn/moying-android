@@ -92,14 +92,19 @@ internal data class AiTurn(
     val withFrame: Boolean = false,
     val reasoning: String = "",
     val steps: List<String> = emptyList(),
+    val number: Long = 0L,
 )
 
-internal fun aiMemory(turns: List<AiTurn>, scene: AiScene?): List<AiTurn> =
-    turns.filter {
+internal fun aiMemory(turns: List<AiTurn>, scene: AiScene?, through: Long? = null): List<AiTurn> {
+    val visible = turns.filter {
         val at = it.scene
         if (scene == null) at == null
         else at != null && at.title == scene.title && at.episode == scene.episode && at.position <= scene.position
-    }.takeLast(4)
+    }
+    // Carry the unsummarized tail across a delayed or failed archive request.
+    val size = if (through == null) 4 else visible.count { it.number > through }.coerceIn(4, 16)
+    return visible.takeLast(size)
+}
 
 internal fun aiInstruction(
     chat: Boolean,
@@ -147,6 +152,7 @@ internal fun aiInstruction(
             memory.emotionAnchor.isNotBlank()
         if (hasPersonalOrEmotion) {
             append("\n\n【你的记忆与当下共情线索（自然运用，不要机械复述）】")
+            append("\n过往允许剧透只适用于当时的问题。以本次要求和当前播放进度为准，不要用旧记忆暗示未来剧情。")
             if (memory.bondStage.isNotBlank()) {
                 append('\n').append(memory.bondStage)
             }

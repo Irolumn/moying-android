@@ -9,10 +9,13 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private val deepSeek by lazy { DeepSeekClient() }
 // Process-scoped background scope so tab switches or panel closes never kill in-flight memory saves.
-private val aiMemoryBackgroundScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
+private val aiMemoryBackgroundScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+private val maintenanceLock = Mutex()
 
 internal suspend fun VideoFrameCapturer.aiFrame(): String {
     val failed = AiProblem("没有取到这一帧，请等画面稳定后重试，或关闭「附画面」。")
@@ -32,7 +35,9 @@ internal suspend fun VideoFrameCapturer.aiFrame(): String {
 internal fun rememberAiConversation(id: String, persistKey: String? = null): AiConversation = key(id, persistKey) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    remember { AiConversation(AiKeyStore(context), scope, appContext = context, persistKey = persistKey) }
+    val chat = remember { AiConversation(AiKeyStore(context), scope, appContext = context, persistKey = persistKey) }
+    LaunchedEffect(chat, AiMemoryStore.generation) { chat.syncMemoryMode() }
+    chat
 }
 
 // Owned above the tab so switching to details or fullscreen does not lose this episode's chat.
@@ -51,8 +56,6 @@ internal class AiConversation(
     var deepThinking by mutableStateOf(true)
     var turns by mutableStateOf(listOf<AiTurn>())
         private set
-    var sessionSummary by mutableStateOf("")
-        private set
     var pending by mutableStateOf<AiTurn?>(null)
         private set
     // Isolated high-frequency streaming channels so 60/120Hz text updates never recompose AiChatPane or historical turns.
@@ -65,20 +68,26 @@ internal class AiConversation(
     var error by mutableStateOf<String?>(null)
         private set
     private var job: Job? = null
-    private var maintenanceJob: Job? = null
-    private var summarizedTurnCount = 0
+    private var generation = AiMemoryStore.generation
+    private var request = 0L
 
     init {
-        val ctx = appContext
-        val key = persistKey
-        if (ctx != null && !key.isNullOrBlank()) {
-            val saved = AiMemoryStore.loadSession(ctx, key)
-            if (saved.turns.isNotEmpty() || saved.summary.isNotBlank()) {
-                turns = saved.turns
-                sessionSummary = saved.summary
-                summarizedTurnCount = (saved.turns.size - 4).coerceAtLeast(0)
-            }
-        }
+        turns = restoredSession()?.turns.orEmpty()
+    }
+
+    private fun restoredSession(): AiSessionState? {
+        val ctx = appContext ?: return null
+        val key = persistKey ?: return null
+        if (!AiMemoryStore.readSnapshot(ctx).autoEnabled) return null
+        return AiMemoryStore.loadSession(ctx, key)
+    }
+
+    fun syncMemoryMode() {
+        if (generation == AiMemoryStore.generation) return
+        generation = AiMemoryStore.generation
+        stop()
+        error = null
+        turns = restoredSession()?.turns.orEmpty()
     }
 
     fun send(
@@ -89,20 +98,29 @@ internal class AiConversation(
         watchSignals: List<String> = emptyList(),
         capture: suspend () -> String,
     ) {
+        syncMemoryMode()
         if (pending != null || question.isBlank()) return
-        val turn = AiTurn(question.trim().take(600), "", scene, scene != null && includeFrame)
+        val ticket = ++request
+        val epoch = generation
+        fun current() = request == ticket && epoch == AiMemoryStore.generation
+        val snapshot = appContext?.let { AiMemoryStore.readSnapshot(it) }?.takeIf { it.autoEnabled }
+        val canSave = appContext != null && snapshot != null && scene?.title != "本机视频" && !persistKey.isNullOrBlank()
+        val state = if (canSave) AiMemoryStore.loadSession(appContext, persistKey) else AiSessionState(turns)
+        val turn = AiTurn(question.trim().take(600), "", scene, scene != null && includeFrame,
+            number = maxOf(state.through, state.turns.lastOrNull()?.number ?: 0L) + 1L)
         val history = if (useHistory && scene == null) films else emptyList()
         val signals = if (useHistory && scene == null) watchSignals else emptyList()
-        val memory = aiMemory(turns, scene)
+        val safe = state.canUseSummary(scene)
+        val memory = aiMemory(state.turns, scene, if (canSave && safe) state.through else null)
         val enableSearch = webSearch
         val enableThinking = deepThinking
         val aiName = persona.displayName
-        val currentSummary = sessionSummary
-        val snapshot = appContext?.let { AiMemoryStore.readSnapshot(it) }
+        val spoilers = asksForSpoilers(turn.question)
+        val currentSummary = if (safe || spoilers) state.summary else ""
         val retrieved = if (snapshot != null && snapshot.items.isNotEmpty()) {
             formatMemoriesForPrompt(
                 retrieveRelevantMemories(
-                    items = snapshot.items,
+                    items = snapshot.items.filter { spoilers || it.visibleAt(scene) },
                     query = turn.question,
                     currentMovieTitle = scene?.title.orEmpty(),
                     currentMovieMeta = scene?.meta.orEmpty(),
@@ -155,11 +173,13 @@ internal class AiConversation(
         draft = ""
         job = scope.launch {
             fun updatePending(transform: (AiTurn) -> AiTurn) {
+                if (!current()) return
                 val current = pending ?: return
                 pending = transform(current)
             }
             try {
                 val frame = if (turn.withFrame) capture() else null
+                ensureActive()
                 if (frame != null) {
                     initialSteps += "已截取当前播放画面帧"
                     updatePending { it.copy(steps = initialSteps.toList()) }
@@ -182,6 +202,7 @@ internal class AiConversation(
                             metaHint = scene.meta,
                         )
                     }.getOrNull()
+                    ensureActive()
                     searchingQuery = null
                     if (fetched != null && fetched.summaryText.isNotBlank()) {
                         initialSteps += "跨站预研《$shortTitle》${epSuffix}剧情与角色资料（${fetched.summaryText.length} 字）"
@@ -211,8 +232,9 @@ internal class AiConversation(
                         val cleaned = formatAiDisplayText(r, streaming = true)
                         latestCleanReasoning.set(cleaned)
                         if (reasoningFlushJob?.isActive != true) {
-                            reasoningFlushJob = scope.launch {
-                                val latest = latestCleanReasoning.getAndSet(null) ?: return@launch
+                            reasoningFlushJob = scope.launch flush@{
+                                if (!current() || pending == null) return@flush
+                                val latest = latestCleanReasoning.getAndSet(null) ?: return@flush
                                 if (latest.length >= liveReasoning.length) {
                                     liveReasoning = latest
                                 }
@@ -221,14 +243,15 @@ internal class AiConversation(
                     },
                     onStep = { step ->
                         scope.launch {
-                            if (step.isNotBlank() && step != initialSteps.lastOrNull()) {
+                            if (current() && pending != null && step.isNotBlank() && step != initialSteps.lastOrNull()) {
                                 initialSteps += step
                                 updatePending { it.copy(steps = initialSteps.toList()) }
                             }
                         }
                     },
-                    onSearching = { q -> scope.launch { searchingQuery = q } },
+                    onSearching = { q -> scope.launch { if (current() && pending != null) searchingQuery = q } },
                 ).collect { rawAns ->
+                    if (!current()) return@collect
                     searchingQuery = null
                     latestRawAnswer = rawAns
                     val trailingReason = latestCleanReasoning.getAndSet(null)
@@ -240,44 +263,39 @@ internal class AiConversation(
                         liveAnswer = cleanedAns
                     }
                 }
+                ensureActive()
+                if (!current()) return@launch
                 val finalReasonRaw = latestRawReasoning.get().orEmpty()
                 val reply = (pending ?: turn).copy(
                     answer = latestRawAnswer,
                     reasoning = finalReasonRaw,
                 )
-                // A rewind starts a new branch. Do not feed future dialogue back into following turns.
-                val updatedTurns = (turns.filter { scene == null || (it.scene?.position ?: 0) <= scene.position } + reply).takeLast(16)
-                turns = updatedTurns
+                // A summary may have completed while this answer was streaming.
+                val latest = if (canSave) AiMemoryStore.loadSession(appContext, persistKey) else state
+                // Saved answers are clipped for storage. Preserve the full text already on screen.
+                val updated = latest.copy(turns = turns).append(reply)
+                turns = updated.turns
                 searchingQuery = null
                 liveReasoning = ""
                 liveAnswer = ""
                 pending = null
 
-                val ctx = appContext
-                val pKey = persistKey
-                val isPrivateLocalVideo = scene?.title == "本机视频" || pKey == null
-                if (ctx != null && !pKey.isNullOrBlank()) {
-                    AiMemoryStore.saveSession(ctx, pKey, updatedTurns, sessionSummary)
-                }
-                if (ctx != null && !isPrivateLocalVideo) {
-                    AiMemoryStore.recordChatTurn(ctx, scene?.title)
-                    scheduleMemoryMaintenance(
-                        ctx = ctx,
-                        pKey = pKey,
-                        apiKey = key,
-                        latestTurn = reply,
-                        allTurns = updatedTurns,
-                        movieTitle = scene?.title.orEmpty(),
-                        movieMeta = scene?.meta.orEmpty(),
-                    )
+                if (canSave) {
+                    AiMemoryStore.saveSession(appContext, persistKey, updated)
+                    AiMemoryStore.recordChatTurn(appContext, scene?.title)
+                    scheduleMemoryMaintenance(appContext, persistKey, key, reply, updated.threadId, epoch)
                 }
             } catch (cancelled: CancellationException) {
-                searchingQuery = null
-                liveReasoning = ""
-                liveAnswer = ""
+                if (current()) {
+                    searchingQuery = null
+                    liveReasoning = ""
+                    liveAnswer = ""
+                    pending = null
+                }
                 throw cancelled
             } catch (e: Exception) {
                 ensureActive()
+                if (!current()) return@launch
                 error = when (e) {
                     is AiProblem -> e.hint
                     is SocketTimeoutException -> "${aiName}等回复超时了，请稍后再发一次。"
@@ -295,65 +313,66 @@ internal class AiConversation(
 
     private fun scheduleMemoryMaintenance(
         ctx: Context,
-        pKey: String?,
+        pKey: String,
         apiKey: String,
         latestTurn: AiTurn,
-        allTurns: List<AiTurn>,
-        movieTitle: String,
-        movieMeta: String,
+        threadId: String,
+        epoch: Int,
     ) {
         val currentClient = client()
-        val prevSummary = sessionSummary
-        val prevSummarizedCount = summarizedTurnCount
-        maintenanceJob = aiMemoryBackgroundScope.launch {
-            runCatching {
+        val edit = AiMemoryStore.manualRevision
+        val scene = latestTurn.scene
+        val title = scene?.title.orEmpty()
+        val meta = scene?.meta.orEmpty()
+        // Main owns all preference commits. Never hold a storage lock across an HTTP request.
+        fun readCurrent(): AiSessionState? {
+            if (epoch != AiMemoryStore.generation) return null
+            return AiMemoryStore.loadSession(ctx, pKey).takeIf { it.threadId == threadId }
+        }
+        suspend fun complete(prompt: String, json: Boolean): String = withTimeoutOrNull(15_000L) {
+            withContext(Dispatchers.IO) {
+                currentClient.completeQuick(apiKey, prompt, if (json) 420 else 280, jsonObject = json)
+            }
+        }.orEmpty()
+
+        aiMemoryBackgroundScope.launch {
+            maintenanceLock.withLock {
+                val state = readCurrent() ?: return@withLock
+                val batch = state.pendingArchive()
+                if (batch.isNotEmpty()) {
+                    val prompt = buildRollingSummaryPrompt(state.summary, batch, title)
+                    val summary = runCatching { complete(prompt, false) }.getOrDefault("")
+                    val latest = readCurrent() ?: return@withLock
+                    if (summary.isNotBlank() && latest.through == state.through) {
+                        AiMemoryStore.saveSession(ctx, pKey, latest.withArchive(batch, summary))
+                    }
+                }
+                if (edit != AiMemoryStore.manualRevision ||
+                    !shouldExtractMemoriesForTurn(latestTurn.question, latestTurn.number)
+                ) return@withLock
                 val snapshot = AiMemoryStore.readSnapshot(ctx)
-                // 1. Fold older turns beyond the 4-turn verbatim window into a rolling summary
-                val olderCount = (allTurns.size - 4).coerceAtLeast(0)
-                if (olderCount > prevSummarizedCount && (olderCount - prevSummarizedCount >= 2 || prevSummary.isBlank())) {
-                    val dropped = allTurns.subList(prevSummarizedCount.coerceAtMost(olderCount), olderCount)
-                    if (dropped.isNotEmpty()) {
-                        val prompt = buildRollingSummaryPrompt(prevSummary, dropped, movieTitle)
-                        val newSummary = withTimeoutOrNull(15_000L) {
-                            currentClient.completeQuick(apiKey, prompt, maxTokens = 280, jsonObject = false)
-                        }.orEmpty().trim().take(AI_SESSION_SUMMARY_MAX)
-                        if (newSummary.isNotBlank()) {
-                            summarizedTurnCount = olderCount
-                            withContext(Dispatchers.Main.immediate) {
-                                sessionSummary = newSummary
-                            }
-                            if (!pKey.isNullOrBlank()) {
-                                AiMemoryStore.saveSession(ctx, pKey, allTurns, newSummary)
-                            }
-                        }
-                    }
+                if (!snapshot.autoEnabled) return@withLock
+                val existing = snapshot.items.filter {
+                    !it.manual && it.visibleAt(scene) &&
+                        (scene == null || it.movieTitle.isBlank() || it.movieTitle.equals(title, true))
                 }
-                // 2. Mem0-style asynchronous long-term fact extraction (uses recent 4-turn window + JSON mode)
-                if (snapshot.autoEnabled && shouldExtractMemoriesForTurn(latestTurn.question, allTurns.size)) {
-                    val extractPrompt = buildMemoryExtractionPrompt(
-                        existing = snapshot.items,
-                        recentTurns = allTurns.takeLast(4),
-                        movieTitle = movieTitle,
-                        movieMeta = movieMeta,
-                    )
-                    val rawJson = withTimeoutOrNull(15_000L) {
-                        currentClient.completeQuick(apiKey, extractPrompt, maxTokens = 420, jsonObject = true)
-                    }.orEmpty()
-                    val ops = parseAiMemoryOpsJson(rawJson)
-                    if (ops.isNotEmpty()) {
-                        AiMemoryStore.applyOps(ctx, ops)
-                    } else {
-                        // Fallback: ensure multi-turn movie discussions leave a baseline film memory
-                        buildFallbackMovieMemoryOp(snapshot.items, movieTitle, movieMeta, allTurns)?.let { fallbackOp ->
-                            AiMemoryStore.applyOps(ctx, listOf(fallbackOp))
-                        }
-                    }
+                val recent = state.turns.filter { it.number <= latestTurn.number }.takeLast(4)
+                if (recent.lastOrNull()?.number != latestTurn.number) return@withLock
+                val prompt = buildMemoryExtractionPrompt(existing, recent, title, meta)
+                val result = runCatching { complete(prompt, true) }.getOrDefault("")
+                if (readCurrent() == null || edit != AiMemoryStore.manualRevision) return@withLock
+                val operations = parseAiMemoryOpsJson(result).filter { op ->
+                    op.op == "add" || existing.any { it.id == op.id }
+                }.ifEmpty {
+                    listOfNotNull(buildFallbackMovieMemoryOp(existing, title, meta, recent))
                 }
+                AiMemoryStore.applyOps(ctx, operations.map { it.copy(source = scene) })
             }
         }
     }
 
     fun stop() {
+        request++
         job?.cancel()
         draft = pending?.question ?: draft
         searchingQuery = null
@@ -364,16 +383,13 @@ internal class AiConversation(
 
     fun clear() {
         stop()
-        maintenanceJob?.cancel()
         turns = emptyList()
-        sessionSummary = ""
-        summarizedTurnCount = 0
         draft = ""
         error = null
         val ctx = appContext
         val pKey = persistKey
-        if (ctx != null && !pKey.isNullOrBlank()) {
-            AiMemoryStore.saveSession(ctx, pKey, emptyList(), "")
+        if (ctx != null && !pKey.isNullOrBlank() && AiMemoryStore.readSnapshot(ctx).autoEnabled) {
+            AiMemoryStore.saveSession(ctx, pKey, AiSessionState())
         }
     }
 }

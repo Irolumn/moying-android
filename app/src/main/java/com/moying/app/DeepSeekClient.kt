@@ -100,7 +100,7 @@ internal fun aiRequestBody(
         messages.put(JSONObject().put("role", role).put("content", content))
     }
     add("system", aiInstruction(scene != null, webSearch, persona, memory))
-    for (turn in aiMemory(past, scene)) {
+    for (turn in aiMemory(past, scene, through = 0L)) {
         // Previous images and captions are never uploaded again.
         add("user", (turn.scene?.label?.plus("\n") ?: "") + turn.question)
         add("assistant", turn.answer.take(1500))

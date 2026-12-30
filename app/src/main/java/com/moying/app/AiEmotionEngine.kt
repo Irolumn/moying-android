@@ -49,16 +49,21 @@ private val laughMarkers = listOf(
     "哈哈", "笑死", "笑疯", "救命", "离谱", "抽象", "有病", "沙雕", "太逗", "乐死", "整活", "笑喷", "搞笑",
 )
 private val rantMarkers = listOf(
-    "烂尾", "降智", "气死", "无语", "强行", "受不了", "什么鬼", "太水", "毁原著", "编剧", "工具人", "尴尬死", "工业糖精",
+    "烂尾", "降智", "气死", "无语", "强行", "受不了", "什么鬼", "太水", "毁原著", "工具人", "尴尬死", "工业糖精",
 )
 private val deepMarkers = listOf(
     "展开说说", "详细讲讲", "深入分析", "深度分析", "拆解", "解析", "隐喻", "伏笔", "镜头语言",
     "运镜", "构图", "导演意图", "潜台词", "人物动机", "叙事结构", "原著", "为什么他", "为什么她", "拉片",
 )
 private val spoilerMarkers = listOf(
-    "随便剧透", "不怕剧透", "不用怕剧透", "告诉我结局", "大结局", "结局是", "结局怎么",
-    "后面发生", "后面怎么", "凶手是谁", "谁是凶手", "真实身份", "最后死了吗", "死了没", "最后在一起", "求剧透", "剧透一下",
+    "随便剧透", "不怕剧透", "不用怕剧透", "可以剧透", "直接剧透", "告诉我结局", "告诉我大结局",
+    "讲讲结局", "讲讲大结局", "结局是", "结局怎么", "后面发生", "后面怎么", "凶手是谁", "谁是凶手",
+    "最后死了吗", "死了没", "最后在一起", "求剧透", "剧透一下",
 )
+private val noSpoilers = Regex("""(别|不要|不想|禁止|拒绝|避免|不能|不可以|不许|无需|不用(?!怕)).{0,12}(剧透|结局|后面|后续|凶手|反转|身份)|无剧透|防剧透|只聊(到)?(现在|这里|当前)""")
+
+internal fun asksForSpoilers(question: String): Boolean =
+    !noSpoilers.containsMatchIn(question) && spoilerMarkers.any { it in question }
 private val tiredMarkers = listOf(
     "下饭", "轻松", "解压", "不费脑", "放空", "睡前", "无聊", "不知道看什么", "片荒", "提提神", "下班", "好累", "太累", "累了",
 )
@@ -85,7 +90,9 @@ internal fun assessAiEmotion(
     val normalized = question.trim().lowercase(Locale.ROOT)
     val timePeriod = describeTimeOfDay(hourOfDay)
     val (cue, guidance) = when {
-        spoilerMarkers.any { it in normalized } -> AiEmotionCue.SPOILER_ASK to
+        noSpoilers.containsMatchIn(normalized) -> AiEmotionCue.WARM_NATURAL to
+            "观众这次明确要求不剧透。只聊到当前进度，不要透露后续或暗示猜测是否正确。"
+        asksForSpoilers(normalized) -> AiEmotionCue.SPOILER_ASK to
             "用户明确询问后续或允许剧透：爽快大方地如实讲清后续与伏笔，区分已播与后续，无需反复确认或卖关子。"
         deepMarkers.any { it in normalized } -> AiEmotionCue.DEEP_ANALYSIS to
             "用户想听深度讨论：请充分展开，结合具体情节、人物动机、潜台词或视听手法给出有层次、有独立观点的影评级拆解。"

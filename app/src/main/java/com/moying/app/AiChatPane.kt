@@ -1,5 +1,12 @@
 package com.moying.app
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -105,18 +112,19 @@ private fun AiChip(text: String, selected: Boolean = false, enabled: Boolean = t
 private fun AiThinkingReasoningViewport(
     reasoningProvider: () -> String,
     activelyThinking: Boolean,
-    showEmptyHint: Boolean,
+    liveLayout: Boolean,
 ) {
     val thinkingScroll = rememberScrollState()
     var autoFollow by remember { mutableStateOf(true) }
     var displayedText by remember {
         val init = reasoningProvider()
-        mutableStateOf(if (activelyThinking) "" else init)
+        mutableStateOf(init)
     }
     val latestProvider by rememberUpdatedState(reasoningProvider)
 
+    val userDragging by thinkingScroll.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(thinkingScroll) {
-        snapshotFlow { Triple(thinkingScroll.isScrollInProgress, thinkingScroll.value, thinkingScroll.maxValue) }
+        snapshotFlow { Triple(userDragging, thinkingScroll.value, thinkingScroll.maxValue) }
             .collect { (dragging, pos, max) ->
                 if (max in 1 until Int.MAX_VALUE) {
                     if (dragging && pos < max - 28) autoFollow = false
@@ -126,10 +134,7 @@ private fun AiThinkingReasoningViewport(
     }
 
     LaunchedEffect(activelyThinking) {
-        if (!activelyThinking) {
-            displayedText = latestProvider()
-            return@LaunchedEffect
-        }
+        if (!activelyThinking) return@LaunchedEffect
         autoFollow = true
         var shownLen = displayedText.length
         var lastFrameNanos = 0L
@@ -140,7 +145,7 @@ private fun AiThinkingReasoningViewport(
                 lastFrameNanos = nowNanos
                 frameDt = dt
                 val target = latestProvider()
-                if (target.length < shownLen) {
+                if (target.length < shownLen || (target.length == shownLen && target != displayedText)) {
                     shownLen = target.length
                     displayedText = target
                 } else if (target.length > shownLen) {
@@ -165,13 +170,9 @@ private fun AiThinkingReasoningViewport(
         }
     }
 
-    // Keep static completed reasoning in sync when re-expanding a finished card
-    if (!activelyThinking) {
-        val full = reasoningProvider()
-        if (displayedText != full) displayedText = full
-    }
-
-    if (displayedText.isBlank() && !showEmptyHint) return
+    // Freeze the last visible frame while shrinking. The final buffer can be many lines ahead.
+    val text = if (liveLayout) displayedText else reasoningProvider()
+    if (text.isBlank() && !liveLayout) return
 
     val fadeTopColor = Theme.Glass.FieldFill.compositeOver(Theme.Colors.Background)
     val showTopFade by remember(thinkingScroll) { derivedStateOf { thinkingScroll.value > 6 } }
@@ -179,7 +180,7 @@ private fun AiThinkingReasoningViewport(
     Box(
         Modifier
             .fillMaxWidth()
-            .heightIn(max = if (activelyThinking) 186.dp else 340.dp),
+            .then(if (liveLayout) Modifier.height(150.dp) else Modifier.heightIn(max = 340.dp)),
     ) {
         Row(
             Modifier
@@ -195,7 +196,7 @@ private fun AiThinkingReasoningViewport(
                     .background(Theme.Colors.Accent.copy(alpha = 0.35f), RoundedCornerShape(1.dp)),
             )
             AppText(
-                text = displayedText.ifBlank { "正在推演思路…" },
+                text = text.ifBlank { "正在推演思路…" },
                 modifier = Modifier.weight(1f),
                 style = Theme.Type.Caption,
                 color = Theme.Colors.Secondary,
@@ -222,7 +223,7 @@ private fun AiThinkingCard(
     hasAnswer: Boolean,
     expectThinking: Boolean = false,
 ) {
-    if (!hasReasoning && steps.isEmpty() && !(streaming && expectThinking)) return
+    if (!hasReasoning && steps.isEmpty() && !(streaming && expectThinking && !hasAnswer)) return
     // Auto-expand while actively thinking/searching before the answer starts, then allow toggle anytime
     var userToggled by remember { mutableStateOf<Boolean?>(null) }
     val activelyThinking = streaming && !hasAnswer
@@ -267,25 +268,32 @@ private fun AiThinkingCard(
                 color = Theme.Colors.Accent,
             )
         }
-        if (expanded) {
-            // Keep tool/memory steps cleanly pinned above the scrollable reasoning box so new steps never jump reasoning scroll.
-            if (steps.isNotEmpty()) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = if (hasReasoning) 6.dp else 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    steps.forEach { step ->
-                        AppText("· $step", style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 2)
+        AnimatedVisibility(
+            visible = expanded,
+            enter = EnterTransition.None,
+            exit = shrinkVertically(animationSpec = tween(200), shrinkTowards = Alignment.Top),
+        ) {
+            // Keep the live geometry through the exit. Show all steps on manual expansion.
+            val liveLayout = remember { activelyThinking } && (activelyThinking || !expanded)
+            Column {
+                if (!liveLayout && steps.isNotEmpty()) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, bottom = if (hasReasoning) 6.dp else 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        steps.forEach { step ->
+                            AppText("· $step", style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 2)
+                        }
                     }
                 }
+                AiThinkingReasoningViewport(
+                    reasoningProvider = reasoningProvider,
+                    activelyThinking = activelyThinking,
+                    liveLayout = liveLayout,
+                )
             }
-            AiThinkingReasoningViewport(
-                reasoningProvider = reasoningProvider,
-                activelyThinking = activelyThinking,
-                showEmptyHint = activelyThinking && steps.isEmpty(),
-            )
         }
     }
 }
@@ -297,6 +305,7 @@ private fun AiStreamingAnswerText(
     hasReasoning: Boolean,
     withFrame: Boolean,
     hasScene: Boolean,
+    latestStep: String?,
 ) {
     val liveAns = answerProvider()
     if (liveAns.isNotBlank()) {
@@ -311,6 +320,7 @@ private fun AiStreamingAnswerText(
                 sq.startsWith("精读网页")
             ) -> "正在${sq.take(30)}…"
         !sq.isNullOrBlank() -> "正在全网查资料：「${sq.take(22)}」…"
+        !latestStep.isNullOrBlank() -> latestStep
         hasReasoning -> "正在整理思路准备回复…"
         withFrame -> "正结合剧情盯着这一帧琢磨…"
         hasScene -> "正在翻看影片线索…"
@@ -338,36 +348,29 @@ private fun AiExchange(
                 RoundedCornerShape(15.dp, 15.dp, 4.dp, 15.dp)).padding(horizontal = 13.dp, vertical = 9.dp))
         }
         AppText(aiName, style = Theme.Type.Caption, color = Theme.Colors.Accent)
+        val displayReasoning = remember(turn.reasoning) { formatAiDisplayText(turn.reasoning) }
+        val hasLiveReasoning by remember(chat) { derivedStateOf { !chat?.liveReasoning.isNullOrEmpty() } }
+        val hasLiveAnswer by remember(chat) { derivedStateOf { !chat?.liveAnswer.isNullOrEmpty() } }
+        // Same call site and turn key before and after completion, including manual expansion.
+        AiThinkingCard(
+            reasoningProvider = { if (streaming && chat != null) chat.liveReasoning else displayReasoning },
+            hasReasoning = if (streaming) hasLiveReasoning else displayReasoning.isNotBlank(),
+            steps = turn.steps,
+            streaming = streaming,
+            hasAnswer = if (streaming) hasLiveAnswer else turn.answer.isNotBlank(),
+            expectThinking = chat?.deepThinking == true,
+        )
         if (streaming && chat != null) {
-            val hasLiveReasoning by remember(chat) { derivedStateOf { chat.liveReasoning.isNotEmpty() } }
-            val hasLiveAnswer by remember(chat) { derivedStateOf { chat.liveAnswer.isNotEmpty() } }
-            AiThinkingCard(
-                reasoningProvider = { chat.liveReasoning },
-                hasReasoning = hasLiveReasoning,
-                steps = turn.steps,
-                streaming = true,
-                hasAnswer = hasLiveAnswer,
-                expectThinking = chat.deepThinking,
-            )
             AiStreamingAnswerText(
                 answerProvider = { chat.liveAnswer },
                 searchingQueryProvider = { chat.searchingQuery },
                 hasReasoning = hasLiveReasoning,
                 withFrame = turn.withFrame,
                 hasScene = turn.scene != null,
+                latestStep = turn.steps.lastOrNull(),
             )
         } else {
             val displayAnswer = remember(turn.answer) { formatAiDisplayText(turn.answer) }
-            val displayReasoning = remember(turn.reasoning) { formatAiDisplayText(turn.reasoning) }
-            if (displayReasoning.isNotBlank() || turn.steps.isNotEmpty()) {
-                AiThinkingCard(
-                    reasoningProvider = { displayReasoning },
-                    hasReasoning = displayReasoning.isNotBlank(),
-                    steps = turn.steps,
-                    streaming = false,
-                    hasAnswer = displayAnswer.isNotBlank(),
-                )
-            }
             if (displayAnswer.isNotBlank()) {
                 AppText(displayAnswer)
             }
@@ -417,7 +420,7 @@ internal fun AiChatPane(
     val watching = scene != null
     val appContext = LocalContext.current.applicationContext
     val focus = LocalFocusManager.current
-    val scroll = rememberScrollState()
+    val scroll = key(chat) { rememberScrollState() }
     val persona = AiPersonaStore.rememberCurrent()
     val memorySnapshot = AiMemoryStore.rememberSnapshot()
     val aiName = persona.displayName
@@ -473,34 +476,45 @@ internal fun AiChatPane(
             onDismiss = { viewingMemory = false },
         )
     }
-    // Wait for a valid measured maxValue (never Int.MAX_VALUE) before initial/new-turn bottom scroll.
-    LaunchedEffect(pending?.question, chat.turns.size, chat.error) {
-        if (empty && chat.error == null) {
-            if (scroll.value != 0) scroll.scrollTo(0)
-            return@LaunchedEffect
-        }
-        withFrameNanos { }
-        val limit = scroll.maxValue
-        if (limit in 0 until Int.MAX_VALUE && !scroll.isScrollInProgress) {
-            scroll.scrollTo(limit)
-        }
-    }
-    LaunchedEffect(busy) {
-        if (!busy) return@LaunchedEffect
-        var followBottom = true
-        var previous = scroll.maxValue.takeIf { it in 0 until Int.MAX_VALUE } ?: 0
-        snapshotFlow { Triple(scroll.isScrollInProgress, scroll.value, scroll.maxValue) }
-            .collect { (dragging, pos, limit) ->
-                if (limit !in 0 until Int.MAX_VALUE) return@collect
-                if (dragging && pos < limit - 32) {
-                    followBottom = false
-                } else if (pos >= limit - 12) {
-                    followBottom = true
+    // One scroll owner. Only a real drag opts out, never an animation or a height change.
+    val dragging by scroll.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(chat, scroll) {
+        var follow = true
+        var wasDragged = false
+        var previousTurn: Long? = null
+        var initial = true
+        snapshotFlow { Triple(chat.pending?.number, dragging, scroll.maxValue) }
+            .collectLatest { (sending, touching, limit) ->
+                if (limit !in 0 until Int.MAX_VALUE) return@collectLatest
+                if (sending != null && sending != previousTurn) {
+                    follow = true
+                    wasDragged = false
                 }
-                if (followBottom && !dragging && limit != previous) {
-                    scroll.scrollTo(limit)
+                previousTurn = sending
+                if (touching) {
+                    wasDragged = true
+                    return@collectLatest
                 }
-                previous = limit
+                if (wasDragged) {
+                    snapshotFlow { scroll.isScrollInProgress }.first { !it }
+                    follow = scroll.value >= scroll.maxValue - 24
+                    wasDragged = false
+                }
+                if (!follow) return@collectLatest
+                if (initial) {
+                    initial = false
+                    if (limit > 0 && !scroll.isScrollInProgress) scroll.scrollTo(limit)
+                    return@collectLatest
+                }
+                var last = 0L
+                while (!dragging && !scroll.isScrollInProgress) {
+                    val now = withFrameNanos { it }
+                    val dt = if (last == 0L) 0.016f else (now - last) / 1_000_000_000f
+                    last = now
+                    val step = computeSmoothScrollStep(scroll.value, scroll.maxValue, dt)
+                    if (step <= 0 || dragging) break
+                    scroll.scrollTo(scroll.value + step)
+                }
             }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp).padding(bottom = 8.dp)) {
@@ -565,14 +579,12 @@ internal fun AiChatPane(
                 }
                 prompts.forEach { prompt -> AiChip(prompt) { chat.draft = prompt } }
             }
-            chat.turns.forEachIndexed { idx, turn ->
-                key(idx, turn.question) {
-                    AiExchange(turn, streaming = false, chat = null, searchTitle = searchTitle, aiName = aiName)
-                }
-            }
-            if (pending != null) {
-                key("pending", chat.turns.size, pending.question) {
-                    AiExchange(pending, streaming = true, chat = chat, searchTitle = null, aiName = aiName)
+            val exchanges = if (pending == null) chat.turns else chat.turns + pending
+            exchanges.forEach { turn ->
+                key(turn.number) {
+                    val live = turn === pending
+                    AiExchange(turn, streaming = live, chat = if (live) chat else null,
+                        searchTitle = if (live) null else searchTitle, aiName = aiName)
                 }
             }
             chat.error?.let { AppText(it, color = Theme.Colors.Danger, style = Theme.Type.Caption) }

@@ -58,6 +58,10 @@ internal data class AiMemoryItem(
     val content: String,
     val movieTitle: String = "",
     val updatedAt: Long = 0L,
+    val sourceTitle: String = "",
+    val episode: Int? = null,
+    val position: Long? = null,
+    val manual: Boolean = false,
 )
 
 internal data class AiBondStats(
@@ -86,13 +90,50 @@ internal data class AiMemoryOp(
     val category: AiMemoryCategory = AiMemoryCategory.TASTE,
     val content: String = "",
     val movieTitle: String = "",
+    val source: AiScene? = null,
+    val manual: Boolean = false,
 )
 
 internal data class AiSessionState(
     val turns: List<AiTurn> = emptyList(),
     val summary: String = "",
     val updatedAt: Long = 0L,
-)
+    val through: Long = 0L,
+    val summaryPosition: Long? = null,
+    val threadId: String = java.util.UUID.randomUUID().toString(),
+) {
+    // A sliding window's size cannot tell us which turns have been summarized.
+    fun pendingArchive(): List<AiTurn> {
+        val older = turns.dropLast(4).filter { it.number > through }
+        return if (older.size >= 2 || summary.isBlank()) older else emptyList()
+    }
+
+    fun canUseSummary(scene: AiScene?): Boolean =
+        summary.isBlank() || scene == null || (summaryPosition != null && summaryPosition <= scene.position)
+
+    fun append(reply: AiTurn): AiSessionState {
+        val scene = reply.scene
+        val kept = turns.filter { scene == null || (it.scene?.position ?: 0) <= scene.position }
+        val safe = canUseSummary(scene)
+        val rewound = kept.size != turns.size || (!safe && summary.isNotBlank())
+        return copy(
+            turns = (kept + reply).takeLast(16),
+            summary = if (safe) summary else "",
+            through = if (safe) through else 0L,
+            summaryPosition = if (safe) summaryPosition else null,
+            threadId = if (rewound) java.util.UUID.randomUUID().toString() else threadId,
+        )
+    }
+
+    fun withArchive(batch: List<AiTurn>, text: String): AiSessionState {
+        if (text.isBlank() || batch.isEmpty() || batch.last().number <= through) return this
+        return copy(
+            summary = text.trim().take(AI_SESSION_SUMMARY_MAX),
+            through = batch.last().number,
+            summaryPosition = listOfNotNull(summaryPosition, batch.mapNotNull { it.scene?.position }.maxOrNull()).maxOrNull(),
+        )
+    }
+}
 
 private val memorySecretOrUrlPattern = Regex("""(?i)(?:sk-[a-z0-9_-]{8,}|[a-z][a-z0-9+.-]*://|www\.)""")
 
@@ -148,59 +189,36 @@ internal fun mergeAiMemoryOps(
 ): List<AiMemoryItem> {
     if (ops.isEmpty()) return existing
     val list = existing.toMutableList()
-    var seq = 0
-
-    for (rawOp in ops) {
-        when (rawOp.op.lowercase(Locale.ROOT)) {
-            "delete" -> {
-                if (rawOp.id.isNotBlank()) list.removeAll { it.id == rawOp.id }
-            }
-            "update" -> {
-                val content = sanitizeMemoryContent(rawOp.content)
-                if (content.isEmpty()) continue
-                val movie = sanitizeMemoryMovieTitle(rawOp.movieTitle)
-                val idx = list.indexOfFirst { it.id == rawOp.id }
-                if (idx >= 0) {
-                    val prev = list[idx]
-                    list[idx] = prev.copy(
-                        category = rawOp.category,
-                        content = content,
-                        movieTitle = movie.ifBlank { prev.movieTitle },
-                        updatedAt = nowMillis,
-                    )
-                } else {
-                    // Fall back to semantic duplicate match or add
-                    val dupIdx = list.indexOfFirst { memorySimilarity(it.content, content) >= 0.62 }
-                    if (dupIdx >= 0) {
-                        val prev = list[dupIdx]
-                        list[dupIdx] = prev.copy(content = content, movieTitle = movie.ifBlank { prev.movieTitle }, updatedAt = nowMillis)
-                    } else {
-                        val newId = "m_${nowMillis}_${seq++}"
-                        list += AiMemoryItem(newId, rawOp.category, content, movie, nowMillis)
-                    }
-                }
-            }
-            "add" -> {
-                val content = sanitizeMemoryContent(rawOp.content)
-                if (content.isEmpty()) continue
-                val movie = sanitizeMemoryMovieTitle(rawOp.movieTitle)
-                val dupIdx = list.indexOfFirst {
-                    it.content == content || memorySimilarity(it.content, content) >= 0.62
-                }
-                if (dupIdx >= 0) {
-                    val prev = list[dupIdx]
-                    list[dupIdx] = prev.copy(
-                        category = rawOp.category,
-                        content = content,
-                        movieTitle = movie.ifBlank { prev.movieTitle },
-                        updatedAt = nowMillis,
-                    )
-                } else {
-                    val newId = "m_${nowMillis}_${seq++}"
-                    list += AiMemoryItem(newId, rawOp.category, content, movie, nowMillis)
-                }
-            }
+    for (op in ops) {
+        val action = op.op.lowercase(Locale.ROOT)
+        val target = list.indexOfFirst { it.id == op.id }
+        if (action == "delete") {
+            if (target >= 0 && (!list[target].manual || op.manual)) list.removeAt(target)
+            continue
         }
+        if (action != "add" && action != "update") continue
+        if (action == "update" && target < 0) continue // Deleted while extraction was running.
+        val content = sanitizeMemoryContent(op.content)
+        if (content.isBlank()) continue
+        val source = op.source
+        val movie = sanitizeMemoryMovieTitle(
+            if (op.category == AiMemoryCategory.MOVIE && source != null) source.title else op.movieTitle,
+        )
+        if (op.category == AiMemoryCategory.MOVIE && movie.isBlank() && !op.manual) continue
+        fun compatible(item: AiMemoryItem): Boolean =
+            item.category == op.category && item.movieTitle.equals(movie, ignoreCase = true) &&
+                item.manual == op.manual
+        val idx = if (action == "update" && compatible(list[target])) target else list.indexOfFirst {
+            compatible(it) && (it.content == content || memorySimilarity(it.content, content) >= 0.62)
+        }
+        val previous = list.getOrNull(idx)
+        val item = AiMemoryItem(
+            id = previous?.id ?: java.util.UUID.randomUUID().toString(),
+            category = op.category, content = content, movieTitle = movie, updatedAt = nowMillis,
+            sourceTitle = sanitizeMemoryMovieTitle(source?.title.orEmpty()),
+            episode = source?.episode, position = source?.position, manual = op.manual,
+        )
+        if (idx < 0) list += item else list[idx] = item
     }
 
     return list
@@ -208,10 +226,17 @@ internal fun mergeAiMemoryOps(
         .take(AI_MEMORY_MAX_ITEMS)
 }
 
-/**
- * Pure Kotlin hybrid retrieval: prioritizes current movie callbacks, core bond/taste memories,
- * CJK bigram relevance to the current question + movie metadata, and gentle recency ranking.
- */
+internal fun AiMemoryItem.visibleAt(scene: AiScene?): Boolean {
+    if (scene == null || manual) return true
+    val title = sanitizeMemoryMovieTitle(scene.title)
+    val fromHere = sourceTitle.equals(title, true)
+    if (!fromHere && !movieTitle.equals(title, true) && title !in content) return true
+    // Older releases saved no playhead. Do not guess a safe point for a film-specific fact.
+    if (!fromHere || position == null) return false
+    if (episode == scene.episode) return position <= scene.position
+    return episode != null && scene.episode != null && episode < scene.episode
+}
+
 internal fun retrieveRelevantMemories(
     items: List<AiMemoryItem>,
     query: String,
@@ -225,7 +250,8 @@ internal fun retrieveRelevantMemories(
     val queryBigrams = extractBigrams(queryText)
     val newestTime = items.maxOfOrNull { it.updatedAt } ?: 0L
 
-    val scored = items.map { item ->
+    val recommendation = cleanTitle.isEmpty() && listOf("推荐", "片荒", "看什么", "口味", "喜好", "想看", "找片", "类似").any { it in query }
+    val scored = items.mapNotNull { item ->
         var score = 0.0
         // 1. Category priors: bond & taste are always helpful anchors
         score += when (item.category) {
@@ -235,18 +261,28 @@ internal fun retrieveRelevantMemories(
             AiMemoryCategory.MOVIE -> 1.6
         }
         // 2. Direct match on current film title
-        if (cleanTitle.isNotEmpty() && (item.movieTitle.equals(cleanTitle, ignoreCase = true) || cleanTitle in item.content)) {
-            score += 10.0
-        }
+        val sameFilm = cleanTitle.isNotEmpty() && (item.movieTitle.equals(cleanTitle, ignoreCase = true) || cleanTitle in item.content)
+        val namedFilm = item.movieTitle.isNotBlank() && query.contains(item.movieTitle, ignoreCase = true)
+        if (sameFilm || namedFilm) score += 10.0
+        var matches = 0
         // 3. Bigram relevance against query + movie metadata
         if (queryBigrams.isNotEmpty()) {
             val itemBigrams = extractBigrams(item.content + " " + item.movieTitle)
             if (itemBigrams.isNotEmpty()) {
                 var hits = 0
                 for (bg in itemBigrams) if (bg in queryBigrams) hits++
+                matches = hits
                 score += (hits.toDouble() / kotlin.math.sqrt(itemBigrams.size.toDouble())) * 4.5
             }
         }
+        // Recency alone must never fill the prompt with unrelated memories.
+        val eligible = when (item.category) {
+            AiMemoryCategory.MOVIE -> sameFilm || namedFilm || (cleanTitle.isEmpty() && matches >= 2)
+            AiMemoryCategory.BOND -> matches > 0 || "叫" in item.content || "称呼" in item.content
+            AiMemoryCategory.TASTE -> matches > 0 || recommendation
+            AiMemoryCategory.NOTE -> matches > 0
+        }
+        if (!eligible) return@mapNotNull null
         // 4. Gentle recency tie-breaker (0..1.2)
         if (newestTime > 0L && item.updatedAt > 0L) {
             val ageDays = ((newestTime - item.updatedAt).coerceAtLeast(0L)) / (24.0 * 3600.0 * 1000.0)
@@ -257,6 +293,10 @@ internal fun retrieveRelevantMemories(
 
     return scored
         .sortedByDescending { it.second }
+        .let { ranked ->
+            val anchors = ranked.filter { it.first.category == AiMemoryCategory.BOND }.take(2)
+            ranked.filter { it.first.category != AiMemoryCategory.BOND || it in anchors }
+        }
         .take(limit)
         .map { it.first }
 }
@@ -383,11 +423,11 @@ private val memoryTriggerHints = listOf(
     "觉得", "推荐", "以后", "记住", "别剧透", "随便剧透", "二刷", "重刷", "最讨厌",
 )
 
-internal fun shouldExtractMemoriesForTurn(question: String, totalTurnsInSession: Int): Boolean {
+internal fun shouldExtractMemoriesForTurn(question: String, totalTurnsInSession: Long): Boolean {
     val q = question.trim()
     if (q.length < 2) return false
     if (memoryTriggerHints.any { it in q }) return true
-    return totalTurnsInSession >= 1
+    return totalTurnsInSession >= 2 && totalTurnsInSession % 2L == 0L && q.length >= 4
 }
 
 internal fun buildMemoryExtractionPrompt(
@@ -405,6 +445,7 @@ internal fun buildMemoryExtractionPrompt(
     appendLine("哪怕观众没有直白说出“我喜欢XX”，也可以根据他正在看的影片类型和追问方式温和准确地提炼（不要编造对话里没有的私事）。只有在已有记忆已完整覆盖、完全没有新增量时才返回 {\"ops\":[]}。")
     appendLine("严格只输出合法 JSON 对象，格式如下：")
     appendLine("""{"ops":[{"op":"add","category":"TASTE|MOVIE|BOND|NOTE","content":"15~55字自然简洁的中文记忆","movie":"相关片名或空"},{"op":"update","id":"已有id","category":"...","content":"合并更新后的记忆","movie":""},{"op":"delete","id":"已有id"}]}""")
+    appendLine("本次的剧透许可只限本次。不要把剧情反转、结局或推测写成长期喜好，不跨影片修改记忆。")
     if (existing.isNotEmpty()) {
         appendLine("\n已有记忆（若新内容与旧记忆同类或有补充，优先用 update 合并，避免重复 add）：")
         existing.take(24).forEach {
@@ -449,7 +490,7 @@ internal fun buildFallbackMovieMemoryOp(
         return null
     }
     val wantsDetail = recentTurns.any { q ->
-        listOf("详细", "仔细", "展开", "剧情", "结局", "剧透").any { it in q.question }
+        listOf("详细讲", "仔细分析", "展开说", "深入分析").any { it in q.question }
     }
     val genreHint = movieMeta.split("·").map { it.trim() }.firstOrNull { it.length in 2..14 && !it.all(Char::isDigit) }.orEmpty()
     val detailText = buildString {
@@ -471,7 +512,8 @@ internal fun buildRollingSummaryPrompt(
     movieTitle: String,
 ): String = buildString {
     appendLine("请把下面这段早期观影对话压缩成一份简洁的中文备忘摘要（不超过 220 字，纯文本一段即可），用于后续继续连贯聊天。")
-    appendLine("重点保留：聊过的核心角色/剧情猜测、观众的情绪态度、是否已明确允许剧透或要求防剧透、以及双方达成的有意思的吐槽或梗。")
+    appendLine("重点保留：聊过的核心角色/剧情猜测、观众的情绪态度、以及双方达成的有意思的吐槽或梗。")
+    appendLine("不要保留未来情节或把单次剧透要求当成永久许可。")
     if (movieTitle.isNotBlank()) appendLine("影片：《$movieTitle》")
     if (previousSummary.isNotBlank()) appendLine("已有早期摘要：$previousSummary")
     appendLine("新增需要归档的早期对话：")
@@ -483,6 +525,11 @@ internal fun buildRollingSummaryPrompt(
 
 internal object AiMemoryStore {
     private var revision by mutableIntStateOf(0)
+    // Changed on Main, like all commits below. Invalidates every open tab and in-flight worker.
+    var generation by mutableIntStateOf(0)
+        private set
+    var manualRevision = 0
+        private set
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     private fun notifyChanged() {
@@ -508,7 +555,9 @@ internal object AiMemoryStore {
 
     fun setAutoEnabled(context: Context, enabled: Boolean) {
         val prefs = context.applicationContext.getSharedPreferences(AI_MEMORY_PREFS, Context.MODE_PRIVATE)
+        if (enabled == prefs.getBoolean("auto_enabled", true)) return
         prefs.edit().putBoolean("auto_enabled", enabled).apply()
+        generation++
         notifyChanged()
     }
 
@@ -520,15 +569,17 @@ internal object AiMemoryStore {
     ): Boolean {
         val clean = sanitizeMemoryContent(rawContent)
         if (clean.isEmpty()) return false
+        manualRevision++
         applyOps(
             context,
-            listOf(AiMemoryOp("add", category = category, content = clean, movieTitle = rawMovie)),
+            listOf(AiMemoryOp("add", category = category, content = clean, movieTitle = rawMovie, manual = true)),
         )
         return true
     }
 
     fun deleteItem(context: Context, id: String) {
-        applyOps(context, listOf(AiMemoryOp("delete", id = id)))
+        manualRevision++
+        applyOps(context, listOf(AiMemoryOp("delete", id = id, manual = true)))
     }
 
     fun applyOps(context: Context, ops: List<AiMemoryOp>, nowMillis: Long = System.currentTimeMillis()) {
@@ -564,6 +615,7 @@ internal object AiMemoryStore {
     }
 
     fun clearAllMemories(context: Context) {
+        generation++
         val prefs = context.applicationContext.getSharedPreferences(AI_MEMORY_PREFS, Context.MODE_PRIVATE)
         synchronized(this) {
             prefs.edit()
@@ -616,6 +668,7 @@ internal object AiMemoryStore {
                     }
                     add(
                         AiTurn(
+                            number = t.optLong("n", i + 1L),
                             question = q,
                             answer = a,
                             scene = scene,
@@ -626,11 +679,18 @@ internal object AiMemoryStore {
                     )
                 }
             }
-            AiSessionState(turns = turns.takeLast(16), summary = summary, updatedAt = updatedAt)
+            AiSessionState(
+                turns = turns.takeLast(16), summary = summary, updatedAt = updatedAt,
+                through = if (summary.isNotBlank()) obj.optLong("through", 0L) else 0L,
+                summaryPosition = if (obj.has("summaryPosition")) obj.optLong("summaryPosition") else null,
+                threadId = obj.optString("thread", "").ifBlank { java.util.UUID.randomUUID().toString() },
+            )
         }.getOrDefault(AiSessionState())
     }
 
-    fun saveSession(context: Context, sessionKey: String, turns: List<AiTurn>, summary: String) {
+    fun saveSession(context: Context, sessionKey: String, state: AiSessionState) {
+        val turns = state.turns
+        val summary = state.summary
         if (sessionKey.isBlank()) return
         val prefs = context.applicationContext.getSharedPreferences(AI_SESSIONS_PREFS, Context.MODE_PRIVATE)
         synchronized(this) {
@@ -642,6 +702,7 @@ internal object AiMemoryStore {
             val arr = JSONArray()
             turns.takeLast(16).forEach { turn ->
                 val obj = JSONObject()
+                    .put("n", turn.number)
                     .put("q", turn.question.take(600))
                     .put("a", turn.answer.take(2400))
                     .put("f", turn.withFrame)
@@ -662,6 +723,9 @@ internal object AiMemoryStore {
                 arr.put(obj)
             }
             val payload = JSONObject()
+                .put("thread", state.threadId)
+                .put("through", state.through)
+                .put("summaryPosition", state.summaryPosition)
                 .put("updatedAt", now)
                 .put("summary", summary.trim().take(AI_SESSION_SUMMARY_MAX))
                 .put("turns", arr)
@@ -703,6 +767,10 @@ internal object AiMemoryStore {
                             content = content,
                             movieTitle = sanitizeMemoryMovieTitle(o.optString("movie", "")),
                             updatedAt = o.optLong("at", 0L),
+                            sourceTitle = o.optString("source", ""),
+                            episode = if (o.has("episode")) o.optInt("episode") else null,
+                            position = if (o.has("position")) o.optLong("position") else null,
+                            manual = o.optBoolean("manual", false),
                         ),
                     )
                 }
@@ -719,6 +787,10 @@ internal object AiMemoryStore {
                     .put("cat", item.category.code)
                     .put("content", item.content)
                     .put("movie", item.movieTitle)
+                    .put("source", item.sourceTitle)
+                    .put("episode", item.episode)
+                    .put("position", item.position)
+                    .put("manual", item.manual)
                     .put("at", item.updatedAt),
             )
         }
@@ -814,7 +886,7 @@ internal fun AiMemoryDialog(
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     AppText(
-                        if (snapshot.autoEnabled) "自动记忆与跨集续聊：已开启" else "自动记忆已暂停（仅手动维护）",
+                        if (snapshot.autoEnabled) "自动记忆与跨集续聊：已开启" else "已暂停记忆 · 仅保留本次临时对话",
                         style = Theme.Type.Label,
                     )
                     AppText(
