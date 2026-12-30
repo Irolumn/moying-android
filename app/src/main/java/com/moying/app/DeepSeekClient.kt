@@ -90,7 +90,7 @@ internal fun aiRequestBody(
         .put("safety_check", JSONObject().put("level", "high"))
         .put("stream", true)
         .put("temperature", 0.85)
-        .put("max_tokens", if (scene == null) 1200 else 950)
+        .put("max_tokens", 2400)
         .put("messages", messages)
         .apply { if (webSearch) put("tools", webSearchToolSpec()) }
 }
@@ -136,7 +136,7 @@ private fun readDeepSeekRound(
                 val chunk = delta.optString("content")
                 if (chunk.isNotEmpty()) {
                     answer.append(chunk)
-                    if (answer.length > 8192) throw AiProblem("回复过长，请换个问法。")
+                    if (answer.length > 16384) throw AiProblem("回复过长，请换个问法。")
                     update(answer.toString())
                 }
             }

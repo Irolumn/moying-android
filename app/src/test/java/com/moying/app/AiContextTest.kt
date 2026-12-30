@@ -45,7 +45,8 @@ class AiContextTest {
         assertTrue(prompt.contains("刚才的台词"))
         assertFalse(prompt.contains("无关记录"))
         assertEquals("1:02:03", scene.copy(episode = null, position = 3723000, duration = 0).label)
-        assertTrue(aiInstruction(true).contains("绝不透露"))
+        assertTrue(aiInstruction(true).contains("不主动透露"))
+        assertTrue(aiInstruction(true).contains("主动询问后续剧情"))
     }
 
     @Test fun contextCannotCrossModesEpisodesTitlesOrRewinds() {
@@ -108,7 +109,8 @@ class AiContextTest {
         assertEquals("", buildAiMoviePremise(deviceFilm))
 
         val chatSys = aiInstruction(chat = true, webSearch = true)
-        assertTrue(chatSys.contains("墨墨") && chatSys.contains("绝不透露") && chatSys.contains("web_search"))
+        assertTrue(chatSys.contains("墨墨") && chatSys.contains("不主动透露") && chatSys.contains("web_search"))
+        assertTrue(chatSys.contains("人格与行为设定") && chatSys.contains("这就是墨墨存在的意义"))
     }
 
     @Test fun bingHtmlParserExtractsCleanSnippetsAndDecodesEntities() {
@@ -143,14 +145,19 @@ class AiContextTest {
         assertEquals("", fallback.customPrompt)
         assertFalse(fallback.isCustomized)
 
+        // Saving verbatim default prompt normalizes back to built-in default (not customized)
+        val sameAsDefault = sanitizeAiPersonaProfile(AI_DEFAULT_NAME, AI_DEFAULT_PERSONA_PROMPT)
+        assertEquals("", sameAsDefault.customPrompt)
+        assertFalse(sameAsDefault.isCustomized)
+
+        // Multi-line custom prompt preserves paragraph structure while collapsing excess blank lines
         val custom = sanitizeAiPersonaProfile(
             "  毒舌老周\n\t超长名字测试超出上限  ",
-            "说话像\n港片老影评人，   爱拆解运镜和台词。",
+            "## 设定\r\n\r\n\r\n说话像港片老影评人，\n爱拆解运镜和台词。",
         )
         assertEquals(AI_PERSONA_NAME_MAX, custom.displayName.length)
         assertTrue(custom.displayName.startsWith("毒舌老周"))
-        assertFalse('\n' in custom.customPrompt)
-        assertFalse("  " in custom.customPrompt)
+        assertTrue(custom.customPrompt.contains("## 设定\n\n说话像港片老影评人，\n爱拆解运镜和台词。"))
         assertTrue(custom.isCustomized)
 
         val capped = sanitizeAiPersonaProfile("阿明", "字".repeat(AI_PERSONA_PROMPT_MAX + 80))
@@ -159,13 +166,15 @@ class AiContextTest {
         val watchingSys = aiInstruction(chat = true, webSearch = true, persona = custom)
         assertTrue(watchingSys.contains(custom.displayName))
         assertTrue(watchingSys.contains(custom.customPrompt))
-        assertTrue(watchingSys.contains("绝不透露"))
-        assertTrue(watchingSys.contains("主动追问"))
+        assertTrue(watchingSys.contains("默认不主动剧透"))
         assertTrue(watchingSys.contains("web_search"))
 
-        val searchSys = aiInstruction(chat = false, webSearch = true, persona = custom)
-        assertTrue(searchSys.contains(custom.displayName))
-        assertTrue(searchSys.contains("观众主动问剧情则正常答"))
+        // Renaming while keeping default personality substitutes display name across default spec
+        val renamedDefault = sanitizeAiPersonaProfile("小影", "")
+        val renamedSys = aiInstruction(chat = false, webSearch = false, persona = renamedDefault)
+        assertTrue(renamedSys.contains("你叫小影"))
+        assertTrue(renamedSys.contains("这就是小影存在的意义"))
+        assertTrue(renamedSys.contains("当前未开启联网搜索工具"))
         assertFalse(AI_PERSONA_PREFS == AI_KEY_STORE)
     }
 }
