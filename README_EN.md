@@ -31,7 +31,7 @@
 
 ## Highlights
 
-**3.1.0 · Optional DeepSeek integration** — Ask for suggestions in Search or chat about the current episode in the player. Sending a message can include recent titles or playback progress, subtitles and an optional video frame. Bring your own API key. [Setup and privacy details (Chinese)](docs/deepseek.md)
+**3.1.2 · Momo (墨墨) AI Companion & Web Search** — Ask Momo for curated recommendations in Search or dive into film-aware scene commentary (director, cast, premise, subtitles, optional video frame, plus built-in web search for live reviews, trivia, and new releases) inside the player. Bring your own DeepSeek API key. [Setup and privacy details (Chinese)](docs/deepseek.md)
 
 | Feature | Details |
 | --- | --- |

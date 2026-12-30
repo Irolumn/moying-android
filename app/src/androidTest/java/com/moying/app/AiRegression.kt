@@ -75,6 +75,33 @@ internal object AiRegression {
             event = "never expose this $key"
             val failed = runCatching { client.reply(key, "b", emptyList(), null, null, past).last() }.exceptionOrNull()
             check(failed is AiProblem && "密钥" in failed.hint && key !in failed.hint)
+
+            // Verify 2-round web_search tool calling loop with local mocked searcher
+            var toolRound = 0
+            val toolQueries = mutableListOf<String>()
+            val toolHttp = OkHttpClient.Builder().addInterceptor { chain ->
+                val outReq = chain.request()
+                toolRound++
+                val bodyStr = Buffer().also { outReq.body!!.writeTo(it) }.readUtf8()
+                val sse = if (toolRound == 1) {
+                    check("web_search" in bodyStr)
+                    "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"web_search\",\"arguments\":\"{\\\"query\\\":\\\"测试新片\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+                        "data: [DONE]\n\n"
+                } else {
+                    check("\"role\":\"tool\"" in bodyStr && "豆瓣8.5" in bodyStr)
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"墨墨查到了，口碑很稳。\"},\"finish_reason\":\"stop\"}]}\n\n" +
+                        "data: [DONE]\n\n"
+                }
+                Response.Builder().request(outReq).protocol(Protocol.HTTP_2).code(200)
+                    .message("ok").body(sse.toResponseBody()).build()
+            }.build()
+            val searchClient = DeepSeekClient(toolHttp) { q ->
+                toolQueries += q
+                listOf(AiWebSnippet("测试新片", "豆瓣8.5高分好评", "douban"))
+            }
+            val searchReply = searchClient.reply(key, "查查新片", emptyList(), null, null, emptyList(), webSearch = true).last()
+            check(toolRound == 2 && toolQueries == listOf("测试新片") && searchReply == "墨墨查到了，口碑很稳。")
+
             val conversation = AiConversation(store, this) { client }
             conversation.includeFrame = true
             val waiting = CompletableDeferred<Unit>()

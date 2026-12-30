@@ -42,9 +42,12 @@ internal class AiConversation(
     var draft by mutableStateOf("")
     var includeFrame by mutableStateOf(false)
     var useHistory by mutableStateOf(true)
+    var webSearch by mutableStateOf(true)
     var turns by mutableStateOf(listOf<AiTurn>())
         private set
     var pending by mutableStateOf<AiTurn?>(null)
+        private set
+    var searchingQuery by mutableStateOf<String?>(null)
         private set
     var error by mutableStateOf<String?>(null)
         private set
@@ -55,7 +58,9 @@ internal class AiConversation(
         val turn = AiTurn(question.trim().take(600), "", scene, scene != null && includeFrame)
         val history = if (useHistory && scene == null) films else emptyList()
         val memory = aiMemory(turns, scene)
+        val enableSearch = webSearch
         error = null
+        searchingQuery = null
         pending = turn
         draft = ""
         job = scope.launch {
@@ -67,24 +72,37 @@ internal class AiConversation(
                     }
                 }
                 var reply = turn
-                client().reply(key, turn.question, history, scene, frame, memory).collect {
+                client().reply(
+                    key = key,
+                    question = turn.question,
+                    films = history,
+                    scene = scene,
+                    frame = frame,
+                    past = memory,
+                    webSearch = enableSearch,
+                    onSearching = { q -> scope.launch { searchingQuery = q } },
+                ).collect {
+                    searchingQuery = null
                     reply = turn.copy(answer = it)
                     pending = reply
                 }
                 // A rewind starts a new branch. Do not feed future dialogue back into following turns.
                 turns = (turns.filter { scene == null || (it.scene?.position ?: 0) <= scene.position } + reply).takeLast(16)
+                searchingQuery = null
                 pending = null
             } catch (cancelled: CancellationException) {
+                searchingQuery = null
                 throw cancelled
             } catch (e: Exception) {
                 ensureActive()
                 error = when (e) {
                     is AiProblem -> e.hint
-                    is SocketTimeoutException -> "等回复超时了，请稍后再发一次。"
+                    is SocketTimeoutException -> "墨墨等回复超时了，请稍后再发一次。"
                     is IOException -> "连接 DeepSeek 失败，请检查网络后再试。"
-                    else -> "无法读取 DeepSeek 回复，请稍后再试。"
+                    else -> "无法读取墨墨回复，请稍后再试。"
                 }
                 draft = turn.question
+                searchingQuery = null
                 pending = null
             }
         }
@@ -93,6 +111,7 @@ internal class AiConversation(
     fun stop() {
         job?.cancel()
         draft = pending?.question ?: draft
+        searchingQuery = null
         pending = null
     }
 

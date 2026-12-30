@@ -84,4 +84,55 @@ class AiContextTest {
         assertFalse(client.followRedirects)
         assertFalse(client.followSslRedirects)
     }
+
+    @Test fun momoPersonaAndMovieMetadataContextWorkAndRespectDevicePrivacy() {
+        val film = movie("m1", "逃学战警").copy(
+            year = "1995",
+            region = "香港",
+            genres = "喜剧 / 动作",
+            director = "朱延平",
+            cast = "吴奇隆, 金城武, 杨采妮",
+            synopsis = "香港皇家警察蒜头与绰头卧底黄飞鸿中学保护江美丽。",
+        )
+        val meta = buildAiMovieMeta(film)
+        val premise = buildAiMoviePremise(film)
+        assertTrue(meta.contains("1995") && meta.contains("朱延平") && meta.contains("金城武"))
+        assertTrue(premise.contains("蒜头") && premise.contains("黄飞鸿中学"))
+
+        val scene = AiScene(film.title, null, 2_100_000L, 5_076_000L, "台词", meta, premise)
+        val desc = scene.describe()
+        assertTrue(desc.contains("影片资料：") && desc.contains("故事背景：") && desc.contains("当前字幕："))
+
+        val deviceFilm = film.copy(id = "device:local1")
+        assertEquals("", buildAiMovieMeta(deviceFilm))
+        assertEquals("", buildAiMoviePremise(deviceFilm))
+
+        val chatSys = aiInstruction(chat = true, webSearch = true)
+        assertTrue(chatSys.contains("墨墨") && chatSys.contains("绝不透露") && chatSys.contains("web_search"))
+    }
+
+    @Test fun bingHtmlParserExtractsCleanSnippetsAndDecodesEntities() {
+        val html = """
+            <ol id="b_results">
+              <li class="b_algo">
+                <h2><a href="https://movie.douban.com/subject/1302287/">逃学战警 (豆瓣)</a></h2>
+                <div class="b_caption">
+                  <cite>movie.douban.com</cite>
+                  <p>1995年&ensp;&#0183;&ensp;朱延平执导，吴奇隆、金城武主演的&quot;校园卧底&quot;动作喜剧。</p>
+                </div>
+              </li>
+              <li class="b_algo">
+                <h2><a href="https://movie.douban.com/subject/1302287/">逃学战警 (豆瓣)</a></h2>
+                <p>重复条目应去重。</p>
+              </li>
+            </ol>
+        """.trimIndent()
+        val parsed = AiWebSearch.parseBingHtml(html, limit = 5)
+        assertEquals(1, parsed.size)
+        assertEquals("逃学战警 (豆瓣)", parsed[0].title)
+        assertEquals("movie.douban.com", parsed[0].source)
+        assertTrue(parsed[0].snippet.contains("·") && parsed[0].snippet.contains("\"校园卧底\""))
+        assertTrue(AiWebSearch.formatResultsForModel("逃学战警", parsed).contains("逃学战警 (豆瓣)"))
+        assertTrue(AiWebSearch.formatResultsForModel("空结果", emptyList()).contains("暂未返回"))
+    }
 }

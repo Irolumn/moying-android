@@ -26,7 +26,7 @@ internal const val AiSpark = "M10 3 Q11.5 11 19 12 Q11.5 13 10 21 Q8.5 13 1 12 Q
 private fun AiChip(text: String, selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val pill = RoundedCornerShape(24.dp)
     val tint = if (selected) Theme.Colors.Accent else Theme.Colors.Secondary
-    Box(Modifier.widthIn(max = 250.dp).heightIn(min = 38.dp).clip(pill)
+    Box(Modifier.widthIn(max = 260.dp).heightIn(min = 38.dp).clip(pill)
         .background(if (selected) tint.copy(alpha = .1f) else Theme.Glass.FieldFill)
         .border(Theme.Space.Hairline, tint.copy(alpha = if (selected) .36f else .18f), pill)
         .hapticClickable(enabled = enabled, onClick = onClick)
@@ -37,7 +37,12 @@ private fun AiChip(text: String, selected: Boolean = false, enabled: Boolean = t
 }
 
 @Composable
-private fun AiExchange(turn: AiTurn, streaming: Boolean, searchTitle: ((String) -> Unit)?) {
+private fun AiExchange(
+    turn: AiTurn,
+    streaming: Boolean,
+    searchingQuery: String?,
+    searchTitle: ((String) -> Unit)?,
+) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Column(Modifier.align(Alignment.End).fillMaxWidth(.88f), horizontalAlignment = Alignment.End) {
             turn.scene?.let {
@@ -47,8 +52,14 @@ private fun AiExchange(turn: AiTurn, streaming: Boolean, searchTitle: ((String) 
             AppText(turn.question, Modifier.background(Theme.Colors.Accent.copy(alpha = .12f),
                 RoundedCornerShape(15.dp, 15.dp, 4.dp, 15.dp)).padding(horizontal = 13.dp, vertical = 9.dp))
         }
-        AppText("DeepSeek  ·  AI", style = Theme.Type.Caption, color = Theme.Colors.Accent)
-        AppText(turn.answer.ifBlank { "正在想…" })
+        AppText("墨墨", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+        val thinkingFallback = when {
+            !searchingQuery.isNullOrBlank() -> "正在联网翻资料：「${searchingQuery.take(26)}」…"
+            turn.withFrame -> "正盯着这一帧琢磨…"
+            turn.scene != null -> "正在翻看影片线索…"
+            else -> "正在帮你翻片单…"
+        }
+        AppText(turn.answer.ifBlank { thinkingFallback })
         if (!streaming && searchTitle != null) {
             val titles = remember(turn.answer) { recommendedTitles(turn.answer) }
             titles.forEach { title ->
@@ -99,7 +110,7 @@ internal fun AiChatPane(
             settings = false
         }, onDismiss = { settings = false })
     }
-    LaunchedEffect(pending?.question, chat.turns.size, chat.error) {
+    LaunchedEffect(pending?.question, chat.turns.size, chat.error, chat.searchingQuery) {
         withFrameNanos { }
         scroll.scrollTo(if (empty && chat.error == null) 0 else scroll.maxValue)
     }
@@ -116,7 +127,7 @@ internal fun AiChatPane(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AppIcon(AiSpark, Modifier.size(18.dp), tint = Theme.Colors.Accent)
-            AppText(if (watching) sceneLabel else "DeepSeek Flash", Modifier.weight(1f),
+            AppText(if (watching) "墨墨 · $sceneLabel" else "墨墨 · 私人观影搭子", Modifier.weight(1f),
                 style = Theme.Type.NumericLabel, maxLines = 1)
             if (chat.turns.isNotEmpty() && !busy) {
                 AppText("清空", Modifier.hapticClickable { chat.clear() }.padding(9.dp),
@@ -131,29 +142,32 @@ internal fun AiChatPane(
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)) {
             if (empty) {
-                AppText(if (watching) "这一幕，你怎么看？" else "今晚想看点什么？", style = Theme.Type.Section)
+                AppText(
+                    if (watching) "嘿，我是墨墨，这一幕你怎么看？" else "嘿，我是墨墨，今晚想看点什么？",
+                    style = Theme.Type.Section,
+                )
                 val hint = when {
-                    watching -> "发送时带上片名、集数、进度和当前字幕。开启「附画面」后，每次再发一帧给 DeepSeek。AI 会尽量避开后续剧情。"
-                    historyAvailable && chat.useHistory -> "发送时会把这些片名、年份和类型一起交给 DeepSeek。可关闭下方「参考最近」。"
-                    else -> "说说喜欢的类型、今天的心情或想看的时长。当前只发送问题和本次对话。"
+                    watching -> "我会结合这部片的导演、主演、故事背景、当前进度与台词陪你拉片；开启「附画面」还能直接看这一帧，开启「联网搜索」可查幕后彩蛋与口碑（放心，绝不剧透后面）。"
+                    historyAvailable && chat.useHistory -> "我会顺着你最近看过的这几部找口味暗线，还能帮你联网挖最新高分好片。不想带观影记录可关闭下方「参考最近」。"
+                    else -> "说说你今晚的心情、偏爱的导演或风格，我还能联网帮你挖最新上映与口碑佳片。"
                 }
                 AppText(hint, style = Theme.Type.Body, color = Theme.Colors.Secondary)
                 if (historyAvailable && chat.useHistory) {
                     AppText(films.joinToString("  ·  "), style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                 }
                 val prompts = when {
-                    watching -> listOf("聊聊刚才这个细节", "帮我理清人物关系", "像朋友一样吐槽这段")
-                    historyAvailable && chat.useHistory -> listOf("按最近看的推荐三部", "换个口味，想看点轻松的", "找一部适合下饭的短剧")
-                    else -> listOf("推荐三部轻松喜剧", "想看节奏快的悬疑片", "找一部适合下饭的短剧")
+                    watching -> listOf("拉片聊聊这一幕的细节", "结合电影拆解人物关系", "按这部片的风格犀利吐槽这段")
+                    historyAvailable && chat.useHistory -> listOf("顺着我最近口味挖三部宝藏片", "联网看看最近有什么高分新片", "找一部节奏爽快适合下饭的")
+                    else -> listOf("联网看看最近有什么高分新片", "推三部口碑炸裂的悬疑片", "找一部轻松解压的下饭好片")
                 }
                 prompts.forEach { prompt -> AiChip(prompt) { chat.draft = prompt } }
             }
-            chat.turns.forEach { AiExchange(it, false, searchTitle) }
-            if (pending != null) AiExchange(pending, true, null)
+            chat.turns.forEach { AiExchange(it, false, null, searchTitle) }
+            if (pending != null) AiExchange(pending, true, chat.searchingQuery, null)
             chat.error?.let { AppText(it, color = Theme.Colors.Danger, style = Theme.Type.Caption) }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (watching) {
                 AiChip(if (chat.includeFrame) "✓ 附画面" else "＋ 附画面", chat.includeFrame, !busy) {
                     chat.includeFrame = !chat.includeFrame
@@ -169,19 +183,22 @@ internal fun AiChatPane(
                     }
                 }
             }
+            AiChip(if (chat.webSearch) "✓ 联网搜索" else "＋ 联网搜索", chat.webSearch, !busy) {
+                chat.webSearch = !chat.webSearch
+            }
             AppText(when {
-                watching && chat.includeFrame -> "每次发送一帧 · 注意剧透"
-                watching -> "有字幕时附带当前台词"
-                !historyAvailable -> "暂无可用记录 · 可直接提问"
-                chat.useHistory && chat.turns.isNotEmpty() -> "关闭将清空对话"
-                else -> "AI 生成 · 点击推荐片名搜索"
+                watching && chat.includeFrame -> "抓一帧发给墨墨"
+                watching && chat.webSearch -> "可联网查彩蛋 · 严防剧透"
+                watching -> "结合片源资料与台词"
+                chat.webSearch -> "可联网查新片与口碑"
+                else -> "点击推荐片名可直接搜片"
             }, style = Theme.Type.Micro, color = Theme.Colors.Secondary)
         }
         val shape = RoundedCornerShape(22.dp)
         Row(Modifier.fillMaxWidth().background(Theme.Glass.FieldFill, shape)
             .border(Theme.Space.Hairline, Theme.Colors.Border, shape).padding(start = 14.dp, end = 5.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            val placeholder = if (watching) "聊聊当前剧情…" else "告诉我你想看什么…"
+            val placeholder = if (watching) "和墨墨聊聊这一幕…" else "告诉墨墨今晚想看什么…"
             BasicTextField(
                 value = chat.draft, onValueChange = { chat.draft = it.take(600) },
                 modifier = Modifier.weight(1f).heightIn(min = 50.dp).semantics { contentDescription = placeholder },

@@ -307,7 +307,7 @@ internal fun PlayerLowerPaneHost(
                     ReaderTab("影片资料", pager.currentPage == 1) {
                         if (pager.currentPage == 1) state.showingWeb = false else switch(1)
                     }
-                    ReaderTab("聊剧情", pager.currentPage == 2) { switch(2) }
+                    ReaderTab("墨墨聊片", pager.currentPage == 2) { switch(2) }
                 }
                 if (state.browsing) {
                     if (state.expandedControls && !splitLayout && !state.reading) {

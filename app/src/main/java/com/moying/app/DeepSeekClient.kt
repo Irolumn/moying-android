@@ -9,8 +9,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -31,18 +32,49 @@ internal fun aiHttpProblem(status: Int) = AiProblem(when (status) {
     else -> "DeepSeek 请求失败（HTTP $status）。"
 })
 
+internal fun webSearchToolSpec(): JSONArray = JSONArray().put(
+    JSONObject()
+        .put("type", "function")
+        .put(
+            "function",
+            JSONObject()
+                .put("name", "web_search")
+                .put("description", "联网搜索实时影视资讯、新片上映、豆瓣口碑评分、演员与角色资料、配乐插曲、导演风格或幕后花絮。")
+                .put(
+                    "parameters",
+                    JSONObject()
+                        .put("type", "object")
+                        .put(
+                            "properties",
+                            JSONObject().put(
+                                "query",
+                                JSONObject()
+                                    .put("type", "string")
+                                    .put("description", "简洁精准的中文或英文搜索关键词，例如：逃学战警 1995 角色 幕后花絮"),
+                            ),
+                        )
+                        .put("required", JSONArray().put("query")),
+                ),
+        ),
+)
+
 internal fun aiRequestBody(
-    question: String, films: List<String>, scene: AiScene?, frame: String?, past: List<AiTurn>,
+    question: String,
+    films: List<String>,
+    scene: AiScene?,
+    frame: String?,
+    past: List<AiTurn>,
+    webSearch: Boolean = false,
 ): JSONObject {
     val messages = JSONArray()
     fun add(role: String, content: Any) {
         messages.put(JSONObject().put("role", role).put("content", content))
     }
-    add("system", aiInstruction(scene != null))
+    add("system", aiInstruction(scene != null, webSearch))
     for (turn in aiMemory(past, scene)) {
         // Previous images and captions are never uploaded again.
         add("user", (turn.scene?.label?.plus("\n") ?: "") + turn.question)
-        add("assistant", turn.answer.take(1200))
+        add("assistant", turn.answer.take(1500))
     }
     val text = aiQuestion(question, films, scene)
     if (scene != null && frame != null) {
@@ -56,39 +88,83 @@ internal fun aiRequestBody(
         .put("thinking", JSONObject().put("type", "disabled"))
         .put("safety_check", JSONObject().put("level", "high"))
         .put("stream", true)
-        .put("max_tokens", if (scene == null) 900 else 640)
+        .put("temperature", 0.85)
+        .put("max_tokens", if (scene == null) 1200 else 950)
         .put("messages", messages)
+        .apply { if (webSearch) put("tools", webSearchToolSpec()) }
 }
 
-private fun readDeepSeek(source: BufferedSource, update: (String) -> Unit) {
+private data class PendingToolCall(
+    var id: String = "",
+    var name: String = "",
+    val arguments: StringBuilder = StringBuilder(),
+)
+
+private data class StreamRoundResult(
+    val answer: String,
+    val toolCalls: List<PendingToolCall>,
+)
+
+private fun readDeepSeekRound(
+    source: BufferedSource,
+    allowToolCalls: Boolean,
+    update: (String) -> Unit,
+): StreamRoundResult {
     val answer = StringBuilder()
+    val toolCallsByIndex = linkedMapOf<Int, PendingToolCall>()
     while (!source.exhausted()) {
         val line = source.readUtf8LineStrict(64 * 1024L)
         if (!line.startsWith("data:")) continue
         val data = line.substring(5).trim()
         if (data == "[DONE]") {
-            if (answer.isBlank()) throw AiProblem("没有收到回答，换个问法试试。")
-            return
+            val calls = toolCallsByIndex.values.filter { it.id.isNotBlank() && it.name.isNotBlank() }
+            if (calls.isNotEmpty() && allowToolCalls) {
+                return StreamRoundResult(answer.toString(), calls)
+            }
+            if (answer.isBlank()) throw AiProblem("墨墨刚刚走神了，没收到回复，换个问法试试。")
+            return StreamRoundResult(answer.toString(), emptyList())
         }
         if (data.isEmpty()) continue
         val event = JSONObject(data)
         if (event.has("error")) throw AiProblem("DeepSeek 暂时无法回答，请稍后再试。")
         val choice = event.optJSONArray("choices")?.optJSONObject(0) ?: continue
         val delta = choice.optJSONObject("delta")
-        if (delta != null && !delta.isNull("content")) {
-            val chunk = delta.optString("content")
-            if (chunk.isNotEmpty()) {
-                answer.append(chunk)
-                if (answer.length > 8192) throw AiProblem("回复过长，请换个问法。")
-                update(answer.toString())
+        if (delta != null) {
+            if (!delta.isNull("content")) {
+                val chunk = delta.optString("content")
+                if (chunk.isNotEmpty()) {
+                    answer.append(chunk)
+                    if (answer.length > 8192) throw AiProblem("回复过长，请换个问法。")
+                    update(answer.toString())
+                }
+            }
+            if (allowToolCalls) {
+                val tcArr = delta.optJSONArray("tool_calls")
+                if (tcArr != null) {
+                    for (i in 0 until tcArr.length()) {
+                        val item = tcArr.optJSONObject(i) ?: continue
+                        val idx = item.optInt("index", i)
+                        val slot = toolCallsByIndex.getOrPut(idx) { PendingToolCall() }
+                        item.optString("id").takeIf { it.isNotBlank() }?.let { slot.id = it }
+                        val fn = item.optJSONObject("function")
+                        if (fn != null) {
+                            fn.optString("name").takeIf { it.isNotBlank() }?.let { slot.name = it }
+                            fn.optString("arguments").takeIf { it.isNotEmpty() }?.let { slot.arguments.append(it) }
+                        }
+                    }
+                }
             }
         }
         when (choice.optString("finish_reason")) {
             "content_filter" -> throw AiProblem("这条内容无法回答，换个话题试试。")
-            "length" -> if (answer.isBlank()) throw AiProblem("回答达到长度限制，请缩小问题范围。")
+            "length" -> if (answer.isBlank() && toolCallsByIndex.isEmpty()) {
+                throw AiProblem("回答达到长度限制，请缩小问题范围。")
+            }
             "insufficient_system_resource" -> throw AiProblem("DeepSeek 服务繁忙，请稍后再试。")
         }
     }
+    val calls = toolCallsByIndex.values.filter { it.id.isNotBlank() && it.name.isNotBlank() }
+    if (calls.isNotEmpty() && allowToolCalls) return StreamRoundResult(answer.toString(), calls)
     throw AiProblem("回复中断，请检查网络后再发一次。")
 }
 
@@ -98,31 +174,116 @@ internal fun createDefaultDeepSeekHttpClient(): OkHttpClient = OkHttpClient.Buil
     .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
     .callTimeout(75, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build()
 
-internal class DeepSeekClient(private val http: OkHttpClient = createDefaultDeepSeekHttpClient()) {
-    fun reply(
-        key: String, question: String, films: List<String>, scene: AiScene?, frame: String?, past: List<AiTurn>,
-    ): Flow<String> = callbackFlow {
-        val json = aiRequestBody(question, films, scene, frame, past)
-        val request = Request.Builder().url("https://api.deepseek.com/chat/completions")
+internal class DeepSeekClient(
+    private val http: OkHttpClient = createDefaultDeepSeekHttpClient(),
+    private val webSearcher: suspend (String) -> List<AiWebSnippet> = { AiWebSearch.search(it) },
+) {
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    private fun buildRequest(key: String, body: JSONObject): Request =
+        Request.Builder()
+            .url("https://api.deepseek.com/chat/completions")
             .header("Authorization", "Bearer $key")
             .header("Accept", "text/event-stream")
-            .post(json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
-        val call = http.newCall(request)
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) { close(e) }
-            override fun onResponse(call: Call, response: Response) {
-                try {
-                    response.use {
-                        if (!it.isSuccessful) throw aiHttpProblem(it.code)
-                        val body = it.body ?: throw AiProblem("没有收到回答，请重试。")
-                        readDeepSeek(body.source()) { text -> trySend(text) }
-                    }
-                    close()
-                } catch (e: Exception) {
-                    close(e)
+            .post(body.toString().toRequestBody(jsonMediaType))
+            .build()
+
+    fun reply(
+        key: String,
+        question: String,
+        films: List<String>,
+        scene: AiScene?,
+        frame: String?,
+        past: List<AiTurn>,
+        webSearch: Boolean = false,
+        onSearching: (String?) -> Unit = {},
+    ): Flow<String> = callbackFlow {
+        val activeCalls = mutableListOf<Call>()
+        val job = launch(Dispatchers.IO) {
+            try {
+                val firstBody = aiRequestBody(question, films, scene, frame, past, webSearch = webSearch)
+                val firstResult = executeRound(key, firstBody, allowToolCalls = webSearch, activeCalls = activeCalls) { text ->
+                    trySend(text)
                 }
+                if (firstResult.toolCalls.isNotEmpty() && webSearch) {
+                    val callsToRun = firstResult.toolCalls.filter { it.name == "web_search" }.take(2)
+                    if (callsToRun.isEmpty() && firstResult.answer.isBlank()) {
+                        throw AiProblem("墨墨刚刚走神了，没收到回复，换个问法试试。")
+                    }
+                    if (callsToRun.isNotEmpty()) {
+                        val messages = firstBody.getJSONArray("messages")
+                        val assistantToolCalls = JSONArray()
+                        callsToRun.forEach { tc ->
+                            assistantToolCalls.put(
+                                JSONObject()
+                                    .put("id", tc.id)
+                                    .put("type", "function")
+                                    .put(
+                                        "function",
+                                        JSONObject()
+                                            .put("name", tc.name)
+                                            .put("arguments", tc.arguments.toString().ifBlank { "{}" }),
+                                    ),
+                            )
+                        }
+                        messages.put(
+                            JSONObject()
+                                .put("role", "assistant")
+                                .put("content", firstResult.answer)
+                                .put("tool_calls", assistantToolCalls),
+                        )
+                        for (tc in callsToRun) {
+                            val parsedQuery = runCatching {
+                                JSONObject(tc.arguments.toString()).optString("query").trim()
+                            }.getOrDefault("").ifBlank { question.trim().take(60) }
+                            onSearching(parsedQuery)
+                            val snippets = withTimeoutOrNull(9_000L) {
+                                runCatching { webSearcher(parsedQuery) }.getOrDefault(emptyList())
+                            }.orEmpty()
+                            messages.put(
+                                JSONObject()
+                                    .put("role", "tool")
+                                    .put("tool_call_id", tc.id)
+                                    .put("content", AiWebSearch.formatResultsForModel(parsedQuery, snippets)),
+                            )
+                        }
+                        onSearching(null)
+                        // Final round: keep tools schema and set tool_choice="none" so DeepSeek-V4.1-Flash streams pure text with zero DSML tag leakage.
+                        val finalBody = JSONObject(firstBody.toString()).apply {
+                            put("tool_choice", "none")
+                            put("messages", messages)
+                        }
+                        executeRound(key, finalBody, allowToolCalls = false, activeCalls = activeCalls) { text ->
+                            trySend(text)
+                        }
+                    }
+                }
+                onSearching(null)
+                close()
+            } catch (e: Exception) {
+                onSearching(null)
+                close(e)
             }
-        })
-        awaitClose { call.cancel() }
+        }
+        awaitClose {
+            job.cancel()
+            synchronized(activeCalls) { activeCalls.forEach { it.cancel() } }
+        }
     }.conflate().flowOn(Dispatchers.IO)
+
+    private fun executeRound(
+        key: String,
+        body: JSONObject,
+        allowToolCalls: Boolean,
+        activeCalls: MutableList<Call>,
+        update: (String) -> Unit,
+    ): StreamRoundResult {
+        val call = http.newCall(buildRequest(key, body))
+        synchronized(activeCalls) { activeCalls += call }
+        call.execute().use { response ->
+            if (!response.isSuccessful) throw aiHttpProblem(response.code)
+            val responseBody = response.body ?: throw AiProblem("没有收到回答，请重试。")
+            return readDeepSeekRound(responseBody.source(), allowToolCalls, update)
+        }
+    }
 }

@@ -65,7 +65,7 @@ internal fun AiKeyDialog(store: AiKeyStore, onChanged: () -> Unit, onDismiss: ()
                 .verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            AppText("连接 DeepSeek", style = Theme.Type.Section)
+            AppText("唤醒墨墨 · 连接 DeepSeek", style = Theme.Type.Section)
             AppText("使用自己的 API Key，按开放平台用量计费。密钥只在本机加密保存，换机需重新填写。",
                 style = Theme.Type.Caption, color = Theme.Colors.Secondary)
             BasicTextField(

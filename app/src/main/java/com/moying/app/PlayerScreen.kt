@@ -1775,6 +1775,8 @@ fun PlayerScreen(
             modifier = detailsModifier,
             chatPage = {
                 val title = if (movie.id.isDeviceMovieId()) "本机视频" else displayMovie.title
+                val movieMeta = remember(displayMovie) { buildAiMovieMeta(displayMovie) }
+                val moviePremise = remember(displayMovie) { buildAiMoviePremise(displayMovie) }
                 val time = AiScene(title, publishedEpisode, position, knownDuration).label
                 AiChatPane(aiChat, sceneLabel = if (publishedEpisode == null) title.take(10) + " · " + time else time,
                     scene = {
@@ -1783,7 +1785,7 @@ fun PlayerScreen(
                         val subtitles = if (inSync) resolveDualSubtitleTexts(
                             externalSubtitle, secondarySubtitle, controller.activeEmbeddedCueText, now, subtitleStyle,
                         ).toList().filterNotNull().joinToString(" / ") else ""
-                        AiScene(title, publishedEpisode, now, knownDuration, subtitles)
+                        AiScene(title, publishedEpisode, now, knownDuration, subtitles, movieMeta, moviePremise)
                     },
                     capture = {
                         if (!active || !videoFrameReady || !surfaceVisible || castDevice != null || latestPlaybackKey != playbackKey)

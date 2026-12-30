@@ -204,7 +204,7 @@ internal fun SearchPanelContent(
                 .background(Theme.Colors.Surface.copy(alpha = .82f), RoundedCornerShape(Theme.Radius.Pill))
                 .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 AppIcon(AiSpark, Modifier.size(19.dp), tint = Theme.Colors.Accent)
-                AppText("问 AI", Modifier.weight(1f).padding(start = 8.dp), style = Theme.Type.Label)
+                AppText("问墨墨", Modifier.weight(1f).padding(start = 8.dp), style = Theme.Type.Label)
                 AppText("返回搜片", Modifier.hapticClickable { asking = false }.padding(10.dp),
                     style = Theme.Type.Label, color = Theme.Colors.Accent)
             }
@@ -284,7 +284,7 @@ internal fun SearchPanelContent(
                         .semantics { contentDescription = "搜索片名、导演或演员" },
                 )
             }
-            AppText("问 AI", Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
+            AppText("问墨墨", Modifier.clip(RoundedCornerShape(Theme.Radius.Pill))
                 .background(Theme.Colors.Accent.copy(alpha = .12f)).hapticClickable {
                     keyboard?.hide()
                     asking = true
