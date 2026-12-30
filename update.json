@@ -1,9 +1,9 @@
 {
-    "versionName":  "3.2.1",
-    "versionCode":  207,
-    "apkSize":  19490433,
-    "apkSha256":  "0d116601bcfb3cef5416b8338747224611d02a125824da207472df741dc330bf",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.2.1/moying-3.2.1.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.2.1",
-    "notes":  "## ✨ 动效与交互升级（ColorOS 17 统一展开收缩逻辑）\n\n### 1. 彻底修复片库设置 \u0026 底栏搜索展开/收回错位与末帧变形\n- **多槽位锚点隔离与视口守卫**：重构 `CapsulePanelState` 为按 `(panel, slot)` 独立注册的多槽位锚点体系（首页顶栏 / 首页紧凑栏 / 片库顶栏 / 底栏搜索 / 平板侧轨），过滤 `HorizontalPager` 离屏页坐标，并为片库顶栏设置按钮完整接入锚点，彻底消除片库打开/关闭设置时图标落偏、重影与错位。\n- **全屏零边距根坐标系宿主**：将 `CapsulePanelHost` 布局提升至全屏根坐标系，消除切换不同呈现模式时的首帧坐标跳变与边缘裁剪；浮层阴影随展开度平滑归零，末帧交接零跳变。\n- **搜索胶囊连续圆角变形与图标同步跟随**：底栏搜索钮在墨映周刊/印样/剧场等方形底栏主题下，展开与收回期间圆角随进度在「搜索栏胶囊圆角 ↔ 主题底栏圆角（`Theme.Radius.Dock`）」之间连续过渡，放大镜图标全程居中随玻璃本体同步落位，彻底消除收回末帧由圆突变成方形与图标脱节悬空问题。\n\n### 2. 全应用展开/收缩动效统一至 ColorOS 17 物理弹簧体系\n- 新增 `ColorOs17Motion` 与 `ColorOs17Dialog`（精确移植 ColorOS 17 `COUISpringForce` 的 `response`/`bounce` 换算公式及 `BasePopupMenuAnimationController` / `COUIBottomSheetDialog` 展开收缩法则）：\n  - **展开态**：克制轻弹起势（`bounce = 0.12..0.18`）；\n  - **收回态**：严格临界阻尼零过冲（`bounce = 0.0`）且响应更快，杜绝收口越过锚点再回弹；\n  - **透明度先退后进**：正文先于外框轻盈淡出，杜绝关闭末帧残留空壳。\n- 全面覆盖全应用所有展开/收回界面：片源/设置/搜索胶囊、海报共享元素飞跃（`HeroPosterTransition`）、影片详情页（`FilmDetails`）、长按菜单、确认弹窗、更新弹窗（顺手修复旧版遮罩随卡片缩放问题）、片库分组/收藏夹弹窗、观影报告、播放器右侧/竖屏抽屉与控制栏/倍速/手势胶囊、筛选栏/多源对比/思考链路内联折叠、迷你播控条、批量管理栏，以及墨映周刊/年度报告/观影日记/散场票根/下饭模式/AI 密钥人设记忆全部独立弹窗。\n\n### 3. 测试与实机验证\n- 新增 ColorOS 17 弹簧公式、零过冲单调收回、多页槽位锚点隔离与搜索圆角连续插值单元测试（JVM 全量 317/317 通过，`compileDebugAndroidTestKotlin` 通过）；\n- 一加真机超慢动作逐帧复核片库设置、首页设置与底栏搜索收回末帧，确认零偏位、零重影、零圆角突变与零崩溃。"
+  "versionName": "3.2.2",
+  "versionCode": 208,
+  "apkSize": 19506537,
+  "apkSha256": "0741bc2d4abd323b8f3dcca12afbe69b57cb0a75d5a9424e3fddcec780c192a5",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.2.2/moying-3.2.2.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.2.2",
+  "notes": "### 随时叫墨墨\n- 首页、片库底栏新增墨墨光球，平板侧栏也能打开。原来的搜索键保留，光球随主题变化并响应减少动效设置。\n- 点「挑一部」「接着看」「找书签」直接办事。输入「搜片 大王别慌张」可以选片、播放或收藏。\n- 看剧时点「记下这幕」「退 10 秒」「定时 30 分」，或输入「换源」「跳过片头」「收藏这部」。快捷操作无需 DeepSeek 密钥，搜片和补全片源资料仍需联网。\n\n### 记忆与选片\n- 暂停记忆后，陪看、首页荐片、日记和年度来信都会遵守这个选择。已有日记、来信和观看记录保留。\n- 年度来信按对话发生的年份取材，略过缺少年份的旧对话和跨年混合摘要。\n- 同名、多季或只匹配部分片名时先选版本，核实指定集数后再播放，避免受上次搜索的集数影响。\n- 首页默认在本机生成推荐理由，可在「墨墨 → 记忆」中主动开启 AI 理由。开启后每天最多请求一次 DeepSeek，可能产生 API 费用。\n\n### 构建信息\n- versionCode 208\n- 提交 `839ba60e3532d64d88d3f323f74ee9a34dfe2bcc`\n- APK 大小 19506537 字节\n- SHA-256 `0741bc2d4abd323b8f3dcca12afbe69b57cb0a75d5a9424e3fddcec780c192a5`"
 }
