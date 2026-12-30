@@ -554,6 +554,11 @@ class MainActivity : ComponentActivity() {
         var collectionEditorState by remember { mutableStateOf<Pair<CustomCollection?, (String) -> Unit>?>(null) }
         var watchReportVisible by remember { mutableStateOf(false) }
         var annualVisible by remember { mutableStateOf(false) }
+        var diaryVisible by remember { mutableStateOf(false) }
+        var diaryFocusMovie by remember { mutableStateOf<Movie?>(null) }
+        var playerOpenedAt by remember { mutableLongStateOf(0L) }
+        var dropOffCandidate by remember { mutableStateOf<AiDropOffCandidate?>(null) }
+        val diaryEntries = AiViewingDiaryStore.rememberAll()
         val tickets = playbackSession.tickets
         var ticketVisible by rememberSaveable { mutableStateOf(false) }
         var newTicketWork by rememberSaveable { mutableStateOf<String?>(null) }
@@ -971,6 +976,8 @@ class MainActivity : ComponentActivity() {
             initialRouteId = history?.routeId
             initialPosition = history?.positionMillis ?: Playback.Start
             hasEnteredPlayer = true
+            playerOpenedAt = System.currentTimeMillis()
+            dropOffCandidate = null
             miniPlayerDismissed = false
             val heroFallback = estimatedVideoStageRect
             val heroStageRadius = if (windowLayout.useSplitPlayerLayout) 20.dp else 0.dp
@@ -1053,6 +1060,8 @@ class MainActivity : ComponentActivity() {
             initialEpisode = targetEpisode
             initialPosition = record?.positionMillis ?: repository.episodeProgress(targetMovieId, targetRouteId, targetEpisode)?.resumeAt ?: Playback.Start
             hasEnteredPlayer = true
+            playerOpenedAt = System.currentTimeMillis()
+            dropOffCandidate = null
             miniPlayerDismissed = false
             playerOpen = true
         }
@@ -1091,6 +1100,8 @@ class MainActivity : ComponentActivity() {
                 )
             }
             hasEnteredPlayer = true
+            playerOpenedAt = System.currentTimeMillis()
+            dropOffCandidate = null
             miniPlayerDismissed = false
             playerOpen = true
         }
@@ -1275,8 +1286,40 @@ class MainActivity : ComponentActivity() {
             if (fullscreen || inPipMode) insetsController.hide(WindowInsetsCompat.Type.systemBars()) else insetsController.show(WindowInsetsCompat.Type.systemBars())
         }
 
+        fun openBookmarkInPlayer(bm: MomentBookmark) {
+            val target = repository.getMovie(bm.movieId) ?: return
+            openMovie(
+                target,
+                WatchHistory(
+                    movieId = target.id,
+                    episode = bm.episode,
+                    positionMillis = bm.positionMillis,
+                    durationMillis = bm.durationMillis,
+                    watchedAt = System.currentTimeMillis(),
+                    routeId = bm.routeId,
+                ),
+            )
+        }
+
         fun leavePlayerPage() {
             playbackSession.saveProgress(repository)
+            val exitingMovie = movie
+            val exitPos = controller.getPosition().coerceAtLeast(0L)
+            val exitDur = controller.getDuration().coerceAtLeast(exitingMovie?.durationMillis ?: 0L)
+            val sessionWatchSec = if (playerOpenedAt > 0L) ((System.currentTimeMillis() - playerOpenedAt) / 1000L).coerceAtLeast(0L) else 0L
+            val nowMs = System.currentTimeMillis()
+            if (exitingMovie != null && AiDailyPicksLogic.shouldAskDropOffFeedback(
+                    movie = exitingMovie,
+                    positionMillis = exitPos,
+                    durationMillis = exitDur,
+                    sessionWatchSeconds = sessionWatchSec,
+                    lastPromptedAt = AiDailyPicksStore.lastDropOffPromptAt(applicationContext),
+                    nowMillis = nowMs,
+                )
+            ) {
+                AiDailyPicksStore.markDropOffPrompted(applicationContext, nowMs)
+                dropOffCandidate = AiDropOffCandidate(exitingMovie, exitPos, exitDur)
+            }
             val closingFrame = if (!fullscreen) closingSnapshotProvider?.invoke() else null
             if (fullscreen) exitPlayerFullscreen()
             movie?.let {
@@ -1449,6 +1492,8 @@ class MainActivity : ComponentActivity() {
                                     watchReport = watchReport,
                                     onOpenWatchReport = { watchReportVisible = true },
                                     onAnnual = { annualVisible = true },
+                                    diaryCount = diaryEntries.size,
+                                    onOpenDiary = { diaryFocusMovie = null; diaryVisible = true },
                                     ticketCount = tickets.items.size,
                                     ticketItems = tickets.items,
                                     onOpenTickets = { newTicketWork = null; ticketVisible = true },
@@ -1560,6 +1605,10 @@ class MainActivity : ComponentActivity() {
                                     onRegisterClosingSnapshot = { closingSnapshotProvider = it },
                                     onBack = ::leavePlayerPage,
                                     onUndoNotice = toastHost::showUndo,
+                                    onOpenDiary = { target ->
+                                        diaryFocusMovie = target
+                                        diaryVisible = true
+                                    },
                                     onSearchPerson = { personName ->
                                         leavePlayerPage()
                                         homeState.searchPerson(personName, repository)
@@ -1747,8 +1796,18 @@ class MainActivity : ComponentActivity() {
                                 { homeState.searchOtherSources(repository) }
                             } else null,
                             repository = repository,
+                            collectionsStore = collectionsStore,
+                            bookmarkStore = momentBookmarksStore,
+                            sleepTimer = sleepTimer,
+                            onSelectSleepTimer = ::selectSleepTimer,
                             onOpenLocalMovie = ::openSearchResult,
+                            onOpenBookmark = ::openBookmarkInPlayer,
                             onOpenAnnualMovie = { pendingOpenMovieId = it },
+                            onOpenDiary = {
+                                dismissPanel()
+                                diaryFocusMovie = null
+                                diaryVisible = true
+                            },
                             onQuickActionMovie = { selectedMovie ->
                                 dismissPanel()
                                 quickActionMovie = selectedMovie
@@ -1933,6 +1992,47 @@ class MainActivity : ComponentActivity() {
                         pageNavigation.showListPage(Theme.PagerMotion.HomePage)
                         panels.open(HomePanel.SEARCH)
                     },
+                )
+            }
+            if (diaryVisible && !fullscreen && !inPipMode) {
+                AiViewingDiaryDialog(
+                    repository = repository,
+                    focusMovie = diaryFocusMovie,
+                    onOpenMovie = { id -> pendingOpenMovieId = id },
+                    onDismiss = { diaryVisible = false; diaryFocusMovie = null },
+                )
+            }
+            val currentDropOff = dropOffCandidate
+            if (currentDropOff != null && !playerOpen && !fullscreen && !inPipMode && panels.active == null) {
+                val dropAiName = AiPersonaStore.rememberCurrent().displayName
+                AiDropOffCheckInBanner(
+                    aiName = dropAiName,
+                    candidate = currentDropOff,
+                    onPlotDislike = {
+                        recommendationFeedback.markNotInterested(currentDropOff.movie)
+                        AiMemoryStore.recordDropOffReason(
+                            applicationContext,
+                            currentDropOff.movie.title,
+                            currentDropOff.movie.genres,
+                            plotDisliked = true,
+                        )
+                        dropOffCandidate = null
+                        toastHost.show("${dropAiName}记下了，以后少推这类口味")
+                    },
+                    onSourceLag = {
+                        AiMemoryStore.recordDropOffReason(
+                            applicationContext,
+                            currentDropOff.movie.title,
+                            currentDropOff.movie.genres,
+                            plotDisliked = false,
+                        )
+                        dropOffCandidate = null
+                        toastHost.show("${dropAiName}懂了，不扣它的分，下次帮你换流畅线路")
+                    },
+                    onDismiss = { dropOffCandidate = null },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = pageBottomPadding + 78.dp),
                 )
             }
             watchReport?.let { report -> WatchReportOverlay(

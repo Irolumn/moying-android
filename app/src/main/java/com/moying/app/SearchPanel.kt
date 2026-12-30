@@ -65,8 +65,14 @@ internal fun SearchPanelContent(
     onViewResults: () -> Unit,
     onSearchOtherSources: (() -> Unit)? = null,
     repository: MovieRepository? = null,
+    collectionsStore: LibraryCollectionsStore? = null,
+    bookmarkStore: MomentBookmarksStore? = null,
+    sleepTimer: SleepTimerState? = null,
+    onSelectSleepTimer: ((Int?) -> Unit)? = null,
     onOpenLocalMovie: ((Movie, WatchHistory?) -> Unit)? = null,
+    onOpenBookmark: ((MomentBookmark) -> Unit)? = null,
     onOpenAnnualMovie: ((String) -> Unit)? = null,
+    onOpenDiary: (() -> Unit)? = null,
     onQuickActionMovie: ((Movie) -> Unit)? = null,
 ) {
     val focus = remember { FocusRequester() }
@@ -199,9 +205,49 @@ internal fun SearchPanelContent(
     }
 
     if (asking) {
+        val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
         val films = remember(history, repository) { recentAiFilms(history) { repository?.getMovie(it) } }
         val watchSignals = remember(history, favorites, repository) {
             buildAiWatchBehaviorSignals(history, favorites) { repository?.getMovie(it) }
+        }
+        val appToolHost = remember(repository, collectionsStore, bookmarkStore, sleepTimer) {
+            MoyingAiAppHost(
+                context = appContext,
+                repository = repository,
+                collectionsStore = collectionsStore,
+                bookmarkStore = bookmarkStore,
+                sleepTimer = sleepTimer,
+                onSelectSleepTimer = onSelectSleepTimer,
+                onOpenMovie = { targetMovie, targetHistory ->
+                    onDismiss()
+                    if (onOpenLocalMovie != null) onOpenLocalMovie(targetMovie, targetHistory)
+                    else {
+                        state.recordSearchHistory(targetMovie.title)
+                        state.setQuery(targetMovie.title)
+                    }
+                },
+                onOpenBookmark = { bm ->
+                    onDismiss()
+                    onOpenBookmark?.invoke(bm)
+                },
+                onSearchInApp = { q ->
+                    state.recordSearchHistory(q)
+                    state.setQuery(q)
+                },
+                onWriteDiary = { requestedTitle ->
+                    val target = requestedTitle?.takeIf { it.isNotBlank() }?.let { t ->
+                        repository?.history?.mapNotNull { repository.getMovie(it.movieId) }
+                            ?.firstOrNull { it.title.contains(t, ignoreCase = true) }
+                            ?: tvBoxRepo?.favorites?.firstOrNull { it.title.contains(t, ignoreCase = true) }
+                    } ?: repository?.history?.sortedByDescending { it.watchedAt }
+                        ?.firstNotNullOfOrNull { repository.getMovie(it.movieId)?.takeUnless { m -> m.id.isDeviceMovieId() } }
+                    if (target == null) "没有找到要写观影日记的作品，可以先告诉我具体片名。"
+                    else AiViewingDiaryStore.generateAndSave(appContext, target).fold(
+                        onSuccess = { "已为《${it.movieTitle}》写好并保存观影日记啦，随时可以在「观影日记」里翻看。" },
+                        onFailure = { it.message ?: "生成观影日记失败，请稍后重试。" },
+                    )
+                },
+            )
         }
         BackHandler { asking = false }
         Column(Modifier.fillMaxWidth()) {
@@ -221,6 +267,38 @@ internal fun SearchPanelContent(
                 AiChatPane(
                     ai, films, watchSignals = watchSignals, annualRepository = repository,
                     openAnnualMovie = onOpenAnnualMovie,
+                    appToolHost = appToolHost,
+                    onPlayMovieCard = { card ->
+                        val movie = repository?.getMovie(card.movieId)
+                        if (movie != null && onOpenLocalMovie != null) {
+                            onDismiss()
+                            onOpenLocalMovie(movie, repository.historyFor(movie.id))
+                        } else {
+                            field = card.title.asSearchFieldValue()
+                            state.recordSearchHistory(card.title)
+                            state.setQuery(card.title)
+                            asking = false
+                        }
+                    },
+                    onToggleFavoriteCard = tvBoxRepo?.let { box ->
+                        { card ->
+                            val m = box.getMovie(card.movieId)
+                            if (m != null) {
+                                val next = !box.isFavorite(m.id)
+                                box.setFavorite(m, next)
+                                box.isFavorite(m.id)
+                            } else card.isFavorite
+                        }
+                    },
+                    onJumpBookmarkCard = { card ->
+                        val bm = (bookmarkStore ?: MomentBookmarksStore.get(appContext)).bookmarks
+                            .firstOrNull { it.id == card.bookmarkId }
+                        if (bm != null && onOpenBookmark != null) {
+                            onDismiss()
+                            onOpenBookmark(bm)
+                        }
+                    },
+                    onOpenDiary = onOpenDiary,
                     searchTitle = { title ->
                         field = title.asSearchFieldValue()
                         confirming = false

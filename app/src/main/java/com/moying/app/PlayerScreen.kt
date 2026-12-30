@@ -154,6 +154,7 @@ fun PlayerScreen(
     onBack: (() -> Unit)? = null,
     onSearchPerson: ((String) -> Unit)? = null,
     onUndoNotice: ((String, () -> Unit) -> Unit)? = null,
+    onOpenDiary: ((Movie) -> Unit)? = null,
 ) {
     var detailRoutes by remember(movie.id, routesOverride) { mutableStateOf<List<PlaybackRoute>?>(null) }
     var displayMovie by remember(movie.id) { mutableStateOf(movie) }
@@ -1326,6 +1327,9 @@ fun PlayerScreen(
         }
     }
     val aiChat = rememberAiConversation(playbackKey, persistKey = aiPersistKey)
+    val companionLevel = AiCompanionPrefs.rememberLevel()
+    val aiPersonaNow = AiPersonaStore.rememberCurrent()
+    var companionRemark by remember(playbackKey) { mutableStateOf<AiCompanionRemark?>(null) }
     val embeddedSubtitleHistory = remember(playbackKey) { ArrayDeque<Pair<Long, String>>() }
     LaunchedEffect(playbackKey, controller.activeEmbeddedCueText) {
         val text = controller.activeEmbeddedCueText?.trim().orEmpty()
@@ -1341,6 +1345,104 @@ fun PlayerScreen(
             (embeddedSubtitleHistory.isNotEmpty() && nowMs - embeddedSubtitleHistory.first().first > 70_000L)
         ) {
             embeddedSubtitleHistory.removeFirst()
+        }
+    }
+    LaunchedEffect(companionRemark?.id) {
+        if (companionRemark != null) {
+            delay(9_500L)
+            companionRemark = null
+        }
+    }
+    LaunchedEffect(playbackKey, companionLevel, active) {
+        if (!active || pipMode || movie.id.isDeviceMovieId() || companionLevel == AiCompanionLevel.QUIET) return@LaunchedEffect
+        val appCtx = context.applicationContext
+        val keyStore = AiKeyStore(appCtx)
+        if (!keyStore.configured) return@LaunchedEffect
+        var lastSpokeAt = 0L
+        var familiarActorAnnounced = false
+        var episodeWrapAnnounced = false
+        val watchedPool = repository.history
+            .filterNot { it.movieId.isDeviceMovieId() || it.movieId == movie.id }
+            .mapNotNull { repository.getMovie(it.movieId) } +
+            (repository as? TvBoxMovieRepository)?.favorites.orEmpty()
+        val familiarActor = AiCompanionEngine.findFamiliarActorOverlap(displayMovie, watchedPool)
+        val movieMeta = buildAiMovieMeta(displayMovie)
+        val moviePremise = buildAiMoviePremise(displayMovie)
+        val epNum = if (episodes.size > 1 || displayMovie.episodeCount > 1) currentEpisode?.publishedIndex() ?: episode else null
+        val isLastEpisode = nextEpisode == null
+        delay(24_000L)
+        while (true) {
+            delay(18_000L)
+            if (!activeNow.value || !controller.playbackRequested || controller.isBuffering || locked || filmReader.chatting) continue
+            val nowMs = System.currentTimeMillis()
+            val pos = controller.getPosition().coerceAtLeast(0L)
+            val dur = controller.getDuration().coerceAtLeast(knownDuration)
+            val ratio = if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+            val subNow = resolveDualSubtitleTexts(
+                externalSubtitle, secondarySubtitle, controller.activeEmbeddedCueText, pos, subtitleStyle,
+            ).toList().filterNotNull().joinToString(" / ")
+            val recentSub = buildRecentSubtitleWindow(
+                primaryExternal = externalSubtitle,
+                secondaryExternal = secondarySubtitle,
+                embeddedHistory = embeddedSubtitleHistory.toList(),
+                currentSubtitleText = subNow,
+                positionMillis = pos,
+                style = subtitleStyle,
+            )
+            val trigger = AiCompanionEngine.selectTrigger(
+                level = companionLevel,
+                recentSubtitles = recentSub,
+                currentSubtitle = subNow,
+                progressRatio = ratio,
+                isLastEpisode = isLastEpisode,
+                familiarActor = familiarActor,
+                familiarActorAnnounced = familiarActorAnnounced,
+                episodeWrapAnnounced = episodeWrapAnnounced,
+            ) ?: continue
+            val allowNow = trigger == AiCompanionTrigger.EPISODE_WRAP ||
+                trigger == AiCompanionTrigger.SERIES_FINALE ||
+                lastSpokeAt == 0L ||
+                nowMs - lastSpokeAt >= companionLevel.cooldownMs
+            if (!allowNow) continue
+            val apiKey = withContext(Dispatchers.IO) { runCatching { keyStore.read() }.getOrDefault("") }
+            if (apiKey.isBlank()) continue
+            val sceneNow = AiScene(displayMovie.title, epNum, pos, dur, subNow, movieMeta, moviePremise, recentSub)
+            val mems = AiMemoryStore.readSnapshot(appCtx).items
+            val (sys, usr) = AiCompanionEngine.buildRemarkRequest(
+                persona = AiPersonaStore.read(appCtx),
+                level = companionLevel,
+                trigger = trigger,
+                scene = sceneNow,
+                familiarActor = familiarActor,
+                memories = mems,
+            )
+            val replyText = withContext(Dispatchers.IO) {
+                runCatching {
+                    formatAiDisplayText(
+                        deepSeek.completeQuick(
+                            key = apiKey,
+                            prompt = usr,
+                            maxTokens = 140,
+                            jsonObject = false,
+                            systemPrompt = sys,
+                            temperature = 0.80,
+                        ),
+                    )
+                }.getOrDefault("")
+            }
+            if (replyText.isNotBlank() && activeNow.value && !filmReader.chatting) {
+                lastSpokeAt = System.currentTimeMillis()
+                if (trigger == AiCompanionTrigger.FAMILIAR_ACTOR) familiarActorAnnounced = true
+                if (trigger == AiCompanionTrigger.EPISODE_WRAP || trigger == AiCompanionTrigger.SERIES_FINALE) {
+                    episodeWrapAnnounced = true
+                }
+                companionRemark = AiCompanionRemark(
+                    id = lastSpokeAt,
+                    text = replyText.take(90),
+                    trigger = trigger,
+                    showDiaryAction = trigger == AiCompanionTrigger.SERIES_FINALE || (trigger == AiCompanionTrigger.EPISODE_WRAP && episodes.size <= 1),
+                )
+            }
         }
     }
     // 画中画小窗模式：只保留纯视频画布，不渲染任何浮层、状态栏或详情列表。
@@ -1808,9 +1910,241 @@ fun PlayerScreen(
                         AiWebSearch.fetchFilmDossier(title, displayMovie.year, publishedEpisode, movieMeta)
                     }
                 }
+                val playerBridge = remember(displayMovie, episode, routeId, routes) {
+                    object : AiPlayerBridge {
+                        override val currentMovie: Movie get() = displayMovie
+                        override val currentEpisode: Int get() = episode
+                        override val currentPositionMillis: Long get() = controller.getPosition().coerceAtLeast(position)
+                        override val currentDurationMillis: Long get() = controller.getDuration().coerceAtLeast(knownDuration)
+                        override val currentSubtitle: String
+                            get() = resolveDualSubtitleTexts(
+                                externalSubtitle, secondarySubtitle, controller.activeEmbeddedCueText, currentPositionMillis, subtitleStyle,
+                            ).toList().filterNotNull().joinToString(" / ")
+
+                        override fun skipIntro(): String {
+                            refreshProgress()
+                            val dur = controller.getDuration().coerceAtLeast(knownDuration)
+                            return when {
+                                introRule.endMillis > 0L && introRule.canSkip(position, dur) -> {
+                                    skipIntro()
+                                    feedback = GestureFeedback("已跳过片头 · ${formatTime(introRule.endMillis)}")
+                                    "已为你跳过片头，跳转到 ${formatTime(introRule.endMillis)}。"
+                                }
+                                detectedIntro != null && detectedIntro!!.canSkip(position, dur) -> {
+                                    val target = detectedIntro!!.endMillis
+                                    skipIntro()
+                                    feedback = GestureFeedback("已跳过片头 · ${formatTime(target)}")
+                                    "已识别并跳过片头，跳转到 ${formatTime(target)}。"
+                                }
+                                position < 180_000L && dur > 240_000L -> {
+                                    val target = (position + 90_000L).coerceAtMost(dur - 5_000L)
+                                    seekTo(target)
+                                    feedback = GestureFeedback("已快进跳过片头 · ${formatTime(target)}")
+                                    "本片暂未设片头点，已帮你向前跳过 90 秒到 ${formatTime(target)}。"
+                                }
+                                else -> "当前进度（${formatTime(position)}）已经过了片头时段。"
+                            }
+                        }
+
+                        override fun seekToSeconds(seconds: Long): String {
+                            val dur = controller.getDuration().coerceAtLeast(knownDuration)
+                            val target = (seconds * 1000L).coerceIn(0L, if (dur > 0L) dur else seconds * 1000L)
+                            seekTo(target)
+                            feedback = GestureFeedback("已跳转到 ${formatTime(target)}")
+                            return "已跳转到 ${formatTime(target)}。"
+                        }
+
+                        override fun seekRelativeSeconds(deltaSeconds: Long): String {
+                            refreshProgress()
+                            val dur = controller.getDuration().coerceAtLeast(knownDuration)
+                            val raw = position + deltaSeconds * 1000L
+                            val target = if (dur > 0L) raw.coerceIn(0L, dur) else raw.coerceAtLeast(0L)
+                            seekTo(target)
+                            val dir = if (deltaSeconds >= 0) "快进" else "快退"
+                            feedback = GestureFeedback("已$dir ${kotlin.math.abs(deltaSeconds)} 秒")
+                            return "已帮你$dir ${kotlin.math.abs(deltaSeconds)} 秒，当前位置 ${formatTime(target)}。"
+                        }
+
+                        override fun setPlaying(play: Boolean): String {
+                            if (play) {
+                                playOrRetry()
+                                return "已恢复播放。"
+                            } else {
+                                controller.pause()
+                                saveProgress()
+                                return "已暂停播放。"
+                            }
+                        }
+
+                        override fun selectEpisode(episode: Int): String {
+                            return if (episodes.any { it.number == episode && it.url.isNotBlank() }) {
+                                selectEpisode(episode, showControls = false)
+                                "已切换到第 $episode 集。"
+                            } else {
+                                "当前线路没有找到第 $episode 集（共 ${episodes.size} 集）。"
+                            }
+                        }
+
+                        override fun nextEpisode(): String {
+                            val upcoming = nextEpisode
+                            return if (upcoming != null) {
+                                selectEpisode(upcoming.number, showControls = false)
+                                "已切换到下一集（${upcoming.name.ifBlank { "第${upcoming.number}集" }}）。"
+                            } else "当前已经是最后一集啦。"
+                        }
+
+                        override fun switchSource(): String {
+                            if (movie.id.isDeviceMovieId()) return "本机视频无法切换在线片源。"
+                            val idx = routes.indexOfFirst { it.id == routeId }
+                            if (routes.size > 1 && idx >= 0) {
+                                val nextRoute = routes[(idx + 1) % routes.size]
+                                selectRoute(nextRoute)
+                                feedback = GestureFeedback("已切换线路 · ${nextRoute.name}")
+                                return "已为你切换到备用线路「${nextRoute.name}」并保留当前进度。"
+                            }
+                            togglePanel("换源")
+                            return "当前源只有一条线路，已帮你打开全源「换源」面板匹配其他片源并保留进度。"
+                        }
+
+                        override fun openOfflineCachePicker(): String {
+                            if (movie.id.isDeviceMovieId()) return "本机视频已在本地，无需离线缓存。"
+                            panel = null
+                            filmReader.details()
+                            filmReader.chatting = false
+                            downloadMode = true
+                            return "已为你打开离线缓存选集面板，勾选想缓存的剧集即可开始下载。"
+                        }
+
+                        override suspend fun saveMomentBookmark(note: String): MomentBookmark? {
+                            refreshProgress()
+                            val snapPos = position.coerceAtLeast(Playback.Start)
+                            val snapDur = knownDuration
+                            val snapEp = episode
+                            val snapEpName = currentEpisode?.name.orEmpty()
+                            val snapRouteId = routeId
+                            val snapKey = playbackKey
+                            val snapUrl = castMediaUrl
+                            val snapHeaders = castMediaHeaders
+                            val frame = withContext(Dispatchers.Main) {
+                                frameCapturer.captureFrame()
+                            } ?: snapUrl?.let { extractPreview(context.applicationContext, snapKey, it, snapHeaders, snapPos) }
+                            val saved = withContext(Dispatchers.IO) {
+                                bookmarkStore.saveMoment(
+                                    movie = displayMovie,
+                                    routeId = snapRouteId,
+                                    episode = snapEp,
+                                    episodeName = snapEpName,
+                                    positionMillis = snapPos,
+                                    durationMillis = snapDur,
+                                    note = note,
+                                    frameBitmap = frame,
+                                )
+                            }
+                            frame?.recycle()
+                            withContext(Dispatchers.Main) {
+                                feedback = GestureFeedback("已收藏瞬间 · ${formatTime(saved.positionMillis)}")
+                            }
+                            return saved
+                        }
+
+                        override fun jumpToMomentBookmark(bookmark: MomentBookmark): Boolean {
+                            if (bookmark.movieId == movie.id) {
+                                if (bookmark.episode == episode && (bookmark.routeId == null || bookmark.routeId == routeId)) {
+                                    seekTo(bookmark.positionMillis)
+                                } else {
+                                    saveProgress()
+                                    loadedPlaybackKey = null
+                                    if (bookmark.routeId != null && routes.any { it.id == bookmark.routeId }) {
+                                        routeId = bookmark.routeId
+                                    }
+                                    episode = bookmark.episode
+                                    position = bookmark.positionMillis
+                                }
+                                feedback = GestureFeedback("已跳转书签 · ${formatTime(bookmark.positionMillis)}")
+                                return true
+                            }
+                            val target = repository.getMovie(bookmark.movieId) ?: return false
+                            onSwitchMovie?.invoke(
+                                target,
+                                WatchHistory(
+                                    movieId = target.id,
+                                    episode = bookmark.episode,
+                                    positionMillis = bookmark.positionMillis,
+                                    durationMillis = bookmark.durationMillis,
+                                    watchedAt = System.currentTimeMillis(),
+                                    routeId = bookmark.routeId,
+                                ),
+                            ) ?: return false
+                            return true
+                        }
+                    }
+                }
+                val playerCollections = remember(context) { LibraryCollectionsStore.get(context.applicationContext) }
+                val appToolHost = remember(repository, playerCollections, bookmarkStore, playerBridge, onSelectSleepTimer) {
+                    MoyingAiAppHost(
+                        context = context.applicationContext,
+                        repository = repository,
+                        collectionsStore = playerCollections,
+                        bookmarkStore = bookmarkStore,
+                        onSelectSleepTimer = onSelectSleepTimer,
+                        onOpenMovie = { targetMovie, targetHistory ->
+                            onSwitchMovie?.invoke(
+                                targetMovie,
+                                targetHistory ?: WatchHistory(targetMovie.id, Playback.FirstEpisode, Playback.Start, targetMovie.durationMillis, System.currentTimeMillis()),
+                            )
+                        },
+                        onOpenBookmark = { bm -> playerBridge.jumpToMomentBookmark(bm) },
+                        onSearchInApp = onSearchPerson,
+                        onWriteDiary = { requestedTitle ->
+                            val target = if (requestedTitle.isNullOrBlank() || displayMovie.title.contains(requestedTitle, ignoreCase = true)) {
+                                displayMovie
+                            } else {
+                                repository.history.mapNotNull { repository.getMovie(it.movieId) }
+                                    .firstOrNull { it.title.contains(requestedTitle, ignoreCase = true) } ?: displayMovie
+                            }
+                            AiViewingDiaryStore.generateAndSave(context.applicationContext, target).fold(
+                                onSuccess = { "已为《${it.movieTitle}》写好并保存观影日记啦，随时可以在「观影日记」里翻看。" },
+                                onFailure = { it.message ?: "生成观影日记失败，请稍后重试。" },
+                            )
+                        },
+                        playerBridge = playerBridge,
+                    )
+                }
                 AiChatPane(
                     aiChat,
                     annualRepository = repository,
+                    appToolHost = appToolHost,
+                    onPlayMovieCard = { card ->
+                        val target = repository.getMovie(card.movieId)
+                        if (target != null && onSwitchMovie != null) {
+                            onSwitchMovie(
+                                target,
+                                repository.historyFor(target.id)
+                                    ?: WatchHistory(target.id, Playback.FirstEpisode, Playback.Start, target.durationMillis, System.currentTimeMillis()),
+                            )
+                        } else onSearchPerson?.invoke(card.title)
+                    },
+                    onToggleFavoriteCard = (repository as? TvBoxMovieRepository)?.let { box ->
+                        { card ->
+                            val m = box.getMovie(card.movieId)
+                            if (m != null) {
+                                box.setFavorite(m, !box.isFavorite(m.id))
+                                box.isFavorite(m.id)
+                            } else card.isFavorite
+                        }
+                    },
+                    onJumpBookmarkCard = { card ->
+                        bookmarkStore.bookmarks.firstOrNull { it.id == card.bookmarkId }?.let { bm ->
+                            playerBridge.jumpToMomentBookmark(bm)
+                        }
+                    },
+                    companionLabel = "陪看：${companionLevel.label}",
+                    onCycleCompanion = {
+                        val next = companionLevel.next()
+                        AiCompanionPrefs.writeLevel(context.applicationContext, next)
+                        feedback = GestureFeedback("陪看模式：${next.label}")
+                    },
+                    onOpenDiary = onOpenDiary?.let { open -> { open(displayMovie) } },
                     sceneLabelProvider = {
                         val time = AiScene(title, publishedEpisode, position, knownDuration).label
                         if (publishedEpisode == null) title.take(10) + " · " + time else time
@@ -2312,6 +2646,30 @@ fun PlayerScreen(
                     showSpeed = false
                 },
                 compactFullscreenDock = compactFullscreenDock,
+            )
+            AiCompanionBubble(
+                aiName = aiPersonaNow.displayName,
+                remark = if (active && !locked && panel == null && !filmReader.chatting) companionRemark else null,
+                onReplyInChat = { remark ->
+                    companionRemark = null
+                    if (fullscreen) onFullscreen()
+                    aiChat.draft = "关于你刚才说的「${remark.text.take(24)}」，展开聊聊"
+                    filmReader.chatting = true
+                },
+                onWriteDiary = onOpenDiary?.let { open ->
+                    {
+                        companionRemark = null
+                        if (fullscreen) onFullscreen()
+                        open(displayMovie)
+                    }
+                },
+                onDismiss = { companionRemark = null },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(
+                        start = Theme.Space.Medium,
+                        top = if (fullscreen) topInset + Theme.Space.Large else Theme.Space.Small,
+                    ),
             )
             androidx.compose.animation.AnimatedVisibility(
                 visible = active && !locked && lockedHoldSpeed != null && !holdSpeedActive && panel == null,

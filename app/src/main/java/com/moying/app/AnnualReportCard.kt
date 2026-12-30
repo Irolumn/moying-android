@@ -24,7 +24,7 @@ internal suspend fun shareAnnualCard(
     } finally { bitmap.recycle() }
 }
 
-private fun renderAnnualCard(data: AnnualWatchReport, name: String, letter: String?): Bitmap {
+internal fun renderAnnualCard(data: AnnualWatchReport, name: String, letter: String?): Bitmap {
     val ink = Color.rgb(49, 36, 31)
     val muted = Color.rgb(107, 91, 79)
     val red = Color.rgb(152, 51, 37)
@@ -32,10 +32,16 @@ private fun renderAnnualCard(data: AnnualWatchReport, name: String, letter: Stri
     val wash = Color.rgb(237, 220, 198)
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 36f; color = ink }
     val text = letter ?: data.note()
+    // Auto-extend the share poster to fit the full heartfelt annual letter without a 14-line cutoff.
     val note = StaticLayout.Builder.obtain(text, 0, text.length, paint, 912)
-        .setAlignment(Layout.Alignment.ALIGN_NORMAL).setLineSpacing(9f, 1f)
-        .setMaxLines(14).setEllipsize(TextUtils.TruncateAt.END).build()
-    val h = 1420 + note.height
+        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+        .setLineSpacing(12f, 1.05f)
+        .build()
+    val maxCanvasHeight = 9600
+    val footerReserve = 136
+    val noteTop = 1316f
+    val visibleNoteHeight = note.height.coerceAtMost(maxCanvasHeight - noteTop.toInt() - footerReserve)
+    val h = (noteTop.toInt() + visibleNoteHeight + footerReserve).coerceAtMost(maxCanvasHeight)
     val result = Bitmap.createBitmap(1080, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(result)
     canvas.drawColor(cream)
@@ -86,7 +92,8 @@ private fun renderAnnualCard(data: AnnualWatchReport, name: String, letter: Stri
     rule(1204f)
     label(if (letter == null) "这一年的片单" else "来自${name}的信", 84f, 1280f, 39f, red, bold = true)
     canvas.save()
-    canvas.translate(84f, 1310f)
+    canvas.clipRect(84f, noteTop, 996f, noteTop + visibleNoteHeight)
+    canvas.translate(84f, noteTop)
     note.draw(canvas)
     canvas.restore()
     label("仅依据本机保留的记录  ·  不含本机视频", 84f, h - 48f, 27f, muted)

@@ -1,0 +1,202 @@
+package com.moying.app
+
+import java.time.LocalDate
+import java.time.ZoneOffset
+import org.junit.Assert.*
+import org.junit.Test
+
+class AiMomoAgentTest {
+    private fun movie(
+        id: String,
+        title: String,
+        genres: String = "喜剧",
+        score: String = "8.2",
+        episodes: Int = 1,
+        cast: String = "",
+    ) = Movie(
+        id = id,
+        title = title,
+        category = if (episodes > 1) "剧集" else "电影",
+        year = "2024",
+        region = "内地",
+        genres = genres,
+        score = score,
+        status = "已完结",
+        poster = "",
+        backdrop = "",
+        director = "",
+        synopsis = "测试简介",
+        episodeCount = episodes,
+        durationMillis = 5_400_000L,
+        cast = cast,
+    )
+
+    @Test fun toolConfirmationGuardProtectsDestructiveBatchAndDownloadOperations() {
+        // Direct non-destructive ops require zero confirmation
+        assertNull(AiToolPolicy.evaluateConfirmation("play_movie", ""))
+        assertNull(AiToolPolicy.evaluateConfirmation("search_library", ""))
+        assertNull(AiToolPolicy.evaluateConfirmation("control_player", "skip_intro"))
+        assertNull(AiToolPolicy.evaluateConfirmation("control_player", "switch_source"))
+        assertNull(AiToolPolicy.evaluateConfirmation("manage_collection", "add", "下饭剧", listOf("大王别慌张", "少爷和我")))
+
+        // Destructive, batch (>3), and offline cache download require confirmation
+        val del = AiToolPolicy.evaluateConfirmation("manage_collection", "delete_collection", "下饭剧")
+        assertNotNull(del)
+        assertTrue(del!!.destructive)
+
+        val rem = AiToolPolicy.evaluateConfirmation("manage_collection", "remove", "下饭剧", listOf("大王别慌张"))
+        assertNotNull(rem)
+        assertTrue(rem!!.destructive)
+
+        val batch = AiToolPolicy.evaluateConfirmation("manage_collection", "add", "下饭剧", listOf("片1", "片2", "片3", "片4"))
+        assertNotNull(batch)
+        assertFalse(batch!!.destructive)
+
+        val cache = AiToolPolicy.evaluateConfirmation("control_player", "open_cache")
+        assertNotNull(cache)
+        assertTrue(cache!!.title.contains("缓存"))
+    }
+
+    @Test fun bookmarkFuzzyMatcherFindsChineseSceneDescriptions() {
+        val pandaBm = MomentBookmark(
+            id = "bm1",
+            movieId = "m1",
+            movieTitle = "大王别慌张",
+            routeId = null,
+            episode = 3,
+            episodeName = "第 3 集",
+            positionMillis = 420_000L,
+            durationMillis = 1_200_000L,
+            note = "熊猫小熊被山寨小妖误认为大王那段笑死",
+            thumbnailPath = "",
+            createdAt = 1000L,
+        )
+        val otherBm = MomentBookmark(
+            id = "bm2",
+            movieId = "m2",
+            movieTitle = "狂飙",
+            routeId = null,
+            episode = 5,
+            episodeName = "第 5 集",
+            positionMillis = 600_000L,
+            durationMillis = 2_700_000L,
+            note = "高启强吃猪脚面",
+            thumbnailPath = "",
+            createdAt = 2000L,
+        )
+        val hitScore = AiToolPolicy.scoreBookmarkMatch(pandaBm, "上次那个熊猫被误认为大王的搞笑片段")
+        val missScore = AiToolPolicy.scoreBookmarkMatch(otherBm, "上次那个熊猫被误认为大王的搞笑片段")
+        assertTrue("Expected panda bookmark score ($hitScore) >> other ($missScore)", hitScore > missScore && hitScore >= 30)
+    }
+
+    @Test fun companionEngineAutoMutesOnClimaxDetectsFamiliarActorsAndSelectsTriggers() {
+        // Auto-mute during emotional peak or dense rapid dialogue
+        assertTrue(AiCompanionEngine.shouldStayQuiet("你别走\n求求你了", "我爱你！！"))
+        assertTrue(AiCompanionEngine.shouldStayQuiet((1..12).joinToString("\n") { "台词$it" }, "快说"))
+        assertFalse(AiCompanionEngine.shouldStayQuiet("这熊猫怎么自己当上大王了\n笑死我了", "大王别慌张"))
+
+        // Familiar actor cross-referencing skips same work and device media
+        val current = movie("m_now", "少爷和我", cast = "张哲华 / 鑫仔 / 吕严")
+        val watched = listOf(
+            movie("m_now_dup", "少爷和我", cast = "张哲华"),
+            movie("device:1", "私密", cast = "张哲华"),
+            movie("m_old", "大王别慌张", cast = "土豆 / 吕严 / 马旭东"),
+        )
+        val overlap = AiCompanionEngine.findFamiliarActorOverlap(current, watched)
+        assertEquals("吕严" to "大王别慌张", overlap)
+
+        // Quiet mode never triggers; finale triggers series finale; humor triggers banter
+        assertNull(AiCompanionEngine.selectTrigger(AiCompanionLevel.QUIET, "哈哈笑死", "搞笑", 0.5f, false, overlap, false, false))
+        assertEquals(
+            AiCompanionTrigger.SERIES_FINALE,
+            AiCompanionEngine.selectTrigger(AiCompanionLevel.OCCASIONAL, "再见", "完", 0.94f, true, overlap, true, false),
+        )
+        assertEquals(
+            AiCompanionTrigger.FAMILIAR_ACTOR,
+            AiCompanionEngine.selectTrigger(AiCompanionLevel.OCCASIONAL, "普通台词", "普通", 0.15f, false, overlap, false, false),
+        )
+        assertEquals(
+            AiCompanionTrigger.HUMOR_BANTER,
+            AiCompanionEngine.selectTrigger(AiCompanionLevel.BANTER, "这人离谱笑死我了，大王误会大了", "哈哈", 0.5f, false, null, true, false),
+        )
+    }
+
+    @Test fun dailyPicksSelectsPlayableUnwatchedTitlesAndDropOffHeuristicRespectsThrottle() {
+        val catalog = listOf(
+            movie("m1", "已看过喜剧", genres = "喜剧", score = "9.0"),
+            movie("m2", "年会不能停！", genres = "喜剧 / 剧情", score = "8.2", episodes = 1),
+            movie("m3", "少爷和我", genres = "喜剧 / 奇幻", score = "8.0", episodes = 12),
+            movie("m4", "漫长的季节", genres = "悬疑 / 剧情", score = "9.4", episodes = 12),
+            movie("m5", "40集深夜大长剧", genres = "爱情", score = "6.5", episodes = 40),
+            movie("device:9", "本机隐私", genres = "喜剧", score = "9.9"),
+        )
+        val favs = listOf(movie("fav1", "大王别慌张", genres = "喜剧"))
+        val mems = listOf(AiMemoryItem("id1", AiMemoryCategory.TASTE, "喜欢一本正经胡说八道的喜剧"))
+        val picks = AiDailyPicksLogic.selectThreeCandidates(
+            catalog = catalog,
+            watchedIds = setOf("m1"),
+            watchedTitleKeys = setOf(catalog[0].recommendationTitleKey()),
+            favoriteMovies = favs,
+            feedback = RecommendationFeedbackSnapshot(),
+            memories = mems,
+            hourOfDay = 23,
+            refreshOffset = 0,
+        )
+        assertEquals(3, picks.size)
+        assertTrue(picks.none { it.id == "m1" || it.id.isDeviceMovieId() })
+        assertEquals("年会不能停！", picks.first().title)
+
+        val reason = AiDailyPicksLogic.fallbackReason(picks.first(), favs, mems, hourOfDay = 23)
+        assertTrue(reason.contains("电影") || reason.contains("凌晨"))
+
+        // Drop-off heuristic: triggers only on early exit (2%-28%, >=45s watch, >=30min cooldown)
+        val film = movie("m_test", "测试片")
+        val now = 10_000_000L
+        assertTrue(AiDailyPicksLogic.shouldAskDropOffFeedback(film, 600_000L, 5_400_000L, 90L, 0L, now))
+        assertFalse(AiDailyPicksLogic.shouldAskDropOffFeedback(film, 600_000L, 5_400_000L, 20L, 0L, now)) // too brief
+        assertFalse(AiDailyPicksLogic.shouldAskDropOffFeedback(film, 4_000_000L, 5_400_000L, 300L, 0L, now)) // watched >28%
+        assertFalse(AiDailyPicksLogic.shouldAskDropOffFeedback(film, 600_000L, 5_400_000L, 90L, now - 5 * 60_000L, now)) // cooldown
+        assertFalse(AiDailyPicksLogic.shouldAskDropOffFeedback(movie("device:1", "私密"), 600_000L, 5_400_000L, 90L, 0L, now))
+    }
+
+    @Test fun annualLetterInheritsFullMomoPersonaMemoriesAndRemovesWordLimit() {
+        val today = LocalDate.of(2026, 12, 30)
+        val films = (1..6).map { i -> movie("tvbox:$i", "作品$i") }.associateBy { it.id }
+        val days = films.values.mapIndexed { idx, m ->
+            DailyWatchBucket("2026-0${idx + 1}-10", 3600L * (7 - idx), mapOf("喜剧" to 3600L), mapOf(m.id to 3600L * (7 - idx)))
+        }
+        val report = AnnualArchive(days, emptyMap(), emptyList(), listOf(films.getValue("tvbox:1")), today, ZoneOffset.UTC)
+            .report(2026, films::get)
+        val personal = AnnualPersonalContext(
+            memories = listOf(AiMemoryItem("m1", AiMemoryCategory.TASTE, "偏爱荒诞喜剧和紧凑悬疑", "作品1")),
+            bond = AiBondStats(totalChats = 25, watchedTogether = listOf("作品1", "作品2")),
+            chatHighlights = listOf("【聊《作品1》】观众说：「这反转也太离谱了」；回复摘录：「编剧脑洞确实大」"),
+            diarySnippets = listOf("《作品1》（2026-05-01）：笑着笑着竟然被结局戳到了。"),
+        )
+        val (sys, user) = report.letterRequest(AiPersonaProfile(), recommend = false, personal = personal)
+        // Full Momo persona inherited in system prompt
+        assertTrue(sys.contains("墨墨 · 人格与行为设定"))
+        // User's heartfelt verbatim prompt & unbounded freedom
+        assertTrue(user.contains("墨墨，现在是你写年度来信的时间"))
+        assertTrue(user.contains("不规定字数，不规定段落，不规定文章结构"))
+        assertTrue(user.contains("——墨墨"))
+        assertFalse(user.contains("120 到 180 字"))
+        // Includes >3 films, long-term memories, real chat excerpts & diary snippets
+        assertTrue(user.contains("《作品6》"))
+        assertTrue(user.contains("偏爱荒诞喜剧和紧凑悬疑"))
+        assertTrue(user.contains("这反转也太离谱了"))
+        assertTrue(user.contains("笑着笑着竟然被结局戳到了"))
+
+        // Diary prompt also inherits full Momo persona and real chat/bookmark records
+        val (diarySys, diaryUser) = AiViewingDiaryLogic.buildDiaryRequest(
+            persona = AiPersonaProfile(),
+            movieTitle = "大王别慌张",
+            movieMeta = "2024 · 喜剧",
+            chatDigest = listOf("观众：「玲珑太好笑了」 -> 搭子：「全剧笑点担当」"),
+            bookmarks = emptyList(),
+            memories = personal.memories,
+        )
+        assertTrue(diarySys.contains("墨墨 · 人格与行为设定"))
+        assertTrue(diaryUser.contains("大王别慌张") && diaryUser.contains("玲珑太好笑了") && diaryUser.contains("——墨墨"))
+    }
+}

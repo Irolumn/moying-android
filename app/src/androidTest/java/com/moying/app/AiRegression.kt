@@ -102,6 +102,123 @@ internal object AiRegression {
             val searchReply = searchClient.reply(key, "查查新片", emptyList(), null, null, emptyList(), webSearch = true).last()
             check(toolRound == 2 && toolQueries == listOf("测试新片") && searchReply == "墨墨查到了，口碑很稳。")
 
+            // Verify P0+P1 Function Calling App Tools + Confirmation Guard + Long Annual Card + Diary + Companion + Daily Picks
+            var appRound = 0
+            val invokedAppTools = mutableListOf<String>()
+            val confirmedPrompts = mutableListOf<String>()
+            val capturedCards = mutableListOf<AiMovieCard>()
+            val appToolHttp = OkHttpClient.Builder().addInterceptor { chain ->
+                val outReq = chain.request()
+                appRound++
+                val bodyStr = Buffer().also { outReq.body!!.writeTo(it) }.readUtf8()
+                val sse = when (appRound) {
+                    1 -> {
+                        check("search_library" in bodyStr && "play_movie" in bodyStr && "manage_collection" in bodyStr)
+                        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"app_1\",\"type\":\"function\",\"function\":{\"name\":\"search_library\",\"arguments\":\"{\\\"query\\\":\\\"少爷和我\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+                            "data: [DONE]\n\n"
+                    }
+                    2 -> {
+                        check("movie_id" in bodyStr && "少爷和我" in bodyStr)
+                        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"app_2\",\"type\":\"function\",\"function\":{\"name\":\"manage_collection\",\"arguments\":\"{\\\"action\\\":\\\"delete_collection\\\",\\\"collection_name\\\":\\\"下饭剧\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+                            "data: [DONE]\n\n"
+                    }
+                    else -> {
+                        check("用户取消了操作" in bodyStr)
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"好嘞，那下饭剧片单我先替你留着。\"},\"finish_reason\":\"stop\"}]}\n\n" +
+                            "data: [DONE]\n\n"
+                    }
+                }
+                Response.Builder().request(outReq).protocol(Protocol.HTTP_2).code(200)
+                    .message("ok").body(sse.toResponseBody()).build()
+            }.build()
+            val fakeHost = object : AiAppToolHost {
+                override val watching: Boolean = false
+                override suspend fun executeAppTool(
+                    name: String,
+                    args: JSONObject,
+                    confirm: suspend (AiPendingConfirmation) -> Boolean,
+                ): AiToolOutcome {
+                    invokedAppTools += name
+                    AiToolPolicy.confirmationFor(name, args)?.let { cfm ->
+                        val ok = confirm(cfm)
+                        if (!ok) return AiToolOutcome("用户取消了操作：${cfm.title}")
+                    }
+                    return AiToolOutcome(
+                        toolOutput = "找到 movie_id=\"m_sy\" 《少爷和我》 喜剧 8.1分",
+                        stepLabel = "片库搜到《少爷和我》",
+                        movieCards = listOf(AiMovieCard("m_sy", "少爷和我", "2024 · 喜剧 · 8.1分")),
+                    )
+                }
+            }
+            val appReply = DeepSeekClient(appToolHttp).reply(
+                key = key,
+                question = "找一下少爷和我",
+                films = emptyList(),
+                scene = null,
+                frame = null,
+                past = emptyList(),
+                webSearch = false,
+                appToolHost = fakeHost,
+                onConfirmTool = { cfm -> confirmedPrompts += cfm.title; false },
+                onMovieCards = { capturedCards += it },
+            ).last()
+            check(appRound == 3 && invokedAppTools == listOf("search_library", "manage_collection"))
+            check(confirmedPrompts.size == 1 && "删除片单" in confirmedPrompts[0])
+            check(capturedCards.size == 1 && capturedCards[0].title == "少爷和我")
+            check("留着" in appReply)
+
+            // Verify AnnualReportCard auto-extends beyond 14 lines for heartfelt long letters without clipping
+            val longLetter = (1..28).joinToString("\n") { i -> "第 $i 段：这一年我们一起看过的故事里，最让人笑出声也最难忘的瞬间都留在这里。" }
+            val dummyReport = AnnualWatchReport(
+                year = 2026,
+                films = listOf(AnnualFilm("m1", "大王别慌张", 7200L, java.time.LocalDate.of(2026, 12, 1), true, true)),
+                months = List(12) { AnnualMonth(it + 1, if (it == 11) 7200L else 0L, if (it == 11) 1 else 0, if (it == 11) "大王别慌张" else null) },
+                genres = listOf("喜剧"),
+                measuredDays = 3,
+                firstMeasured = java.time.LocalDate.of(2026, 12, 1),
+                lastMeasured = java.time.LocalDate.of(2026, 12, 3),
+                longestStreak = 3,
+                busiestDay = java.time.LocalDate.of(2026, 12, 1) to 3600L,
+                firstHalfGenre = null,
+                secondHalfGenre = "喜剧",
+            )
+            val longBmp = renderAnnualCard(dummyReport, "墨墨", longLetter)
+            try {
+                check(longBmp.width == 1080 && longBmp.height > 2300)
+            } finally {
+                longBmp.recycle()
+            }
+
+            // Verify AI Viewing Diary persistence & cleanup without touching real user diaries
+            val diaryId = "diary_reg_" + UUID.randomUUID().toString().take(8)
+            val testDiary = AiViewingDiaryEntry(
+                id = diaryId, movieId = "reg_m1", workKey = "reg_work_$diaryId",
+                movieTitle = "回归测试影片_$diaryId", movieMeta = "2026 · 喜剧",
+                watchedDate = "2026-12-30", body = "这是一篇自动化回归测试观影日记。——墨墨",
+            )
+            AiViewingDiaryStore.saveEntry(test.targetContext, testDiary)
+            try {
+                check(AiViewingDiaryStore.readAll(test.targetContext).any { it.workKey == testDiary.workKey })
+            } finally {
+                AiViewingDiaryStore.readAll(test.targetContext)
+                    .filter { it.workKey == testDiary.workKey }
+                    .forEach { AiViewingDiaryStore.deleteEntry(test.targetContext, it.id) }
+            }
+
+            // Verify Companion Mode 4-level prefs & Daily Picks JSON parsing (restore user's original level)
+            val originalCompanion = AiCompanionPrefs.readLevel(test.targetContext)
+            try {
+                AiCompanionPrefs.writeLevel(test.targetContext, AiCompanionLevel.BANTER)
+                check(AiCompanionPrefs.readLevel(test.targetContext) == AiCompanionLevel.BANTER)
+            } finally {
+                AiCompanionPrefs.writeLevel(test.targetContext, originalCompanion)
+            }
+            val parsedReasons = AiDailyPicksLogic.parseReasonsJson(
+                """{"picks":[{"id":"p1","reason":"一本正经地胡说八道，正对你的胃口，今晚就看它啦。"}]}""",
+                listOf(Movie("p1", "年会不能停！", "电影", "2023", "内地", "喜剧", "8.2", "HD", "", "", "", 1, 7_000_000L)),
+            )
+            check(parsedReasons["p1"]?.contains("正对你的胃口") == true)
+
             val conversation = AiConversation(store, this) { client }
             conversation.includeFrame = true
             val waiting = CompletableDeferred<Unit>()

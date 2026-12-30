@@ -292,6 +292,9 @@ internal fun PlayerLowerPaneHost(
             }
         }
     }
+    LaunchedEffect(state.chatting) {
+        if (state.chatting && pager.currentPage != 2) switch(2)
+    }
     BackHandler(enabled = active && !hasOpenOverlay && (state.browsing || state.chatting)) {
         when {
             state.chatting -> switch(0)

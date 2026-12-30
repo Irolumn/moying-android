@@ -677,6 +677,103 @@ internal fun HomeScreen(
                     }
                 }
                 if (showRecommendations && state.movies.isNotEmpty()) {
+                    val momoAppCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
+                    val momoPersona = AiPersonaStore.rememberCurrent()
+                    val momoMemory = AiMemoryStore.rememberSnapshot()
+                    val hasPersonalTaste = repository.history.any { !it.movieId.isDeviceMovieId() } ||
+                        tvBox?.favorites?.isNotEmpty() == true ||
+                        momoMemory.items.isNotEmpty()
+                    if (hasPersonalTaste) {
+                        var dailyOffset by remember(state.sourceId) { mutableIntStateOf(0) }
+                        val todayKey = remember { java.time.LocalDate.now().toString() }
+                        val favList = tvBox?.favorites.orEmpty()
+                        val watchedIds = remember(repository.history.size) {
+                            repository.history.mapTo(hashSetOf()) { it.movieId }
+                        }
+                        val watchedTitleKeys = remember(repository.history.size) {
+                            repository.history.mapNotNull { repository.getMovie(it.movieId)?.recommendationTitleKey() }.toSet()
+                        }
+                        val candidateMovies = remember(
+                            state.movies.size,
+                            state.sourceId,
+                            watchedIds,
+                            favList.size,
+                            feedbackSnapshot,
+                            momoMemory.items.size,
+                            dailyOffset,
+                        ) {
+                            AiDailyPicksLogic.selectThreeCandidates(
+                                catalog = state.movies.toList(),
+                                watchedIds = watchedIds,
+                                watchedTitleKeys = watchedTitleKeys,
+                                favoriteMovies = favList,
+                                feedback = feedbackSnapshot,
+                                memories = momoMemory.items,
+                                refreshOffset = dailyOffset,
+                            )
+                        }
+                        var dailyPicks by remember(candidateMovies, todayKey, state.sourceId, dailyOffset) {
+                            val cached = AiDailyPicksStore.loadCached(momoAppCtx, todayKey, state.sourceId, dailyOffset)
+                            val cachedValid = cached?.takeIf { list ->
+                                list.all { p -> candidateMovies.any { it.id == p.movieId } }
+                            }
+                            mutableStateOf(
+                                cachedValid ?: candidateMovies.map { m ->
+                                    val meta = listOf(
+                                        m.year.trim().take(4),
+                                        m.genres.ifBlank { m.category }.trim().take(12),
+                                        m.score.trim().takeIf { it.isNotBlank() && it != "0" && it != "0.0" }?.let { "${it}分" }.orEmpty(),
+                                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                                    AiDailyPick(
+                                        movieId = m.id,
+                                        title = m.title,
+                                        meta = meta,
+                                        reason = AiDailyPicksLogic.fallbackReason(m, favList, momoMemory.items),
+                                        aiEnhanced = false,
+                                    )
+                                },
+                            )
+                        }
+                        LaunchedEffect(candidateMovies, todayKey, state.sourceId, dailyOffset, momoPersona.displayName) {
+                            if (candidateMovies.isEmpty() || dailyPicks.all { it.aiEnhanced }) return@LaunchedEffect
+                            val recentNames = recentAiFilms(repository.history) { repository.getMovie(it) }
+                            val enhanced = AiDailyPicksStore.enhanceWithMomo(
+                                context = momoAppCtx,
+                                candidates = candidateMovies,
+                                recentWatched = recentNames,
+                                memories = momoMemory.items,
+                                persona = momoPersona,
+                            )
+                            if (enhanced.isNotEmpty()) {
+                                val updated = dailyPicks.map { pick ->
+                                    enhanced[pick.movieId]?.let { pick.copy(reason = it, aiEnhanced = true) } ?: pick
+                                }
+                                dailyPicks = updated
+                                AiDailyPicksStore.saveCached(momoAppCtx, todayKey, state.sourceId, dailyOffset, updated)
+                            }
+                        }
+                        if (dailyPicks.isNotEmpty()) {
+                            Spacer(Modifier.height(Theme.Space.Medium))
+                            MomoDailyPicksSection(
+                                aiName = momoPersona.displayName,
+                                picks = dailyPicks,
+                                onOpenMovieId = { id ->
+                                    val target = candidateMovies.firstOrNull { it.id == id } ?: repository.getMovie(id)
+                                    if (target != null) inspect(target, repository.historyFor(target.id))
+                                },
+                                onRefresh = { dailyOffset++ },
+                                onDismissPick = recommendationFeedback?.let { fb ->
+                                    { id ->
+                                        val target = candidateMovies.firstOrNull { it.id == id } ?: repository.getMovie(id)
+                                        if (target != null) {
+                                            fb.markNotInterested(target)
+                                            dailyOffset++
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(Theme.Space.Small))
                     val modeItems = remember {
                         RecommendationMode.entries.map { SlidingPillItem(it.name, it.label) }

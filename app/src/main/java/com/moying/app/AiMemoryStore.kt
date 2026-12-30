@@ -750,6 +750,115 @@ internal object AiMemoryStore {
         return remember(context, currentRevision) { readSnapshot(context) }
     }
 
+    /** Reads all persisted non-private chat sessions (newest first) for annual letters & AI viewing diaries. */
+    fun readAllSavedSessions(context: Context): List<Pair<String, AiSessionState>> {
+        val prefs = context.applicationContext.getSharedPreferences(AI_SESSIONS_PREFS, Context.MODE_PRIVATE)
+        val keys = parseStringList(prefs.getString("_index", "").orEmpty())
+        return keys.mapNotNull { key ->
+            val state = loadSession(context, key)
+            val safeTurns = state.turns.filter { it.scene?.title != "本机视频" }
+            if (safeTurns.isEmpty() && state.summary.isBlank()) null
+            else key to state.copy(turns = safeTurns)
+        }
+    }
+
+    /** Builds a sanitized digest of long-term memories + real chat highlights for Momo's annual letter. */
+    fun collectAnnualPersonalContext(
+        context: Context,
+        year: Int,
+        diarySnippets: List<String> = emptyList(),
+    ): AnnualPersonalContext {
+        val snapshot = readSnapshot(context)
+        if (!snapshot.autoEnabled) return AnnualPersonalContext()
+        val zone = java.time.ZoneId.systemDefault()
+        val sessions = readAllSavedSessions(context)
+        val highlights = buildList {
+            for ((sessionKey, state) in sessions) {
+                val sessionYear = if (state.updatedAt > 0L) {
+                    java.time.Instant.ofEpochMilli(state.updatedAt).atZone(zone).year
+                } else year
+                if (sessionYear != year && state.updatedAt > 0L) continue
+                val filmTitle = state.turns.firstOrNull { !it.scene?.title.isNullOrBlank() }?.scene?.title.orEmpty()
+                val header = if (filmTitle.isNotBlank()) "聊《$filmTitle》" else if (sessionKey == "search") "找片闲聊" else "观影聊天"
+                if (state.summary.isNotBlank()) {
+                    val clean = sanitizeMemoryContent(state.summary)
+                    if (clean.isNotBlank()) add("【$header·要点】$clean")
+                }
+                state.turns.takeLast(3).forEach { turn ->
+                    val q = turn.question.replace(Regex("""\s+"""), " ").trim().take(72)
+                    val a = formatAiDisplayText(turn.answer).replace(Regex("""\s+"""), " ").trim().take(100)
+                    if (q.isNotBlank() && a.isNotBlank() && !memorySecretOrUrlPattern.containsMatchIn(q + a)) {
+                        add("【$header】观众说：「$q」；回复摘录：「$a」")
+                    }
+                }
+                if (size >= 14) break
+            }
+        }
+        val cleanMemories = snapshot.items.filter { item ->
+            item.movieTitle != "本机视频" &&
+                item.sourceTitle != "本机视频" &&
+                !memorySecretOrUrlPattern.containsMatchIn(item.content)
+        }
+        return AnnualPersonalContext(
+            memories = cleanMemories,
+            bond = snapshot.bond,
+            chatHighlights = highlights.take(14),
+            diarySnippets = diarySnippets.take(6),
+        )
+    }
+
+    /** Collects real chat turns & summaries for a specific work so Momo can write an authentic viewing diary. */
+    fun collectMovieChatDigest(context: Context, movieTitle: String, workKey: String = ""): List<String> {
+        val cleanTitle = sanitizeMemoryMovieTitle(movieTitle)
+        if (cleanTitle.isBlank() || cleanTitle == "本机视频") return emptyList()
+        val sessions = readAllSavedSessions(context)
+        val out = mutableListOf<String>()
+        for ((sessionKey, state) in sessions) {
+            val matchesWork = (workKey.isNotBlank() && sessionKey.contains(workKey)) ||
+                state.turns.any { it.scene?.title?.contains(cleanTitle, ignoreCase = true) == true } ||
+                state.turns.any { it.question.contains(cleanTitle, ignoreCase = true) }
+            if (!matchesWork) continue
+            if (state.summary.isNotBlank()) {
+                out += "阶段回顾：${state.summary.take(260)}"
+            }
+            state.turns.takeLast(8).forEach { turn ->
+                val epLabel = turn.scene?.label?.takeIf { it.isNotBlank() }?.let { "($it) " }.orEmpty()
+                val q = turn.question.replace(Regex("""\s+"""), " ").trim().take(120)
+                val a = formatAiDisplayText(turn.answer).replace(Regex("""\s+"""), " ").trim().take(180)
+                if (q.isNotBlank() && a.isNotBlank()) {
+                    out += "${epLabel}观众：「$q」 -> 搭子：「$a」"
+                }
+            }
+        }
+        return out.take(14)
+    }
+
+    fun loadAnnualLetter(context: Context, year: Int): String? {
+        val prefs = context.applicationContext.getSharedPreferences(AI_MEMORY_PREFS, Context.MODE_PRIVATE)
+        return prefs.getString("annual_letter_$year", null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun saveAnnualLetter(context: Context, year: Int, letter: String) {
+        val trimmed = letter.trim()
+        if (trimmed.isBlank()) return
+        val prefs = context.applicationContext.getSharedPreferences(AI_MEMORY_PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putString("annual_letter_$year", trimmed.take(12000)).apply()
+    }
+
+    /** Records viewer's drop-off reason without confusing source lag with plot dislike. */
+    fun recordDropOffReason(context: Context, movieTitle: String, genres: String, plotDisliked: Boolean) {
+        val title = sanitizeMemoryMovieTitle(movieTitle)
+        if (title.isBlank() || title == "本机视频") return
+        val genreHint = genres.trim().take(24).let { if (it.isNotBlank()) "（$it）" else "" }
+        val text = if (plotDisliked) {
+            "中途退出《$title》$genreHint，觉得剧情不太对胃口"
+        } else {
+            "之前看《$title》时播放源比较卡顿才退出，并非不喜欢这部片"
+        }
+        val cat = if (plotDisliked) AiMemoryCategory.TASTE else AiMemoryCategory.MOVIE
+        addManual(context, cat, text)
+    }
+
     private fun parseStoredItems(raw: String): List<AiMemoryItem> {
         if (raw.isBlank()) return emptyList()
         return runCatching {

@@ -314,10 +314,20 @@ private fun AiStreamingAnswerText(
     }
     val sq = searchingQueryProvider()
     val thinkingFallback = when {
+        !sq.isNullOrBlank() && sq.startsWith("等待你确认") -> sq.take(36)
         !sq.isNullOrBlank() && (
             sq.startsWith("翻看") ||
                 sq.startsWith("全网搜") ||
-                sq.startsWith("精读网页")
+                sq.startsWith("精读网页") ||
+                sq.startsWith("翻片库") ||
+                sq.startsWith("准备打开") ||
+                sq.startsWith("查找") ||
+                sq.startsWith("更新") ||
+                sq.startsWith("整理") ||
+                sq.startsWith("设置") ||
+                sq.startsWith("控制") ||
+                sq.startsWith("保存") ||
+                sq.startsWith("翻找")
             ) -> "正在${sq.take(30)}…"
         !sq.isNullOrBlank() -> "正在全网查资料：「${sq.take(22)}」…"
         !latestStep.isNullOrBlank() -> latestStep
@@ -331,11 +341,151 @@ private fun AiStreamingAnswerText(
 }
 
 @Composable
+private fun AiConfirmationCard(
+    confirmation: AiPendingConfirmation,
+    onDecision: (Boolean) -> Unit,
+) {
+    val cardShape = RoundedCornerShape(14.dp)
+    val accent = if (confirmation.destructive) Theme.Colors.Danger else Theme.Colors.Accent
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(accent.copy(alpha = 0.08f))
+            .border(Theme.Space.Hairline, accent.copy(alpha = 0.36f), cardShape)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AppText(confirmation.title, style = Theme.Type.Label, color = Theme.Colors.Text)
+        if (confirmation.detail.isNotBlank()) {
+            AppText(confirmation.detail, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Theme.Glass.FieldFill)
+                    .border(Theme.Space.Hairline, Theme.Colors.Border, RoundedCornerShape(12.dp))
+                    .hapticClickable { onDecision(false) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppText("取消", style = Theme.Type.Label, color = Theme.Colors.Secondary)
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent)
+                    .hapticClickable { onDecision(true) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppText(confirmation.confirmLabel, style = Theme.Type.Label, color = Theme.Colors.OnAccent)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiMovieActionCard(
+    card: AiMovieCard,
+    onPlay: ((AiMovieCard) -> Unit)?,
+    onToggleFavorite: ((AiMovieCard) -> Boolean)?,
+    fallbackSearch: ((String) -> Unit)?,
+) {
+    var fav by remember(card.movieId, card.isFavorite) { mutableStateOf(card.isFavorite) }
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Theme.Glass.FieldFill)
+            .border(Theme.Space.Hairline, Theme.Colors.Border.copy(alpha = 0.45f), shape)
+            .hapticClickable(enabled = onPlay != null || fallbackSearch != null) {
+                if (onPlay != null) onPlay(card) else fallbackSearch?.invoke(card.title)
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        AppIcon(Theme.IconPaths.Play, Modifier.size(16.dp), tint = Theme.Colors.Accent)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            AppText(card.title, style = Theme.Type.Label, maxLines = 1)
+            val meta = listOf(card.subtitle, card.sourceName, card.resumeLabel)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+            if (meta.isNotBlank()) {
+                AppText(meta, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 1)
+            }
+        }
+        if (onToggleFavorite != null) {
+            AppText(
+                if (fav) "已藏" else "收藏",
+                Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (fav) Theme.Colors.Accent.copy(alpha = 0.14f) else Theme.Colors.Surface.copy(alpha = 0.6f))
+                    .hapticClickable { fav = onToggleFavorite(card) }
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                style = Theme.Type.Micro,
+                color = if (fav) Theme.Colors.Accent else Theme.Colors.Secondary,
+            )
+        }
+        AppText(
+            if (card.resumeLabel.isNotBlank()) "续播" else "播放",
+            Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(Theme.Colors.Accent.copy(alpha = 0.14f))
+                .padding(horizontal = 9.dp, vertical = 5.dp),
+            style = Theme.Type.Micro,
+            color = Theme.Colors.Accent,
+        )
+    }
+}
+
+@Composable
+private fun AiBookmarkActionCard(
+    card: AiBookmarkCard,
+    onJump: ((AiBookmarkCard) -> Unit)?,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Theme.Glass.FieldFill)
+            .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.28f), shape)
+            .hapticClickable(enabled = onJump != null) { onJump?.invoke(card) }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        AppIcon(Theme.IconPaths.Bookmark, Modifier.size(15.dp), tint = Theme.Colors.Accent)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            AppText("《${card.movieTitle}》 · ${formatTime(card.positionMillis)}", style = Theme.Type.Label, maxLines = 1)
+            val detail = listOf(card.episodeName, card.note).filter { it.isNotBlank() }.joinToString(" · ")
+            if (detail.isNotBlank()) {
+                AppText(detail, style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 2)
+            }
+        }
+        if (onJump != null) {
+            AppText("跳转", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+        }
+    }
+}
+
+@Composable
 private fun AiExchange(
     turn: AiTurn,
     streaming: Boolean,
     chat: AiConversation? = null,
     searchTitle: ((String) -> Unit)?,
+    onPlayMovieCard: ((AiMovieCard) -> Unit)? = null,
+    onToggleFavoriteCard: ((AiMovieCard) -> Boolean)? = null,
+    onJumpBookmarkCard: ((AiBookmarkCard) -> Unit)? = null,
     aiName: String = AI_DEFAULT_NAME,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -361,6 +511,9 @@ private fun AiExchange(
             expectThinking = chat?.deepThinking == true,
         )
         if (streaming && chat != null) {
+            chat.pendingConfirmation?.let { cfm ->
+                AiConfirmationCard(cfm) { approved -> chat.resolveConfirmation(approved) }
+            }
             AiStreamingAnswerText(
                 answerProvider = { chat.liveAnswer },
                 searchingQueryProvider = { chat.searchingQuery },
@@ -374,17 +527,32 @@ private fun AiExchange(
             if (displayAnswer.isNotBlank()) {
                 AppText(displayAnswer)
             }
-            if (searchTitle != null) {
-                val titles = remember(turn.answer) { recommendedTitles(turn.answer) }
-                titles.forEach { title ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 42.dp)
-                        .clip(RoundedCornerShape(13.dp)).background(Theme.Glass.FieldFill)
-                        .hapticClickable { searchTitle(title) }.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        AppIcon(Theme.IconPaths.Search, Modifier.size(15.dp), tint = Theme.Colors.Accent)
-                        AppText(title, Modifier.weight(1f), style = Theme.Type.Label, maxLines = 1)
-                        AppText("搜片", style = Theme.Type.Caption, color = Theme.Colors.Accent)
-                    }
+        }
+        if (turn.movieCards.isNotEmpty()) {
+            turn.movieCards.take(4).forEach { card ->
+                AiMovieActionCard(
+                    card = card,
+                    onPlay = onPlayMovieCard,
+                    onToggleFavorite = onToggleFavoriteCard,
+                    fallbackSearch = searchTitle,
+                )
+            }
+        }
+        if (turn.bookmarkCards.isNotEmpty()) {
+            turn.bookmarkCards.forEach { bm ->
+                AiBookmarkActionCard(card = bm, onJump = onJumpBookmarkCard)
+            }
+        }
+        if (!streaming && searchTitle != null && turn.movieCards.isEmpty()) {
+            val titles = remember(turn.answer) { recommendedTitles(turn.answer) }
+            titles.forEach { title ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                    .clip(RoundedCornerShape(13.dp)).background(Theme.Glass.FieldFill)
+                    .hapticClickable { searchTitle(title) }.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    AppIcon(Theme.IconPaths.Search, Modifier.size(15.dp), tint = Theme.Colors.Accent)
+                    AppText(title, Modifier.weight(1f), style = Theme.Type.Label, maxLines = 1)
+                    AppText("搜片", style = Theme.Type.Caption, color = Theme.Colors.Accent)
                 }
             }
         }
@@ -414,6 +582,13 @@ internal fun AiChatPane(
     searchTitle: ((String) -> Unit)? = null,
     annualRepository: MovieRepository? = null,
     openAnnualMovie: ((String) -> Unit)? = null,
+    appToolHost: AiAppToolHost? = null,
+    onPlayMovieCard: ((AiMovieCard) -> Unit)? = null,
+    onToggleFavoriteCard: ((AiMovieCard) -> Boolean)? = null,
+    onJumpBookmarkCard: ((AiBookmarkCard) -> Unit)? = null,
+    companionLabel: String? = null,
+    onCycleCompanion: (() -> Unit)? = null,
+    onOpenDiary: (() -> Unit)? = null,
     sceneLabel: String = "",
     sceneLabelProvider: (() -> String)? = null,
     scene: (() -> AiScene)? = null,
@@ -449,7 +624,7 @@ internal fun AiChatPane(
             settings = true
             return
         }
-        chat.send(chat.draft, films, scene?.invoke(), persona, watchSignals, capture)
+        chat.send(chat.draft, films, scene?.invoke(), persona, watchSignals, appToolHost, capture)
     }
     if (annualRepository != null) annualYear?.let { year ->
         AnnualReportDialog(
@@ -592,9 +767,9 @@ internal fun AiChatPane(
                     AppText(films.joinToString("  ·  "), style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                 }
                 val prompts = when {
-                    watching -> listOf("拉片聊聊这一幕的细节", "结合电影拆解人物关系", "按这部片的风格犀利吐槽这段")
-                    historyAvailable && chat.useHistory -> listOf("顺着我最近口味挖三部宝藏片", "联网看看最近有什么高分新片", "找一部节奏爽快适合下饭的")
-                    else -> listOf("联网看看最近有什么高分新片", "推三部口碑炸裂的悬疑片", "找一部轻松解压的下饭好片")
+                    watching -> listOf("帮我跳过片头", "这一段太好笑了，帮我记下来", "拉片聊聊这一幕的细节", "这部挺好看的，收藏一下")
+                    historyAvailable && chat.useHistory -> listOf("接着昨天的看", "找一部像最近口味的搞笑短剧直接放", "上次存的搞笑书签片段在哪？")
+                    else -> listOf("找一部轻松解压的搞笑短剧直接放", "联网看看最近有什么高分新片", "看看我建了哪些个人片单")
                 }
                 prompts.forEach { prompt -> AiChip(prompt) { chat.draft = prompt } }
             }
@@ -602,8 +777,16 @@ internal fun AiChatPane(
             exchanges.forEach { turn ->
                 key(turn.number) {
                     val live = turn === pending
-                    AiExchange(turn, streaming = live, chat = if (live) chat else null,
-                        searchTitle = if (live) null else searchTitle, aiName = aiName)
+                    AiExchange(
+                        turn = turn,
+                        streaming = live,
+                        chat = if (live) chat else null,
+                        searchTitle = if (live) null else searchTitle,
+                        onPlayMovieCard = onPlayMovieCard,
+                        onToggleFavoriteCard = onToggleFavoriteCard,
+                        onJumpBookmarkCard = onJumpBookmarkCard,
+                        aiName = aiName,
+                    )
                 }
             }
             chat.error?.let { AppText(it, color = Theme.Colors.Danger, style = Theme.Type.Caption) }
@@ -623,6 +806,17 @@ internal fun AiChatPane(
                         chat.clear()
                         chat.draft = draft
                     }
+                }
+            }
+            if (companionLabel != null && onCycleCompanion != null) {
+                AiChip(companionLabel, selected = !companionLabel.contains("安静"), enabled = !busy) {
+                    onCycleCompanion()
+                }
+            }
+            if (onOpenDiary != null) {
+                AiChip("观影日记", enabled = !busy) {
+                    focus.clearFocus()
+                    onOpenDiary()
                 }
             }
             if (annualRepository != null) {

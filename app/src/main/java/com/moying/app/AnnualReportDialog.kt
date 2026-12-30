@@ -68,6 +68,11 @@ internal fun AnnualReportDialog(
     var year by remember(initialYear) { mutableIntStateOf(initialYear) }
     val letters = remember { mutableStateMapOf<Int, String>() }
     val picks = remember { mutableStateMapOf<Int, String>() }
+    LaunchedEffect(year) {
+        if (year !in letters) {
+            AiMemoryStore.loadAnnualLetter(context, year)?.let { saved -> letters[year] = saved }
+        }
+    }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalVideoBackdrop provides null, LocalAmbientBackdrop provides null) {
             val shape = RoundedCornerShape(26.dp)
@@ -111,7 +116,11 @@ internal fun AnnualReportDialog(
                         }
                     } else {
                         AnnualPages(data, letters[year], picks[year],
-                            onLetter = { letters[year] = it }, onPicks = { picks[year] = it },
+                            onLetter = { text ->
+                                letters[year] = text
+                                AiMemoryStore.saveAnnualLetter(context, year, text)
+                            },
+                            onPicks = { picks[year] = it },
                             onMovie = onMovie?.let { open -> { id -> onDismiss(); open(id) } },
                             onSearch = onSearch?.let { search -> { name -> onDismiss(); search(name) } })
                     }
@@ -150,8 +159,20 @@ private fun AnnualPages(
         scope.launch {
             try {
                 val text = withContext(Dispatchers.IO) {
-                    val raw = deepSeek.completeQuick(store.read(), data.letterPrompt(persona, recommend),
-                        maxTokens = 600, jsonObject = false)
+                    val personal = AiMemoryStore.collectAnnualPersonalContext(
+                        context = context.applicationContext,
+                        year = data.year,
+                        diarySnippets = AiViewingDiaryStore.annualSnippets(context.applicationContext, data.year),
+                    )
+                    val (sysPrompt, userPrompt) = data.letterRequest(persona, recommend, personal)
+                    val raw = deepSeek.completeQuick(
+                        key = store.read(),
+                        prompt = userPrompt,
+                        maxTokens = if (recommend) 1000 else 3200,
+                        jsonObject = false,
+                        systemPrompt = sysPrompt,
+                        temperature = if (recommend) 0.72 else 0.78,
+                    )
                     formatAiDisplayText(raw)
                 }
                 if (text.isBlank()) error = "这次没有收到回复，请检查 DeepSeek 密钥和余额后重试。"
@@ -201,7 +222,7 @@ private fun AnnualPages(
                 ActionButton(if (generating == true) "正在选片…" else "按口味荐片",
                     { write(true) }, Modifier.weight(1f), primary = false, enabled = generating == null)
             }
-            AppText("点上方按钮后，$aiName 会将年报摘要、至多 3 个片名和人设发给 DeepSeek。不会发送原始历史或画面。",
+            AppText("点上方按钮后，$aiName 会结合完整人格、本年片单记录、长期记忆与聊天摘录写一封不限字数的专属来信；不会发送本机私密视频或画面。",
                 style = Theme.Type.Micro, color = secondary)
             error?.let {
                 AppText(it, color = Theme.Colors.Danger, style = Theme.Type.Caption)

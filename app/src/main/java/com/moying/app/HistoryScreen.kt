@@ -89,6 +89,8 @@ internal fun HistoryScreen(
     watchReport: WatchReport? = null,
     onOpenWatchReport: (() -> Unit)? = null,
     onAnnual: (() -> Unit)? = null,
+    diaryCount: Int = 0,
+    onOpenDiary: (() -> Unit)? = null,
     ticketCount: Int = 0,
     ticketItems: Map<String, ScreeningTicket> = emptyMap(),
     onOpenTickets: (() -> Unit)? = null,
@@ -377,6 +379,11 @@ internal fun HistoryScreen(
                         if (!searchHistory && !editing && onAnnual != null) {
                             item(key = "annual-report", span = { GridItemSpan(maxLineSpan) }) {
                                 AnnualReportLink(onAnnual)
+                            }
+                        }
+                        if (!searchHistory && !editing && onOpenDiary != null) {
+                            item(key = "ai-viewing-diary", span = { GridItemSpan(maxLineSpan) }) {
+                                AiViewingDiaryLink(diaryCount, onOpenDiary)
                             }
                         }
                         if (!searchHistory && watchReport != null && shouldShowWatchStatsSummary(watchReport.totalSeconds) && onOpenWatchReport != null) {

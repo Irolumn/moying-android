@@ -94,12 +94,13 @@ internal fun aiRequestBody(
     persona: AiPersonaProfile = AiPersonaProfile(),
     memory: AiMemoryContext = AiMemoryContext(),
     thinking: Boolean = false,
+    appTools: Boolean = false,
 ): JSONObject {
     val messages = JSONArray()
     fun add(role: String, content: Any) {
         messages.put(JSONObject().put("role", role).put("content", content))
     }
-    add("system", aiInstruction(scene != null, webSearch, persona, memory))
+    add("system", aiInstruction(scene != null, webSearch, persona, memory, appTools = appTools))
     for (turn in aiMemory(past, scene, through = 0L)) {
         // Previous images and captions are never uploaded again.
         add("user", (turn.scene?.label?.plus("\n") ?: "") + turn.question)
@@ -112,6 +113,11 @@ internal fun aiRequestBody(
             .put(JSONObject().put("type", "text").put("text", text))
             .put(JSONObject().put("type", "image_url").put("image_url", image)))
     } else add("user", text)
+    val toolsSpec = AiToolPolicy.buildToolsSpec(
+        watching = scene != null,
+        webSearch = webSearch,
+        appTools = appTools,
+    )
     return JSONObject()
         .put("model", "deepseek-flash")
         .put("thinking", JSONObject().put("type", if (thinking) "enabled" else "disabled"))
@@ -120,7 +126,7 @@ internal fun aiRequestBody(
         .put("temperature", 0.65)
         .put("max_tokens", if (thinking) 4096 else 2400)
         .put("messages", messages)
-        .apply { if (webSearch) put("tools", webSearchToolSpec()) }
+        .apply { if (toolsSpec.length() > 0) put("tools", toolsSpec) }
 }
 
 private data class PendingToolCall(
@@ -332,11 +338,18 @@ internal class DeepSeekClient(
         persona: AiPersonaProfile = AiPersonaProfile(),
         memory: AiMemoryContext = AiMemoryContext(),
         thinking: Boolean = false,
+        appToolHost: AiAppToolHost? = null,
+        onConfirmTool: (suspend (AiPendingConfirmation) -> Boolean)? = null,
+        onMovieCards: (List<AiMovieCard>) -> Unit = {},
+        onBookmarkCards: (List<AiBookmarkCard>) -> Unit = {},
         onReasoning: (String) -> Unit = {},
         onStep: (String) -> Unit = {},
         onSearching: (String?) -> Unit = {},
     ): Flow<String> = callbackFlow {
         val aiName = persona.displayName
+        val hasAppTools = appToolHost != null
+        val toolsAllowed = webSearch || hasAppTools
+        val maxToolRounds = if (hasAppTools) 3 else 2
         val activeCalls = mutableListOf<Call>()
         val job = launch(Dispatchers.IO) {
             try {
@@ -350,6 +363,7 @@ internal class DeepSeekClient(
                     persona = persona,
                     memory = memory,
                     thinking = thinking,
+                    appTools = hasAppTools,
                 )
                 val messages = workingBody.getJSONArray("messages")
                 val gatheredNotes = mutableListOf<String>()
@@ -363,7 +377,7 @@ internal class DeepSeekClient(
                 var roundResult = executeRound(
                     key = key,
                     body = workingBody,
-                    allowToolCalls = webSearch,
+                    allowToolCalls = toolsAllowed,
                     allowEmptyAnswer = false,
                     aiName = aiName,
                     activeCalls = activeCalls,
@@ -376,12 +390,15 @@ internal class DeepSeekClient(
                     onReasoning(reasoningPrefix)
                 }
 
-                // Agentic multi-round research loop (up to 2 autonomous tool rounds: search -> read_webpage / refine search -> final answer)
+                // Agentic multi-round tool loop (web_search + read_webpage + MoYing app-control tools)
                 var toolRound = 0
-                while (webSearch && roundResult.toolCalls.isNotEmpty() && toolRound < 2) {
+                while (toolsAllowed && roundResult.toolCalls.isNotEmpty() && toolRound < maxToolRounds) {
                     toolRound++
                     val callsToRun = roundResult.toolCalls
-                        .filter { it.name == "web_search" || it.name == "read_webpage" }
+                        .filter { tc ->
+                            (webSearch && (tc.name == "web_search" || tc.name == "read_webpage")) ||
+                                (hasAppTools && AiToolPolicy.isAppTool(tc.name))
+                        }
                         .take(3)
                     if (callsToRun.isEmpty()) {
                         if (roundResult.answer.isBlank()) throw AiProblem("${aiName}刚刚走神了，没收到回复，换个问法试试。")
@@ -411,10 +428,10 @@ internal class DeepSeekClient(
                     }
                     messages.put(assistantMsg)
 
-                    val isLastRound = toolRound >= 2
+                    val isLastRound = toolRound >= maxToolRounds
                     callsToRun.forEachIndexed { idx, tc ->
-                        val toolOutput = when (tc.name) {
-                            "read_webpage" -> {
+                        val toolOutput = when {
+                            tc.name == "read_webpage" -> {
                                 val parsedUrl = runCatching {
                                     JSONObject(tc.arguments.toString()).optString("url").trim()
                                 }.getOrDefault("")
@@ -426,7 +443,7 @@ internal class DeepSeekClient(
                                 onStep("精读网页正文（$hostLabel · ${pageText.length} 字）")
                                 pageText
                             }
-                            else -> {
+                            tc.name == "web_search" -> {
                                 val parsedQuery = runCatching {
                                     JSONObject(tc.arguments.toString()).optString("query").trim()
                                 }.getOrDefault("").ifBlank { question.trim().take(60) }
@@ -439,10 +456,30 @@ internal class DeepSeekClient(
                                 onStep("全网搜索「${parsedQuery.take(24)}」→ 命中 ${snippets.size} 条$siteLabel")
                                 AiWebSearch.formatResultsForModel(parsedQuery, snippets)
                             }
+                            hasAppTools && AiToolPolicy.isAppTool(tc.name) -> {
+                                val parsedArgs = runCatching { JSONObject(tc.arguments.toString().ifBlank { "{}" }) }
+                                    .getOrElse { JSONObject() }
+                                appToolHost!!.toolSearchingLabel(tc.name, parsedArgs)?.let { onSearching(it) }
+                                val outcome = runCatching {
+                                    appToolHost.executeAppTool(tc.name, parsedArgs) { cfm ->
+                                        onSearching("等待你确认：${cfm.title}")
+                                        val ok = onConfirmTool?.invoke(cfm) ?: false
+                                        onSearching(null)
+                                        ok
+                                    }
+                                }.getOrElse { err ->
+                                    AiToolOutcome("执行操作时出错：${err.message ?: "请稍后再试"}")
+                                }
+                                outcome.stepLabel?.takeIf { it.isNotBlank() }?.let { onStep(it) }
+                                if (outcome.movieCards.isNotEmpty()) onMovieCards(outcome.movieCards)
+                                if (outcome.bookmarkCards.isNotEmpty()) onBookmarkCards(outcome.bookmarkCards)
+                                outcome.toolOutput
+                            }
+                            else -> "暂不支持工具 ${tc.name}。"
                         }
                         gatheredNotes += toolOutput.take(2400)
                         val finalToolContent = if (isLastRound && idx == callsToRun.lastIndex) {
-                            toolOutput + "\n\n【重要提醒】以上已是本轮全部联网搜索结果，现在禁止再调用工具或输出任何 DSML 标签，请直接用自然流畅的中文回答观众。"
+                            toolOutput + "\n\n【重要提醒】以上已是本轮全部工具执行结果，现在禁止再调用工具或输出任何 DSML 标签，请直接用自然流畅的中文回答观众。"
                         } else toolOutput
                         messages.put(
                             JSONObject()
@@ -475,7 +512,7 @@ internal class DeepSeekClient(
                     // Layer 3 safety net: if final round leaked ONLY DSML tags with zero visible text,
                     // synthesize cleanly in a 100% tool-free request with all gathered research notes embedded!
                     if (isLastRound && roundResult.answer.isBlank()) {
-                        onStep("已整合多站资料，切换纯净合成回答")
+                        onStep("已整合结果，切换纯净合成回答")
                         val mergedNotes = gatheredNotes.joinToString("\n\n").take(5000)
                         val fallbackMemory = memory.copy(
                             filmDossier = listOf(memory.filmDossier, mergedNotes)
@@ -493,6 +530,7 @@ internal class DeepSeekClient(
                             persona = persona,
                             memory = fallbackMemory,
                             thinking = false,
+                            appTools = false,
                         )
                         executeRound(
                             key = key,
@@ -538,24 +576,28 @@ internal class DeepSeekClient(
         }
     }
 
-    /** Lightweight non-streaming call for background rolling summaries and Mem0-style fact extraction. */
+    /** Non-streaming completion supporting both lightweight background tasks and rich persona letters/diaries. */
     fun completeQuick(
         key: String,
         prompt: String,
         maxTokens: Int = 420,
         jsonObject: Boolean = false,
+        systemPrompt: String = "",
+        temperature: Double = 0.25,
     ): String {
+        val messages = JSONArray()
+        if (systemPrompt.isNotBlank()) {
+            messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
+        }
+        messages.put(JSONObject().put("role", "user").put("content", prompt))
         val body = JSONObject()
             .put("model", "deepseek-flash")
             .put("thinking", JSONObject().put("type", "disabled"))
             .put("safety_check", JSONObject().put("level", "high"))
             .put("stream", false)
-            .put("temperature", 0.25)
+            .put("temperature", temperature)
             .put("max_tokens", maxTokens)
-            .put(
-                "messages",
-                JSONArray().put(JSONObject().put("role", "user").put("content", prompt)),
-            )
+            .put("messages", messages)
             .apply {
                 if (jsonObject) put("response_format", JSONObject().put("type", "json_object"))
             }

@@ -65,11 +65,21 @@ internal class AiConversation(
         private set
     var searchingQuery by mutableStateOf<String?>(null)
         private set
+    var pendingConfirmation by mutableStateOf<AiPendingConfirmation?>(null)
+        private set
     var error by mutableStateOf<String?>(null)
         private set
     private var job: Job? = null
+    private var confirmationDeferred: CompletableDeferred<Boolean>? = null
     private var generation = AiMemoryStore.generation
     private var request = 0L
+
+    fun resolveConfirmation(approved: Boolean) {
+        val waiter = confirmationDeferred
+        confirmationDeferred = null
+        pendingConfirmation = null
+        waiter?.complete(approved)
+    }
 
     init {
         turns = restoredSession()?.turns.orEmpty()
@@ -96,6 +106,7 @@ internal class AiConversation(
         scene: AiScene?,
         persona: AiPersonaProfile = AiPersonaProfile(),
         watchSignals: List<String> = emptyList(),
+        appToolHost: AiAppToolHost? = null,
         capture: suspend () -> String,
     ) {
         syncMemoryMode()
@@ -215,6 +226,8 @@ internal class AiConversation(
                 val latestCleanReasoning = java.util.concurrent.atomic.AtomicReference<String?>(null)
                 var reasoningFlushJob: Job? = null
                 var latestRawAnswer = ""
+                val collectedMovieCards = mutableListOf<AiMovieCard>()
+                val collectedBookmarkCards = mutableListOf<AiBookmarkCard>()
                 client().reply(
                     key = key,
                     question = turn.question,
@@ -226,6 +239,47 @@ internal class AiConversation(
                     persona = persona,
                     memory = memoryContext,
                     thinking = enableThinking,
+                    appToolHost = appToolHost,
+                    onConfirmTool = { cfm ->
+                        withContext(Dispatchers.Main.immediate) {
+                            if (!current() || pending == null) return@withContext false
+                            val deferred = CompletableDeferred<Boolean>()
+                            confirmationDeferred?.complete(false)
+                            confirmationDeferred = deferred
+                            pendingConfirmation = cfm
+                            try {
+                                deferred.await()
+                            } catch (e: CancellationException) {
+                                if (confirmationDeferred === deferred) {
+                                    confirmationDeferred = null
+                                    pendingConfirmation = null
+                                }
+                                throw e
+                            }
+                        }
+                    },
+                    onMovieCards = { cards ->
+                        scope.launch {
+                            if (!current() || pending == null) return@launch
+                            cards.forEach { card ->
+                                if (collectedMovieCards.none { it.movieId == card.movieId }) {
+                                    collectedMovieCards += card
+                                }
+                            }
+                            updatePending { it.copy(movieCards = collectedMovieCards.take(6)) }
+                        }
+                    },
+                    onBookmarkCards = { cards ->
+                        scope.launch {
+                            if (!current() || pending == null) return@launch
+                            cards.forEach { card ->
+                                if (collectedBookmarkCards.none { it.bookmarkId == card.bookmarkId }) {
+                                    collectedBookmarkCards += card
+                                }
+                            }
+                            updatePending { it.copy(bookmarkCards = collectedBookmarkCards.take(5)) }
+                        }
+                    },
                     onReasoning = { r ->
                         // Sanitize on Dispatchers.IO so the Main thread never runs Regex during 60/120Hz frames.
                         latestRawReasoning.set(r)
@@ -269,6 +323,8 @@ internal class AiConversation(
                 val reply = (pending ?: turn).copy(
                     answer = latestRawAnswer,
                     reasoning = finalReasonRaw,
+                    movieCards = collectedMovieCards.take(6),
+                    bookmarkCards = collectedBookmarkCards.take(5),
                 )
                 // A summary may have completed while this answer was streaming.
                 val latest = if (canSave) AiMemoryStore.loadSession(appContext, persistKey) else state
@@ -276,6 +332,7 @@ internal class AiConversation(
                 val updated = latest.copy(turns = turns).append(reply)
                 turns = updated.turns
                 searchingQuery = null
+                resolveConfirmation(false)
                 liveReasoning = ""
                 liveAnswer = ""
                 pending = null
@@ -288,6 +345,7 @@ internal class AiConversation(
             } catch (cancelled: CancellationException) {
                 if (current()) {
                     searchingQuery = null
+                    resolveConfirmation(false)
                     liveReasoning = ""
                     liveAnswer = ""
                     pending = null
@@ -304,6 +362,7 @@ internal class AiConversation(
                 }
                 draft = turn.question
                 searchingQuery = null
+                resolveConfirmation(false)
                 liveReasoning = ""
                 liveAnswer = ""
                 pending = null
@@ -373,6 +432,7 @@ internal class AiConversation(
 
     fun stop() {
         request++
+        resolveConfirmation(false)
         job?.cancel()
         draft = pending?.question ?: draft
         searchingQuery = null
