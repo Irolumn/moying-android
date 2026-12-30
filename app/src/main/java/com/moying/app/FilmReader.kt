@@ -274,6 +274,8 @@ internal fun PlayerLowerPaneHost(
         else -> 0
     }) { 3 }
     val store = state.store
+    val aiPersona = AiPersonaStore.rememberCurrent()
+    val chatTabLabel = if (aiPersona.displayName.length <= 3) "${aiPersona.displayName}聊片" else "聊剧情"
     fun switch(index: Int) {
         scope.launch {
             if (reduced) pager.scrollToPage(index) else pager.animateScrollToPage(index)
@@ -307,7 +309,7 @@ internal fun PlayerLowerPaneHost(
                     ReaderTab("影片资料", pager.currentPage == 1) {
                         if (pager.currentPage == 1) state.showingWeb = false else switch(1)
                     }
-                    ReaderTab("墨墨聊片", pager.currentPage == 2) { switch(2) }
+                    ReaderTab(chatTabLabel, pager.currentPage == 2) { switch(2) }
                 }
                 if (state.browsing) {
                     if (state.expandedControls && !splitLayout && !state.reading) {

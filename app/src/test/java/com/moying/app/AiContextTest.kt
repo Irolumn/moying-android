@@ -133,6 +133,39 @@ class AiContextTest {
         assertEquals("movie.douban.com", parsed[0].source)
         assertTrue(parsed[0].snippet.contains("·") && parsed[0].snippet.contains("\"校园卧底\""))
         assertTrue(AiWebSearch.formatResultsForModel("逃学战警", parsed).contains("逃学战警 (豆瓣)"))
+        assertTrue(AiWebSearch.formatResultsForModel("逃学战警", parsed).contains("主动问起后续"))
         assertTrue(AiWebSearch.formatResultsForModel("空结果", emptyList()).contains("暂未返回"))
+    }
+
+    @Test fun personaSanitizationAndCustomPromptInjectionAndSpoilerPolicy() {
+        val fallback = sanitizeAiPersonaProfile("  \n\t  ", "   ")
+        assertEquals(AI_DEFAULT_NAME, fallback.displayName)
+        assertEquals("", fallback.customPrompt)
+        assertFalse(fallback.isCustomized)
+
+        val custom = sanitizeAiPersonaProfile(
+            "  毒舌老周\n\t超长名字测试超出上限  ",
+            "说话像\n港片老影评人，   爱拆解运镜和台词。",
+        )
+        assertEquals(AI_PERSONA_NAME_MAX, custom.displayName.length)
+        assertTrue(custom.displayName.startsWith("毒舌老周"))
+        assertFalse('\n' in custom.customPrompt)
+        assertFalse("  " in custom.customPrompt)
+        assertTrue(custom.isCustomized)
+
+        val capped = sanitizeAiPersonaProfile("阿明", "字".repeat(AI_PERSONA_PROMPT_MAX + 80))
+        assertEquals(AI_PERSONA_PROMPT_MAX, capped.customPrompt.length)
+
+        val watchingSys = aiInstruction(chat = true, webSearch = true, persona = custom)
+        assertTrue(watchingSys.contains(custom.displayName))
+        assertTrue(watchingSys.contains(custom.customPrompt))
+        assertTrue(watchingSys.contains("绝不透露"))
+        assertTrue(watchingSys.contains("主动追问"))
+        assertTrue(watchingSys.contains("web_search"))
+
+        val searchSys = aiInstruction(chat = false, webSearch = true, persona = custom)
+        assertTrue(searchSys.contains(custom.displayName))
+        assertTrue(searchSys.contains("观众主动问剧情则正常答"))
+        assertFalse(AI_PERSONA_PREFS == AI_KEY_STORE)
     }
 }

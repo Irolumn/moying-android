@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
@@ -42,6 +43,7 @@ private fun AiExchange(
     streaming: Boolean,
     searchingQuery: String?,
     searchTitle: ((String) -> Unit)?,
+    aiName: String = AI_DEFAULT_NAME,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Column(Modifier.align(Alignment.End).fillMaxWidth(.88f), horizontalAlignment = Alignment.End) {
@@ -52,7 +54,7 @@ private fun AiExchange(
             AppText(turn.question, Modifier.background(Theme.Colors.Accent.copy(alpha = .12f),
                 RoundedCornerShape(15.dp, 15.dp, 4.dp, 15.dp)).padding(horizontal = 13.dp, vertical = 9.dp))
         }
-        AppText("墨墨", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+        AppText(aiName, style = Theme.Type.Caption, color = Theme.Colors.Accent)
         val thinkingFallback = when {
             !searchingQuery.isNullOrBlank() -> "正在联网翻资料：「${searchingQuery.take(26)}」…"
             turn.withFrame -> "正盯着这一帧琢磨…"
@@ -86,9 +88,13 @@ internal fun AiChatPane(
     capture: suspend () -> String = { throw AiProblem("画面不可用") },
 ) {
     val watching = scene != null
+    val appContext = LocalContext.current.applicationContext
     val focus = LocalFocusManager.current
     val scroll = rememberScrollState()
+    val persona = AiPersonaStore.rememberCurrent()
+    val aiName = persona.displayName
     var settings by remember { mutableStateOf(false) }
+    var editingPersona by remember { mutableStateOf(false) }
     var configured by remember { mutableStateOf(chat.store.configured) }
     val pending = chat.pending
     val busy = pending != null
@@ -101,7 +107,7 @@ internal fun AiChatPane(
             settings = true
             return
         }
-        chat.send(chat.draft, films, scene?.invoke(), capture)
+        chat.send(chat.draft, films, scene?.invoke(), persona, capture)
     }
     if (settings) {
         AiKeyDialog(chat.store, onChanged = {
@@ -109,6 +115,20 @@ internal fun AiChatPane(
             if (!configured) chat.clear()
             settings = false
         }, onDismiss = { settings = false })
+    }
+    if (editingPersona) {
+        AiPersonaDialog(
+            initial = persona,
+            onSave = {
+                AiPersonaStore.save(appContext, it)
+                editingPersona = false
+            },
+            onReset = {
+                AiPersonaStore.reset(appContext)
+                editingPersona = false
+            },
+            onDismiss = { editingPersona = false },
+        )
     }
     LaunchedEffect(pending?.question, chat.turns.size, chat.error, chat.searchingQuery) {
         withFrameNanos { }
@@ -127,12 +147,21 @@ internal fun AiChatPane(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AppIcon(AiSpark, Modifier.size(18.dp), tint = Theme.Colors.Accent)
-            AppText(if (watching) "墨墨 · $sceneLabel" else "墨墨 · 私人观影搭子", Modifier.weight(1f),
+            AppText(if (watching) "$aiName · $sceneLabel" else "$aiName · 私人观影搭子", Modifier.weight(1f),
                 style = Theme.Type.NumericLabel, maxLines = 1)
             if (chat.turns.isNotEmpty() && !busy) {
-                AppText("清空", Modifier.hapticClickable { chat.clear() }.padding(9.dp),
+                AppText("清空", Modifier.hapticClickable { chat.clear() }.padding(horizontal = 6.dp, vertical = 9.dp),
                     style = Theme.Type.Caption, color = Theme.Colors.Secondary)
             }
+            AppText(
+                if (persona.isCustomized) "人设·" else "人设",
+                Modifier.hapticClickable(enabled = !busy) { focus.clearFocus(); editingPersona = true }
+                    .semantics { contentDescription = "编辑观影搭子人设" }
+                    .padding(horizontal = 4.dp, vertical = 13.dp),
+                style = Theme.Type.Label,
+                color = if (persona.isCustomized) Theme.Colors.Accent else Theme.Colors.Secondary,
+                maxLines = 1,
+            )
             AppText(if (configured) "密钥" else "设置密钥",
                 Modifier.hapticClickable(enabled = !busy) { focus.clearFocus(); settings = true }
                     .padding(horizontal = 4.dp, vertical = 13.dp),
@@ -143,13 +172,13 @@ internal fun AiChatPane(
             verticalArrangement = Arrangement.spacedBy(13.dp)) {
             if (empty) {
                 AppText(
-                    if (watching) "嘿，我是墨墨，这一幕你怎么看？" else "嘿，我是墨墨，今晚想看点什么？",
+                    if (watching) "嘿，我是$aiName，这一幕你怎么看？" else "嘿，我是$aiName，今晚想看点什么？",
                     style = Theme.Type.Section,
                 )
                 val hint = when {
-                    watching -> "我会结合这部片的导演、主演、故事背景、当前进度与台词陪你拉片；开启「附画面」还能直接看这一帧，开启「联网搜索」可查幕后彩蛋与口碑（放心，绝不剧透后面）。"
-                    historyAvailable && chat.useHistory -> "我会顺着你最近看过的这几部找口味暗线，还能帮你联网挖最新高分好片。不想带观影记录可关闭下方「参考最近」。"
-                    else -> "说说你今晚的心情、偏爱的导演或风格，我还能联网帮你挖最新上映与口碑佳片。"
+                    watching -> "我会结合这部片的导演、主演、故事背景、当前进度与台词陪你拉片；开启「附画面」还能直接看这一帧，开启「联网搜索」可查幕后彩蛋与口碑（默认不主动剧透，主动问后续也会答；点右上角「人设」可自由改名与定制性格）。"
+                    historyAvailable && chat.useHistory -> "我会顺着你最近看过的这几部找口味暗线，还能帮你联网挖最新高分好片。点右上角「人设」可定制我的名字与说话风格，不想带观影记录可关闭下方「参考最近」。"
+                    else -> "说说你今晚的心情、偏爱的导演或风格，我还能联网帮你挖最新上映与口碑佳片；点右上角「人设」可自由定制我的名字与性格。"
                 }
                 AppText(hint, style = Theme.Type.Body, color = Theme.Colors.Secondary)
                 if (historyAvailable && chat.useHistory) {
@@ -162,8 +191,8 @@ internal fun AiChatPane(
                 }
                 prompts.forEach { prompt -> AiChip(prompt) { chat.draft = prompt } }
             }
-            chat.turns.forEach { AiExchange(it, false, null, searchTitle) }
-            if (pending != null) AiExchange(pending, true, chat.searchingQuery, null)
+            chat.turns.forEach { AiExchange(it, false, null, searchTitle, aiName = aiName) }
+            if (pending != null) AiExchange(pending, true, chat.searchingQuery, null, aiName = aiName)
             chat.error?.let { AppText(it, color = Theme.Colors.Danger, style = Theme.Type.Caption) }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
@@ -187,9 +216,9 @@ internal fun AiChatPane(
                 chat.webSearch = !chat.webSearch
             }
             AppText(when {
-                watching && chat.includeFrame -> "抓一帧发给墨墨"
-                watching && chat.webSearch -> "可联网查彩蛋 · 严防剧透"
-                watching -> "结合片源资料与台词"
+                watching && chat.includeFrame -> "抓一帧发给$aiName"
+                watching && chat.webSearch -> "可联网查彩蛋 · 主动问才剧透"
+                watching -> "结合片源资料 · 主动问才剧透"
                 chat.webSearch -> "可联网查新片与口碑"
                 else -> "点击推荐片名可直接搜片"
             }, style = Theme.Type.Micro, color = Theme.Colors.Secondary)
@@ -198,7 +227,7 @@ internal fun AiChatPane(
         Row(Modifier.fillMaxWidth().background(Theme.Glass.FieldFill, shape)
             .border(Theme.Space.Hairline, Theme.Colors.Border, shape).padding(start = 14.dp, end = 5.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            val placeholder = if (watching) "和墨墨聊聊这一幕…" else "告诉墨墨今晚想看什么…"
+            val placeholder = if (watching) "和${aiName}聊聊这一幕…" else "告诉${aiName}今晚想看什么…"
             BasicTextField(
                 value = chat.draft, onValueChange = { chat.draft = it.take(600) },
                 modifier = Modifier.weight(1f).heightIn(min = 50.dp).semantics { contentDescription = placeholder },

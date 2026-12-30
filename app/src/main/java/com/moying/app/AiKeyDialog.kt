@@ -31,6 +31,7 @@ import kotlinx.coroutines.withContext
 internal fun AiKeyDialog(store: AiKeyStore, onChanged: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val aiName = AiPersonaStore.rememberCurrent().displayName
     var text by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -65,7 +66,7 @@ internal fun AiKeyDialog(store: AiKeyStore, onChanged: () -> Unit, onDismiss: ()
                 .verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            AppText("唤醒墨墨 · 连接 DeepSeek", style = Theme.Type.Section)
+            AppText("唤醒$aiName · 连接 DeepSeek", style = Theme.Type.Section)
             AppText("使用自己的 API Key，按开放平台用量计费。密钥只在本机加密保存，换机需重新填写。",
                 style = Theme.Type.Caption, color = Theme.Colors.Secondary)
             BasicTextField(

@@ -65,12 +65,13 @@ internal fun aiRequestBody(
     frame: String?,
     past: List<AiTurn>,
     webSearch: Boolean = false,
+    persona: AiPersonaProfile = AiPersonaProfile(),
 ): JSONObject {
     val messages = JSONArray()
     fun add(role: String, content: Any) {
         messages.put(JSONObject().put("role", role).put("content", content))
     }
-    add("system", aiInstruction(scene != null, webSearch))
+    add("system", aiInstruction(scene != null, webSearch, persona))
     for (turn in aiMemory(past, scene)) {
         // Previous images and captions are never uploaded again.
         add("user", (turn.scene?.label?.plus("\n") ?: "") + turn.question)
@@ -108,6 +109,7 @@ private data class StreamRoundResult(
 private fun readDeepSeekRound(
     source: BufferedSource,
     allowToolCalls: Boolean,
+    aiName: String = AI_DEFAULT_NAME,
     update: (String) -> Unit,
 ): StreamRoundResult {
     val answer = StringBuilder()
@@ -121,7 +123,7 @@ private fun readDeepSeekRound(
             if (calls.isNotEmpty() && allowToolCalls) {
                 return StreamRoundResult(answer.toString(), calls)
             }
-            if (answer.isBlank()) throw AiProblem("墨墨刚刚走神了，没收到回复，换个问法试试。")
+            if (answer.isBlank()) throw AiProblem("${aiName}刚刚走神了，没收到回复，换个问法试试。")
             return StreamRoundResult(answer.toString(), emptyList())
         }
         if (data.isEmpty()) continue
@@ -196,19 +198,21 @@ internal class DeepSeekClient(
         frame: String?,
         past: List<AiTurn>,
         webSearch: Boolean = false,
+        persona: AiPersonaProfile = AiPersonaProfile(),
         onSearching: (String?) -> Unit = {},
     ): Flow<String> = callbackFlow {
+        val aiName = persona.displayName
         val activeCalls = mutableListOf<Call>()
         val job = launch(Dispatchers.IO) {
             try {
-                val firstBody = aiRequestBody(question, films, scene, frame, past, webSearch = webSearch)
-                val firstResult = executeRound(key, firstBody, allowToolCalls = webSearch, activeCalls = activeCalls) { text ->
+                val firstBody = aiRequestBody(question, films, scene, frame, past, webSearch = webSearch, persona = persona)
+                val firstResult = executeRound(key, firstBody, allowToolCalls = webSearch, aiName = aiName, activeCalls = activeCalls) { text ->
                     trySend(text)
                 }
                 if (firstResult.toolCalls.isNotEmpty() && webSearch) {
                     val callsToRun = firstResult.toolCalls.filter { it.name == "web_search" }.take(2)
                     if (callsToRun.isEmpty() && firstResult.answer.isBlank()) {
-                        throw AiProblem("墨墨刚刚走神了，没收到回复，换个问法试试。")
+                        throw AiProblem("${aiName}刚刚走神了，没收到回复，换个问法试试。")
                     }
                     if (callsToRun.isNotEmpty()) {
                         val messages = firstBody.getJSONArray("messages")
@@ -253,7 +257,7 @@ internal class DeepSeekClient(
                             put("tool_choice", "none")
                             put("messages", messages)
                         }
-                        executeRound(key, finalBody, allowToolCalls = false, activeCalls = activeCalls) { text ->
+                        executeRound(key, finalBody, allowToolCalls = false, aiName = aiName, activeCalls = activeCalls) { text ->
                             trySend(text)
                         }
                     }
@@ -275,6 +279,7 @@ internal class DeepSeekClient(
         key: String,
         body: JSONObject,
         allowToolCalls: Boolean,
+        aiName: String,
         activeCalls: MutableList<Call>,
         update: (String) -> Unit,
     ): StreamRoundResult {
@@ -283,7 +288,7 @@ internal class DeepSeekClient(
         call.execute().use { response ->
             if (!response.isSuccessful) throw aiHttpProblem(response.code)
             val responseBody = response.body ?: throw AiProblem("没有收到回答，请重试。")
-            return readDeepSeekRound(responseBody.source(), allowToolCalls, update)
+            return readDeepSeekRound(responseBody.source(), allowToolCalls, aiName, update)
         }
     }
 }

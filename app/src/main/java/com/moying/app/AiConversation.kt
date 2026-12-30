@@ -53,12 +53,19 @@ internal class AiConversation(
         private set
     private var job: Job? = null
 
-    fun send(question: String, films: List<String>, scene: AiScene?, capture: suspend () -> String) {
+    fun send(
+        question: String,
+        films: List<String>,
+        scene: AiScene?,
+        persona: AiPersonaProfile = AiPersonaProfile(),
+        capture: suspend () -> String,
+    ) {
         if (pending != null || question.isBlank()) return
         val turn = AiTurn(question.trim().take(600), "", scene, scene != null && includeFrame)
         val history = if (useHistory && scene == null) films else emptyList()
         val memory = aiMemory(turns, scene)
         val enableSearch = webSearch
+        val aiName = persona.displayName
         error = null
         searchingQuery = null
         pending = turn
@@ -80,6 +87,7 @@ internal class AiConversation(
                     frame = frame,
                     past = memory,
                     webSearch = enableSearch,
+                    persona = persona,
                     onSearching = { q -> scope.launch { searchingQuery = q } },
                 ).collect {
                     searchingQuery = null
@@ -97,9 +105,9 @@ internal class AiConversation(
                 ensureActive()
                 error = when (e) {
                     is AiProblem -> e.hint
-                    is SocketTimeoutException -> "墨墨等回复超时了，请稍后再发一次。"
+                    is SocketTimeoutException -> "${aiName}等回复超时了，请稍后再发一次。"
                     is IOException -> "连接 DeepSeek 失败，请检查网络后再试。"
-                    else -> "无法读取墨墨回复，请稍后再试。"
+                    else -> "无法读取${aiName}回复，请稍后再试。"
                 }
                 draft = turn.question
                 searchingQuery = null

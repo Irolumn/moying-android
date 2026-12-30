@@ -104,7 +104,7 @@ internal object AiWebSearch {
             return "联网搜索「$query」暂未返回有效结果，请结合自身影视知识诚实作答，不要编造具体细节。"
         }
         return buildString {
-            appendLine("联网搜索「$query」摘要（仅供参考，聊剧情时务必过滤后续剧透，且不要在回复里贴网址）：")
+            appendLine("联网搜索「$query」摘要（仅供参考，聊剧情时默认不主动剧透，但观众主动问起后续或结局时可如实回答，且不要在回复里贴网址）：")
             snippets.forEachIndexed { idx, item ->
                 append(idx + 1).append(". ").append(item.title)
                 if (item.source.isNotBlank()) append(" [").append(item.source).append("]")
