@@ -23,6 +23,21 @@ import androidx.compose.ui.unit.dp
 
 internal const val AiSpark = "M10 3 Q11.5 11 19 12 Q11.5 13 10 21 Q8.5 13 1 12 Q8.5 11 10 3 Z M19 2 V8 M16 5 H22"
 
+private val markdownBoldPattern = Regex("""\*\*(.+?)\*\*""")
+private val markdownHeadingPattern = Regex("""(?m)^\s{0,3}#{1,6}\s+""")
+private val markdownRulePattern = Regex("""(?m)^\s*[-_*]{3,}\s*$""")
+
+/** Clean stray Markdown symbols (**bold**, ### heading, ---) so chat bubbles always read naturally. */
+internal fun formatAiDisplayText(raw: String): String {
+    if (raw.isBlank()) return raw
+    return raw
+        .let { markdownBoldPattern.replace(it, "$1") }
+        .let { markdownHeadingPattern.replace(it, "") }
+        .let { markdownRulePattern.replace(it, "") }
+        .replace(Regex("""\n{3,}"""), "\n\n")
+        .trim()
+}
+
 @Composable
 private fun AiChip(text: String, selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val pill = RoundedCornerShape(24.dp)
@@ -56,13 +71,18 @@ private fun AiExchange(
         }
         AppText(aiName, style = Theme.Type.Caption, color = Theme.Colors.Accent)
         val thinkingFallback = when {
-            !searchingQuery.isNullOrBlank() && searchingQuery.startsWith("翻看") -> "正在${searchingQuery.take(30)}…"
-            !searchingQuery.isNullOrBlank() -> "正在联网查资料：「${searchingQuery.take(26)}」…"
+            !searchingQuery.isNullOrBlank() && (
+                searchingQuery.startsWith("翻看") ||
+                    searchingQuery.startsWith("全网搜") ||
+                    searchingQuery.startsWith("精读网页")
+                ) -> "正在${searchingQuery.take(34)}…"
+            !searchingQuery.isNullOrBlank() -> "正在全网查资料：「${searchingQuery.take(26)}」…"
             turn.withFrame -> "正结合剧情盯着这一帧琢磨…"
             turn.scene != null -> "正在翻看影片线索…"
             else -> "正在帮你翻片单…"
         }
-        AppText(turn.answer.ifBlank { thinkingFallback })
+        val displayAnswer = remember(turn.answer) { formatAiDisplayText(turn.answer) }
+        AppText(displayAnswer.ifBlank { thinkingFallback })
         if (!streaming && searchTitle != null) {
             val titles = remember(turn.answer) { recommendedTitles(turn.answer) }
             titles.forEach { title ->

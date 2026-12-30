@@ -32,31 +32,57 @@ internal fun aiHttpProblem(status: Int) = AiProblem(when (status) {
     else -> "DeepSeek 请求失败（HTTP $status）。"
 })
 
-internal fun webSearchToolSpec(): JSONArray = JSONArray().put(
-    JSONObject()
-        .put("type", "function")
-        .put(
-            "function",
-            JSONObject()
-                .put("name", "web_search")
-                .put("description", "多源联网搜索影视分集剧情、具体情节桥段、名场面与人物关系解析、演员与角色对照、豆瓣口碑热评、配乐插曲、幕后花絮或最新上映影片。")
-                .put(
-                    "parameters",
-                    JSONObject()
-                        .put("type", "object")
-                        .put(
-                            "properties",
-                            JSONObject().put(
-                                "query",
-                                JSONObject()
-                                    .put("type", "string")
-                                    .put("description", "简洁精准的影视搜索关键词，例如：狂飙 第5集 分集剧情，或 逃学战警 角色 五浪真言 名场面"),
-                            ),
-                        )
-                        .put("required", JSONArray().put("query")),
-                ),
-        ),
-)
+internal fun webSearchToolSpec(): JSONArray = JSONArray()
+    .put(
+        JSONObject()
+            .put("type", "function")
+            .put(
+                "function",
+                JSONObject()
+                    .put("name", "web_search")
+                    .put("description", "全网多源联网搜索（同时检索百度全网、360全网、豆瓣影视与长影评、百度百科、B站专栏与剧集库），获取分集剧情、具体桥段、名场面解析、角色对照、口碑评分或最新上映信息，返回多站摘要与可精读网页链接。")
+                    .put(
+                        "parameters",
+                        JSONObject()
+                            .put("type", "object")
+                            .put(
+                                "properties",
+                                JSONObject().put(
+                                    "query",
+                                    JSONObject()
+                                        .put("type", "string")
+                                        .put("description", "简洁精准的中文或英文搜索关键词，例如：生化危机 爆发夜 剧情解析，或 狂飙 第5集 分集剧情"),
+                                ),
+                            )
+                            .put("required", JSONArray().put("query")),
+                    ),
+            ),
+    )
+    .put(
+        JSONObject()
+            .put("type", "function")
+            .put(
+                "function",
+                JSONObject()
+                    .put("name", "read_webpage")
+                    .put("description", "打开并读取 web_search 返回的公开网页正文全文，用于精读深度剧情梳理、完整分集剧情或长篇影评细节。")
+                    .put(
+                        "parameters",
+                        JSONObject()
+                            .put("type", "object")
+                            .put(
+                                "properties",
+                                JSONObject().put(
+                                    "url",
+                                    JSONObject()
+                                        .put("type", "string")
+                                        .put("description", "从 web_search 结果中选出的公开 http/https 网页链接"),
+                                ),
+                            )
+                            .put("required", JSONArray().put("url")),
+                    ),
+            ),
+    )
 
 internal fun aiRequestBody(
     question: String,
@@ -90,7 +116,7 @@ internal fun aiRequestBody(
         .put("thinking", JSONObject().put("type", "disabled"))
         .put("safety_check", JSONObject().put("level", "high"))
         .put("stream", true)
-        .put("temperature", 0.85)
+        .put("temperature", 0.65)
         .put("max_tokens", 2400)
         .put("messages", messages)
         .apply { if (webSearch) put("tools", webSearchToolSpec()) }
@@ -179,6 +205,7 @@ internal fun createDefaultDeepSeekHttpClient(): OkHttpClient = OkHttpClient.Buil
 
 internal class DeepSeekClient(
     private val http: OkHttpClient = createDefaultDeepSeekHttpClient(),
+    private val webpageReader: suspend (String) -> String = { AiWebSearch.readWebpage(it) },
     private val webSearcher: suspend (String) -> List<AiWebSnippet> = { AiWebSearch.search(it) },
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -207,61 +234,82 @@ internal class DeepSeekClient(
         val activeCalls = mutableListOf<Call>()
         val job = launch(Dispatchers.IO) {
             try {
-                val firstBody = aiRequestBody(question, films, scene, frame, past, webSearch = webSearch, persona = persona, memory = memory)
-                val firstResult = executeRound(key, firstBody, allowToolCalls = webSearch, aiName = aiName, activeCalls = activeCalls) { text ->
+                val workingBody = aiRequestBody(question, films, scene, frame, past, webSearch = webSearch, persona = persona, memory = memory)
+                val messages = workingBody.getJSONArray("messages")
+                var roundResult = executeRound(key, workingBody, allowToolCalls = webSearch, aiName = aiName, activeCalls = activeCalls) { text ->
                     trySend(text)
                 }
-                if (firstResult.toolCalls.isNotEmpty() && webSearch) {
-                    val callsToRun = firstResult.toolCalls.filter { it.name == "web_search" }.take(2)
-                    if (callsToRun.isEmpty() && firstResult.answer.isBlank()) {
-                        throw AiProblem("${aiName}刚刚走神了，没收到回复，换个问法试试。")
+
+                // Agentic multi-round research loop (up to 2 autonomous tool rounds: search -> read_webpage / refine search -> final answer)
+                var toolRound = 0
+                while (webSearch && roundResult.toolCalls.isNotEmpty() && toolRound < 2) {
+                    toolRound++
+                    val callsToRun = roundResult.toolCalls
+                        .filter { it.name == "web_search" || it.name == "read_webpage" }
+                        .take(3)
+                    if (callsToRun.isEmpty()) {
+                        if (roundResult.answer.isBlank()) throw AiProblem("${aiName}刚刚走神了，没收到回复，换个问法试试。")
+                        break
                     }
-                    if (callsToRun.isNotEmpty()) {
-                        val messages = firstBody.getJSONArray("messages")
-                        val assistantToolCalls = JSONArray()
-                        callsToRun.forEach { tc ->
-                            assistantToolCalls.put(
-                                JSONObject()
-                                    .put("id", tc.id)
-                                    .put("type", "function")
-                                    .put(
-                                        "function",
-                                        JSONObject()
-                                            .put("name", tc.name)
-                                            .put("arguments", tc.arguments.toString().ifBlank { "{}" }),
-                                    ),
-                            )
+                    val assistantToolCalls = JSONArray()
+                    callsToRun.forEach { tc ->
+                        assistantToolCalls.put(
+                            JSONObject()
+                                .put("id", tc.id)
+                                .put("type", "function")
+                                .put(
+                                    "function",
+                                    JSONObject()
+                                        .put("name", tc.name)
+                                        .put("arguments", tc.arguments.toString().ifBlank { "{}" }),
+                                ),
+                        )
+                    }
+                    messages.put(
+                        JSONObject()
+                            .put("role", "assistant")
+                            .put("content", roundResult.answer)
+                            .put("tool_calls", assistantToolCalls),
+                    )
+                    for (tc in callsToRun) {
+                        val toolOutput = when (tc.name) {
+                            "read_webpage" -> {
+                                val parsedUrl = runCatching {
+                                    JSONObject(tc.arguments.toString()).optString("url").trim()
+                                }.getOrDefault("")
+                                val hostLabel = AiWebSearch.extractHostLabel(parsedUrl).ifBlank { "网页" }
+                                onSearching("精读网页（$hostLabel）")
+                                withTimeoutOrNull(9_500L) {
+                                    runCatching { webpageReader(parsedUrl) }.getOrDefault("")
+                                }.orEmpty().ifBlank { "该网页暂时无法读取，请换一个来源或结合其他结果作答。" }
+                            }
+                            else -> {
+                                val parsedQuery = runCatching {
+                                    JSONObject(tc.arguments.toString()).optString("query").trim()
+                                }.getOrDefault("").ifBlank { question.trim().take(60) }
+                                onSearching("全网搜：「${parsedQuery.take(22)}」")
+                                val snippets = withTimeoutOrNull(9_500L) {
+                                    runCatching { webSearcher(parsedQuery) }.getOrDefault(emptyList())
+                                }.orEmpty()
+                                AiWebSearch.formatResultsForModel(parsedQuery, snippets)
+                            }
                         }
                         messages.put(
                             JSONObject()
-                                .put("role", "assistant")
-                                .put("content", firstResult.answer)
-                                .put("tool_calls", assistantToolCalls),
+                                .put("role", "tool")
+                                .put("tool_call_id", tc.id)
+                                .put("content", toolOutput),
                         )
-                        for (tc in callsToRun) {
-                            val parsedQuery = runCatching {
-                                JSONObject(tc.arguments.toString()).optString("query").trim()
-                            }.getOrDefault("").ifBlank { question.trim().take(60) }
-                            onSearching(parsedQuery)
-                            val snippets = withTimeoutOrNull(9_000L) {
-                                runCatching { webSearcher(parsedQuery) }.getOrDefault(emptyList())
-                            }.orEmpty()
-                            messages.put(
-                                JSONObject()
-                                    .put("role", "tool")
-                                    .put("tool_call_id", tc.id)
-                                    .put("content", AiWebSearch.formatResultsForModel(parsedQuery, snippets)),
-                            )
-                        }
-                        onSearching(null)
-                        // Final round: keep tools schema and set tool_choice="none" so DeepSeek-V4.1-Flash streams pure text with zero DSML tag leakage.
-                        val finalBody = JSONObject(firstBody.toString()).apply {
-                            put("tool_choice", "none")
-                            put("messages", messages)
-                        }
-                        executeRound(key, finalBody, allowToolCalls = false, aiName = aiName, activeCalls = activeCalls) { text ->
-                            trySend(text)
-                        }
+                    }
+                    onSearching(null)
+                    val isLastRound = toolRound >= 2
+                    // Always keep tools schema in body (with tool_choice="none" on final round) so DeepSeek-V4.1-Flash never leaks DSML tags.
+                    val nextBody = JSONObject(workingBody.toString()).apply {
+                        put("messages", messages)
+                        if (isLastRound) put("tool_choice", "none") else remove("tool_choice")
+                    }
+                    roundResult = executeRound(key, nextBody, allowToolCalls = !isLastRound, aiName = aiName, activeCalls = activeCalls) { text ->
+                        trySend(text)
                     }
                 }
                 onSearching(null)

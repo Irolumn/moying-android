@@ -380,13 +380,90 @@ class AiContextTest {
         )
         assertTrue(epPage.contains("高启强") && epPage.contains("徐雷") && !epPage.contains("版权所有"))
 
-        // 5. Film dossier & vision-to-plot alignment enter system instruction
+        // 5. Film dossier, anti-hallucination rule & display markdown sanitizer
         val sys = aiInstruction(
             chat = true,
             webSearch = true,
             memory = AiMemoryContext(filmDossier = "主创与角色对照：吴奇隆 饰 蒜头、金城武 饰 绰头"),
         )
         assertTrue(sys.contains("识图与情节对齐要求"))
+        assertTrue(sys.contains("严禁胡编桥段"))
         assertTrue(sys.contains("吴奇隆 饰 蒜头"))
+
+        // 6. Plot-rich Douban full review ranking & content extraction
+        val reviewEntries = AiWebSearch.parseDoubanReviewEntries(
+            """{"reviews":[
+                {"id":"1","title":"好爽","abstract":"太好看了强烈推荐大家去电影院看！","spoiler":false},
+                {"id":"2","title":"深度解读生化危机","abstract":"内容包含剧透：雪夜主角撞飞金婚女僵尸，隧道房车救孩子被咬，医院顶楼实验室出事故结局主角变异。","spoiler":true},
+                {"id":"3","title":"草台班子实验室剧情梳理","abstract":"剧情从医院顶楼实验室泄露病毒开始，保护伞叫同城快递送解药试剂。","spoiler":false}
+            ]}""",
+        )
+        val picked = AiWebSearch.pickPlotRichReviews(reviewEntries, limit = 2)
+        assertEquals(listOf("2", "3"), picked.map { it.id })
+        val fullBody = AiWebSearch.parseDoubanFullReviewContent(
+            """{"content":"<p>雪夜里布莱恩撞飞了变成僵尸的金婚女，又在隧道房车被变异孩子咬伤。</p>"}""",
+        )
+        assertTrue(fullBody.contains("金婚女") && fullBody.contains("隧道房车") && !fullBody.contains("<p>"))
+
+        // 7. Markdown symbol cleaner strips raw ** and ### without breaking titles
+        val cleaned = formatAiDisplayText("### **一、故事骨架**\n---\n《生化危机：爆发夜》讲的是**布莱恩**雪夜送快递。")
+        assertFalse(cleaned.contains("**"))
+        assertFalse(cleaned.contains("###"))
+        assertFalse(cleaned.contains("---"))
+        assertTrue(cleaned.contains("一、故事骨架") && cleaned.contains("《生化危机：爆发夜》") && cleaned.contains("布莱恩"))
+
+        // 8. Baidu Web Search parser strips <!--s-data--> comments & extracts real URLs
+        val baiduHtml = """
+            <div class="result c-container">
+              <h3><a href="http://www.baidu.com/link?url=abc">《生化危机：爆发夜》剧情详解 - Movie Wikia</a></h3>
+              <!--s-data:{"url":"https://www.moviewikia.com/movies/resident-evil-2026/","clamp":3}-->
+              <p>2026年9月上映的重启版《生化危机：爆发夜》，讲述医疗快递员布莱恩在雪夜送包裹途中陷入病毒危机。</p>
+            </div>
+            <div class="result c-container">
+              <h3><a href="https://ikan.baidu.com/pedia/">🎬 这一集主要发生了什么</a></h3>
+              <p>第五集核心是高启强意外电死徐雷，徐江为子复仇，指导组暗中调查。</p>
+            </div>
+        """.trimIndent()
+        val baiduItems = AiWebSearch.parseBaiduHtml(baiduHtml, "生化危机：爆发夜", 5)
+        assertEquals(2, baiduItems.size)
+        assertEquals("https://www.moviewikia.com/movies/resident-evil-2026/", baiduItems[0].url)
+        assertFalse(baiduItems[0].snippet.contains("clamp"))
+        assertTrue(baiduItems[0].snippet.contains("医疗快递员布莱恩"))
+        assertTrue(baiduItems[1].title.contains("这一集"))
+
+        // 9. 360 Mobile Search parser decodes jump URLs & filters noise recommendation cards
+        val so360Html = """
+            <div class="g-card"><h3>为您推荐</h3><a href="https://m.so.com/jump?u=noise">生化危机4</a></div>
+            <div class="g-card">
+              <h3><a href="https://m.so.com/jump?u=https%3A%2F%2Fm.iqiyi.com%2Fv_123.html&m=abc">《大王别慌张》第14集分集剧情</a></h3>
+              <p>苦心经营数月，小熊的山寨被一把大火付之一炬，小熊结束潜伏任务。</p>
+            </div>
+        """.trimIndent()
+        val soItems = AiWebSearch.parseSo360Html(so360Html, "大王别慌张", 5)
+        assertEquals(1, soItems.size)
+        assertEquals("https://m.iqiyi.com/v_123.html", soItems[0].url)
+        assertTrue(soItems[0].source.contains("m.iqiyi.com"))
+
+        // 10. Maoyan parser + webpage body extractor + SSRF safety guard
+        val myId = AiWebSearch.parseMaoyanBestId(
+            """{"movies":{"list":[{"id":1586199,"nm":"生化危机：爆发夜","frt":"2026-09-18"}]}}""",
+            "生化危机：爆发夜",
+            "2026",
+        )
+        assertEquals("1586199", myId)
+        val myDra = AiWebSearch.parseMaoyanDetailSynopsis("""{"detailMovie":{"dra":"医疗速递员布莱恩奉命奔赴浣熊市。"}}""")
+        assertTrue(myDra.contains("布莱恩"))
+
+        val articleText = AiWebSearch.extractArticleBodyText(
+            "<html><nav>首页 登录</nav><body><p>开场布莱恩在暴雪夜开车撞飞了变成僵尸的金婚老太太，随后在金婚夫妇之家遭到追杀。</p><p>中段他在隧道房车救下变异孩子反被咬伤，最终来到市中心综合医院顶楼实验室。</p><footer>版权所有 ICP备</footer></body></html>",
+        )
+        assertTrue(articleText.contains("金婚老太太") && articleText.contains("顶楼实验室") && !articleText.contains("版权所有"))
+
+        assertFalse(AiWebSearch.isSafePublicHttpUrl("http://127.0.0.1:8080/admin"))
+        assertFalse(AiWebSearch.isSafePublicHttpUrl("http://192.168.1.1/"))
+        assertFalse(AiWebSearch.isSafePublicHttpUrl("http://localhost/secret"))
+        assertFalse(AiWebSearch.isSafePublicHttpUrl("file:///etc/passwd"))
+        assertTrue(AiWebSearch.isSafePublicHttpUrl("https://www.moviewikia.com/movies/resident-evil-2026/"))
+        assertTrue(sys.contains("read_webpage"))
     }
 }
