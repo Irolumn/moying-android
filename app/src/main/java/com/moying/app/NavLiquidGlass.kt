@@ -109,6 +109,7 @@ fun NavLiquidGlass(
     val light = LocalGlassLight.current
     val lowPowerNav = LocalGlassPerformanceMode.current
     val printed = usePageBackdrop && (Theme.stylePack.usesPrintNavigation)
+    val dockCornerDp = if (usePageBackdrop) Theme.Radius.Dock else Theme.Radius.Pill
     val backdrop = if (glassEnabled && usePageBackdrop) LocalPageBackdrop.current else null
     val ambient = if (glassEnabled) LocalAmbientBackdrop.current else null
     val feedback = LocalInteractionHaptics.current
@@ -326,8 +327,9 @@ fun NavLiquidGlass(
         )
         val stroke = Theme.NavGlass.CapsuleStroke.toPx()
         val outerStroke = Theme.NavGlass.OuterStroke.toPx()
-        val radius = if (printed) Theme.Radius.Dock.toPx() else size.height / 2f
-        val radii = if (printed) floatArrayOf(radius, radius, radius, radius) else null
+        val radius = dockCornerDp.toPx().coerceAtMost(size.height / 2f)
+        val isPillDock = radius >= size.height * 0.49f
+        val radii = if (isPillDock) null else floatArrayOf(radius, radius, radius, radius)
         val outline = androidx.compose.ui.graphics.Outline.Rounded(
             androidx.compose.ui.geometry.RoundRect(Rect(Offset.Zero, size), CornerRadius(radius)))
         val outerRim = Brush.verticalGradient(listOf(Theme.NavGlass.TopRim, Theme.NavGlass.QuietRim, Theme.NavGlass.BottomRim))
@@ -338,7 +340,13 @@ fun NavLiquidGlass(
             val progress = lift.value.coerceIn(0f, 1f)
             val capsule = lensBounds(size)
             val lensHeight = capsule.height
-            val capsuleCorner = if (printed) (radius - 3.dp.toPx()).coerceAtLeast(4.dp.toPx()) else lensHeight / 2f
+            val capsuleCorner = resolveDockCapsuleCornerPx(
+                dockRadiusPx = radius,
+                dockHeightPx = size.height,
+                insetPx = Theme.NavGlass.CapsuleInset.toPx(),
+                capsuleHeightPx = lensHeight,
+                minCornerPx = 2.dp.toPx(),
+            )
             val contact = touchInteraction.touch ?: capsule.center
             val placed = coordinates?.takeIf { it.isAttached }
             // Keep the same backdrop through a drag so the glass does not change tint.
@@ -370,11 +378,13 @@ fun NavLiquidGlass(
                 }
                 val navLight = if (!lowPowerNav && tuning.highlight > 0f) quantizeGlassLight(light.value)
                     else Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY)
+                val sampleCapsuleCorner = if (isPillDock) null else capsuleCorner * sampleRatio
                 effect.update(size * sampleRatio, padding * sampleRatio, sampleCapsule, contact * sampleRatio, progress,
                     cornerRadii = sampleRadii,
                     surfaceTint = Theme.NavGlass.Tint, releaseProgress = touchInteraction.releaseProgress,
                     tuning = tuning,
-                    lightDirection = navLight)
+                    lightDirection = navLight,
+                    capsuleCornerRadius = sampleCapsuleCorner)
                 val renderEffect = effect.effect
                 if (glassLayer.renderEffect !== renderEffect) glassLayer.renderEffect = renderEffect
                 val sampleOffset = Offset(padding + (inputBounds.left - origin.x) / sx,
@@ -442,6 +452,15 @@ fun NavLiquidGlass(
           enabled = glassEnabled && features.textLens && !reducedMotion,
           amount = { lift.value * (tuningState.value.refraction / GlassTuning.Default.refraction) },
           bounds = { lensBounds(it) },
+          cornerRadius = { dockSize, rect ->
+              resolveDockCapsuleCornerPx(
+                  dockRadiusPx = dockCornerDp.toPx().coerceAtMost(dockSize.height / 2f),
+                  dockHeightPx = dockSize.height,
+                  insetPx = Theme.NavGlass.CapsuleInset.toPx(),
+                  capsuleHeightPx = rect.height,
+                  minCornerPx = 2.dp.toPx(),
+              )
+          },
       )) {
           content(selectionPosition)
       }

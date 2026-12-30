@@ -14,6 +14,7 @@
    - `BottomNavigationScrim`（`AppShellOverlays.kt`）位于 `PageBackdropHost` 内部，必须保持极轻底部手势区羽化（`alpha <= 0.22f`、高度仅覆盖系统手势栏边缘），严禁再加覆盖整个底栏高度的高不透明纯色遮罩。
    - `Theme.NavGlass.ReadingVeil` 透明度必须保持清透（`<= 0.22f`，由 `PersonalCinemaTest.bottomDockReadingVeilStaysSheerForLiquidGlass` 单测守护），不要为了文字对比度糊厚纯色层，而应依靠轻柔文字微影与折射内棱保证 4.5:1+ 可读性。
    - 包含 `墨映周刊`（`JOURNAL`）在内的全部 13 款主题，底栏均统一采用真正的 AGSL 实时液态玻璃折射（周刊/纸媒主题仅保留其专属圆角、细腻纸墨描边与朱红透色选中胶囊，不再退化为实心方块）。
+   - 底栏选中滑块内透镜的圆角必须与当前主题的 `Theme.Radius.Dock` 同心匹配（通过 `NAVIGATION_GLASS_SHADER` 的 `capsuleCornerRadius` uniform 与 `DOCK_CONTENT_SHADER` 的 `cornerRadius` uniform 同步传递，由 `PersonalCinemaTest.innerDockLensCornerMatchesPrintAndPillGeometry` 单测守护），严禁在着色器内硬编码 `capsuleHalf.y` 导致方圆角主题底栏方块底下透出椭圆形玻璃滑块。
 2. **ColorOS 17 统一展开/收回物理动效**：
    - 全应用弹窗、搜索、设置、片源展开/收回统一遵循 `ColorOs17Motion` / `ColorOs17Dialog` 与单锚点形变协议（见 `v3.2.1` 提交 `1582a04`），切勿混回无阻尼生硬缩放或丢失 `CapsuleAnchorSlots`。
 3. **发布与签名一致性**：
@@ -22,6 +23,38 @@
 ---
 
 ## 变更交接日志（按时间倒序，最新在最上）
+
+### 2026-12-31 · Antigravity · 修复方圆角主题底栏内透镜透出椭圆滑块（`v3.3.2` · `versionCode = 211`）
+
+**背景与根因**：
+用户在 `v3.3.1` 真机验收 `墨映周刊` 浅色主题时反馈 **「隐约能看到方块底下的椭圆形玻璃滑块」**。排查定位到两处着色器硬编码：
+1. `NavigationGlassEffect.kt` 的 `NAVIGATION_GLASS_SHADER` 在 `if (capsuleRefraction > 0.0)` 选中透镜分支中将圆角硬编码为 `capsuleHalf.y`（完整半圆椭圆），导致静息态（`RestLensStrength = 0.46f`）与滑动时均在 `墨映周刊` / `胶片档案` / `票根` / `首映剧场` 的方圆角选中框底下折射出椭圆气泡与圆弧高光。
+2. `DockContentLens.kt` 的 `DOCK_CONTENT_SHADER` 同样硬编码 `min(extent.x, extent.y)`，导致拖拽抬起时前景文字放大透镜按椭圆边界畸变。
+
+**本次修改的文件与具体改动**：
+1. **[NavigationGlassEffect.kt](app/src/main/java/com/moying/app/NavigationGlassEffect.kt)**
+   - 新增 `resolveDockCapsuleCornerPx(...)` 与 `resolveShaderCapsuleCornerRadius(...)` 纯函数：9 款胶囊主题保持半圆胶囊，`墨映周刊`（5dp→3dp）、`胶片档案`（4dp→2dp）、`首映剧场`（15dp→13dp）、`票根`（17dp→15dp）严格同心贴合外框圆角。
+   - 为 `NavigationGlassEffect.update(...)`、`Api33NavigationGlassEffect`（含 `previousCapsuleCornerRadius` 缓存判等）、`bindNavigationGlassUniforms(...)` 及 `NAVIGATION_GLASS_SHADER` 新增 `capsuleCornerRadius` uniform，将内透镜 `sdRoundedRect`、`catalogLens`、`catalogHighlight` 三处全部改为 `capRadius = min(capsuleCornerRadius, min(capsuleHalf.x, capsuleHalf.y))`。
+2. **[DockContentLens.kt](app/src/main/java/com/moying/app/DockContentLens.kt)**
+   - 为 `Modifier.dockContentLens`、`DockContentLens.effect` 与 `DOCK_CONTENT_SHADER` 新增 `cornerRadius` uniform 与通用圆角矩形 SDF/法线计算，胶囊主题数学等价不变，方圆角主题拖拽放大也严格沿方圆角贴合。
+3. **[NavLiquidGlass.kt](app/src/main/java/com/moying/app/NavLiquidGlass.kt)**
+   - 底栏外框圆角统一由 `Theme.Radius.Dock` 驱动（覆盖周刊/胶片档案/票根/首映剧场），并将 `sampleCapsuleCorner` 同步传入 `effect.update(..., capsuleCornerRadius = ...)` 及 `.dockContentLens(..., cornerRadius = ...)`。
+4. **[PersonalCinemaTest.kt](app/src/test/java/com/moying/app/PersonalCinemaTest.kt)**
+   - 新增 `innerDockLensCornerMatchesPrintAndPillGeometry` 单测，锁定方圆角主题同心收敛、胶囊主题静息/抬起不变形与合法裁剪边界。
+5. **[app/build.gradle.kts](app/build.gradle.kts)**
+   - 版本号递增至 `v3.3.2`（`versionCode = 211`）。
+
+**验证记录**：
+- `:app:testDebugUnitTest`：**327/327 全部通过**（`failed=0, skipped=0`）。
+- `:app:compileDebugAndroidTestKotlin`：编译通过。
+- `:app:assembleRelease`：正式签名包构建通过（APK SHA-256 `d79e1db2a683427d25290ebe5ad8f8bfd73382a9e2d6ff955750a6909cbc160e`），已覆盖安装至一加真机 `74a39eb6`：
+  - `logcat` 零 `RuntimeShader` / `AGSL` 编译错误与崩溃；
+  - 实机首页与片库 1:1 放大截图对比 `v3.3.1` 确认：方块底下的椭圆形玻璃滑块已 100% 消失，内层折射透镜与高光严丝合缝贴合 `3dp` 方圆角选中框，同时保留通透的实时液态玻璃折射。
+
+**后续交接待办**：
+- 若后续新增自定义圆角的风格主题，只需在 `Theme.Radius.Dock` 定义外框圆角，底栏外层与内层 AGSL 双透镜都会自动同心适配，无需额外改 Shader。
+
+---
 
 ### 2026-12-31 · Antigravity · 底栏液态玻璃修复 & 墨映 3.3 验收补全（`v3.3.1` · `versionCode = 210`）
 

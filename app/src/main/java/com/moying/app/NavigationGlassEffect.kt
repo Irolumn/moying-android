@@ -47,7 +47,8 @@ internal interface NavigationGlassEffect {
         tuning: GlassTuning = GlassTuning.Default,
         lightDirection: Offset = Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY),
         panelExpansion: Float = 1f,
-        externalHighlight: Boolean = false)
+        externalHighlight: Boolean = false,
+        capsuleCornerRadius: Float? = null)
 }
 
 internal fun createNavigationGlassEffect(density: Float, style: CatalogGlassStyle = CatalogGlassStyle.DEFAULT): NavigationGlassEffect? =
@@ -209,6 +210,26 @@ internal fun resolveOpticalDispersion(
     }
 }
 
+/** 计算底栏选中滑块内透镜的同心圆角：胶囊主题保持完整半圆，纸媒/剧场等方圆主题贴合外框同心收敛。 */
+internal fun resolveDockCapsuleCornerPx(
+    dockRadiusPx: Float,
+    dockHeightPx: Float,
+    insetPx: Float,
+    capsuleHeightPx: Float,
+    minCornerPx: Float,
+): Float {
+    val halfCapsule = (capsuleHeightPx * 0.5f).coerceAtLeast(0f)
+    if (dockHeightPx <= 0f || dockRadiusPx >= dockHeightPx * 0.49f) return halfCapsule
+    val concentric = dockRadiusPx - insetPx * 0.5f
+    return concentric.coerceIn(minCornerPx.coerceAtMost(halfCapsule), halfCapsule)
+}
+
+/** 计算传入 AGSL 内透镜的合法圆角半径：未指定时默认取胶囊短边一半（半圆胶囊），指定时安全裁剪至短边一半内。 */
+internal fun resolveShaderCapsuleCornerRadius(capsule: Rect, requestedRadius: Float?): Float {
+    val maxRadius = (minOf(capsule.width, capsule.height) * 0.5f).coerceAtLeast(0f)
+    return (requestedRadius ?: maxRadius).coerceIn(0f, maxRadius)
+}
+
 /** 输入：局部像素几何、触点、可选胶囊和底色；输出：绑定同一套导航玻璃光学参数。 */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal fun bindNavigationGlassUniforms(
@@ -228,6 +249,7 @@ internal fun bindNavigationGlassUniforms(
     lightDirection: Offset = Offset(Theme.NavGlass.LightX, Theme.NavGlass.LightY),
     panelExpansion: Float = 1f,
     externalHighlight: Boolean = false,
+    capsuleCornerRadius: Float? = null,
 ) {
     val isBottomTabs = style == CatalogGlassStyle.BOTTOM_TABS
     val tunable = style.isTunable
@@ -239,6 +261,7 @@ internal fun bindNavigationGlassUniforms(
         shader.setFloatUniform("cornerRadii", radius, radius, radius, radius)
     } else shader.setFloatUniform("cornerRadii", cornerRadii)
     shader.setFloatUniform("capsule", capsule.left, capsule.top, capsule.right, capsule.bottom)
+    shader.setFloatUniform("capsuleCornerRadius", resolveShaderCapsuleCornerRadius(capsule, capsuleCornerRadius))
     shader.setFloatUniform("touch", touch.x, touch.y)
     shader.setFloatUniform("press", press.coerceIn(0f, Theme.NavGlass.MaxPress))
     shader.setFloatUniform("releaseProgress", releaseProgress.coerceIn(0f, 1f))
@@ -334,17 +357,20 @@ private class Api33NavigationGlassEffect(private val density: Float, private val
     private var previousPanelExpansion = Float.NaN
     private var previousDark: Boolean? = null
     private var previousExternalHighlight: Boolean? = null
+    private var previousCapsuleCornerRadius: Float? = null
 
     override fun update(size: Size, padding: Float, capsule: Rect, touch: Offset, press: Float,
         cornerRadii: FloatArray?, selectionLens: Boolean, surfaceTint: Color?, releaseProgress: Float,
-        tuning: GlassTuning, lightDirection: Offset, panelExpansion: Float, externalHighlight: Boolean) {
+        tuning: GlassTuning, lightDirection: Offset, panelExpansion: Float, externalHighlight: Boolean,
+        capsuleCornerRadius: Float?) {
         val currentDark = Theme.isDark
         val radiiUnchanged = if (cornerRadii == null) previousRadii == null else previousRadii?.contentEquals(cornerRadii) == true
         if (size == previousSize && padding == previousPadding && capsule == previousCapsule &&
             touch == previousTouch && press == previousPress && releaseProgress == previousRelease &&
             radiiUnchanged && selectionLens == previousSelectionLens && surfaceTint == previousTint &&
             tuning == previousTuning && lightDirection == previousLight && panelExpansion == previousPanelExpansion &&
-            previousDark == currentDark && previousExternalHighlight == externalHighlight) return
+            previousDark == currentDark && previousExternalHighlight == externalHighlight &&
+            previousCapsuleCornerRadius == capsuleCornerRadius) return
         val idleSharable = !selectionLens && press == 0f && releaseProgress == 0f
         if (idleSharable) {
             val defaultR = size.height / 2f
@@ -368,13 +394,14 @@ private class Api33NavigationGlassEffect(private val density: Float, private val
             )
             boundEffect = SharedIdleGlassEffects.getOrCreate(key) {
                 bindNavigationGlassUniforms(shader, density, size, padding, Rect.Zero, Offset.Zero, 0f, cornerRadii,
-                    false, surfaceTint, 0f, style, tuning, lightDirection, panelExpansion, externalHighlight)
+                    false, surfaceTint, 0f, style, tuning, lightDirection, panelExpansion, externalHighlight, null)
                 val idleBlur = createNavigationGlassBlur(density, style, 0f, tuning, panelExpansion)
                 snapshotNavigationGlassFilter(shader, idleBlur).asComposeRenderEffect()
             }
         } else {
             bindNavigationGlassUniforms(shader, density, size, padding, capsule, touch, press, cornerRadii,
-                selectionLens, surfaceTint, releaseProgress, style, tuning, lightDirection, panelExpansion, externalHighlight)
+                selectionLens, surfaceTint, releaseProgress, style, tuning, lightDirection, panelExpansion,
+                externalHighlight, capsuleCornerRadius)
             // Skia 在创建 ImageFilter 时快照 uniforms；只更新 shader 不会改变已有 effect。
             // 缓存编译后的 shader 和 blur，仅参数改变时重新绑定轻量效果；不创建像素位图。
             val blurRadius = catalogBlurRadius(style, press, tuning, panelExpansion)
@@ -398,6 +425,7 @@ private class Api33NavigationGlassEffect(private val density: Float, private val
         previousPanelExpansion = panelExpansion
         previousDark = currentDark
         previousExternalHighlight = externalHighlight
+        previousCapsuleCornerRadius = capsuleCornerRadius
     }
 }
 
@@ -408,6 +436,7 @@ uniform float2 size;
 uniform float padding;
 uniform float4 cornerRadii;
 uniform float4 capsule;
+uniform float capsuleCornerRadius;
 uniform float2 touch;
 uniform float press;
 uniform float releaseProgress;
@@ -542,10 +571,11 @@ half4 main(float2 coord) {
     if (capsuleRefraction > 0.0) {
         float2 capsuleHalf = (capsule.zw - capsule.xy) * 0.5;
         float2 capsulePoint = point - (capsule.xy + capsule.zw) * 0.5;
-        float csd = sdRoundedRect(capsulePoint, capsuleHalf, capsuleHalf.y);
+        float capRadius = min(capsuleCornerRadius, min(capsuleHalf.x, capsuleHalf.y));
+        float csd = sdRoundedRect(capsulePoint, capsuleHalf, capRadius);
         float capsuleMask = 1.0 - smoothstep(-0.75, 0.75, csd);
         if (capsuleMask > 0.0) {
-            float2 displacement = catalogLens(capsulePoint, capsuleHalf, capsuleHalf.y, csd,
+            float2 displacement = catalogLens(capsulePoint, capsuleHalf, capRadius, csd,
                 capsuleLensHeight, capsuleRefraction * capsuleStrength);
             mappedPoint += displacement;
             float2 mappedCentered = mappedPoint - halfSize;
@@ -555,7 +585,7 @@ half4 main(float2 coord) {
                 float dispersionIntensity = dispersion * ((capsulePoint.x * capsulePoint.y) / max(capsuleHalf.x * capsuleHalf.y, 1.0));
                 dispersedCoord = displacement * dispersionIntensity;
             }
-            if (highlight > 0.0) capsuleLight = catalogHighlight(capsulePoint, capsuleHalf, capsuleHalf.y, csd, light);
+            if (highlight > 0.0) capsuleLight = catalogHighlight(capsulePoint, capsuleHalf, capRadius, csd, light);
             capsuleLight.y *= capsuleMask * capsuleStrength;
             capsuleLight.z *= capsuleMask * capsuleStrength;
         }
