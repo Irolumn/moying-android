@@ -1,9 +1,9 @@
 {
-    "versionName":  "3.1.8",
-    "versionCode":  201,
-    "apkSize":  19372528,
-    "apkSha256":  "cca354a3e630bfa6728a2742ac41e8610c4d93aab2012fc0c08cc3b216bdc24f",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.1.8/moying-3.1.8.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.1.8",
-    "notes":  "## 墨映 v3.1.8 · 观影搭子「墨墨」完全体\n\n- 实时「思考链路」卡片与「深度思考」开关：展示推理过程与每一步多站搜索/精读网页轨迹，支持随时展开收起并跨会话保留。\n- 全网 6 源自主联网 + 网页正文精读（百度全网 / 360全网 / 豆瓣长影评全文 / 猫眼 / 百科 / B站 / Bangumi，JS站点自动回退 Jina Reader），彻底告别胡编剧情与 DSML 标签泄露。\n- 端侧可控「记忆」面板与「人设」编辑器：支持自动记忆长期偏好（后台独立协程 + 主线程即时刷新）、自定义昵称与多行性格、60 秒连续台词流及灵活剧透尺度。\n- 完整保留 ColorOS 17 级液态玻璃光学与动效升级，沿用官方签名支持直接覆盖升级。"
+    "versionName":  "3.1.9",
+    "versionCode":  202,
+    "apkSize":  19373775,
+    "apkSha256":  "89927398033cf5a05555f5384ba0c57a6222150aa647a4d75e4006d034c226f8",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.1.9/moying-3.1.9.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.1.9",
+    "notes":  "## 墨映 v3.1.9 · 思考过程丝滑防闪烁修复\n\n### ✨ 修复「思考过程中文字闪烁与跳动」\n- **推理流 65ms 合并节流 + 单源单调更新**：合并高频 `reasoning_content` 推送并串行化主线程状态写入，彻底消除多线程并发更新导致的内容回跳与高频重绘；\n- **消除流式 `**` 星号导致的排版闪烁**：流式阶段直接实时剥离 `**` 标记，不再等闭合星号出现才整段回缩重排；\n- **思考卡片内建定高平滑滚动窗**：正在思考与多站检索时，思考内容在 `220dp` 独立滚动视口内顺滑跟进最新思路，顶部「思考链路」标题栏与外层聊天区稳如磐石不再抖动。\n\n### 📸 界面预览（`v3.1.8+` 浅色实机）\n\n| 实时思考链路 · 多站检索 | 「墨墨聊片」回复 | 端侧可控记忆库 | 自定义人设 |\n| :---: | :---: | :---: | :---: |\n| \u003cimg src=\"https://raw.githubusercontent.com/Irolumn/moying-android/main/docs/screenshots/v3.1.8/momo-thinking-light.jpg\" width=\"190\" alt=\"实时思考链路\" /\u003e | \u003cimg src=\"https://raw.githubusercontent.com/Irolumn/moying-android/main/docs/screenshots/v3.1.8/momo-reply-light.jpg\" width=\"190\" alt=\"墨墨聊片回复\" /\u003e | \u003cimg src=\"https://raw.githubusercontent.com/Irolumn/moying-android/main/docs/screenshots/v3.1.8/momo-memory-light.jpg\" width=\"190\" alt=\"记忆库\" /\u003e | \u003cimg src=\"https://raw.githubusercontent.com/Irolumn/moying-android/main/docs/screenshots/v3.1.8/momo-persona-light.jpg\" width=\"190\" alt=\"人设编辑\" /\u003e |"
 }
