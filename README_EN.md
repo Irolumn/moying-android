@@ -31,7 +31,7 @@
 
 ## Highlights
 
-**3.1.2 · Momo (墨墨) AI Companion & Web Search** — Ask Momo for curated recommendations in Search or dive into film-aware scene commentary (director, cast, premise, subtitles, optional video frame, plus built-in web search for live reviews, trivia, and new releases) inside the player. Bring your own DeepSeek API key. [Setup and privacy details (Chinese)](docs/deepseek.md)
+**3.1.8 · Momo (墨墨) AI Companion** — Ask Momo for taste-aware recommendations in Search or chat scene-by-scene inside the player with cast/character maps, a 60-second rolling subtitle window, optional video frame capture, **live collapsible thinking & research chains**, **multi-site autonomous web search + full webpage reading**, an **on-device editable memory bank**, **customizable persona**, and flexible spoiler controls. Bring your own DeepSeek API key. [Setup and privacy details (Chinese)](docs/deepseek.md)
 
 | Feature | Details |
 | --- | --- |
