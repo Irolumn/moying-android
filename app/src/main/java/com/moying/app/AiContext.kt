@@ -2,6 +2,7 @@ package com.moying.app
 
 private val address = Regex("""(?i)(?:[a-z][a-z0-9+.-]*://|www\.|[/\\]|[?&](?:token|key|auth)=)""")
 private val titlePattern = Regex("""《([^《》\r\n]{1,48})》""")
+private val genreList = Regex("""[\p{L}\p{N}·-]+(?:[ ,，、/]+[\p{L}\p{N}·-]+)*""")
 
 // Only display metadata can enter the request. Never serialize repository objects or device filenames.
 private fun String.aiLabel(limit: Int = 60): String =
@@ -15,7 +16,9 @@ internal fun recentAiFilms(history: List<WatchHistory>, lookup: (String) -> Movi
         .distinctBy { recommendationIdentity(it.title.aiLabel(), it.year) }
         .take(6)
         .map {
-            listOf("《" + it.title.aiLabel() + "》", it.year.aiLabel(4), it.genres.ifBlank { it.category }.aiLabel(32))
+            val genres = it.genres.trim().takeIf(genreList::matches)
+                ?.split('/')?.joinToString("、") { part -> part.trim() }.orEmpty()
+            listOf("《" + it.title.aiLabel() + "》", it.year.aiLabel(4), genres.ifBlank { it.category }.aiLabel(32))
                 .filter(String::isNotBlank).joinToString(" ")
         }.toList()
 

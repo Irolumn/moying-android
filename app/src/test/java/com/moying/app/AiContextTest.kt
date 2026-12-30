@@ -25,6 +25,14 @@ class AiContextTest {
         assertTrue(recentAiFilms(records) { null }.isEmpty())
     }
 
+    @Test fun slashDelimitedGenresRemainWhileAddressesFallBackToCategory() {
+        val film = movie("bbb", "大雄兔").copy(year = "2008", genres = "喜剧 / 冒险", category = "动漫")
+        val history = listOf(WatchHistory(film.id, 1, 165000, 596000, 1234))
+        assertEquals("《大雄兔》 2008 喜剧、冒险", recentAiFilms(history) { film }.single())
+        val bad = film.copy(genres = "https://invalid.example/secret?a=1")
+        assertEquals("《大雄兔》 2008 动漫", recentAiFilms(history) { bad }.single())
+    }
+
     @Test fun noHistoryStillAcceptsAQuestion() {
         assertEquals("观众：下饭喜剧", aiQuestion(" 下饭喜剧 ", emptyList(), null))
         assertTrue(aiQuestion("推荐", listOf("片名"), null).contains("片名"))
@@ -58,7 +66,7 @@ class AiContextTest {
 
     @Test fun malformedKeysNeverBecomeHeadersOrBackups() {
         assertFalse(validAiKey("not an API key"))
-        assertFalse(validAiKey("sk-abcdefghijkl\nheader"))
+        assertFalse(validAiKey("sk-" + "a".repeat(20) + "\nheader"))
         assertFalse(validAiKey("sk-" + "x".repeat(300)))
         assertFalse(AI_KEY_STORE in AppBackupCodec.SUPPORTED_STORES)
     }
