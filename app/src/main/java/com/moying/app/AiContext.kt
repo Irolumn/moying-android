@@ -1,5 +1,7 @@
 package com.moying.app
 
+import androidx.compose.runtime.Immutable
+
 private val address = Regex("""(?i)(?:[a-z][a-z0-9+.-]*://|www\.|[/\\]|[?&](?:token|key|auth)=)""")
 private val titlePattern = Regex("""《([^《》\r\n]{1,48})》""")
 private val genreList = Regex("""[\p{L}\p{N}·-]+(?:[ ,，、/]+[\p{L}\p{N}·-]+)*""")
@@ -50,6 +52,7 @@ internal fun recommendedTitles(answer: String): List<String> =
     titlePattern.findAll(answer).map { it.groupValues[1].aiLabel() }
         .filter(String::isNotEmpty).distinct().take(5).toList()
 
+@Immutable
 internal data class AiScene(
     val title: String,
     val episode: Int?,
@@ -81,6 +84,7 @@ internal data class AiScene(
     }
 }
 
+@Immutable
 internal data class AiTurn(
     val question: String,
     val answer: String,

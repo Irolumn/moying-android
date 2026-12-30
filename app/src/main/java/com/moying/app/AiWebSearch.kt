@@ -132,6 +132,22 @@ internal object AiWebSearch {
         }.getOrDefault("")
     }
 
+    /** Non-blocking RAM cache check so sending a question never flashes a transient "翻看资料" state when pre-warmed. */
+    fun peekCachedFilmDossier(
+        rawTitle: String,
+        yearHint: String = "",
+        episode: Int? = null,
+        metaHint: String = "",
+    ): AiFilmDossier? {
+        val title = cleanTitleForDouban(rawTitle).trim()
+        if (title.isBlank() || title == "本机视频" || title == "未命名影片") return null
+        val year = yearRegex.find(yearHint)?.value ?: yearRegex.find(metaHint)?.value.orEmpty()
+        val cacheKey = "$title|$year|${episode ?: 0}"
+        return synchronized(dossierCache) {
+            dossierCache[cacheKey]?.takeIf { System.currentTimeMillis() - it.fetchedAt < 30 * 60_000L }
+        }
+    }
+
     /**
      * Pre-fetch a rich, multi-website film & episode dossier for the currently watched title
      * (combining Baidu Web Search, 360 Mobile Search, Douban full plot reviews & credits, Maoyan,

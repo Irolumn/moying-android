@@ -520,4 +520,36 @@ class AiContextTest {
         assertTrue(fb!!.content.contains("生化危机：爆发夜") && fb.content.contains("细致完整"))
         assertNull(buildFallbackMovieMemoryOp(emptyList(), "本机视频", "", twoTurns))
     }
+
+    @Test fun streamingThinkingPacerAndSmoothScrollGuardAgainstFrameZeroFlashAndJitter() {
+        // 1. Frame-0 unmeasured ScrollState.maxValue (Int.MAX_VALUE) MUST return 0 to prevent blank flash
+        assertEquals(0, computeSmoothScrollStep(0, Int.MAX_VALUE, 0.016f))
+        assertEquals(0, computeSmoothScrollStep(0, 0, 0.016f))
+        assertEquals(0, computeSmoothScrollStep(120, 120, 0.016f))
+
+        // 2. Real positive scroll gaps ease smoothly on both 120Hz (8.3ms) and 60Hz (16.7ms) without overshooting
+        val step120 = computeSmoothScrollStep(0, 100, 1f / 120f)
+        val step60 = computeSmoothScrollStep(0, 100, 1f / 60f)
+        assertTrue("120Hz step should be gentle and positive ($step120)", step120 in 1..40)
+        assertTrue("60Hz step should cover roughly twice 120Hz step ($step60 vs $step120)", step60 >= step120 && step60 < 100)
+        assertEquals(3, computeSmoothScrollStep(97, 100, 1f / 120f))
+
+        // 3. Adaptive VSync character pacer smoothly reveals gentle streams and accelerates during bursts
+        assertEquals(0, computeStreamingRevealStep(0, 1f / 120f))
+        val gentle120 = computeStreamingRevealStep(8, 1f / 120f)
+        val burst120 = computeStreamingRevealStep(200, 1f / 120f)
+        assertTrue("Gentle stream reveals 1-2 chars per 120Hz frame ($gentle120)", gentle120 in 1..2)
+        assertTrue("Burst stream accelerates smoothly without teleporting entire 200-char chunk ($burst120)", burst120 in 5..30)
+
+        // 4. Streaming display formatter hides dangling partial markdown tokens (* / ### / --) so they never flash
+        assertEquals("重点来了", formatAiDisplayText("重点来了*", streaming = true))
+        assertEquals("重点来了", formatAiDisplayText("重点来了**", streaming = true))
+        assertEquals("第一段", formatAiDisplayText("第一段\n###", streaming = true))
+        assertEquals("第一段\n标题", formatAiDisplayText("第一段\n### 标题", streaming = true))
+        assertEquals("正思考", formatAiDisplayText("正思考<｜DS", streaming = true))
+
+        // 5. Synchronous dossier cache peek returns null safely for cold/private entries
+        assertNull(AiWebSearch.peekCachedFilmDossier("本机视频"))
+        assertNull(AiWebSearch.peekCachedFilmDossier("未缓存的测试冷门片_xyz"))
+    }
 }

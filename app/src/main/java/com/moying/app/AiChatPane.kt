@@ -14,27 +14,73 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import kotlin.math.ceil
+import kotlin.math.exp
 
 internal const val AiSpark = "M10 3 Q11.5 11 19 12 Q11.5 13 10 21 Q8.5 13 1 12 Q8.5 11 10 3 Z M19 2 V8 M16 5 H22"
 
 private val markdownHeadingPattern = Regex("""(?m)^\s{0,3}#{1,6}\s+""")
 private val markdownRulePattern = Regex("""(?m)^\s*[-_*]{3,}\s*$""")
+private val streamingTrailingMarkdownPattern = Regex("""(?:\*{1,2}|#{1,6}|[-_]{2,})$""")
 
-/** Clean stray Markdown symbols (**bold**, ### heading, ---) and any leaked DSML tags without mid-stream reflow flicker. */
-internal fun formatAiDisplayText(raw: String): String {
+/**
+ * Clean stray Markdown symbols (**bold**, ### heading, ---) and any leaked DSML tags.
+ * When [streaming] is true, also hides dangling partial syntax tails (* / ### / --) so symbols
+ * never flash briefly before disappearing on the next token.
+ */
+internal fun formatAiDisplayText(raw: String, streaming: Boolean = false): String {
     if (raw.isBlank()) return raw
-    return stripLeakedDsml(raw, hidePartialTail = false)
+    var out = stripLeakedDsml(raw, hidePartialTail = streaming)
         .replace("**", "")
         .let { markdownHeadingPattern.replace(it, "") }
         .let { markdownRulePattern.replace(it, "") }
         .replace(Regex("""\n{3,}"""), "\n\n")
-        .trim()
+    if (streaming) {
+        out = streamingTrailingMarkdownPattern.replace(out, "")
+    }
+    return out.trim()
+}
+
+/**
+ * Adaptive VSync character reveal step for silky 60/120Hz streaming display.
+ * Keeps gentle output steady and proportionally accelerates through fast DeepSeek bursts so text
+ * flows smoothly frame-by-frame without low-FPS chunk teleporting or falling behind.
+ */
+internal fun computeStreamingRevealStep(
+    backlogChars: Int,
+    deltaSeconds: Float,
+): Int {
+    if (backlogChars <= 0) return 0
+    val dt = deltaSeconds.coerceIn(0.004f, 0.05f)
+    val charsPerSec = 78f + backlogChars * 4.8f
+    return ceil(charsPerSec * dt).toInt().coerceIn(1, backlogChars)
+}
+
+/**
+ * Frame-rate independent smooth scroll delta toward ScrollState.maxValue.
+ * Guards against Compose's initial unmeasured maxValue (Int.MAX_VALUE) to prevent Frame-0 blank flashes.
+ */
+internal fun computeSmoothScrollStep(
+    currentValue: Int,
+    maxValue: Int,
+    deltaSeconds: Float,
+): Int {
+    if (maxValue <= 0 || maxValue == Int.MAX_VALUE) return 0
+    val gap = maxValue - currentValue
+    if (gap <= 0) return 0
+    if (gap <= 3) return gap
+    val dt = deltaSeconds.coerceIn(0.004f, 0.05f)
+    val factor = (1f - exp(-18f * dt)).coerceIn(0.12f, 0.65f)
+    return ceil(gap * factor).toInt().coerceIn(1, gap)
 }
 
 @Composable
@@ -51,22 +97,140 @@ private fun AiChip(text: String, selected: Boolean = false, enabled: Boolean = t
     }
 }
 
+/**
+ * Leaf composable that isolates high-frequency VSync reasoning updates and smooth scrolling,
+ * preventing full-pane recompositions, Frame-0 Int.MAX_VALUE flashes, and 15 FPS chunk stutters.
+ */
+@Composable
+private fun AiThinkingReasoningViewport(
+    reasoningProvider: () -> String,
+    activelyThinking: Boolean,
+    showEmptyHint: Boolean,
+) {
+    val thinkingScroll = rememberScrollState()
+    var autoFollow by remember { mutableStateOf(true) }
+    var displayedText by remember {
+        val init = reasoningProvider()
+        mutableStateOf(if (activelyThinking) "" else init)
+    }
+    val latestProvider by rememberUpdatedState(reasoningProvider)
+
+    LaunchedEffect(thinkingScroll) {
+        snapshotFlow { Triple(thinkingScroll.isScrollInProgress, thinkingScroll.value, thinkingScroll.maxValue) }
+            .collect { (dragging, pos, max) ->
+                if (max in 1 until Int.MAX_VALUE) {
+                    if (dragging && pos < max - 28) autoFollow = false
+                    else if (pos >= max - 12) autoFollow = true
+                }
+            }
+    }
+
+    LaunchedEffect(activelyThinking) {
+        if (!activelyThinking) {
+            displayedText = latestProvider()
+            return@LaunchedEffect
+        }
+        autoFollow = true
+        var shownLen = displayedText.length
+        var lastFrameNanos = 0L
+        var frameDt = 0.016f
+        while (true) {
+            withFrameNanos { nowNanos ->
+                val dt = if (lastFrameNanos == 0L) 0.016f else ((nowNanos - lastFrameNanos) / 1_000_000_000f)
+                lastFrameNanos = nowNanos
+                frameDt = dt
+                val target = latestProvider()
+                if (target.length < shownLen) {
+                    shownLen = target.length
+                    displayedText = target
+                } else if (target.length > shownLen) {
+                    var nextLen = (shownLen + computeStreamingRevealStep(target.length - shownLen, dt))
+                        .coerceAtMost(target.length)
+                    // Never split a UTF-16 surrogate pair (e.g. emoji) across frames.
+                    if (nextLen in 1 until target.length && Character.isHighSurrogate(target[nextLen - 1])) {
+                        nextLen = (nextLen + 1).coerceAtMost(target.length)
+                    }
+                    shownLen = nextLen
+                    displayedText = if (nextLen == target.length) target else target.substring(0, nextLen)
+                }
+            }
+            if (autoFollow && !thinkingScroll.isScrollInProgress) {
+                val max = thinkingScroll.maxValue
+                val cur = thinkingScroll.value
+                val step = computeSmoothScrollStep(cur, max, frameDt)
+                if (step > 0) {
+                    thinkingScroll.scrollTo((cur + step).coerceAtMost(max))
+                }
+            }
+        }
+    }
+
+    // Keep static completed reasoning in sync when re-expanding a finished card
+    if (!activelyThinking) {
+        val full = reasoningProvider()
+        if (displayedText != full) displayedText = full
+    }
+
+    if (displayedText.isBlank() && !showEmptyHint) return
+
+    val fadeTopColor = Theme.Glass.FieldFill.compositeOver(Theme.Colors.Background)
+    val showTopFade by remember(thinkingScroll) { derivedStateOf { thinkingScroll.value > 6 } }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = if (activelyThinking) 186.dp else 340.dp),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(thinkingScroll)
+                .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier
+                    .width(2.dp)
+                    .heightIn(min = 16.dp)
+                    .background(Theme.Colors.Accent.copy(alpha = 0.35f), RoundedCornerShape(1.dp)),
+            )
+            AppText(
+                text = displayedText.ifBlank { "正在推演思路…" },
+                modifier = Modifier.weight(1f),
+                style = Theme.Type.Caption,
+                color = Theme.Colors.Secondary,
+            )
+        }
+        if (showTopFade) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(18.dp)
+                    .align(Alignment.TopCenter)
+                    .background(Brush.verticalGradient(listOf(fadeTopColor, Color.Transparent))),
+            )
+        }
+    }
+}
+
 @Composable
 private fun AiThinkingCard(
-    reasoning: String,
+    reasoningProvider: () -> String,
+    hasReasoning: Boolean,
     steps: List<String>,
     streaming: Boolean,
     hasAnswer: Boolean,
+    expectThinking: Boolean = false,
 ) {
-    val cleanReasoning = remember(reasoning) { formatAiDisplayText(reasoning) }
-    if (cleanReasoning.isBlank() && steps.isEmpty()) return
+    if (!hasReasoning && steps.isEmpty() && !(streaming && expectThinking)) return
     // Auto-expand while actively thinking/searching before the answer starts, then allow toggle anytime
     var userToggled by remember { mutableStateOf<Boolean?>(null) }
-    val expanded = userToggled ?: (streaming && !hasAnswer)
+    val activelyThinking = streaming && !hasAnswer
+    val expanded = userToggled ?: activelyThinking
     val cardShape = RoundedCornerShape(14.dp)
     val headerText = when {
-        streaming && !hasAnswer -> if (steps.isNotEmpty()) "思考与检索中 · 已执行 ${steps.size} 步" else "正在深度思考…"
-        steps.isNotEmpty() && cleanReasoning.isNotBlank() -> "思考链路 · 检索 ${steps.size} 步"
+        activelyThinking -> if (steps.isNotEmpty()) "思考与检索中 · 已执行 ${steps.size} 步" else "正在深度思考…"
+        steps.isNotEmpty() && hasReasoning -> "思考链路 · 检索 ${steps.size} 步"
         steps.isNotEmpty() -> "检索链路 · ${steps.size} 步"
         else -> "思考链路"
     }
@@ -104,48 +268,63 @@ private fun AiThinkingCard(
             )
         }
         if (expanded) {
-            val thinkingScroll = rememberScrollState()
-            val activelyThinking = streaming && !hasAnswer
-            LaunchedEffect(activelyThinking, cleanReasoning.length, steps.size) {
-                if (activelyThinking && !thinkingScroll.isScrollInProgress) {
-                    thinkingScroll.scrollTo(thinkingScroll.maxValue)
-                }
-            }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = if (activelyThinking) 220.dp else 360.dp)
-                    .verticalScroll(thinkingScroll)
-                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(
-                    Modifier
-                        .width(2.dp)
-                        .heightIn(min = 18.dp)
-                        .background(Theme.Colors.Accent.copy(alpha = 0.35f), RoundedCornerShape(1.dp)),
-                )
+            // Keep tool/memory steps cleanly pinned above the scrollable reasoning box so new steps never jump reasoning scroll.
+            if (steps.isNotEmpty()) {
                 Column(
-                    Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = if (hasReasoning) 6.dp else 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     steps.forEach { step ->
-                        AppText("· $step", style = Theme.Type.Micro, color = Theme.Colors.Secondary)
-                    }
-                    if (cleanReasoning.isNotBlank()) {
-                        AppText(cleanReasoning, style = Theme.Type.Caption, color = Theme.Colors.Secondary)
+                        AppText("· $step", style = Theme.Type.Micro, color = Theme.Colors.Secondary, maxLines = 2)
                     }
                 }
             }
+            AiThinkingReasoningViewport(
+                reasoningProvider = reasoningProvider,
+                activelyThinking = activelyThinking,
+                showEmptyHint = activelyThinking && steps.isEmpty(),
+            )
         }
     }
+}
+
+@Composable
+private fun AiStreamingAnswerText(
+    answerProvider: () -> String,
+    searchingQueryProvider: () -> String?,
+    hasReasoning: Boolean,
+    withFrame: Boolean,
+    hasScene: Boolean,
+) {
+    val liveAns = answerProvider()
+    if (liveAns.isNotBlank()) {
+        AppText(liveAns)
+        return
+    }
+    val sq = searchingQueryProvider()
+    val thinkingFallback = when {
+        !sq.isNullOrBlank() && (
+            sq.startsWith("翻看") ||
+                sq.startsWith("全网搜") ||
+                sq.startsWith("精读网页")
+            ) -> "正在${sq.take(30)}…"
+        !sq.isNullOrBlank() -> "正在全网查资料：「${sq.take(22)}」…"
+        hasReasoning -> "正在整理思路准备回复…"
+        withFrame -> "正结合剧情盯着这一帧琢磨…"
+        hasScene -> "正在翻看影片线索…"
+        else -> "正在帮你翻片单…"
+    }
+    // Single-line status prevents 1-line <-> 2-line height toggling from bouncing the thinking card above.
+    AppText(thinkingFallback, color = Theme.Colors.Secondary, style = Theme.Type.Caption, maxLines = 1)
 }
 
 @Composable
 private fun AiExchange(
     turn: AiTurn,
     streaming: Boolean,
-    searchingQuery: String?,
+    chat: AiConversation? = null,
     searchTitle: ((String) -> Unit)?,
     aiName: String = AI_DEFAULT_NAME,
 ) {
@@ -159,44 +338,69 @@ private fun AiExchange(
                 RoundedCornerShape(15.dp, 15.dp, 4.dp, 15.dp)).padding(horizontal = 13.dp, vertical = 9.dp))
         }
         AppText(aiName, style = Theme.Type.Caption, color = Theme.Colors.Accent)
-        val displayAnswer = remember(turn.answer) { formatAiDisplayText(turn.answer) }
-        if (turn.reasoning.isNotBlank() || turn.steps.isNotEmpty()) {
+        if (streaming && chat != null) {
+            val hasLiveReasoning by remember(chat) { derivedStateOf { chat.liveReasoning.isNotEmpty() } }
+            val hasLiveAnswer by remember(chat) { derivedStateOf { chat.liveAnswer.isNotEmpty() } }
             AiThinkingCard(
-                reasoning = turn.reasoning,
+                reasoningProvider = { chat.liveReasoning },
+                hasReasoning = hasLiveReasoning,
                 steps = turn.steps,
-                streaming = streaming,
-                hasAnswer = displayAnswer.isNotBlank(),
+                streaming = true,
+                hasAnswer = hasLiveAnswer,
+                expectThinking = chat.deepThinking,
             )
-        }
-        val thinkingFallback = when {
-            !searchingQuery.isNullOrBlank() && (
-                searchingQuery.startsWith("翻看") ||
-                    searchingQuery.startsWith("全网搜") ||
-                    searchingQuery.startsWith("精读网页")
-                ) -> "正在${searchingQuery.take(34)}…"
-            !searchingQuery.isNullOrBlank() -> "正在全网查资料：「${searchingQuery.take(26)}」…"
-            turn.reasoning.isNotBlank() -> "正在整理思路准备回复…"
-            turn.withFrame -> "正结合剧情盯着这一帧琢磨…"
-            turn.scene != null -> "正在翻看影片线索…"
-            else -> "正在帮你翻片单…"
-        }
-        if (displayAnswer.isNotBlank() || streaming) {
-            AppText(displayAnswer.ifBlank { thinkingFallback })
-        }
-        if (!streaming && searchTitle != null) {
-            val titles = remember(turn.answer) { recommendedTitles(turn.answer) }
-            titles.forEach { title ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 42.dp)
-                    .clip(RoundedCornerShape(13.dp)).background(Theme.Glass.FieldFill)
-                    .hapticClickable { searchTitle(title) }.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    AppIcon(Theme.IconPaths.Search, Modifier.size(15.dp), tint = Theme.Colors.Accent)
-                    AppText(title, Modifier.weight(1f), style = Theme.Type.Label, maxLines = 1)
-                    AppText("搜片", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+            AiStreamingAnswerText(
+                answerProvider = { chat.liveAnswer },
+                searchingQueryProvider = { chat.searchingQuery },
+                hasReasoning = hasLiveReasoning,
+                withFrame = turn.withFrame,
+                hasScene = turn.scene != null,
+            )
+        } else {
+            val displayAnswer = remember(turn.answer) { formatAiDisplayText(turn.answer) }
+            val displayReasoning = remember(turn.reasoning) { formatAiDisplayText(turn.reasoning) }
+            if (displayReasoning.isNotBlank() || turn.steps.isNotEmpty()) {
+                AiThinkingCard(
+                    reasoningProvider = { displayReasoning },
+                    hasReasoning = displayReasoning.isNotBlank(),
+                    steps = turn.steps,
+                    streaming = false,
+                    hasAnswer = displayAnswer.isNotBlank(),
+                )
+            }
+            if (displayAnswer.isNotBlank()) {
+                AppText(displayAnswer)
+            }
+            if (searchTitle != null) {
+                val titles = remember(turn.answer) { recommendedTitles(turn.answer) }
+                titles.forEach { title ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                        .clip(RoundedCornerShape(13.dp)).background(Theme.Glass.FieldFill)
+                        .hapticClickable { searchTitle(title) }.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        AppIcon(Theme.IconPaths.Search, Modifier.size(15.dp), tint = Theme.Colors.Accent)
+                        AppText(title, Modifier.weight(1f), style = Theme.Type.Label, maxLines = 1)
+                        AppText("搜片", style = Theme.Type.Caption, color = Theme.Colors.Accent)
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun AiHeaderSceneTitle(
+    aiName: String,
+    watching: Boolean,
+    sceneLabel: String,
+    sceneLabelProvider: (() -> String)?,
+    modifier: Modifier = Modifier,
+) {
+    val label = if (watching) {
+        val current = sceneLabelProvider?.invoke() ?: sceneLabel
+        "$aiName · $current"
+    } else "$aiName · 私人观影搭子"
+    AppText(label, modifier, style = Theme.Type.NumericLabel, maxLines = 1)
 }
 
 @Composable
@@ -206,6 +410,7 @@ internal fun AiChatPane(
     watchSignals: List<String> = emptyList(),
     searchTitle: ((String) -> Unit)? = null,
     sceneLabel: String = "",
+    sceneLabelProvider: (() -> String)? = null,
     scene: (() -> AiScene)? = null,
     capture: suspend () -> String = { throw AiProblem("画面不可用") },
 ) {
@@ -268,25 +473,47 @@ internal fun AiChatPane(
             onDismiss = { viewingMemory = false },
         )
     }
-    LaunchedEffect(pending?.question, chat.turns.size, chat.error, chat.searchingQuery) {
+    // Wait for a valid measured maxValue (never Int.MAX_VALUE) before initial/new-turn bottom scroll.
+    LaunchedEffect(pending?.question, chat.turns.size, chat.error) {
+        if (empty && chat.error == null) {
+            if (scroll.value != 0) scroll.scrollTo(0)
+            return@LaunchedEffect
+        }
         withFrameNanos { }
-        scroll.scrollTo(if (empty && chat.error == null) 0 else scroll.maxValue)
+        val limit = scroll.maxValue
+        if (limit in 0 until Int.MAX_VALUE && !scroll.isScrollInProgress) {
+            scroll.scrollTo(limit)
+        }
     }
     LaunchedEffect(busy) {
-        if (busy) {
-            var previous = scroll.maxValue
-            snapshotFlow { scroll.maxValue }.collect { limit ->
-                if (scroll.value >= previous - 8 && !scroll.isScrollInProgress) scroll.scrollTo(limit)
+        if (!busy) return@LaunchedEffect
+        var followBottom = true
+        var previous = scroll.maxValue.takeIf { it in 0 until Int.MAX_VALUE } ?: 0
+        snapshotFlow { Triple(scroll.isScrollInProgress, scroll.value, scroll.maxValue) }
+            .collect { (dragging, pos, limit) ->
+                if (limit !in 0 until Int.MAX_VALUE) return@collect
+                if (dragging && pos < limit - 32) {
+                    followBottom = false
+                } else if (pos >= limit - 12) {
+                    followBottom = true
+                }
+                if (followBottom && !dragging && limit != previous) {
+                    scroll.scrollTo(limit)
+                }
                 previous = limit
             }
-        }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp).padding(bottom = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AppIcon(AiSpark, Modifier.size(18.dp), tint = Theme.Colors.Accent)
-            AppText(if (watching) "$aiName · $sceneLabel" else "$aiName · 私人观影搭子", Modifier.weight(1f),
-                style = Theme.Type.NumericLabel, maxLines = 1)
+            AiHeaderSceneTitle(
+                aiName = aiName,
+                watching = watching,
+                sceneLabel = sceneLabel,
+                sceneLabelProvider = sceneLabelProvider,
+                modifier = Modifier.weight(1f),
+            )
             if (chat.turns.isNotEmpty() && !busy) {
                 AppText("清空", Modifier.hapticClickable { chat.clear() }.padding(horizontal = 4.dp, vertical = 9.dp),
                     style = Theme.Type.Caption, color = Theme.Colors.Secondary)
@@ -338,8 +565,16 @@ internal fun AiChatPane(
                 }
                 prompts.forEach { prompt -> AiChip(prompt) { chat.draft = prompt } }
             }
-            chat.turns.forEach { AiExchange(it, false, null, searchTitle, aiName = aiName) }
-            if (pending != null) AiExchange(pending, true, chat.searchingQuery, null, aiName = aiName)
+            chat.turns.forEachIndexed { idx, turn ->
+                key(idx, turn.question) {
+                    AiExchange(turn, streaming = false, chat = null, searchTitle = searchTitle, aiName = aiName)
+                }
+            }
+            if (pending != null) {
+                key("pending", chat.turns.size, pending.question) {
+                    AiExchange(pending, streaming = true, chat = chat, searchTitle = null, aiName = aiName)
+                }
+            }
             chat.error?.let { AppText(it, color = Theme.Colors.Danger, style = Theme.Type.Caption) }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),

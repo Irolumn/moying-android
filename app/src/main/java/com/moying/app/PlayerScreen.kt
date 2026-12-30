@@ -1808,8 +1808,12 @@ fun PlayerScreen(
                         AiWebSearch.fetchFilmDossier(title, displayMovie.year, publishedEpisode, movieMeta)
                     }
                 }
-                val time = AiScene(title, publishedEpisode, position, knownDuration).label
-                AiChatPane(aiChat, sceneLabel = if (publishedEpisode == null) title.take(10) + " · " + time else time,
+                AiChatPane(
+                    aiChat,
+                    sceneLabelProvider = {
+                        val time = AiScene(title, publishedEpisode, position, knownDuration).label
+                        if (publishedEpisode == null) title.take(10) + " · " + time else time
+                    },
                     scene = {
                         val inSync = loadedPlaybackKey == playbackKey && playbackSession.selection?.key == playbackKey
                         val now = if (inSync) controller.getPosition() else position

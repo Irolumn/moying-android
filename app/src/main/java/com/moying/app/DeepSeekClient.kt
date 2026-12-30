@@ -248,7 +248,7 @@ private fun readDeepSeekRound(
                 if (rChunk.isNotEmpty() && reasoning.length < 16384) {
                     reasoning.append(rChunk)
                     val nowMs = System.currentTimeMillis()
-                    if (lastReasoningEmitAt == 0L || nowMs - lastReasoningEmitAt >= 65L) {
+                    if (lastReasoningEmitAt == 0L || nowMs - lastReasoningEmitAt >= 16L) {
                         val visReason = stripLeakedDsml(reasoning.toString(), hidePartialTail = true)
                         if (visReason.isNotBlank() && visReason != lastReasoningEmitted) {
                             lastReasoningEmitted = visReason

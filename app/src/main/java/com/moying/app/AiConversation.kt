@@ -55,6 +55,11 @@ internal class AiConversation(
         private set
     var pending by mutableStateOf<AiTurn?>(null)
         private set
+    // Isolated high-frequency streaming channels so 60/120Hz text updates never recompose AiChatPane or historical turns.
+    var liveReasoning by mutableStateOf("")
+        private set
+    var liveAnswer by mutableStateOf("")
+        private set
     var searchingQuery by mutableStateOf<String?>(null)
         private set
     var error by mutableStateOf<String?>(null)
@@ -114,6 +119,23 @@ internal class AiConversation(
         if (retrieved.isNotEmpty()) {
             initialSteps += "召回 ${retrieved.size} 条长期记忆 · 情绪判定：${assessment.cue.label}"
         }
+        val canPrewarmDossier = appContext != null &&
+            enableSearch &&
+            scene != null &&
+            scene.title.isNotBlank() &&
+            scene.title != "本机视频"
+        val cachedDossier = if (canPrewarmDossier) {
+            AiWebSearch.peekCachedFilmDossier(
+                rawTitle = scene!!.title,
+                episode = scene.episode,
+                metaHint = scene.meta,
+            )
+        } else null
+        if (cachedDossier != null && cachedDossier.summaryText.isNotBlank()) {
+            val shortTitle = scene!!.title.take(12)
+            val epSuffix = scene.episode?.let { "第${it}集" }.orEmpty()
+            initialSteps += "跨站预研《$shortTitle》${epSuffix}剧情与角色资料（${cachedDossier.summaryText.length} 字）"
+        }
         val baseMemoryContext = AiMemoryContext(
             relevantMemories = retrieved,
             sessionSummary = currentSummary,
@@ -127,6 +149,8 @@ internal class AiConversation(
         )
         error = null
         searchingQuery = null
+        liveReasoning = ""
+        liveAnswer = ""
         pending = turn.copy(steps = initialSteps.toList())
         draft = ""
         job = scope.launch {
@@ -145,14 +169,10 @@ internal class AiConversation(
                         throw AiProblem("无法读取密钥，请重新设置 DeepSeek API Key。")
                     }
                 }
-                val filmDossierText = if (
-                    appContext != null &&
-                    enableSearch &&
-                    scene != null &&
-                    scene.title.isNotBlank() &&
-                    scene.title != "本机视频"
-                ) {
-                    val shortTitle = scene.title.take(12)
+                val filmDossierText = if (cachedDossier != null) {
+                    cachedDossier.summaryText
+                } else if (canPrewarmDossier) {
+                    val shortTitle = scene!!.title.take(12)
                     val epSuffix = scene.episode?.let { "第${it}集" }.orEmpty()
                     searchingQuery = "翻看《$shortTitle》${epSuffix}剧情与角色资料"
                     val fetched = runCatching {
@@ -170,8 +190,10 @@ internal class AiConversation(
                     fetched?.summaryText.orEmpty()
                 } else ""
                 val memoryContext = baseMemoryContext.copy(filmDossier = filmDossierText)
-                val latestReasoning = java.util.concurrent.atomic.AtomicReference<String?>(null)
+                val latestRawReasoning = java.util.concurrent.atomic.AtomicReference("")
+                val latestCleanReasoning = java.util.concurrent.atomic.AtomicReference<String?>(null)
                 var reasoningFlushJob: Job? = null
+                var latestRawAnswer = ""
                 client().reply(
                     key = key,
                     question = turn.question,
@@ -184,12 +206,15 @@ internal class AiConversation(
                     memory = memoryContext,
                     thinking = enableThinking,
                     onReasoning = { r ->
-                        latestReasoning.set(r)
+                        // Sanitize on Dispatchers.IO so the Main thread never runs Regex during 60/120Hz frames.
+                        latestRawReasoning.set(r)
+                        val cleaned = formatAiDisplayText(r, streaming = true)
+                        latestCleanReasoning.set(cleaned)
                         if (reasoningFlushJob?.isActive != true) {
                             reasoningFlushJob = scope.launch {
-                                val latest = latestReasoning.getAndSet(null) ?: return@launch
-                                updatePending { cur ->
-                                    if (latest.length >= cur.reasoning.length) cur.copy(reasoning = latest) else cur
+                                val latest = latestCleanReasoning.getAndSet(null) ?: return@launch
+                                if (latest.length >= liveReasoning.length) {
+                                    liveReasoning = latest
                                 }
                             }
                         }
@@ -203,27 +228,29 @@ internal class AiConversation(
                         }
                     },
                     onSearching = { q -> scope.launch { searchingQuery = q } },
-                ).collect {
+                ).collect { rawAns ->
                     searchingQuery = null
-                    val trailingReason = latestReasoning.getAndSet(null)
-                    updatePending { cur ->
-                        val mergedReason = if (trailingReason != null && trailingReason.length >= cur.reasoning.length) {
-                            trailingReason
-                        } else cur.reasoning
-                        cur.copy(answer = it, reasoning = mergedReason)
+                    latestRawAnswer = rawAns
+                    val trailingReason = latestCleanReasoning.getAndSet(null)
+                    if (trailingReason != null && trailingReason.length >= liveReasoning.length) {
+                        liveReasoning = trailingReason
+                    }
+                    val cleanedAns = formatAiDisplayText(rawAns, streaming = true)
+                    if (cleanedAns.isNotEmpty() && cleanedAns != liveAnswer) {
+                        liveAnswer = cleanedAns
                     }
                 }
-                val finalReason = latestReasoning.getAndSet(null)
-                if (finalReason != null) {
-                    updatePending { cur ->
-                        if (finalReason.length >= cur.reasoning.length) cur.copy(reasoning = finalReason) else cur
-                    }
-                }
-                val reply = pending ?: turn
+                val finalReasonRaw = latestRawReasoning.get().orEmpty()
+                val reply = (pending ?: turn).copy(
+                    answer = latestRawAnswer,
+                    reasoning = finalReasonRaw,
+                )
                 // A rewind starts a new branch. Do not feed future dialogue back into following turns.
                 val updatedTurns = (turns.filter { scene == null || (it.scene?.position ?: 0) <= scene.position } + reply).takeLast(16)
                 turns = updatedTurns
                 searchingQuery = null
+                liveReasoning = ""
+                liveAnswer = ""
                 pending = null
 
                 val ctx = appContext
@@ -246,6 +273,8 @@ internal class AiConversation(
                 }
             } catch (cancelled: CancellationException) {
                 searchingQuery = null
+                liveReasoning = ""
+                liveAnswer = ""
                 throw cancelled
             } catch (e: Exception) {
                 ensureActive()
@@ -257,6 +286,8 @@ internal class AiConversation(
                 }
                 draft = turn.question
                 searchingQuery = null
+                liveReasoning = ""
+                liveAnswer = ""
                 pending = null
             }
         }
@@ -326,6 +357,8 @@ internal class AiConversation(
         job?.cancel()
         draft = pending?.question ?: draft
         searchingQuery = null
+        liveReasoning = ""
+        liveAnswer = ""
         pending = null
     }
 
