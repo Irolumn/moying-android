@@ -1,10 +1,74 @@
 package com.moying.app
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import org.junit.Assert.*
 import org.junit.Test
 
 class PersonalCinemaTest {
+    @Test fun dockKeepsTapAreasAcrossNarrowAndWideLayouts() {
+        for (width in listOf(200f, 216f, 240f, 280f, 320f, 354f, 390f, 412f, 740f)) {
+            for (count in 0..2) {
+                val dock = cinemaDockMetrics(width, count)
+                val tabs = minOf(width, 400f) - 2 * dock.margin - count * (dock.gap + dock.action)
+                assertTrue("Tab target at $width", (tabs - 8f) / 2f >= 48f)
+                assertTrue(dock.action in 48f..80f)
+                if (count == 2 && width >= 240) assertTrue(dock.gap >= 8f)
+            }
+        }
+    }
+
+    @Test fun dockMotionClampsOvershootAndOnlyHintsAfterScrolling() {
+        assertEquals(1f, dockProximity(-.15f, 0), .001f)
+        assertEquals(1f, dockProximity(1.22f, 1), .001f)
+        assertEquals(0f, dockProximity(-.15f, 1), .001f)
+        assertEquals(.5f, dockProximity(.5f, 1), .001f)
+        assertEquals(1f, dockProximity(1f, 1), .001f)
+        assertFalse(dockShowsReturn(0, 0, 0))
+        assertFalse(dockShowsReturn(0, 100, 800))
+        assertTrue(dockShowsReturn(0, 400, 800))
+        assertTrue(dockShowsReturn(1, 0, 800))
+    }
+
+    @Test fun dockTextContrastAgainstThemeAndSelectionTints() {
+        val originalDark = Theme.isDark
+        val originalPack = Theme.stylePack
+        try {
+            // CINEMA asks Android for poster HSV. Exercise its variable palette separately on the JVM.
+            for (pack in AppStylePack.entries.filterNot { it == AppStylePack.CINEMA }) for (dark in listOf(false, true)) {
+                Theme.applyAppearance(dark = dark, stylePack = pack)
+                for (active in listOf(false, true)) {
+                    val tint = Theme.NavGlass.Tint
+                    val fill = dockInkBackground(active)
+                    val ink = if (active) Theme.Colors.Accent else Theme.NavGlass.InactiveText
+                    val result = ThemeContrast.readable(ink, tint, fill, fill)
+                    val contrast = ThemeContrast.ratio(result, fill)
+                    assertTrue("$pack dark=$dark active=$active ratio=$contrast", contrast >= 4.5f)
+                }
+            }
+        } finally {
+            Theme.applyAppearance(dark = originalDark, stylePack = originalPack)
+        }
+    }
+
+    @Test fun variableCinemaDockColorsRetainTextContrast() {
+        // Sample the HSV ranges used by Theme.cinemaPalette without invoking android.graphics.Color.
+        for (degrees in 0 until 360 step 15) for (sat in listOf(.22f, .45f, .72f)) {
+            for (dark in listOf(false, true)) {
+                fun color(s: Float, v: Float) = Color.hsv(degrees.toFloat(), s, v)
+                val tint = if (dark) color(sat * .42f, .16f) else color(sat * .06f, .99f)
+                val accent = if (dark) color(sat.coerceAtLeast(.42f), .94f) else color(sat * 1.15f, .62f)
+                val secondary = if (dark) color(sat * .14f, .80f) else color(sat * .36f, .38f)
+                for (active in listOf(true, false)) {
+                    val fill = if (active) accent.copy(alpha = Theme.NavGlass.CapsuleTintAlpha).compositeOver(tint) else tint
+                    val ink = ThemeContrast.readable(if (active) accent else secondary, tint, fill, fill)
+                    assertTrue("hue=$degrees s=$sat dark=$dark", ThemeContrast.ratio(ink, fill) >= 4.5f)
+                }
+            }
+        }
+    }
+
     @Test fun suggestionsDeduplicateAudioEditionsButRetainSeasonsAndYears() {
         val first = Movie("a", "远山第一季粤语", "剧集", "2026", "", "", "", "", "", "", "", 8, 0L)
         val otherAudio = first.copy(id = "b", title = "远山第一季国语")

@@ -234,26 +234,17 @@ internal fun FloatingSearchGlassButton(
     scrollState: ScrollNavigationState? = null,
     glassEnabled: Boolean = true,
     momoName: String? = null,
+    actionWidth: androidx.compose.ui.unit.Dp = Theme.Size.NavHeight,
 ) {
     val pillShape = RoundedCornerShape(Theme.Radius.Dock)
-    val labelShadowRadius = with(LocalDensity.current) { 1.8.dp.toPx() }
-    val labelShadow = Shadow(
-        color = if (Theme.isDark) Color.Black.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.72f),
-        blurRadius = labelShadowRadius,
-    )
-    val labelStyle = Theme.Type.Caption.copy(
-        fontSize = Theme.BottomTabsGlass.LabelSize,
-        lineHeight = Theme.BottomTabsGlass.LabelLineHeight,
-        fontWeight = FontWeight.Medium,
-        shadow = labelShadow,
-    )
+    val labelStyle = dockLabelStyle()
     PageBackdropGlassSurface(
         modifier = Modifier
             .graphicsLayer {
                 translationY = scrollState?.offsetY ?: 0f
             }
             .then(modifier)
-            .size(Theme.Size.NavHeight),
+            .size(width = actionWidth, height = Theme.Size.NavHeight),
         cornerRadius = Theme.Radius.Dock,
         glassEnabled = glassEnabled,
         style = CatalogGlassStyle.BOTTOM_TABS,
@@ -272,7 +263,7 @@ internal fun FloatingSearchGlassButton(
                     } else Modifier,
                 )
                 .dampedJellyClickable(tier = JellyPressTier.FULL, shape = pillShape, onClick = onClick)
-                .semantics {
+                .semantics(mergeDescendants = true) {
                     contentDescription = if (momoName == null) "搜索影片" else "问$momoName，打开观影助手"
                     role = Role.Button
                 },
@@ -284,12 +275,12 @@ internal fun FloatingSearchGlassButton(
             ) {
                 Box(Modifier.size(Theme.BottomTabsGlass.IconSize), contentAlignment = Alignment.Center) {
                     if (momoName != null) MomoOrb(Modifier.size(Theme.BottomTabsGlass.IconSize))
-                    else AppIcon(Theme.IconPaths.Search, Modifier.fillMaxSize(), tint = Theme.Colors.Text)
+                    else AppIcon(Theme.IconPaths.Search, Modifier.fillMaxSize(), tint = dockInk(false))
                 }
                 AppText(
-                    if (momoName == null) "搜索" else momoName.takeIf { it.length <= 3 } ?: "问 AI",
+                    if (momoName == null) "搜索" else dockAssistantLabel(momoName, actionWidth),
                     style = labelStyle,
-                    color = if (momoName == null) Theme.Colors.Text else Theme.Colors.Accent,
+                    color = dockInk(false),
                     maxLines = 1,
                 )
             }

@@ -106,6 +106,7 @@ internal fun HistoryScreen(
     isLibraryActive: Boolean = true,
     openUpdates: Boolean = false,
     onUpdatesOpened: () -> Unit = {},
+    searchGridForDock: MutableState<LazyGridState?>? = null,
 ) {
     val tvBox = repository as? TvBoxMovieRepository
     fun openFavorite(movie: Movie, record: WatchHistory?) {
@@ -242,6 +243,15 @@ internal fun HistoryScreen(
         LibrarySection.HISTORY -> visibleHistoryGrid
         LibrarySection.FAVORITES -> visibleFavoritesGrid
         LibrarySection.OFFLINE -> offlineGridState
+    }
+    // A search owns a temporary grid. A tab re-tap must not move the saved browsing position.
+    if (searchGridForDock != null && (searchHistory || searchFavorites)) {
+        DisposableEffect(searchGridForDock, activeLibraryGrid) {
+            searchGridForDock.value = activeLibraryGrid
+            onDispose {
+                if (searchGridForDock.value === activeLibraryGrid) searchGridForDock.value = null
+            }
+        }
     }
     val libraryTopScrimProgress by remember(activeLibraryGrid, libraryTopScrimRampPx) {
         derivedStateOf {

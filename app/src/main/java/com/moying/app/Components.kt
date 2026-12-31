@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -375,10 +376,10 @@ fun BottomNavigation(
     momoAnchorModifier: Modifier = Modifier,
     onOpenSearch: (() -> Unit)? = null,
     searchAnchorModifier: Modifier = Modifier,
+    showReturn: Boolean = false,
 ) {
     val destinations = listOf("首页" to Theme.IconPaths.Home, "片库" to Theme.IconPaths.Library)
-    // 宽屏下收敛为居中胶囊；手机上与右侧独立液态玻璃搜索圆钮组成 iOS 26 悬浮底栏。
-    val isWide = LocalWindowLayout.current.isWide
+    // Only the two actual destinations share a draggable selection. Actions have separate panel anchors.
     val verticalDrag = if (pageScrollState == null) Modifier else {
         val dragState = remember(pageScrollState) {
             object : ScrollableState by pageScrollState {
@@ -391,7 +392,6 @@ fun BottomNavigation(
     }
     val selectedIndex = destinations.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     val navPillShape = RoundedCornerShape(Theme.Radius.Dock)
-    val selectedInk = Theme.Colors.Accent
     val isDarkNav = Theme.isDark
     val lowPowerNav = LocalGlassPerformanceMode.current
     val quietDock = LocalReducedMotion.current
@@ -399,142 +399,63 @@ fun BottomNavigation(
         if (!quietDock && pageScrollState?.isScrollInProgress == true) .98f else 1f,
         animationSpec = tween(if (quietDock) 0 else 180), label = "导航收束",
     )
-    val dockHorizontalPadding = when {
-        onOpenMomo != null -> if (LocalWindowLayout.current.widthDp < 350) 10.dp else 18.dp
-        onOpenSearch != null -> 28.dp
-        else -> Theme.BottomTabsGlass.SideInset
-    }
-    Row(
-        modifier = Modifier
-            .then(if (isWide) Modifier.widthIn(max = Theme.Layout.NavMaxWidth) else Modifier.fillMaxWidth())
-            .navigationBarsPadding()
-            .graphicsLayer { scaleX = dockScale; scaleY = dockScale }
-            .padding(horizontal = dockHorizontalPadding, vertical = Theme.Space.Small),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (onOpenMomo != null) 8.dp else 12.dp, Alignment.CenterHorizontally),
+    BoxWithConstraints(
+        Modifier.navigationBarsPadding().widthIn(max = 400.dp).fillMaxWidth(),
+        contentAlignment = Alignment.Center,
     ) {
-        val tabsModifier = when {
-            isWide -> Modifier.widthIn(min = 216.dp, max = 264.dp).weight(1f, fill = false)
-            onOpenSearch != null -> Modifier.weight(1f)
-            else -> Modifier.fillMaxWidth()
-        }
-        NavLiquidGlass(
-            selectedIndex,
-            destinations.size,
-            tabsModifier
-                .height(Theme.Size.NavHeight)
-                .liquidGlassShadow({ navPillShape }) { defaultLiquidGlassShadow(CatalogGlassStyle.BOTTOM_TABS, isDarkNav, lowPowerNav) }
-                .then(verticalDrag),
-            scrollState = scrollState,
-            onSelected = { index -> destinations.getOrNull(index)?.let { onNavigate(it.first) } },
-            linkedPosition = linkedPosition,
-            onPagerDragStart = onPagerDragStart,
-            onPagerDragPosition = onPagerDragPosition,
-            onPagerDragEnd = onPagerDragEnd,
-            onPagerDragCancel = onPagerDragCancel,
-            glassEnabled = glassEnabled,
-        ) { selectionPosition ->
-            Row(Modifier.fillMaxSize().padding(Theme.NavGlass.CapsuleInset)) {
-                val labelShadowRadius = with(LocalDensity.current) { 1.8.dp.toPx() }
-                val labelShadow = androidx.compose.ui.graphics.Shadow(
-                    color = if (isDarkNav) Color.Black.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.72f),
-                    blurRadius = labelShadowRadius,
-                )
-                destinations.forEachIndexed { index, (label, path) ->
-                    // 连续滑动位置仅在 graphicsLayer 绘制阶段读取，120Hz 拖动胶囊时零标签重组；克制柔光描影兼顾高透折射与 4.5:1 可读性。
-                    val labelStyle = Theme.Type.Caption.copy(
-                        fontSize = Theme.BottomTabsGlass.LabelSize,
-                        lineHeight = Theme.BottomTabsGlass.LabelLineHeight,
-                        fontWeight = FontWeight.Medium,
-                        shadow = labelShadow,
-                    )
-                    Column(
-                        Modifier.weight(Theme.Size.Weight).fillMaxHeight().clip(RoundedCornerShape(Theme.Radius.Dock))
-                            .hapticClickable(pressScale = false) { onNavigate(label) }.clearAndSetSemantics {
-                                contentDescription = label
-                                role = Role.Tab
-                                this.selected = selectedIndex == index
-                            },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(Theme.BottomTabsGlass.ContentGap, Alignment.CenterVertically),
-                    ) {
-                        Box(
-                            Modifier.size(Theme.BottomTabsGlass.IconSize).graphicsLayer {
-                                val distance = kotlin.math.abs(selectionPosition.value - index)
-                                val proximity = (Theme.Size.FullFraction - distance / Theme.NavGlass.IconInfluenceRadius)
-                                    .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
-                                val iconScale = Theme.NavGlass.IconScaleRest +
-                                    (Theme.NavGlass.IconScalePeak - Theme.NavGlass.IconScaleRest) * proximity
-                                scaleX = iconScale
-                                scaleY = iconScale
-                            },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            AppIcon(
-                                path,
-                                Modifier.fillMaxSize().graphicsLayer {
-                                    val distance = kotlin.math.abs(selectionPosition.value - index)
-                                    val proximity = (Theme.Size.FullFraction - distance / Theme.NavGlass.IconInfluenceRadius)
-                                        .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
-                                    alpha = 1f - proximity
-                                },
-                                tint = Theme.NavGlass.InactiveText,
-                            )
-                            AppIcon(
-                                path,
-                                Modifier.fillMaxSize().graphicsLayer {
-                                    val distance = kotlin.math.abs(selectionPosition.value - index)
-                                    val proximity = (Theme.Size.FullFraction - distance / Theme.NavGlass.IconInfluenceRadius)
-                                        .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
-                                    alpha = proximity
-                                },
-                                tint = selectedInk,
-                            )
-                        }
-                        Box(contentAlignment = Alignment.Center) {
-                            AppText(
-                                label,
-                                style = labelStyle,
-                                color = Theme.NavGlass.InactiveText,
-                                modifier = Modifier.graphicsLayer {
-                                    val distance = kotlin.math.abs(selectionPosition.value - index)
-                                    val proximity = (Theme.Size.FullFraction - distance / Theme.NavGlass.IconInfluenceRadius)
-                                        .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
-                                    alpha = 1f - proximity
-                                },
-                            )
-                            AppText(
-                                label,
-                                style = labelStyle,
-                                color = selectedInk,
-                                modifier = Modifier.graphicsLayer {
-                                    val distance = kotlin.math.abs(selectionPosition.value - index)
-                                    val proximity = (Theme.Size.FullFraction - distance / Theme.NavGlass.IconInfluenceRadius)
-                                        .coerceIn(Theme.Size.EmptyFraction, Theme.Size.FullFraction)
-                                    alpha = proximity
-                                },
-                            )
-                        }
+        val actions = (if (onOpenMomo != null) 1 else 0) + (if (onOpenSearch != null) 1 else 0)
+        val metrics = cinemaDockMetrics(maxWidth.value, actions)
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .graphicsLayer { scaleX = dockScale; scaleY = dockScale }
+                .padding(horizontal = metrics.margin.dp, vertical = Theme.Space.Small),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.gap.dp),
+        ) {
+            NavLiquidGlass(
+                selectedIndex,
+                destinations.size,
+                Modifier.weight(1f)
+                    .height(Theme.Size.NavHeight)
+                    .liquidGlassShadow({ navPillShape }) { defaultLiquidGlassShadow(CatalogGlassStyle.BOTTOM_TABS, isDarkNav, lowPowerNav) }
+                    .then(verticalDrag),
+                scrollState = scrollState,
+                onSelected = { index -> destinations.getOrNull(index)?.let { onNavigate(it.first) } },
+                linkedPosition = linkedPosition,
+                onPagerDragStart = onPagerDragStart,
+                onPagerDragPosition = onPagerDragPosition,
+                onPagerDragEnd = onPagerDragEnd,
+                onPagerDragCancel = onPagerDragCancel,
+                glassEnabled = glassEnabled,
+            ) { selectionPosition ->
+                Row(Modifier.fillMaxSize().padding(Theme.NavGlass.CapsuleInset).selectableGroup()) {
+                    destinations.forEachIndexed { index, (label, path) ->
+                        DockDestination(
+                            Modifier.weight(1f).fillMaxHeight(), label, path, index,
+                            selectedIndex == index, selectionPosition, showReturn,
+                        ) { onNavigate(label) }
                     }
                 }
             }
-        }
-        if (onOpenMomo != null) {
-            FloatingSearchGlassButton(
-                onClick = onOpenMomo,
-                modifier = momoAnchorModifier,
-                scrollState = scrollState,
-                glassEnabled = glassEnabled,
-                momoName = AiPersonaStore.rememberCurrent().displayName,
-            )
-        }
-        if (onOpenSearch != null) {
-            FloatingSearchGlassButton(
-                onClick = onOpenSearch,
-                modifier = searchAnchorModifier,
-                scrollState = scrollState,
-                glassEnabled = glassEnabled,
-            )
+            if (onOpenMomo != null) {
+                FloatingSearchGlassButton(
+                    onClick = onOpenMomo,
+                    modifier = momoAnchorModifier,
+                    scrollState = scrollState,
+                    glassEnabled = glassEnabled,
+                    actionWidth = metrics.action.dp,
+                    momoName = AiPersonaStore.rememberCurrent().displayName,
+                )
+            }
+            if (onOpenSearch != null) {
+                FloatingSearchGlassButton(
+                    onClick = onOpenSearch,
+                    modifier = searchAnchorModifier,
+                    scrollState = scrollState,
+                    glassEnabled = glassEnabled,
+                    actionWidth = metrics.action.dp,
+                )
+            }
         }
     }
 }
@@ -560,6 +481,7 @@ internal fun TabletNavigationRail(
     searchAnchorModifier: Modifier = Modifier,
     onOpenSettings: (() -> Unit)? = null,
     settingsAnchorModifier: Modifier = Modifier,
+    showReturn: Boolean = false,
 ) {
     val destinations = listOf(
         "首页" to Theme.IconPaths.Home,
@@ -609,10 +531,12 @@ internal fun TabletNavigationRail(
                     travelPulse.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 340f))
                 }
             }
-            selection.animateTo(
-                selectedIndex.toFloat(),
-                if (reducedMotion) spring(1f, 1000f) else spring(0.72f, 340f),
-            )
+            if (reducedMotion) {
+                travelPulse.snapTo(0f)
+                selection.snapTo(selectedIndex.toFloat())
+            } else {
+                selection.animateTo(selectedIndex.toFloat(), spring(0.72f, 340f))
+            }
         }
     }
     LaunchedEffect(linkedPosition) {
@@ -639,14 +563,6 @@ internal fun TabletNavigationRail(
         }
     }
     val pitchPx = with(density) { pitchDp.toPx() }.coerceAtLeast(1f)
-    val railShadowRadius = with(density) { 2.dp.toPx() }
-    val railShadowColor = if (Theme.isDark) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.88f)
-    val labelStyle = Theme.Type.Caption.copy(
-        fontSize = Theme.BottomTabsGlass.LabelSize,
-        lineHeight = Theme.BottomTabsGlass.LabelLineHeight,
-        fontWeight = FontWeight.Medium,
-        shadow = Shadow(railShadowColor, blurRadius = railShadowRadius),
-    )
     val isDarkRail = Theme.isDark
     val lowPowerRail = LocalGlassPerformanceMode.current
     AmbientGlassSurface(
@@ -675,7 +591,7 @@ internal fun TabletNavigationRail(
             verticalArrangement = Arrangement.spacedBy(sectionGap),
         ) {
             Box(
-                Modifier.size(if (compactRail) 40.dp else 44.dp)
+                Modifier.size(Theme.Size.Touch)
                     .clip(RoundedCornerShape(14.dp))
                     .then(if (onBrandClick != null) Modifier.hapticClickable(onClick = onBrandClick) else Modifier)
                     .semantics {
@@ -821,107 +737,42 @@ internal fun TabletNavigationRail(
                                 .coerceAtMost(Theme.BottomTabsGlass.MaxVelocityDistortion)
                             val swell = if (reducedMotion) 1f else 1f + 0.08f * pulse
                             translationY = pos * pitchPx
-                            scaleX = (swell * (1f - squashX)).coerceIn(0.88f, 1.14f)
-                            scaleY = (swell / (1f - stretchY)).coerceIn(0.90f, 1.22f)
+                            scaleX = if (reducedMotion) 1f else (swell * (1f - squashX)).coerceIn(0.88f, 1.14f)
+                            scaleY = if (reducedMotion) 1f else (swell / (1f - stretchY)).coerceIn(0.90f, 1.22f)
                         }
                         .clip(itemShape)
                         .background(activeFill)
                         .border(Theme.Space.Hairline, activeBorder, itemShape),
                 )
                 Column(
-                    Modifier.fillMaxSize(),
+                    Modifier.fillMaxSize().selectableGroup(),
                     verticalArrangement = Arrangement.spacedBy(itemGap),
                 ) {
                     destinations.forEachIndexed { index, (label, path) ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(itemHeight)
-                                .clip(itemShape)
-                                .hapticClickable(pressScale = false) {
-                                    if (latestSelected != index) feedback.detent()
-                                    onNavigate(label)
-                                }
-                                .clearAndSetSemantics {
-                                    contentDescription = label
-                                    role = Role.Tab
-                                    this.selected = selectedIndex == index
-                                },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(Theme.BottomTabsGlass.IconSize)
-                                    .graphicsLayer {
-                                        val distance = abs(visualPosition.value - index)
-                                        val proximity = (1f - distance / Theme.NavGlass.IconInfluenceRadius).coerceIn(0f, 1f)
-                                        val iconScale = Theme.NavGlass.IconScaleRest +
-                                            (Theme.NavGlass.IconScalePeak - Theme.NavGlass.IconScaleRest) * proximity
-                                        scaleX = iconScale
-                                        scaleY = iconScale
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                AppIcon(
-                                    path,
-                                    Modifier.fillMaxSize().graphicsLayer {
-                                        val distance = abs(visualPosition.value - index)
-                                        alpha = 1f - (1f - distance / Theme.NavGlass.IconInfluenceRadius).coerceIn(0f, 1f)
-                                    },
-                                    tint = Theme.NavGlass.InactiveText,
-                                )
-                                AppIcon(
-                                    path,
-                                    Modifier.fillMaxSize().graphicsLayer {
-                                        val distance = abs(visualPosition.value - index)
-                                        alpha = (1f - distance / Theme.NavGlass.IconInfluenceRadius).coerceIn(0f, 1f)
-                                    },
-                                    tint = Theme.Colors.Accent,
-                                )
-                            }
-                            Box(contentAlignment = Alignment.Center) {
-                                AppText(
-                                    label,
-                                    style = labelStyle,
-                                    color = Theme.NavGlass.InactiveText,
-                                    maxLines = 1,
-                                    modifier = Modifier.graphicsLayer {
-                                        val distance = abs(visualPosition.value - index)
-                                        alpha = 1f - (1f - distance / Theme.NavGlass.IconInfluenceRadius).coerceIn(0f, 1f)
-                                    },
-                                )
-                                AppText(
-                                    label,
-                                    style = labelStyle,
-                                    color = Theme.Colors.Accent,
-                                    maxLines = 1,
-                                    modifier = Modifier.graphicsLayer {
-                                        val distance = abs(visualPosition.value - index)
-                                        alpha = (1f - distance / Theme.NavGlass.IconInfluenceRadius).coerceIn(0f, 1f)
-                                    },
-                                )
-                            }
-                        }
+                        DockDestination(
+                            Modifier.fillMaxWidth().height(itemHeight), label, path, index,
+                            selectedIndex == index, visualPosition, showReturn, rail = true,
+                        ) { onNavigate(label) }
                     }
                 }
             }
-            if (onOpenSearch != null || onOpenSettings != null) {
+            if (onOpenMomo != null || onOpenSearch != null || onOpenSettings != null) {
                 Box(
                     Modifier
                         .width(32.dp)
                         .height(Theme.Space.Hairline)
                         .background(Theme.Colors.Border.copy(alpha = 0.55f)),
                 )
-                if (onOpenMomo != null && windowLayout.heightDp >= 460) {
+                if (onOpenMomo != null) {
                     val name = AiPersonaStore.rememberCurrent().displayName
-                    Column(momoAnchorModifier.size(48.dp).clip(itemShape)
+                    Column(momoAnchorModifier.size(width = 56.dp, height = 48.dp).clip(itemShape)
                         .hapticClickable { onOpenMomo() }
                         .semantics { contentDescription = "问$name"; role = Role.Button },
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        MomoOrb(Modifier.size(29.dp))
-                        AppText(name.takeIf { it.length <= 3 } ?: "问 AI", style = Theme.Type.Micro,
-                            color = Theme.Colors.Accent, maxLines = 1)
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(Theme.BottomTabsGlass.ContentGap, Alignment.CenterVertically)) {
+                        MomoOrb(Modifier.size(Theme.BottomTabsGlass.IconSize))
+                        AppText(dockAssistantLabel(name, 56.dp), style = dockLabelStyle(),
+                            color = dockInk(false), maxLines = 1)
                     }
                 }
                 onOpenSearch?.let { openSearch ->

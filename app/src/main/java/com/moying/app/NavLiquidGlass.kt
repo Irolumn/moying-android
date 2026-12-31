@@ -430,7 +430,8 @@ fun NavLiquidGlass(
                     style = Stroke(1.dp.toPx()),
                 )
             } else {
-                drawRoundRect(Theme.Colors.Text.copy(alpha = Theme.NavGlass.CapsuleTintAlpha * (1f - progress * fillFade)),
+                val tint = if (usePageBackdrop) Theme.Colors.Accent else Theme.Colors.Text
+                drawRoundRect(tint.copy(alpha = Theme.NavGlass.CapsuleTintAlpha * (1f - progress * fillFade)),
                     capsule.topLeft, capsule.size, CornerRadius(capsuleCorner))
             }
             if (glassEnabled && features.spreadingLight && !reducedMotion) {

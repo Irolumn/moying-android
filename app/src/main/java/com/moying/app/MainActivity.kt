@@ -49,6 +49,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -827,10 +828,18 @@ class MainActivity : ComponentActivity() {
         val favoritesGridState = rememberLazyGridState()
         val offlineGridState = rememberLazyGridState()
         val libraryPager = rememberPagerState { LibrarySection.entries.size }
-        val libraryGrid = when (LibrarySection.entries[libraryPager.currentPage]) {
+        val librarySearchGrid = remember { mutableStateOf<LazyGridState?>(null) }
+        val libraryGrid = librarySearchGrid.value ?: when (LibrarySection.entries[libraryPager.currentPage]) {
             LibrarySection.HISTORY -> historyGridState
             LibrarySection.FAVORITES -> favoritesGridState
             LibrarySection.OFFLINE -> offlineGridState
+        }
+        val dockGrid = if (pageNavigation.committedPage == Theme.PagerMotion.HomePage) homeState.gridState else libraryGrid
+        val showDockReturn by remember(dockGrid) {
+            derivedStateOf {
+                dockShowsReturn(dockGrid.firstVisibleItemIndex, dockGrid.firstVisibleItemScrollOffset,
+                    dockGrid.layoutInfo.viewportSize.height)
+            }
         }
         val scrollNavigation = rememberScrollNavigationState(!fullscreen && !inPipMode && !playerOpen, screen)
         val glassLight = rememberGlassLight(
@@ -1114,14 +1123,19 @@ class MainActivity : ComponentActivity() {
                 when (target) {
                     Theme.PagerMotion.HomePage -> {
                         if (homeState.gridState.firstVisibleItemIndex > 0 || homeState.gridState.firstVisibleItemScrollOffset > 0) {
-                            scope.launch { homeState.gridState.animateScrollToItem(0) }
+                            scope.launch {
+                                if (reducedMotion) homeState.gridState.scrollToItem(0)
+                                else homeState.gridState.animateScrollToItem(0)
+                            }
                         } else {
                             homeState.refresh()
                         }
                     }
                     Theme.PagerMotion.HistoryPage -> {
                         if (libraryGrid.firstVisibleItemIndex > 0 || libraryGrid.firstVisibleItemScrollOffset > 0) {
-                            scope.launch { libraryGrid.animateScrollToItem(0) }
+                            scope.launch {
+                                if (reducedMotion) libraryGrid.scrollToItem(0) else libraryGrid.animateScrollToItem(0)
+                            }
                         }
                     }
                 }
@@ -1481,6 +1495,7 @@ class MainActivity : ComponentActivity() {
                                         collectionPickerMovie == null && collectionEditorState == null &&
                                         !watchReportVisible && confirmDialogHost.active == null,
                                     listState = historyGridState,
+                            searchGridForDock = librarySearchGrid,
                                     sectionPager = libraryPager,
                                     favoritesGridState = favoritesGridState,
                                     offlineGridState = offlineGridState,
@@ -1648,6 +1663,7 @@ class MainActivity : ComponentActivity() {
                     CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.NAVIGATION)) {
                         TabletNavigationRail(
                             selected = screen,
+                            showReturn = showDockReturn && pageNavigation.activePage != null,
                             onNavigate = { destination ->
                                 navigateToPage(Theme.PagerMotion.PageNames.indexOf(destination).coerceAtLeast(Theme.PagerMotion.HomePage))
                             },
@@ -1726,6 +1742,7 @@ class MainActivity : ComponentActivity() {
                         )
                         BottomNavigation(
                             selected = screen,
+                            showReturn = showDockReturn && pageNavigation.activePage != null,
                             onNavigate = { destination ->
                                 navigateToPage(Theme.PagerMotion.PageNames.indexOf(destination).coerceAtLeast(Theme.PagerMotion.HomePage))
                             },
@@ -1739,15 +1756,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onPagerDragCancel = pageNavigation::cancelDrag,
                             glassEnabled = navigationGlassEnabled,
-                            pageScrollState = if (panels.active == null) {
-                                when (pageNavigation.committedPage) {
-                                    Theme.PagerMotion.HomePage -> homeState.gridState
-                                    Theme.PagerMotion.HistoryPage -> libraryGrid
-                                    else -> null
-                                }
-                            } else {
-                                null
-                            },
+                            pageScrollState = if (panels.active == null) dockGrid else null,
                             onOpenSearch = { panels.open(HomePanel.SEARCH, slot = CapsuleAnchorSlots.BottomDock) },
                             onOpenMomo = { panels.open(HomePanel.SEARCH, slot = CapsuleAnchorSlots.MomoDock) },
                             momoAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH, slot = CapsuleAnchorSlots.MomoDock),
