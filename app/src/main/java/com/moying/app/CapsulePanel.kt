@@ -207,6 +207,7 @@ internal object CapsuleAnchorSlots {
     const val BottomDock = "bottom-dock"
     const val MomoDock = "momo-dock"
     const val MomoRail = "momo-rail"
+    const val MomoPet = "momo-pet"
     const val TabletRail = "tablet-rail"
 }
 
@@ -285,7 +286,8 @@ internal class CapsulePanelState(initial: HomePanel? = null) {
     fun openCompact(panel: HomePanel) = show(panel, slot = CapsuleAnchorSlots.HomeCompact, fromCompact = true)
 
     private fun show(panel: HomePanel, slot: String?, fromCompact: Boolean) {
-        openMomo = slot == CapsuleAnchorSlots.MomoDock || slot == CapsuleAnchorSlots.MomoRail
+        openMomo = slot == CapsuleAnchorSlots.MomoDock || slot == CapsuleAnchorSlots.MomoRail ||
+            slot == CapsuleAnchorSlots.MomoPet
         if (presented != panel) frame = CapsuleFrame.Closed
         val resolved = resolveAnchorFor(panel, preferredSlot = slot)
         activeSlot = resolved?.first ?: slot

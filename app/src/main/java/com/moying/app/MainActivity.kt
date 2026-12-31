@@ -813,7 +813,8 @@ class MainActivity : ComponentActivity() {
                 iconPack = appearance.effectiveIconPack,
             )
         }
-        CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
+        // Do not tween the entire hidden UI from the default palette to the saved theme at boot.
+        CompositionLocalProvider(LocalReducedMotion provides (reducedMotion || opening)) {
             Theme.AnimatePaletteTransitions()
         }
 
@@ -861,7 +862,7 @@ class MainActivity : ComponentActivity() {
                 !fullscreen && !inPipMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
             fixedAngle = appearance.glassLightAngle,
         ) {
-            scrollNavigation.isMoving || homeState.gridState.isScrollInProgress ||
+            opening || scrollNavigation.isMoving || homeState.gridState.isScrollInProgress ||
                 libraryGrid.isScrollInProgress || pageNavigation.isTransitioning
         }
         val navigationGlassEnabled = appearance.navigationGlassEnabled
@@ -1452,7 +1453,7 @@ class MainActivity : ComponentActivity() {
                         cinemaGlow = cinemaTheme,
                         wallpaperSoftness = appearance.wallpaperSoftness,
                         ambientMotif = stylePack.ambientMotif,
-                        animateAmbient = !fullscreen && !inPipMode && !modalOccludingBackground && !playerOpen,
+                        animateAmbient = !opening && !fullscreen && !inPipMode && !modalOccludingBackground && !playerOpen,
                     )
                 }
                 val railContentInset = if (showTabletRail) {
@@ -1465,7 +1466,7 @@ class MainActivity : ComponentActivity() {
                 HorizontalPager(
                     state = pager,
                     modifier = Modifier.fillMaxSize().then(railContentInset),
-                    beyondViewportPageCount = Theme.PagerMotion.AdjacentPages,
+                    beyondViewportPageCount = if (opening) 0 else Theme.PagerMotion.AdjacentPages,
                     userScrollEnabled = false,
                     // 主页切换由导航栏控制。禁用手滑本身并不会关闭 Pager 的嵌套预滚动。
                     pageNestedScrollConnection = NavigationOnlyPageConnection,
@@ -1475,7 +1476,7 @@ class MainActivity : ComponentActivity() {
                         Theme.PagerMotion.HomePage -> Box(Modifier.fillMaxSize().statusBarsPadding().then(landscapeSideInset)) {
                             CompositionLocalProvider(
                                 LocalGlassTuning provides appearance.glassTuningState(GlassArea.CONTINUE),
-                                LocalPageActive provides (pageNavigation.activePage == index && !playerOpen && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && collectionEditorState == null && !watchReportVisible && !ticketVisible && !issueVisible),
+                                LocalPageActive provides (!opening && pageNavigation.activePage == index && !playerOpen && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && collectionEditorState == null && !watchReportVisible && !ticketVisible && !issueVisible),
                             ) {
                                 HomeScreen(repository, homeState, ::openSearchResult, panels,
                                     firstUse = firstUseActions,
@@ -1776,6 +1777,20 @@ class MainActivity : ComponentActivity() {
                             momoAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH, slot = CapsuleAnchorSlots.MomoDock),
                             searchAnchorModifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH, slot = CapsuleAnchorSlots.BottomDock),
                         )
+                    }
+                }
+            }
+            if (hostStarted && !opening && !fullscreen && !playerOpen && !inPipMode && !floatingActive &&
+                !imeVisible && panels.presented == null && quickActionMovie == null && details == null &&
+                collectionPickerMovie == null && collectionEditorState == null && heroTransition.activeFlight == null &&
+                !watchReportVisible && !annualVisible && !diaryVisible && !ticketVisible && !issueVisible &&
+                !mealVisible && !showUpdates && confirmDialogHost.active == null
+            ) {
+                Box(Modifier.matchParentSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                    .padding(start = if (showTabletRail) windowLayout.railOuterWidthDp.dp else 0.dp)) {
+                    MomoPet(pageBottomPadding, Modifier.capsuleAnchor(panels, HomePanel.SEARCH, CapsuleAnchorSlots.MomoPet)) {
+                        panels.open(HomePanel.SEARCH, slot = CapsuleAnchorSlots.MomoPet)
                     }
                 }
             }

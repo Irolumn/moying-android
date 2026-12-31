@@ -17,6 +17,7 @@ internal fun MomoPreferences(
     val appContext = LocalContext.current.applicationContext
     val persona = AiPersonaStore.rememberCurrent()
     val memorySnapshot = AiMemoryStore.rememberSnapshot()
+    val pet = rememberMomoPetSettings()
     val aiName = persona.displayName
     var settings by remember { mutableStateOf(false) }
     var editingPersona by remember { mutableStateOf(false) }
@@ -64,6 +65,13 @@ internal fun MomoPreferences(
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AppearanceSection("观影搭子") {
+            MoyingSwitch(
+                label = "像素桌宠",
+                subtitle = "轻点聊天，拖动贴边，长按隐藏",
+                checked = pet.visible,
+                onCheckedChange = pet::show,
+            )
+            FilmDivider()
             SettingsNavigationRow("人设与称呼", "名字、语气与自定义提示词", aiName) { editingPersona = true }
             FilmDivider()
             SettingsNavigationRow("观影记忆", "查看、补充、删除或暂停记忆",

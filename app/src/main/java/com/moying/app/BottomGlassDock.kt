@@ -238,6 +238,7 @@ internal fun FloatingSearchGlassButton(
 ) {
     val pillShape = RoundedCornerShape(Theme.Radius.Dock)
     val labelStyle = dockLabelStyle()
+    val orbTouch = if (momoName != null) rememberGlassTouchInteraction() else null
     PageBackdropGlassSurface(
         modifier = Modifier
             .graphicsLayer {
@@ -262,7 +263,10 @@ internal fun FloatingSearchGlassButton(
                         )
                     } else Modifier,
                 )
-                .dampedJellyClickable(tier = JellyPressTier.FULL, shape = pillShape, onClick = onClick)
+                .then(
+                    if (orbTouch != null) Modifier.momoOrbClickable(orbTouch, pillShape, onClick)
+                    else Modifier.dampedJellyClickable(tier = JellyPressTier.FULL, shape = pillShape, onClick = onClick),
+                )
                 .semantics(mergeDescendants = true) {
                     contentDescription = if (momoName == null) "搜索影片" else "问$momoName，打开观影助手"
                     role = Role.Button
@@ -274,7 +278,7 @@ internal fun FloatingSearchGlassButton(
                 verticalArrangement = Arrangement.spacedBy(Theme.BottomTabsGlass.ContentGap, Alignment.CenterVertically),
             ) {
                 Box(Modifier.size(Theme.BottomTabsGlass.IconSize), contentAlignment = Alignment.Center) {
-                    if (momoName != null) MomoOrb(Modifier.size(Theme.BottomTabsGlass.IconSize))
+                    if (momoName != null) MomoOrb(Modifier.size(Theme.BottomTabsGlass.IconSize), touch = orbTouch)
                     else AppIcon(Theme.IconPaths.Search, Modifier.fillMaxSize(), tint = dockInk(false))
                 }
                 AppText(

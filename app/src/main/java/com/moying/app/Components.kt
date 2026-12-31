@@ -765,12 +765,13 @@ internal fun TabletNavigationRail(
                 )
                 if (onOpenMomo != null) {
                     val name = AiPersonaStore.rememberCurrent().displayName
+                    val orbTouch = rememberGlassTouchInteraction()
                     Column(momoAnchorModifier.size(width = 56.dp, height = 48.dp).clip(itemShape)
-                        .hapticClickable { onOpenMomo() }
+                        .momoOrbClickable(orbTouch, itemShape, onOpenMomo)
                         .semantics { contentDescription = "问$name"; role = Role.Button },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(Theme.BottomTabsGlass.ContentGap, Alignment.CenterVertically)) {
-                        MomoOrb(Modifier.size(Theme.BottomTabsGlass.IconSize))
+                        MomoOrb(Modifier.size(Theme.BottomTabsGlass.IconSize), touch = orbTouch)
                         AppText(dockAssistantLabel(name, 56.dp), style = dockLabelStyle(),
                             color = dockInk(false), maxLines = 1)
                     }
