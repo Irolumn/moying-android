@@ -237,6 +237,12 @@ internal object SourceImport {
         return "https://xh.159e.cn/vip.json"
     }
 
+    // Automatic updates only read data from the pinned HTTPS endpoint. No warehouse recursion.
+    internal fun downloadDefaults(entry: String): String = downloadText(
+        requireNotNull(directSubscriptionAddress(entry)), DEFAULT_USER_AGENT,
+        SystemClock.elapsedRealtime() + DOWNLOAD_TIMEOUT, allowRedirects = false,
+    ).text
+
     private fun hasCompatibleTvBoxSites(config: DownloadedText): Boolean {
         val decoded = TvBoxConfigNormalizer.decodeObfuscatedConfig(config.text)
         val value = TvBoxConfigNormalizer.sanitizeTvBoxJson(afterJsonComments(decoded.trimStart { it.isWhitespace() || it == '\uFEFF' }))

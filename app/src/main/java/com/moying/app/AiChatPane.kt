@@ -600,9 +600,10 @@ private fun AiHeaderSceneTitle(
 @Composable
 private fun MomoActionBar(watching: Boolean, enabled: Boolean, canRefresh: Boolean, run: (MomoShortcut) -> Unit) {
     val items = if (watching) listOf(
+        Triple("回顾这段", AiSpark, "回顾这段"),
         Triple("记下这幕", Theme.IconPaths.Camera, "记下这幕"),
         Triple("退 10 秒", Theme.IconPaths.History, "快退10秒"),
-        Triple("定时 30 分", Theme.IconPaths.Timer, "定时30分钟"),
+        Triple("定时30分", Theme.IconPaths.Timer, "定时30分钟"),
     ) else listOf(
         Triple(if (canRefresh) "换一部" else "挑一部", if (canRefresh) Theme.IconPaths.Refresh else AiSpark, "帮我挑一部"),
         Triple("接着看", Theme.IconPaths.Play, "接着看"),
@@ -665,6 +666,7 @@ internal fun AiChatPane(
     var localJob by remember(chat) { mutableStateOf<Job?>(null) }
     var shortcutResult by remember(chat, AiMemoryStore.generation) { mutableStateOf<AiToolOutcome?>(null) }
     var pickIndex by remember(chat) { mutableIntStateOf(0) }
+    var pickGenre by remember(chat) { mutableStateOf("") }
     val busy = pending != null || localJob?.isActive == true
     val empty = chat.turns.isEmpty() && !busy
     fun perform(command: MomoShortcut) {
@@ -672,11 +674,26 @@ internal fun AiChatPane(
         if (busy) return
         focus.clearFocus()
         shortcutResult = null
+        if (command.tool == "scene_recap" && chat.store.configured) {
+            val now = scene?.invoke() ?: return
+            val draft = chat.draft
+            chat.send(MOMO_RECAP_QUESTION, films, now, persona, watchSignals, appToolHost, capture)
+            if (draft.isNotBlank()) chat.draft = draft
+            return
+        }
         val epoch = AiMemoryStore.generation
         localJob = localScope.launch {
             val result = try {
                 when (command.tool) {
-                    "pick_local" -> pickMomoMovie(appContext, annualRepository, catalog, pickIndex++, chat.useHistory)
+                    "pick_local" -> {
+                        if (pickGenre != command.query) {
+                            pickGenre = command.query
+                            pickIndex = 0
+                        }
+                        pickMomoMovie(appContext, annualRepository, catalog, pickIndex++, chat.useHistory, pickGenre)
+                    }
+                    "remember_taste", "show_tastes" -> momoTasteAction(appContext, command, scene?.invoke())
+                    "scene_recap" -> AiToolOutcome(momoLocalRecap(requireNotNull(scene).invoke(), chat.turns))
                     else -> host.executeAppTool(command.tool, command.arguments()) { false }
                 }
             } catch (e: CancellationException) {
@@ -701,8 +718,9 @@ internal fun AiChatPane(
             }
         }
         if (appToolHost != null) momoShortcut(chat.draft, watching)?.let { command ->
+            val repeatPick = chat.draft.trim().trimEnd('。', '！', '!') == "换一部"
             chat.draft = ""
-            perform(command)
+            perform(if (repeatPick) command.copy(query = pickGenre) else command)
             return
         }
         if (!chat.store.configured) {
@@ -821,7 +839,10 @@ internal fun AiChatPane(
         }
         FilmDivider()
         if ((!lobby || shortcutResult != null) && appToolHost != null && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0) {
-            MomoActionBar(watching, !busy, shortcutResult?.movieCards?.isNotEmpty() == true, ::perform)
+            val anotherPick = shortcutResult?.movieCards?.isNotEmpty() == true
+            MomoActionBar(watching, !busy, anotherPick) {
+                perform(if (anotherPick && it.tool == "pick_local") it.copy(query = pickGenre) else it)
+            }
         }
         val local = shortcutResult
         if (local != null || localJob?.isActive == true) {
@@ -872,8 +893,8 @@ internal fun AiChatPane(
                     style = Theme.Type.Section,
                 )
                 val hint = when {
-                    watching -> "可以直接输入「跳过片头」「换源」或「收藏这部」。想聊画面，点「附画面」让我看看这一帧。"
-                    else -> "快捷操作无需密钥。输入「搜片 大王别慌张」，就能在这里选片、播放或收藏。"
+                    watching -> "点「回顾这段」重温刚才的台词。想聊画面，可以勾选「附画面」。也能直接说「换源」或「收藏这部」。"
+                    else -> "不用密钥也能说「播放《大王别慌张》第3集」「收藏《大王别慌张》」或「记住：我喜欢喜剧」。"
                 }
                 AppText(hint, style = Theme.Type.Body, color = Theme.Colors.Secondary)
                 if (historyAvailable && chat.useHistory) {
@@ -882,7 +903,7 @@ internal fun AiChatPane(
                 val prompts = when {
                     watching -> listOf("刚才那句台词有什么暗示？", "帮我梳理一下人物关系")
                     historyAvailable && chat.useHistory -> listOf("找一部像最近口味的搞笑短剧", "上次存的搞笑片段在哪？")
-                    else -> listOf("找一部轻松解压的搞笑短剧", "最近有什么高分新片？")
+                    else -> listOf("推荐一部喜剧", "最近有什么高分新片？")
                 }
                 prompts.forEach { prompt -> AiChip(prompt) { chat.draft = prompt } }
             }
@@ -910,6 +931,9 @@ internal fun AiChatPane(
                 AiChip(if (chat.includeFrame) "✓ 附画面" else "＋ 附画面", chat.includeFrame, !busy) {
                     chat.includeFrame = !chat.includeFrame
                 }
+                if (appToolHost != null) AiChip("换源", enabled = !busy) {
+                    perform(MomoShortcut("control_player", "switch_source"))
+                }
             } else if (historyAvailable) {
                 AiChip(if (chat.useHistory) "✓ 参考最近 " + films.size + " 部" else "＋ 参考最近 " + films.size + " 部",
                     chat.useHistory, !busy, ::toggleHistory)
@@ -918,6 +942,10 @@ internal fun AiChatPane(
                 AiChip(companionLabel, selected = !companionLabel.contains("安静"), enabled = !busy) {
                     onCycleCompanion()
                 }
+            }
+            if (appToolHost != null) {
+                AiChip("更新片源", enabled = !busy) { perform(MomoShortcut("refresh_sources")) }
+                AiChip("我的口味", enabled = !busy) { perform(MomoShortcut("show_tastes")) }
             }
             if (onOpenDiary != null) {
                 AiChip("观影日记", enabled = !busy) {

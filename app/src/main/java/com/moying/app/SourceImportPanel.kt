@@ -17,6 +17,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -153,6 +155,19 @@ internal fun SourceImportPanel(
         }
 
         if (tvBox != null && activeTab == SourcePanelTab.MY_SOURCES) {
+        val feed = tvBox.defaultFeed
+        val scope = rememberCoroutineScope()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Theme.Space.XSmall)) {
+            Column(Modifier.weight(1f)) {
+                AppText("小盒 · 默认片源", style = Theme.Type.Label)
+                AppText(feed.status, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = 2)
+            }
+            PlayerChip(if (feed.enabled) "自动同步" else "已暂停", { feed.auto(!feed.enabled) },
+                selected = feed.enabled, glass = true)
+            PlayerChip("立即同步", { scope.launch { tvBox.refreshDefaultSites() } },
+                enabled = importEnabled && !feed.busy, glass = true)
+        }
             if (tvBox.sources.size > 4) {
                 ImportField(
                     value = sourceFilter,

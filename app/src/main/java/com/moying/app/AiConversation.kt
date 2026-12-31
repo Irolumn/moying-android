@@ -361,7 +361,7 @@ internal class AiConversation(
                     is IOException -> "连接 DeepSeek 失败，请检查网络后再试。"
                     else -> "无法读取${aiName}回复，请稍后再试。"
                 }
-                draft = turn.question
+                if (draft.isBlank()) draft = turn.question
                 searchingQuery = null
                 resolveConfirmation(false)
                 liveReasoning = ""
@@ -435,7 +435,7 @@ internal class AiConversation(
         request++
         resolveConfirmation(false)
         job?.cancel()
-        draft = pending?.question ?: draft
+        if (draft.isBlank()) draft = pending?.question ?: draft
         searchingQuery = null
         liveReasoning = ""
         liveAnswer = ""

@@ -81,7 +81,7 @@ internal fun CinemaLobby(
                 } else {
                     var count = 0
                     AiDailyPicksLogic.selectThreeCandidates(
-                        if (mode == LobbyMode.LIGHT) catalog.filter { it.isLightCinemaPick() } else catalog,
+                        momoTastePool(catalog, memories, if (mode == LobbyMode.LIGHT) "轻松" else ""),
                         history.mapTo(hashSetOf()) { it.movieId },
                         recent.mapTo(hashSetOf()) { it.second.recommendationTitleKey() },
                         favorites + recent.take(4).map { it.second }, feedback, memories, hour, offset,
@@ -141,5 +141,10 @@ internal fun CinemaLobby(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         LobbyAction("接着看") { perform(MomoShortcut("resume_watching")) }
         LobbyAction("帮我挑一部") { perform(MomoShortcut("pick_local")) }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LobbyAction("我的口味") { perform(MomoShortcut("show_tastes")) }
+        LobbyAction("片源状态") { perform(MomoShortcut("source_status")) }
+        LobbyAction("更新片源") { perform(MomoShortcut("refresh_sources")) }
     }
 }

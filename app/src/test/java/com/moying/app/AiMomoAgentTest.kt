@@ -103,6 +103,46 @@ class AiMomoAgentTest {
         assertTrue(cache!!.title.contains("缓存"))
     }
 
+    @Test fun directMovieCommandsKeepEpisodeAndRejectNegations() {
+        assertEquals(MomoShortcut("play_movie", amount = 3, title = "重逢"), momoShortcut("帮我播放《重逢》第3集", false))
+        assertEquals(MomoShortcut("toggle_favorite", title = "重逢"), momoShortcut("收藏《重逢》", true))
+        assertEquals(MomoShortcut("resume_watching", title = "重逢"), momoShortcut("续播《重逢》", false))
+        assertEquals("重逢", momoShortcut("搜片 《重逢》", false)?.query)
+        assertEquals("refresh_sources", momoShortcut("同步片源", false)?.tool)
+        assertEquals("source_status", momoShortcut("片源状态", true)?.tool)
+        assertEquals("switch_source", momoShortcut("换源", true)?.action)
+        assertNull(momoShortcut("不要播放《重逢》", false))
+        assertNull(momoShortcut("收藏《重逢》了吗？", false))
+        assertNull(momoShortcut("播放《重逢》第0集", false))
+        assertNull(momoShortcut("不要更新片源", true))
+    }
+
+    @Test fun tasteFiltersAvoidExplicitDislikesAndProtectSecrets() {
+        val taste = AiMemoryItem("taste", AiMemoryCategory.TASTE, "我喜欢喜剧，不看恐怖片", manual = true)
+        val comedy = movie("tvbox:1", "相遇")
+        val pool = listOf(comedy, movie("tvbox:2", "敲门", "恐怖"), movie("tvbox:3", "追捕", "悬疑"))
+        assertEquals("喜剧", momoShortcut("推荐一部喜剧", false)?.query)
+        assertEquals("我爱科幻", momoShortcut("记住：我爱科幻", false)?.query)
+        assertTrue(momoPreferenceText("密码是123456").isEmpty())
+        assertTrue(momoPreferenceText("https://example.org").isEmpty())
+        assertEquals(listOf(comedy), momoTastePool(pool, listOf(taste), "喜剧"))
+        assertEquals(listOf(comedy, pool.last()), momoTastePool(pool, listOf(taste)))
+        assertEquals(pool, momoTastePool(pool, emptyList()))
+    }
+
+    @Test fun recapIncludesOnlyVisibleDialogueAndEarlierQuestionsInThisEpisode() {
+        val scene = AiScene("重逢", 2, 25_000L, 90_000L, "慢点", recentSubtitles = "等一下")
+        val recap = momoLocalRecap(scene, listOf(
+            AiTurn("怎么了", "回答", scene.copy(position = 1_000L)),
+            AiTurn("后来的事", "答案", scene.copy(position = 27_000L)),
+            AiTurn("另一集", "答案", scene.copy(episode = 1)),
+        ))
+        assertTrue("等一下" in recap && "慢点" in recap && "怎么了" in recap)
+        assertFalse("后来的事" in recap || "另一集" in recap || "回答" in recap)
+        assertNull(momoShortcut("回顾这段", false))
+        assertEquals("scene_recap", momoShortcut("回顾这段", true)?.tool)
+    }
+
     @Test fun bookmarkFuzzyMatcherFindsChineseSceneDescriptions() {
         val pandaBm = MomentBookmark(
             id = "bm1",

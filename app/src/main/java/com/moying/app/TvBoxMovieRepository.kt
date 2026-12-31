@@ -68,6 +68,10 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     private var persistedHead: WatchHistory? = null
     private var persistedEntry: Entry? = null
     private val deletedSourceKeys = mutableSetOf<String>()
+    internal val defaultFeed = DefaultSourceFeed(appContext)
+    private val bundledSites by lazy {
+        appContext.assets.open("TvBoxSources.json").bufferedReader().use { readSources(JSONObject(it.readText()).getJSONArray("sites")) }
+    }
     private data class Entry(val movie: Movie, val routes: List<PlaybackRoute>)
     private val library = ConcurrentHashMap<String, Entry>()
     // The order in a live catalogue can change after a refresh. Keep the exact route used for a save.
@@ -282,15 +286,9 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         xbpqDetails.clear()
         observedCatalogs.clear()
         catalogPages.clear()
-        val bundled = appContext.assets.open("TvBoxSources.json").bufferedReader().use { JSONObject(it.readText()).getJSONArray("sites") }
-        val combined = readSources(bundled).filterNot { SourceImport.sourceKey(it.api) in deletedSourceKeys }.toMutableList()
-        runCatching { readSources(JSONArray(preferences.getString("importedSources", "[]"))) }.getOrDefault(emptyList()).forEach { source ->
-            if (SourceImport.sourceKey(source.api) !in deletedSourceKeys) {
-                val index = combined.indexOfFirst { SourceImport.sourceKey(it.api) == SourceImport.sourceKey(source.api) }
-                // 重新导入内置站时沿用导入项的 ID，重启后仍能恢复选择和观看记录。
-                if (index < 0) combined += source else combined[index] = source
-            }
-        }
+        val defaults = defaultFeed.cached()?.let(::readSources)?.takeIf { it.isNotEmpty() } ?: bundledSites
+        val imports = runCatching { readSources(JSONArray(preferences.getString("importedSources", "[]"))) }.getOrDefault(emptyList())
+        val combined = mergeDefaultSites(defaults, imports, deletedSourceKeys)
         val nextSources = combined + TvBoxSource("local", "本地 / 直链", "")
         val nextSelected = preferences.getString("source", null)?.takeIf { saved -> nextSources.any { it.id == saved } }
             ?: nextSources.first().id
@@ -496,7 +494,39 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
     fun deleteSource(id: String): Boolean = removeNetworkSources { it.id == id } > 0
 
     @Synchronized
-    fun clearNetworkSources(): Int = removeNetworkSources { true }
+    fun clearNetworkSources(): Int {
+        defaultFeed.auto(false)
+        return removeNetworkSources { true }
+    }
+
+    internal suspend fun refreshDefaultSites(force: Boolean = true): String =
+        defaultFeed.refresh(force, bundledSites, ::publishDefaultSites)
+
+    // Reconcile against the latest local state, including deletions/imports made during download.
+    // Reuse unchanged objects so ongoing page and playback requests retain their identity.
+    @Synchronized
+    private fun publishDefaultSites(rows: JSONArray): String {
+        val latest = readSources(rows)
+        require(latest.isNotEmpty() && latest.size == rows.length())
+        val before = sources.associateBy { it.id }
+        val next = mergeDefaultSites(latest, sources.filter { it.id.startsWith("import:") }, deletedSourceKeys)
+            .map { site -> before[site.id]?.takeIf { it == site } ?: site } + before.getValue("local")
+        if (next == sources) return "小盒清单已是最新，上游共 ${latest.size} 个"
+        val selected = selectedSourceId.takeIf { id -> next.any { it.id == id } } ?: next.first().id
+        val active = next.associateBy { it.id }
+        val obsolete = before.keys.filterTo(hashSetOf()) { before[it] !== active[it] }
+        invalidateSourceCaches(obsolete)
+        val changedSelection = selected != selectedSourceId
+        if (changedSelection) preferences.edit().putString("source", selected).apply()
+        Snapshot.withMutableSnapshot {
+            sourceState.value = next
+            selectedState.value = selected
+            revisionState.intValue++
+        }
+        val added = active.keys.count { it !in before }
+        val removed = before.keys.count { it !in active }
+        return "小盒已更新，新增 $added 个，移除 $removed 个，调整 ${obsolete.size - removed} 个"
+    }
 
     private fun removeNetworkSources(matches: (TvBoxSource) -> Boolean): Int {
         val (removed, remaining) = sources.partition { it.id != "local" && matches(it) }
@@ -506,6 +536,16 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
         val selected = if (selectedSourceId in removedIds) remaining.first().id else selectedSourceId
         deletedSourceKeys += removed.map { SourceImport.sourceKey(it.api) }
         persistSources(remaining, selected)
+        invalidateSourceCaches(removedIds)
+        Snapshot.withMutableSnapshot {
+            sourceState.value = remaining
+            selectedState.value = selected
+            revisionState.intValue++
+        }
+        return removed.size
+    }
+
+    private fun invalidateSourceCaches(removedIds: Set<String>) {
         val prefixes = removedIds.map { "$it|" }
         pages.keys.removeAll { key -> prefixes.any { key.startsWith(it) } }
         catalogPages.keys.removeAll { it.sourceId in removedIds }
@@ -519,12 +559,6 @@ class TvBoxMovieRepository(context: Context) : MovieRepository, SourceAvailabili
             observedCatalogs.remove(id)
         }
         xbpqDetails.entries.removeAll { it.value.source.id in removedIds }
-        Snapshot.withMutableSnapshot {
-            sourceState.value = remaining
-            selectedState.value = selected
-            revisionState.intValue++
-        }
-        return removed.size
     }
 
     private fun persistSources(updated: List<TvBoxSource>, selected: String) {

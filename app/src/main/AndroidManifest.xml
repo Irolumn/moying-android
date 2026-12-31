@@ -22,6 +22,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:theme="@style/Theme.Moying.Launch"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|colorMode"
             android:exported="true"

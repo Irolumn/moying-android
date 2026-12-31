@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Moying.Launch" parent="Theme.Moying">
+        <item name="android:windowBackground">#0C0A20</item>
+        <item name="android:windowSplashScreenBackground">#0C0A20</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ink_seed</item>
+    </style>
+</resources>

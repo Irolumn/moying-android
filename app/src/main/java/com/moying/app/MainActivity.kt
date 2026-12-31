@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
     private val repository by lazy { TvBoxMovieRepository(applicationContext) }
     private var catalogTrimRequested by mutableStateOf(false)
     private var hostStarted by mutableStateOf(false)
+    private var opening by mutableStateOf(false)
     private var playbackKeepsScreenOn = false
     private var windowBackgroundColor: Int? = null
     private var inPipMode by mutableStateOf(false)
@@ -301,12 +302,15 @@ class MainActivity : ComponentActivity() {
             pipReceiverRegistered = true
         }
         handleExternalOpenIntent(intent)
+        opening = savedInstanceState == null && intent.action == Intent.ACTION_MAIN &&
+            !intent.getBooleanExtra(ExtraReturnFromFloating, false) && !FloatingPlayerWindow.isShowing
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.Transparent.toArgb()), navigationBarStyle = SystemBarStyle.dark(Color.Transparent.toArgb()))
         setContent { MoyingApp() }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        opening = false
         setIntent(intent)
         if (intent.getBooleanExtra(ExtraReturnFromFloating, false)) {
             openPlayerOnResume = true
@@ -423,6 +427,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        opening = false
         hostStarted = false
         WatchStatsStore.get(applicationContext).flushAsync()
         updateScreenAwake()
@@ -524,6 +529,15 @@ class MainActivity : ComponentActivity() {
         var backupStatus by remember { mutableStateOf<String?>(null) }
         var pendingRestoreBackup by remember { mutableStateOf<AppBackupSnapshot?>(null) }
         val toastHost = remember { ToastHostState() }
+        LaunchedEffect(hostStarted, repository.defaultFeed.enabled) {
+            if (hostStarted && repository.defaultFeed.enabled) {
+                delay(4_500L)
+                while (true) {
+                    repository.refreshDefaultSites(force = false)
+                    delay(15 * 60_000L)
+                }
+            }
+        }
         val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (!granted) toastHost.show("未授予通知权限，追剧更新将仅在应用内提醒")
         }
@@ -2192,6 +2206,9 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.align(Alignment.BottomCenter),
                 glassEnabled = !fullscreen,
             )
+            if (opening && !inPipMode && !playerOpen) {
+                InkOpening(reducedMotion) { opening = false }
+            }
         }
         }
     }

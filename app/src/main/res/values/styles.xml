@@ -6,4 +6,7 @@
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
+    <style name="Theme.Moying.Launch" parent="Theme.Moying">
+        <item name="android:windowBackground">#0C0A20</item>
+    </style>
 </resources>

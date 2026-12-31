@@ -10,6 +10,7 @@ import android.content.Context
 import androidx.compose.runtime.Immutable
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -99,6 +100,8 @@ internal interface AiAppToolHost {
 /** Pure-Kotlin schema definitions, confirmation guard policy, and fuzzy bookmark/library matchers. */
 internal object AiToolPolicy {
     val appToolNames: Set<String> = setOf(
+        "source_status",
+        "refresh_sources",
         "search_library",
         "play_movie",
         "resume_watching",
@@ -114,6 +117,8 @@ internal object AiToolPolicy {
     fun isAppTool(name: String): Boolean = name in appToolNames
 
     fun searchingLabel(name: String, args: JSONObject): String? = when (name) {
+        "source_status" -> "查看片源状态"
+        "refresh_sources" -> "同步小盒片源"
         "search_library" -> {
             val q = args.optString("query").trim().take(18)
             if (q.isNotBlank()) "翻片库找「$q」" else "翻片库找片"
@@ -267,9 +272,11 @@ internal object AiToolPolicy {
             )
         }
 
+        addTool("source_status", "查看本机片源数量、小盒默认片源同步状态。不能据此断言每个片源可播放。", JSONObject())
+        addTool("refresh_sources", "仅当用户明确要求刷新或同步片源时，更新小盒默认清单。播放卡顿换源请用 control_player.switch_source。", JSONObject())
         addTool(
             name = "search_library",
-            description = "在墨映真实片库与全部已配置片源中搜索可播放的影视作品（支持片名、演员名、导演名或题材关键词），返回真实可播影片列表（含 movie_id、评分、集数、片源与播放进度），并在聊天气泡里直接展示可点击播放卡片。",
+            description = "在墨映真实片库与优选片源中搜索影视作品（支持片名、演员名、导演名或题材关键词），返回影片列表（含 movie_id、评分、集数、片源与播放进度），并在聊天气泡里直接展示可点击播放卡片。",
             props = JSONObject()
                 .put("query", JSONObject().put("type", "string").put("description", "片名、演员名、导演或类型关键词，例如：大王别慌张、沈腾、少爷和我"))
                 .put("limit", JSONObject().put("type", "integer").put("description", "返回条数上限，默认 6，最多 10")),
@@ -435,6 +442,15 @@ internal class MoyingAiAppHost(
             }
         }
         return when (name) {
+            "source_status", "refresh_sources" -> {
+                val box = tvBox ?: return AiToolOutcome("当前没有可管理的片源。")
+                val report = if (name == "refresh_sources") box.refreshDefaultSites() else box.defaultFeed.status
+                val all = box.sources
+                val automatic = if (box.defaultFeed.enabled) "每 6 小时自动检查" else "自动同步已暂停"
+                val imported = all.count { it.id.startsWith("import:") }
+                val builtIn = all.count { it.id.startsWith("xh-") }
+                AiToolOutcome("$report。\n默认 $builtIn 个，手动导入 $imported 个。$automatic。")
+            }
             "search_library" -> runSearchLibrary(args)
             "play_movie" -> runPlayMovie(args)
             "resume_watching" -> runResumeWatching(args)
@@ -474,24 +490,30 @@ internal class MoyingAiAppHost(
         // 2. Live cross-source query (up to 4 healthy sources in parallel within 5.5s)
         val box = tvBox
         if (box != null && collected.size < limit) {
-            val activeSources = box.sources.take(4)
-            withTimeoutOrNull(5_500L) {
-                val slots = Semaphore(3)
-                coroutineScope {
-                    activeSources.map { src ->
-                        async(Dispatchers.IO) {
+            val preferred = box.preferredSources(box.sources.filter { it.id != "local" && it.format != "m3u" })
+            val selected = preferred.firstOrNull { it.id == box.selectedSourceId }
+            val activeSources = (listOfNotNull(selected) + preferred.filter { it.format == "cms" }.take(2) + preferred)
+                .distinctBy { it.id }.take(4)
+            // Each source owns its deadline. A slow rule must not discard completed CMS results.
+            val slots = Semaphore(3)
+            coroutineScope {
+                activeSources.map { src ->
+                    async {
+                        val page = withTimeoutOrNull(5_500L) {
                             slots.withPermit {
-                                val page = runCatching {
+                                try {
                                     SourceRequests.run {
                                         box.getCatalogMovies(src.id, Catalog.FirstPage, CatalogRecommend, keyword, emptyMap())
                                     }
-                                }.getOrNull()
-                                src.name to page?.items.orEmpty()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) { null }
                             }
                         }
-                    }.awaitAll()
-                }
-            }?.forEach { (srcName, items) ->
+                        src.name to page?.items.orEmpty()
+                    }
+                }.awaitAll()
+            }.forEach { (srcName, items) ->
                 items.forEach { movie -> addMatch(srcName, movie) }
             }
         } else if (box == null && collected.size < limit) {
@@ -537,7 +559,7 @@ internal class MoyingAiAppHost(
         val hits = searchPlayableMovies(query, 10).take(limit)
         if (hits.isEmpty()) {
             return AiToolOutcome(
-                toolOutput = "墨映当前已配置的片源里暂未搜到与「$query」直接匹配的可播放影片。可以换更短的关键词再搜一次，或者给观众说明片库暂无该片。",
+                toolOutput = "这次没找到「$query」，可以换短一点的关键词，或在搜索页试试其他片源。",
                 stepLabel = "片库搜索「${query.take(18)}」→ 暂未命中",
             )
         }
@@ -553,7 +575,7 @@ internal class MoyingAiAppHost(
         }
         return AiToolOutcome(
             toolOutput = summary,
-            stepLabel = "全源搜片「${query.take(18)}」→ 命中 ${hits.size} 部可播资源",
+            stepLabel = "搜片「${query.take(18)}」· 找到 ${hits.size} 部",
             movieCards = cards,
         )
     }
