@@ -74,6 +74,8 @@ private class InkRenderer(mark: String, spark: String) {
     private val star = requireNotNull(PathParser.createPathFromPathData(spark))
     private val hole = Path()
     private val matte = Path()
+    private val sky = Path()
+    private val shade = Matrix()
     private val matrix = Matrix()
     private val quad = floatArrayOf(20f,20f, 86f,20f, 86f,84f, 20f,84f)
     private val projected = FloatArray(8)
@@ -142,8 +144,8 @@ private class InkRenderer(mark: String, spark: String) {
         val turn = 1f - smooth(t, .34f, .727f)
         val approach = smooth(t, .65f, .846f)
         val dive = ramp(t, .681f, 1f)
-        val yaw = .73f * turn - .085f * sin(approach * PI.toFloat())
-        val pitch = .33f * turn + .084f * (1f - approach)
+        val yaw = .65f * turn + .18f * (1f - approach)
+        val pitch = .28f * turn + .16f * (1f - approach)
         val roll = -.24f * turn
         val density = span / 160f
         val base = min(span * .00625f, 9.5f) * (.52f + .48f * formation + .045f * sin(PI.toFloat() * smooth(t,.38f,.66f)))
@@ -151,18 +153,27 @@ private class InkRenderer(mark: String, spark: String) {
         // Smoothly accelerate in camera space instead of linearly interpolating screen scale.
         val travel = dive * dive * (2.3f - 1.3f * dive)
         val unit = base * (end / base).pow(travel)
-        val depth = 5.3f + 22f * dive * dive
-        val reveal = smooth(t, .699f, .945f)
+        val depth = 6.4f + 23f * dive * dive
+        val reveal = smooth(t, .699f, .932f)
         c.save()
         c.translate(width * .5f, height * .5f)
-        if (reveal > 0f) {
+        if (dive > 0f) {
+            // Keep the background and the opening in one even-odd path. In particular avoid
+            // a full-screen inverse clip around every layer while zooming through the logo.
             project(depth, yaw, pitch, roll, unit, approach)
             aperture.transform(matrix, hole)
-            c.drawPath(hole, fill(0xff0c0a20.toInt(), 1f - reveal))
-            c.clipOutPath(hole)
+            if (reveal < 1f) c.drawPath(hole, fill(0xff0c0a20.toInt(), 1f - reveal))
+            sky.rewind()
+            sky.fillType = Path.FillType.EVEN_ODD
+            sky.addRect(-width*.5f, -height*.5f, width*.5f, height*.5f, Path.Direction.CW)
+            sky.addPath(hole)
+            shade.setScale(span * 1.08f, span * 1.08f)
+            glow.setLocalMatrix(shade)
+            c.drawPath(sky, fill(Color.WHITE, shader = glow))
+        } else {
+            c.drawColor(0xff0c0a20.toInt())
+            halo(c, span * (.84f + .24f * formation), glow, smooth(t, 0f, .28f))
         }
-        c.drawColor(0xff0c0a20.toInt())
-        halo(c, span * (.84f + .24f * formation), glow, smooth(t, 0f, .28f))
         if (t < .59f) ink.draw(c, span, radius, t)
         val pulse = smooth(t, .24f, .39f) * (1f - smooth(t, .39f, .59f))
         halo(c, span * (.10f + pulse * .33f), bloom, pulse * .76f)
@@ -178,17 +189,19 @@ private class InkRenderer(mark: String, spark: String) {
             }
             // Draw back to front: the slanted edges and the inside of the triangle use
             // the same perspective as the front face, including during camera motion.
-            for (i in 12 downTo 0) {
-                project(depth * (i / 12f), yaw, pitch, roll, unit, approach)
+            // Once the camera is almost perpendicular the back face alone spans the sidewall.
+            // Keep the narrow rim as an outline, without redrawing a stack of opaque full screens.
+            val slices = if (dive > .18f) 1 else 4
+            for (i in slices downTo 0) {
+                project(depth * i / slices, yaw, pitch, roll, unit, approach)
                 c.save()
                 c.concat(matrix)
                 if (i > 0) {
                     c.drawPath(face, fill(Color.WHITE, shader = bevel))
-                    c.drawPath(face, fill(0xff140e4b.toInt(), .55f * (i / 12f)))
-                    if (i == 12 || i == 5) c.drawPath(aperture, fill(0xffb6ffff.toInt(), .72f, stroke = .19f))
+                    if (i == slices) c.drawPath(aperture, fill(0xffb6ffff.toInt(), .85f, stroke = .19f))
                 } else {
                     c.drawPath(face, fill(Color.WHITE, shader = enamel))
-                    c.drawPath(face, fill(Color.WHITE, .71f, stroke = .46f))
+                    c.drawPath(face, fill(Color.WHITE, .70f, stroke = .46f))
                     if (t >= .476f && t <= .744f) {
                         c.save()
                         c.clipPath(face)
@@ -226,12 +239,24 @@ private class InkStreams {
     private val ny = FloatArray(count + 1)
     private val ink = intArrayOf(0xff8351d9.toInt(),0xff217cab.toInt(),0xff4452db.toInt(),0xff188c92.toInt())
     private val pearl = intArrayOf(0xffe6c0ff.toInt(),0xff8deaff.toInt(),0xffacaeff.toInt(),0xff80ffdc.toInt())
+    private val droplets = Array(4) { k ->
+        RadialGradient(-.19f, -.3f, 1.32f,
+            intArrayOf(pearl[k], ink[k], 0xff100d35.toInt(), ink[k], pearl[k]),
+            floatArrayOf(0f, .23f, .58f, .83f, 1f), Shader.TileMode.CLAMP)
+    }
+    private val azimuth = FloatArray(count + 1)
 
-    private fun band(c: Canvas, a: Float, b: Float, color: Int, alpha: Float) {
+    private fun band(c: Canvas, a: Float, b: Float, color: Int, alpha: Float, swirl: Float = 0f) {
         path.rewind()
         path.moveTo(x[0] + a * nx[0], y[0] + a * ny[0])
-        for (i in 1..count) path.lineTo(x[i] + a * nx[i], y[i] + a * ny[i])
-        for (i in count downTo 0) path.lineTo(x[i] + b * nx[i], y[i] + b * ny[i])
+        for (i in 1..count) {
+            val side = a + swirl * azimuth[i]
+            path.lineTo(x[i] + side * nx[i], y[i] + side * ny[i])
+        }
+        for (i in count downTo 0) {
+            val side = b + swirl * azimuth[i]
+            path.lineTo(x[i] + side * nx[i], y[i] + side * ny[i])
+        }
         path.close()
         paint.color = color
         paint.alpha = (255f * alpha.coerceIn(0f, 1f)).toInt()
@@ -263,21 +288,38 @@ private class InkStreams {
                 val head = (i+1).coerceAtMost(count)
                 val dx = x[head] - x[tail]
                 val dy = y[head] - y[tail]
-                val width = span * (.022f + .005f * k) * sqrt(sin(PI.toFloat() * along).coerceAtLeast(0f)) *
-                    (.92f + .18f * sin(11f*along - 7f*p + k) + .09f * sin(21f*along + 3f*p)) *
-                    (.78f + .3f * along)
+                azimuth[i] = sin(9f * along - 8f * p + k) + .31f * cos(19f * along - p * 15f)
+                val bulb = smooth(along, .70f, .94f)
+                val width = span * (.031f + .004f * k) * sqrt(sin(PI.toFloat() * along).coerceAtLeast(0f)) *
+                    (.87f + .24f * sin(11f*along - 7f*p + k) + .10f * sin(21f*along + 3f*p)) *
+                    (.73f + .36f * along + bulb * 1.5f)
                 val w = width / hypot(dx,dy).coerceAtLeast(.1f)
                 nx[i] = -dy * w
                 ny[i] = dx * w
             }
-            band(c,-1.5f,1.5f,ink[k],fade * .12f)
+            band(c,-1.42f,1.53f,ink[k],fade * .17f,.24f)
             band(c,-1f,1f,ink[k],fade)
-            band(c,-.78f,.47f,0xff100c39.toInt(),fade * .73f)
-            band(c,-.9f,-.79f,pearl[k],fade * .7f)
-            band(c,.36f,.92f,pearl[k],fade * .66f)
-            band(c,.52f,.68f,Color.WHITE,fade * .78f)
-            band(c,1.27f,1.32f,pearl[k],fade * .72f)
-            band(c,-1.8f,-1.77f,pearl[k],fade * .65f)
+            band(c,-.81f,.64f,0xff100c39.toInt(),fade * .82f,.14f)
+            band(c,-.99f,-.86f,pearl[k],fade * .65f,.05f)
+            band(c,-.56f,-.28f,ink[k],fade * .76f,-.27f)
+            band(c,.32f,.93f,pearl[k],fade * .55f,.10f)
+            band(c,.53f,.62f,Color.WHITE,fade * .82f,.24f)
+            band(c,1.27f,1.31f,pearl[k],fade * .72f,-.38f)
+            band(c,-1.65f,-1.61f,pearl[k],fade * .55f,.71f)
+            val drop = span * (.029f + .003f * k) * smooth(p, 0f, .32f) * (1f - smooth(p, .59f, .8f))
+            if (drop > 0f) {
+                c.save()
+                c.translate(x[count], y[count])
+                c.scale(drop, drop)
+                paint.shader = droplets[k]
+                paint.alpha = (255f * fade).toInt()
+                c.drawCircle(0f, 0f, 1f, paint)
+                paint.shader = null
+                paint.color = Color.WHITE
+                paint.alpha = (210f * fade).toInt()
+                c.drawCircle(-.26f, -.39f, .105f, paint)
+                c.restore()
+            }
             // Small droplets lag the leading edge, but accelerate as the jet converges.
             for (j in 1..13) {
                 val i = count - j * 4
