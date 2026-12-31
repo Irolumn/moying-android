@@ -1,9 +1,9 @@
 {
-  "versionName": "3.3.4",
-  "versionCode": 213,
-  "apkSize": 19537722,
-  "apkSha256": "184a294a13ee18baee136b36dea1757e0095b0bba96545e4bec344a59ee6ec46",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.3.4/moying-3.3.4.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.3.4",
-  "notes": "## 墨映 3.3.4 · 小盒默认片源\n\n- 默认片源更新为[小盒单仓](https://xh.159e.cn/v1)的 1 月 1 日快照。合并同址的豪华采集和火狐采集后，共有 25 个采集源、8 个网页规则源和 1 个直播目录。\n- 首次使用时默认打开西瓜资源。升级后，如果原来选用的内置源已被替换，墨映会选用列表中第一个未删除的源。手动导入的片源、收藏和观看历史继续保留。\n- 发布前检查时，独播影院、芒果采集和艾旦采集暂时无法访问。已保留这三个入口，遇到加载失败时可以切换片源。\n\n### 构建信息\n- versionCode 213\n- 提交 `f63d3e86e7def64320792460b48c3cb6023f09a6`\n- APK 大小 19537722 字节\n- SHA-256 `184a294a13ee18baee136b36dea1757e0095b0bba96545e4bec344a59ee6ec46`"
+  "versionName": "3.4.0",
+  "versionCode": 214,
+  "apkSize": 19556275,
+  "apkSha256": "8c30b677175c4ee83ad0cfa81c1dd7f9ed560629129b347ec253a20e15c62f13",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.4.0/moying-3.4.0.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.4.0",
+  "notes": "## 墨映 3.4.0 · 墨流入画与墨墨助手\n\n- 小盒默认片源支持自动更新。打开墨映后在后台检查，成功同步后 6 小时内不重复请求。网络异常会沿用上次的清单，自动更新时也会拦截异常缩水的列表。可在「片源与导入 → 我的片源」手动同步或暂停自动同步。保留已导入的自定义片源和已删除站点的记录。\n- 墨墨能查片源状态、更新默认清单。看剧时说「换源」即可切换线路或打开换源面板。\n- 不填 API 密钥也能对墨墨说「播放《大王别慌张》第3集」「收藏《大王别慌张》」「续播《大王别慌张》」。多个版本会先给出卡片供选择。某个片源响应慢时，仍会保留其他片源返回的结果。\n- 试试「记住：我喜欢科幻，不看恐怖片」「我的口味」和「推荐一部喜剧」。开启观影记忆后，可主动告诉墨墨偏好，供本地挑片参考。\n- 在播放页点击「回顾这段」。连接 DeepSeek 可结合剧情、进度与台词解读，未配置时可查看已有字幕和此前提问。\n- 全新开场动画。四股墨流汇成墨映立体标志，从播放三角进入首页。轻点屏幕即可跳过，跟随系统关闭动画的设置。\n\n### 构建信息\n- versionCode 214\n- 提交 `c83e7bce0cb1793baba300e720ce731ab7aeb887`\n- APK 大小 19556275 字节\n- SHA-256 `8c30b677175c4ee83ad0cfa81c1dd7f9ed560629129b347ec253a20e15c62f13`"
 }

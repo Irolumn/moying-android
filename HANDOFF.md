@@ -24,6 +24,14 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2027-01-01 · Codex · 墨流开场、小盒同步和墨墨助手（v3.4.0，versionCode 214，源码提交 `c83e7bc`）
+
+- `DefaultSourceFeed.kt`、`SourceImport.kt`、`TvBoxMovieRepository.kt` 和 `SourceImportPanel.kt` 沿用小盒 /v1 到 vip.json 的映射。启动优先读成功缓存或 APK 的 34 个入口。前台延后 4.5 秒检查，成功后间隔 6 小时，失败至少间隔 15 分钟，自动拒绝不足上次三分之一的残缺清单。仅接收 CMS、受限 XBPQ 和直播地址。按地址合并，保留手动导入 ID 与删除记录，清空全部时暂停自动同步。后续注意小盒域名或直连路径变更仍需更新映射。
+- `AiAppTools.kt`、`MomoShortcuts.kt`、`MomoCompanion.kt`、`AiChatPane.kt`、`AiConversation.kt`、`CinemaLobby.kt` 支持同步和查询片源、按《片名》操作、指定集数、按题材挑片、主动记住和查看口味、回顾当前片段。跨源搜片保留先返回的结果，暂停记忆时不写入。不配置 API 时，回顾只展示已有台词与同集进度前的问题。
+- `InkOpening.kt`、`MainActivity.kt`、`AndroidManifest.xml`、`res/values/styles.xml`、`res/values-v31/launch.xml`、`res/drawable/ink_seed.xml` 复用启动器原始矢量轮廓。四股墨流、透视立体侧面和三角负形开场覆盖真实首页，支持轻点跳过和系统禁用动画。保留全出血视口及底栏实时折射。`app/build.gradle.kts` 更新版本。
+- 参考 [Now in Android](https://github.com/android/nowinandroid) 的本地优先、[Compose Samples](https://github.com/android/compose-samples) 的绘制和 [Gallery](https://github.com/google-ai-edge/gallery) 的助手交互。以上项目为 Apache 2.0，近期有更新。评估 [Lottie Android](https://github.com/airbnb/lottie-android) 后采用原生 Canvas 投影，方便透出动态首页。沿用现有 Kotlin 协程和 Media3 接口，不新增运行库、模型或动画下载。
+- `DefaultSourceFeedTest`、`AiMomoAgentTest` 与 `TvBoxConfigNormalizerTest` 共 18 项通过。实机 OnePlus PJA110（Android 16）覆盖安装，独立显示区域确认「我的片源」显示已同步、35 项含本地，开场用录屏核对。降低穿场重复绘制后，最终原速录屏 1.75–2.39 秒区间最大帧间隔约 33 毫秒，0.5 秒附近仍有一次 95 毫秒间隔。实机已从底栏打开墨墨，新快捷入口在墨墨首页下方。未做模拟器回归、付费模型调用或逐站播放。Release 构建、应用 ID、分发签名、GitHub 标签与 APK 回下载均已核验，附件 19556275 字节，SHA-256 `8c30b677175c4ee83ad0cfa81c1dd7f9ed560629129b347ec253a20e15c62f13`。发布后同步 `update.json`。
+
 ### 2027-01-01 · Codex · 小盒默认片源（v3.3.4，versionCode 213，源码提交 `f63d3e8`）
 
 - `app/src/main/assets/TvBoxSources.json` 改用[小盒单仓](https://xh.159e.cn/v1)对应的 `https://xh.159e.cn/vip.json` 快照。火狐采集与豪华采集同址，合并后保留豪华采集。内置 25 个 CMS、8 个 XBPQ 规则地址和 1 个直播目录。西瓜资源排首位。沿用现有导入器和仓库的格式，未引入依赖或加载第三方 Jar。
