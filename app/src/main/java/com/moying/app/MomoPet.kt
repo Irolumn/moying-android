@@ -3,6 +3,7 @@ package com.moying.app
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -17,7 +18,9 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -29,10 +32,75 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
+
+internal const val MOMO_SHEET_CELL_PX = 128
+internal const val MOMO_AVATAR_CELL_PX = 64
+internal const val MOMO_FRAME_DURATION_MS = 125L
+internal const val MOMO_AVATARS_ASSET_PATH = "momo/momo_avatars.webp"
+
+/**
+ * 墨墨二次元像素少女动作精灵表清单（128×128 统一脚底基线对齐，无损透明 WebP，Meowa Pixel V2 + Anim V2 精绘）。
+ * 所有精灵表默认微侧朝右（金星发夹在左），贴手机左边缘时原向朝内看片，贴右边缘时零分配水平镜像朝内。
+ */
+internal enum class MomoPetAction(
+    val assetPath: String,
+    val frameCount: Int,
+    val frameDurationMs: Long = MOMO_FRAME_DURATION_MS,
+) {
+    IDLE("momo/momo_idle.webp", 16),
+    WAVE("momo/momo_wave.webp", 16),
+    POPCORN("momo/momo_popcorn.webp", 16),
+    LIFTED("momo/momo_lifted.webp", 12),
+}
+
+/** 墨墨 64×64 二次元像素少女半身头像表情（供陪看气泡与设置页复用同一张无损精灵表）。 */
+internal enum class MomoAvatarMood(val index: Int) {
+    IDLE(0),
+    WAVE(1),
+    POPCORN(2),
+    CLAPPER(3),
+}
+
+/** 待机日常行为编排：站立呼吸眨眼 → 开心招手 → 捧爆米花陪看，节奏舒缓自然不喧宾夺主。 */
+internal val momoIdleRoutine: List<Pair<MomoPetAction, Int>> = listOf(
+    MomoPetAction.IDLE to 2,
+    MomoPetAction.WAVE to 1,
+    MomoPetAction.IDLE to 2,
+    MomoPetAction.POPCORN to 2,
+    MomoPetAction.IDLE to 3,
+    MomoPetAction.WAVE to 1,
+)
+
+/** 进程级懒加载无损精灵表缓存：仅在首次绘制时按需于 IO 线程解码，避免重复解包与主线程卡顿。 */
+internal object MomoSpriteBank {
+    private val sheets = ConcurrentHashMap<String, ImageBitmap>()
+
+    fun cached(assetPath: String): ImageBitmap? = sheets[assetPath]
+
+    suspend fun load(context: Context, assetPath: String): ImageBitmap? {
+        sheets[assetPath]?.let { return it }
+        return withContext(Dispatchers.IO) {
+            sheets[assetPath] ?: runCatching {
+                val opts = BitmapFactory.Options().apply {
+                    inScaled = false
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                context.applicationContext.assets.open(assetPath).use { stream ->
+                    BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
+                }
+            }.getOrNull()?.also { loaded ->
+                sheets.putIfAbsent(assetPath, loaded)
+            }
+        }
+    }
+}
 
 internal class MomoPetSettings(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("moying-pixel-pet", Context.MODE_PRIVATE)
@@ -73,6 +141,38 @@ internal fun rememberMomoPetSettings(): MomoPetSettings {
     return settings
 }
 
+/** 轻量 64×64 二次元像素少女头像（用于陪看气泡动态表情与「墨墨与隐私」设置预览）。 */
+@Composable
+internal fun MomoPixelAvatar(
+    modifier: Modifier = Modifier,
+    mood: MomoAvatarMood = MomoAvatarMood.IDLE,
+    mirror: Boolean = false,
+) {
+    val context = LocalContext.current.applicationContext
+    var sheet by remember { mutableStateOf(MomoSpriteBank.cached(MOMO_AVATARS_ASSET_PATH)) }
+    LaunchedEffect(context) {
+        if (sheet == null) sheet = MomoSpriteBank.load(context, MOMO_AVATARS_ASSET_PATH)
+    }
+    Canvas(modifier) {
+        val dst = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1))
+        val avatarSheet = sheet
+        if (avatarSheet != null) {
+            val srcOffset = IntOffset(mood.index * MOMO_AVATAR_CELL_PX, 0)
+            val srcSize = IntSize(MOMO_AVATAR_CELL_PX, MOMO_AVATAR_CELL_PX)
+            if (mirror) {
+                withTransform({ scale(-1f, 1f, pivot = Offset(size.width * 0.5f, size.height * 0.5f)) }) {
+                    drawImage(avatarSheet, srcOffset = srcOffset, srcSize = srcSize, dstSize = dst, filterQuality = FilterQuality.None)
+                }
+            } else {
+                drawImage(avatarSheet, srcOffset = srcOffset, srcSize = srcSize, dstSize = dst, filterQuality = FilterQuality.None)
+            }
+        } else {
+            val fallback = if (mirror) PetPose.IDLE.leftSprite else PetPose.IDLE.rightSprite
+            drawImage(fallback, srcOffset = IntOffset(10, 0), srcSize = IntSize(32, 32), dstSize = dst, filterQuality = FilterQuality.None)
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun BoxScope.MomoPet(bottomInset: Dp, modifier: Modifier = Modifier, onOpen: () -> Unit) {
@@ -80,12 +180,27 @@ internal fun BoxScope.MomoPet(bottomInset: Dp, modifier: Modifier = Modifier, on
     if (!settings.visible) return
     val reduced = LocalReducedMotion.current || LocalGlassFeatures.current.lowPower
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val haptics = LocalInteractionHaptics.current
     val name = AiPersonaStore.rememberCurrent().displayName
-    val side = 60.dp
-    BoxWithConstraints(Modifier.fillMaxSize()
-        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-        .padding(start = 6.dp, top = 64.dp, end = 6.dp, bottom = bottomInset + 6.dp),
+    val side = 84.dp
+
+    // 后台预解码 4 张无损透明像素精灵表，首帧解码前优雅回退到内置 48×48 像素立绘。
+    var idleSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.IDLE.assetPath)) }
+    var waveSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.WAVE.assetPath)) }
+    var popcornSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.POPCORN.assetPath)) }
+    var liftedSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.LIFTED.assetPath)) }
+    LaunchedEffect(appContext) {
+        if (idleSheet == null) idleSheet = MomoSpriteBank.load(appContext, MomoPetAction.IDLE.assetPath)
+        if (waveSheet == null) waveSheet = MomoSpriteBank.load(appContext, MomoPetAction.WAVE.assetPath)
+        if (popcornSheet == null) popcornSheet = MomoSpriteBank.load(appContext, MomoPetAction.POPCORN.assetPath)
+        if (liftedSheet == null) liftedSheet = MomoSpriteBank.load(appContext, MomoPetAction.LIFTED.assetPath)
+    }
+
+    BoxWithConstraints(
+        Modifier.fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+            .padding(start = 4.dp, top = 64.dp, end = 4.dp, bottom = bottomInset + 4.dp),
         contentAlignment = AbsoluteAlignment.TopLeft,
     ) {
         if (maxWidth < side || maxHeight < side) return@BoxWithConstraints
@@ -95,6 +210,7 @@ internal fun BoxScope.MomoPet(bottomInset: Dp, modifier: Modifier = Modifier, on
         val scope = rememberCoroutineScope()
         var position by remember(width, height) { mutableStateOf(settings.initial(width, height)) }
         var moving by remember { mutableStateOf(false) }
+        var settledTick by remember { mutableIntStateOf(0) }
         var landing by remember { mutableStateOf<Job?>(null) }
         DisposableEffect(width, height, reduced) {
             onDispose { landing?.cancel() }
@@ -106,156 +222,403 @@ internal fun BoxScope.MomoPet(bottomInset: Dp, modifier: Modifier = Modifier, on
             val from = position
             val end = if (right) width else 0f
             settings.place(right, from.y / height.coerceAtLeast(1f))
-            if (reduced) position = from.copy(x = end)
-            else landing = scope.launch {
-                Animatable(from.x).animateTo(end, spring(dampingRatio = .86f, stiffness = 390f)) {
-                    position = from.copy(x = value.coerceIn(0f, width))
+            if (reduced) {
+                position = from.copy(x = end)
+            } else {
+                landing = scope.launch {
+                    Animatable(from.x).animateTo(end, spring(dampingRatio = .86f, stiffness = 390f)) {
+                        position = from.copy(x = value.coerceIn(0f, width))
+                    }
+                    settledTick++
                 }
             }
         }
 
         val active = LocalWindowInfo.current.isWindowFocused && !reduced
-        var pose by remember { mutableStateOf(PetPose.IDLE) }
-        LaunchedEffect(active, moving) {
-            pose = if (moving && !reduced) PetPose.LIFTED else PetPose.IDLE
-            if (!active || moving) return@LaunchedEffect
+        var currentAction by remember { mutableStateOf(MomoPetAction.IDLE) }
+        var frameIndex by remember { mutableIntStateOf(0) }
+
+        LaunchedEffect(active, moving, settledTick) {
+            if (moving && !reduced) {
+                currentAction = MomoPetAction.LIFTED
+                frameIndex = 0
+                while (true) {
+                    delay(MomoPetAction.LIFTED.frameDurationMs)
+                    frameIndex = (frameIndex + 1) % MomoPetAction.LIFTED.frameCount
+                }
+            }
+            if (!active) {
+                currentAction = MomoPetAction.IDLE
+                frameIndex = 0
+                return@LaunchedEffect
+            }
+            if (settledTick > 0) {
+                // 拖动拎起松手贴边后，开心招手一轮致意再切回日常待机循环。
+                currentAction = MomoPetAction.WAVE
+                for (f in 0 until MomoPetAction.WAVE.frameCount) {
+                    frameIndex = f
+                    delay(MomoPetAction.WAVE.frameDurationMs)
+                }
+            }
             while (true) {
-                for ((frame, millis) in petCycle) {
-                    pose = frame
-                    delay(millis)
+                for ((action, loops) in momoIdleRoutine) {
+                    currentAction = action
+                    repeat(loops) {
+                        for (f in 0 until action.frameCount) {
+                            frameIndex = f
+                            delay(action.frameDurationMs)
+                        }
+                    }
                 }
             }
         }
-        Canvas(Modifier.absoluteOffset { IntOffset(position.x.roundToInt(), position.y.roundToInt()) }
-            .size(side).then(modifier)
-            .semantics { contentDescription = "$name，像素桌宠" }
-            .pointerInput(width, height, reduced) {
-                detectDragGestures(
-                    onDragStart = { landing?.cancel(); moving = true },
-                    onDragCancel = { settle() },
-                    onDragEnd = { settle() },
-                ) { change, shift ->
-                    change.consume()
-                    position = Offset((position.x + shift.x).coerceIn(0f, width), (position.y + shift.y).coerceIn(0f, height))
+
+        Canvas(
+            Modifier.absoluteOffset { IntOffset(position.x.roundToInt(), position.y.roundToInt()) }
+                .size(side).then(modifier)
+                .semantics { contentDescription = "$name，二次元像素少女桌宠" }
+                .pointerInput(width, height, reduced) {
+                    detectDragGestures(
+                        onDragStart = { landing?.cancel(); moving = true },
+                        onDragCancel = { settle() },
+                        onDragEnd = { settle() },
+                    ) { change, shift ->
+                        change.consume()
+                        position = Offset(
+                            (position.x + shift.x).coerceIn(0f, width),
+                            (position.y + shift.y).coerceIn(0f, height),
+                        )
+                    }
                 }
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClickLabel = "打开$name",
+                    onClick = { haptics.tap(); onOpen() },
+                    onLongClickLabel = "隐藏桌宠",
+                    onLongClick = {
+                        haptics.hold()
+                        settings.show(false)
+                        Toast.makeText(context, "已隐藏桌宠，可在「墨墨与隐私」里重新开启", Toast.LENGTH_SHORT).show()
+                    },
+                ),
+        ) {
+            val activeSheet = when (currentAction) {
+                MomoPetAction.IDLE -> idleSheet
+                MomoPetAction.WAVE -> waveSheet ?: idleSheet
+                MomoPetAction.POPCORN -> popcornSheet ?: idleSheet
+                MomoPetAction.LIFTED -> liftedSheet ?: idleSheet
             }
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button,
-                onClickLabel = "打开$name", onClick = { haptics.tap(); onOpen() },
-                onLongClickLabel = "隐藏桌宠",
-                onLongClick = {
-                    haptics.hold()
-                    settings.show(false)
-                    Toast.makeText(context, "已隐藏桌宠，可在「墨墨与隐私」里重新开启", Toast.LENGTH_SHORT).show()
-                },
-            )) {
-            val image = if (right) pose.rightSprite else pose.leftSprite
-            drawImage(image, dstSize = IntSize(pixels, pixels), filterQuality = FilterQuality.None)
+            val dst = IntSize(pixels, pixels)
+            if (activeSheet != null) {
+                val maxFrames = (activeSheet.width / MOMO_SHEET_CELL_PX).coerceAtLeast(1)
+                val safeFrame = frameIndex.coerceIn(0, maxFrames - 1)
+                val srcOffset = IntOffset(safeFrame * MOMO_SHEET_CELL_PX, 0)
+                val srcSize = IntSize(MOMO_SHEET_CELL_PX, MOMO_SHEET_CELL_PX)
+                // 精灵表默认微侧朝右：靠左边缘时原向朝右看片，靠右边缘时镜像朝左看片。
+                if (right) {
+                    withTransform({ scale(-1f, 1f, pivot = Offset(pixels * 0.5f, pixels * 0.5f)) }) {
+                        drawImage(activeSheet, srcOffset = srcOffset, srcSize = srcSize, dstSize = dst, filterQuality = FilterQuality.None)
+                    }
+                } else {
+                    drawImage(activeSheet, srcOffset = srcOffset, srcSize = srcSize, dstSize = dst, filterQuality = FilterQuality.None)
+                }
+            } else {
+                val fallbackPose = when (currentAction) {
+                    MomoPetAction.IDLE -> PetPose.IDLE
+                    MomoPetAction.WAVE -> PetPose.WAVE
+                    MomoPetAction.POPCORN -> PetPose.POPCORN
+                    MomoPetAction.LIFTED -> PetPose.LIFTED
+                }
+                val fallback = if (right) fallbackPose.rightSprite else fallbackPose.leftSprite
+                drawImage(fallback, dstSize = dst, filterQuality = FilterQuality.None)
+            }
         }
     }
 }
 
-internal enum class PetPose {
-    IDLE, INHALE, BLINK, GAZE, WAVE, HELLO, LIFTED;
+internal const val PET_SPRITE_SIZE = 48
 
-    // Shared across panel transitions. Build each 4 KiB frame only if it is actually drawn.
+/** 轻量内置 48×48 程序化像素少女兜底帧（仅在精灵表首帧解码前或异常时回退使用）。 */
+internal enum class PetPose {
+    IDLE, INHALE, BLINK, GAZE, WAVE, HELLO, POPCORN, SPARKLE, SLEEPY, LIFTED;
+
     val rightSprite by lazy { sprite(false) }
     val leftSprite by lazy { sprite(true) }
 
     private fun sprite(mirror: Boolean) =
-        Bitmap.createBitmap(petPixels(this, mirror), 32, 32, Bitmap.Config.ARGB_8888).asImageBitmap()
+        Bitmap.createBitmap(petPixels(this, mirror), PET_SPRITE_SIZE, PET_SPRITE_SIZE, Bitmap.Config.ARGB_8888)
+            .asImageBitmap()
 }
 
-// The sprite sleeps between key poses. Only its isolated draw layer observes the frame.
-private val petCycle = listOf(
-    PetPose.IDLE to 1150L, PetPose.INHALE to 900L, PetPose.BLINK to 125L,
-    PetPose.IDLE to 1550L, PetPose.GAZE to 1200L, PetPose.INHALE to 820L,
-    PetPose.IDLE to 1500L, PetPose.BLINK to 115L, PetPose.IDLE to 1650L,
-    PetPose.INHALE to 1150L, PetPose.WAVE to 205L, PetPose.HELLO to 220L,
-    PetPose.WAVE to 210L, PetPose.HELLO to 205L, PetPose.INHALE to 850L,
-    PetPose.GAZE to 1450L, PetPose.IDLE to 1150L, PetPose.BLINK to 120L,
-)
-
 private val petPalette = mapOf(
-    '#' to 0xff181531.toInt(), 'd' to 0xff2b235b.toInt(), 'v' to 0xff5941a2.toInt(),
-    'b' to 0xff7764cf.toInt(), 'l' to 0xffb6a7ff.toInt(), 's' to 0xffd7dbff.toInt(),
-    'm' to 0xff66e9d8.toInt(), 'c' to 0xffa4fff2.toInt(), 'w' to 0xfffffdf7.toInt(),
-    'r' to 0xffff93b9.toInt(), 'y' to 0xffffe897.toInt(), 't' to 0xff4284ba.toInt(),
-    '_' to 0x47201d47,
+    '#' to 0xff1d1730.toInt(), 'x' to 0xff6e4a56.toInt(), 'D' to 0xff261f47.toInt(),
+    'H' to 0xff3c326b.toInt(), 'h' to 0xff5d5199.toInt(), 'L' to 0xff9489d6.toInt(),
+    'S' to 0xffd8d2ff.toInt(), 'f' to 0xfffff3ea.toInt(), 'F' to 0xfffde0ce.toInt(),
+    's' to 0xffe6b6a0.toInt(), 'p' to 0xffff9eb8.toInt(), 'u' to 0xffd67a84.toInt(),
+    'P' to 0xffec6082.toInt(), 'W' to 0xffffffff.toInt(), 'K' to 0xff1b1634.toInt(),
+    'e' to 0xff265688.toInt(), 'E' to 0xff45d5cf.toInt(), 'c' to 0xffb8fff8.toInt(),
+    'R' to 0xff9e2624.toInt(), 'r' to 0xffd94138.toInt(), 'q' to 0xfffa7b6b.toInt(),
+    'Y' to 0xffe5aa3c.toInt(), 'y' to 0xffffe78a.toInt(), 'w' to 0xfffffdf7.toInt(),
+    'g' to 0xffdcd4ca.toInt(), 'n' to 0xff272448.toInt(), 'N' to 0xff3f3c70.toInt(),
+    'b' to 0xff6864a8.toInt(), 'm' to 0xff68e8dc.toInt(), 'o' to 0xfffff7ce.toInt(),
+    'O' to 0xfff0c15e.toInt(), '_' to 0x3a1d1730,
 )
 
 internal fun petPixels(pose: PetPose, mirror: Boolean): IntArray {
-    val pixels = IntArray(32 * 32)
+    val n = PET_SPRITE_SIZE
+    val pixels = IntArray(n * n)
     fun stamp(x: Int, y: Int, vararg art: String) {
         art.forEachIndexed { row, line ->
+            val py = y + row
+            if (py !in 0 until n) return@forEachIndexed
             line.forEachIndexed { col, token ->
-                petPalette[token]?.let { pixels[(y + row) * 32 + x + col] = it }
+                val px = x + col
+                if (px !in 0 until n) return@forEachIndexed
+                petPalette[token]?.let { pixels[py * n + px] = it }
             }
         }
     }
 
     val lifted = pose == PetPose.LIFTED
     val waving = pose == PetPose.WAVE || pose == PetPose.HELLO
-    val y = if (lifted) 0 else if (pose == PetPose.INHALE || waving) 1 else 2
-    stamp(6, 28, "...______________...", "____________________", "...______________...")
-    stamp(8, if (lifted) 24 else 25, ".####......####.", "#bbvd#....#bvvv#", "#vvvd#....#vvvd#", ".####......####.")
+    val breath = pose == PetPose.INHALE || pose == PetPose.WAVE || pose == PetPose.SPARKLE
+    val y = if (lifted) -1 else if (breath) 0 else 1
 
-    // Moonlit ink body, curled brush tip and reflected mint light.
-    stamp(4, y,
-        ".............#####......",
-        "...........##lbbvd#.....",
-        "..........#lsbbdd##.....",
-        ".........#lsbvd##.......",
-        ".......##lsbvvv##.......",
-        ".....##lsbbvvvvvb##.....",
-        "....#lsbbbbbvvvvvvb#....",
-        "...#lwslbbbbbvvvvvvv#...",
-        "..#lwwlbbvvvvvvvddvvv#..",
-        ".#lsslbbvvvddddddddvvb#.",
-        ".#sllbvdddddddddddddvv#.",
-        "#lbvvdd############ddvb#",
-        "#bvvdd##############ddv#",
-        "#vvdd################dv#",
-        "#vddd################dt#",
-        "#vddd################dt#",
-        "#vddd################dt#",
-        "#vddd################dt#",
-        ".#ddd###############dd#.",
-        ".#dddd#############ddt#.",
-        "..#ddddd#########dddt#..",
-        "...#vddddddddddddddt#...",
-        "....#bvddddddddddtt#....",
-        ".....##bbbbvvvttt##.....",
-        ".......##########.......",
+    if (lifted) stamp(18, 46, "..________..", "____________")
+    else stamp(15, 45, "...____________...", "__________________", "...____________...")
+
+    if (lifted) {
+        stamp(9, y + 21,
+            "...########################...",
+            "..#DHHHHHHHHHHHHHHHHHHHHHHHD#.",
+            ".#DHhHDDDDDDDDDDDDDDDDDDHhHD#.",
+            ".#DHHDDDDDDDDDDDDDDDDDDDDHHD#.",
+            "#DHhHDDDDDDDDDDDDDDDDDDDDHhHD#",
+            "#DHHh#DDDDDDDDDDDDDDDDDD#hHHD#",
+            "#DHD#..################..#DHD#",
+            ".#DD#....................#DD#.",
+            "..##......................##..",
+        )
+    } else {
+        stamp(10, y + 21,
+            "..########################..",
+            ".#DHHHHHHHHHHHHHHHHHHHHHHHD#",
+            ".#DHhHDDDDDDDDDDDDDDDDDDHhHD#",
+            ".#DHHDDDDDDDDDDDDDDDDDDDDHHD#",
+            ".#DHhHDDDDDDDDDDDDDDDDDDHhHD#",
+            "..#DHHDDDDDDDDDDDDDDDDDDHHD#",
+            "..#DHhDDDDDDDDDDDDDDDDDDhHD#",
+            "..#DHD#................#DHD#",
+            "...#DD#................#DD#.",
+            "....##..................##..",
+        )
+    }
+
+    if (lifted) {
+        stamp(16, y + 39,
+            "..#Fs#......#sF#..",
+            ".#Fss#......#ssF#.",
+            ".#wg##......##gw#.",
+            "#wwg#........#gww#",
+            "#nnn#........#nnn#",
+            ".###..........###.",
+        )
+    } else {
+        stamp(18, y + 39,
+            ".#Fs#..#sF#.",
+            ".#Fs#..#sF#.",
+            ".#wg#..#gw#.",
+            ".#ww#..#ww#.",
+            "#nnn#..#nnn#",
+            ".####..####.",
+        )
+    }
+
+    stamp(15, y + 33,
+        "....##########....",
+        "...#nNNbNNbNNn#...",
+        "..#nNNbNNNNbNNn#..",
+        ".#nNNbNNbbNNbNNn#.",
+        ".#nmmwmmmmmmwmmn#.",
+        ".#nnnnnnnnnnnnnn#.",
+        "..##############..",
     )
-    val offset = if (pose == PetPose.GAZE) -1 else 0
-    for (x in listOf(9, 18)) {
-        when {
-            pose == PetPose.BLINK -> stamp(x, y + 15, "cccc")
-            pose == PetPose.HELLO -> stamp(x, y + 14, ".ww.", "c..c")
-            else -> stamp(x + offset, y + 12, ".ww.", "wwww", "wwcw", "ccmc", ".mm.")
+
+    stamp(16, y + 25,
+        ".....#ssss#.....",
+        "...##wwggww##...",
+        "..#NNw#rr#wNN#..",
+        ".#NNbw#qr#wbNN#.",
+        ".#NNb#RrR#wbNN#.",
+        ".#NNb#rwwr#bNN#.",
+        ".#NNb#wggw#bNN#.",
+        "..#Nn#wwww#nN#..",
+        "...##########...",
+    )
+
+    if (!waving && !lifted && pose != PetPose.POPCORN && pose != PetPose.SPARKLE) {
+        stamp(14, y + 27,
+            ".#NN#........#NN#.",
+            "#NbN#........#NbN#",
+            "#Nww#........#wwN#",
+            ".#fF#........#Ff#.",
+            "..##..........##..",
+        )
+    }
+
+    when {
+        waving || lifted || pose == PetPose.SPARKLE -> stamp(21, y, "..####.", ".#hLLh#", "#hH##..")
+        breath -> stamp(22, y + 1, ".####.", "#hLh#.", "#H#...")
+        else -> stamp(22, y + 1, "..###.", ".#hLh#", "#HH#..")
+    }
+
+    stamp(10, y + 3,
+        "........############........",
+        "......##HHhhHHHHhhHH##......",
+        "....##HHhhLLLLLLLLhhHH##....",
+        "...#HHhhLLSSLLLLSSLLhhHH#...",
+        "..#HHhhLLhhHHHHHHhhLLhhHH#..",
+        "..#HHhHHHhhHHHHHHhhHHHhHH#..",
+        ".#DHhHHHHHhHHHHHHhHHHHHhHD#.",
+        ".#DHHHHHHHhHHDHHhHHHHHHHHD#.",
+        ".#DHHHHhHHDH#DH#HDHhHHHHHD#.",
+        ".#DHHHD#hHD#sF#D#DHh#DHHHD#.",
+        ".#DHHHD#s#fFssFf#s#f#DHHHD#.",
+        ".#DHHHD#ffFFFFFFFFff#DHHHD#.",
+        ".#DHHHD#FFFFFFFFFFFF#DHHHD#.",
+        ".#DHHHD#FFFFFFFFFFFF#DHHHD#.",
+        ".#DHHHD#FFFFFFFFFFFF#DHHHD#.",
+        ".#DHHHD#FFFFFFFFFFFF#DHHHD#.",
+        ".#DHHHD#FFFFFFFFFFFF#DHHHD#.",
+        ".#DHHHD#sFFFFFFFFFFs#DHHHD#.",
+        ".#DHHHDx#sFFFFFFFFs#xDHHHD#.",
+        "..#DHHD.#xxFFFFFFxx#.DHHD#..",
+        "..#DHH#...xxxxxxxx...#HHD#..",
+        "...#DH#..............#HD#...",
+    )
+    stamp(16, y + 14, "s", "s", "s", "s", "s", "s")
+    stamp(31, y + 14, "s", "s", "s", "s", "s", "s")
+
+    stamp(30, y + 4,
+        ".###...###.",
+        "#qrr###rrq#",
+        "#rqR#q#Rqr#",
+        ".##Rr#rR##.",
+        "...#r#r#...",
+        "...#R.#R#..",
+        "....#..##..",
+    )
+    stamp(13, y + 9, ".#y#.", "#yWy#", ".#Y#.")
+
+    val gazeShift = if (pose == PetPose.GAZE) -1 else 0
+    val lx = 18 + gazeShift
+    val rx = 26 + gazeShift
+    when (pose) {
+        PetPose.BLINK -> {
+            stamp(lx, y + 17, "KKKK", ".KK.")
+            stamp(rx, y + 17, "KKKK", ".KK.")
+        }
+        PetPose.SLEEPY -> {
+            stamp(lx, y + 16, "KKKK", "KeEK", ".cc.")
+            stamp(rx, y + 16, "KKKK", "KeEK", ".cc.")
+        }
+        PetPose.WAVE -> {
+            stamp(lx, y + 16, ".KK.", "K..K")
+            stamp(rx, y + 16, ".KK.", "K..K")
+        }
+        PetPose.HELLO -> {
+            stamp(lx, y + 15, "KKKK", "KWeK", "KeEK", "KEcW")
+            stamp(rx, y + 16, ".KK.", "K..K")
+        }
+        PetPose.SPARKLE -> {
+            stamp(lx, y + 15, "KKKK", "KWYK", "KyWK", "KYyK")
+            stamp(rx, y + 15, "KKKK", "KWYK", "KyWK", "KYyK")
+        }
+        PetPose.LIFTED -> {
+            stamp(lx, y + 15, "KKKK", "KWWK", "KeEK", "KccW")
+            stamp(rx, y + 15, "KKKK", "KWWK", "KeEK", "KccW")
+        }
+        else -> {
+            stamp(lx, y + 15, "KKKK", "KWeK", "KeEK", "KEcW")
+            stamp(rx, y + 15, "KKKK", "KWeK", "KeEK", "KEcW")
         }
     }
-    stamp(8 + offset, y + 17, "rrr.........rrr")
-    if (lifted) stamp(14, y + 17, ".rr.", ".rr.")
-    else stamp(14 + offset, y + 17, "c..c", ".mm.")
-    stamp(23, y + 19, "..##.", ".#bb#", "#bvv#", "#dd#.", ".##..")
+
+    if (lifted || pose == PetPose.POPCORN || waving) stamp(17, y + 19, "ppp........ppp")
+    else stamp(17, y + 19, "pp..........pp")
+
     when (pose) {
-        PetPose.HELLO -> stamp(1, y + 11, ".##...", "#ll#..", "#blb#.", "#bbb#.", ".#vvv#", "..#vd#", "...###")
-        PetPose.WAVE, PetPose.LIFTED -> stamp(0, y + 15, ".####..", "#llbb#.", "#bbvvv#", ".#vvdd#", "..####.")
-        else -> stamp(4, y + 19, ".###.", "#lbv#", "#bvv#", ".#dd#", "..##.")
+        PetPose.HELLO, PetPose.SPARKLE -> stamp(23, y + 20, "PP", "up")
+        PetPose.WAVE -> stamp(23, y + 20, "PP")
+        PetPose.LIFTED -> stamp(23, y + 20, "PP", "uu")
+        PetPose.POPCORN -> stamp(23, y + 20, "Pu")
+        else -> stamp(23, y + 20, "uu")
     }
-    if (waving || lifted) stamp(23, y, "..y..", ".ywy.", "ywwwy", ".ywy.", "..y..")
-    else stamp(24, y + 1, ".y.", "ywy", ".y.")
-    // Face the room on either edge without reversing the playback mark.
-    if (mirror) for (i in 0..31) pixels.reverse(i * 32, (i + 1) * 32)
-    stamp(8, y + 20, "......mwmm......", "tmtmtmwwwmtmtmtm", ".ttttmwwwwttttt.", ".....mwwwm......", "......mwmm......")
-    // One-pixel keyline keeps the silhouette readable over dark posters without a tile.
-    for (i in pixels.indices) {
-        if (pixels[i] != 0 || i < 32 || i >= pixels.size - 32) continue
-        if (pixels[i-32] == petPalette['#'] || pixels[i+32] == petPalette['#'] ||
-            (i%32 > 0 && pixels[i-1] == petPalette['#']) || (i%32 < 31 && pixels[i+1] == petPalette['#'])
-        ) pixels[i] = 0xfff6f0ff.toInt()
+
+    when (pose) {
+        PetPose.WAVE -> {
+            stamp(8, y + 20, ".###....", "#fFF#...", "#FFs#...", ".#wwN#..", "..#bNN#.", "...#NN#.", "....##..")
+            stamp(30, y + 27, "#NN#.", "#NbN#", ".#ww#", ".#Ff#", "..##.")
+        }
+        PetPose.HELLO -> {
+            stamp(7, y + 17, ".###.....", "#fFF#....", "#FFs#....", ".#wwN#...", "..#bNN#..", "...#bNN#.", "....#NN#.", ".....##..")
+            stamp(30, y + 26, "#NN#..", ".#bNN#", "..#ww#", "..#Ff#", "...##.")
+        }
+        PetPose.LIFTED -> {
+            stamp(8, y + 21, ".###....", "#fFF#...", "#wwN#...", ".#bNN#..", "..###...")
+            stamp(32, y + 21, "....###.", "...#FFf#", "...#Nww#", "..#NNb#.", "...###..")
+        }
+        PetPose.SPARKLE -> {
+            stamp(14, y + 27, ".#NN#........#NN#.", "#NbN#........#NbN#", ".#ww#fF#..#Ff#ww#.", "..##.########.##..")
+        }
+        PetPose.POPCORN -> {
+            stamp(14, y + 27, ".#NN#........#NN#.", "#NbN#........#NbN#", ".#ww#........#ww#.")
+            stamp(18, y + 24, "..###.###..", ".#ooO#Ooo#.", "#ooOooOoOo#", "#OoooOoooO#", "#rwrwrwrwr#", "#rwrwrwrwr#", ".#rwrwrwr#.", ".#RwrwrwR#.", "..#######..")
+            stamp(16, y + 29, "#fF#........#Ff#", ".##..........##.")
+            stamp(26, y + 22, "o")
+        }
+        else -> Unit
+    }
+
+    when (pose) {
+        PetPose.WAVE -> stamp(4, y + 9, "..y..", ".yWy.", "yWWWy", ".yWy.", "..y..")
+        PetPose.HELLO -> {
+            stamp(3, y + 6, ".P.P.", "PPPPP", ".PPP.", "..P..")
+            stamp(40, y + 15, ".y.", "yWy", ".y.")
+        }
+        PetPose.SPARKLE -> {
+            stamp(4, y + 7, "..y..", ".yWy.", "yWWWy", ".yWy.", "..y..")
+            stamp(40, y + 13, ".y.", "yWy", ".y.")
+            stamp(6, y + 22, ".y.", "yWy", ".y.")
+        }
+        PetPose.SLEEPY -> {
+            stamp(4, y + 7, "ccc", "..c", ".c.", "ccc")
+            stamp(9, y + 3, "cc", ".c", "cc")
+        }
+        PetPose.LIFTED -> stamp(40, y + 14, ".c.", "cWc", "ccc", ".c.")
+        else -> stamp(5, y + 9, ".y.", "yWy", ".y.")
+    }
+
+    if (mirror) {
+        for (row in 0 until n) pixels.reverse(row * n, (row + 1) * n)
+    }
+
+    val outline = petPalette['#']!!
+    val rim = 0xc4faf6ff.toInt()
+    val snapshot = pixels.copyOf()
+    for (py in 1 until n - 1) {
+        val rowOffset = py * n
+        for (px in 1 until n - 1) {
+            val idx = rowOffset + px
+            if (snapshot[idx] != 0) continue
+            if (snapshot[idx - n] == outline || snapshot[idx + n] == outline ||
+                snapshot[idx - 1] == outline || snapshot[idx + 1] == outline
+            ) {
+                pixels[idx] = rim
+            }
+        }
     }
     return pixels
 }

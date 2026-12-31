@@ -2,7 +2,8 @@
  * Companion Watch Mode (主动陪看模式) for Momo (墨墨).
  * Supports 4 intensity levels (安静陪伴 · 偶尔搭话 · 一起吐槽 · 深度拉片),
  * auto-mutes during emotional climaxes and dense dialogue, detects familiar actors
- * from watch history, and offers post-episode / series-finale reflections.
+ * from watch history with cross-episode deduplication and multi-actor rotation,
+ * and offers compact translucent portrait bubbles with Momo's pixel anime girl avatar.
  */
 package com.moying.app
 
@@ -10,10 +11,6 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -22,11 +19,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 internal const val AI_COMPANION_PREFS = "moying-ai-companion"
+internal const val FAMILIAR_ACTOR_COOLDOWN_MS = 24L * 60L * 60L * 1000L
+
+private const val KEY_FAMILIAR_WORK_ACTORS = "familiar_work_actors"
+private const val KEY_FAMILIAR_RECENT_ACTORS = "familiar_recent_actors"
+private const val KEY_FAMILIAR_ROTATION = "familiar_rotation_count"
+private const val MAX_FAMILIAR_WORK_HISTORY = 80
+private const val MAX_FAMILIAR_RECENT_ACTORS = 24
 
 internal enum class AiCompanionLevel(
     val key: String,
@@ -64,21 +71,140 @@ internal data class AiCompanionRemark(
     val showDiaryAction: Boolean = false,
 )
 
+/** 竖屏与横屏陪看气泡的几何与透明度规格（保持正文/标签字号完全不变）。 */
+internal data class CompanionBubbleStyleSpec(
+    val maxWidthDp: Float,
+    val cornerRadiusDp: Float,
+    val horizontalPaddingDp: Float,
+    val verticalPaddingDp: Float,
+    val contentSpacingDp: Float,
+    val bodyMaxLines: Int,
+    val backgroundAlpha: Float,
+    val borderAlpha: Float,
+    val avatarSizeDp: Float,
+)
+
+internal fun resolveCompanionBubbleSpec(compactPortrait: Boolean): CompanionBubbleStyleSpec =
+    if (compactPortrait) {
+        CompanionBubbleStyleSpec(
+            maxWidthDp = 216f,
+            cornerRadiusDp = 12f,
+            horizontalPaddingDp = 8f,
+            verticalPaddingDp = 5f,
+            contentSpacingDp = 3f,
+            bodyMaxLines = 2,
+            backgroundAlpha = 0.42f,
+            borderAlpha = 0.28f,
+            avatarSizeDp = 18f,
+        )
+    } else {
+        CompanionBubbleStyleSpec(
+            maxWidthDp = 288f,
+            cornerRadiusDp = 14f,
+            horizontalPaddingDp = 11f,
+            verticalPaddingDp = 7f,
+            contentSpacingDp = 5f,
+            bodyMaxLines = 3,
+            backgroundAlpha = 0.56f,
+            borderAlpha = 0.34f,
+            avatarSizeDp = 20f,
+        )
+    }
+
+internal fun companionAvatarMoodForTrigger(trigger: AiCompanionTrigger): MomoAvatarMood = when (trigger) {
+    AiCompanionTrigger.FAMILIAR_ACTOR -> MomoAvatarMood.CLAPPER
+    AiCompanionTrigger.HUMOR_BANTER -> MomoAvatarMood.WAVE
+    AiCompanionTrigger.FORESHADOW_DETAIL -> MomoAvatarMood.CLAPPER
+    AiCompanionTrigger.EPISODE_WRAP -> MomoAvatarMood.POPCORN
+    AiCompanionTrigger.SERIES_FINALE -> MomoAvatarMood.WAVE
+}
+
 internal object AiCompanionPrefs {
     private val mainHandler = Handler(Looper.getMainLooper())
     var revision by mutableIntStateOf(0)
         private set
 
-    fun readLevel(context: Context): AiCompanionLevel {
-        val prefs = context.applicationContext.getSharedPreferences(AI_COMPANION_PREFS, Context.MODE_PRIVATE)
-        return AiCompanionLevel.fromKey(prefs.getString("level", null))
-    }
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(AI_COMPANION_PREFS, Context.MODE_PRIVATE)
+
+    fun readLevel(context: Context): AiCompanionLevel =
+        AiCompanionLevel.fromKey(prefs(context).getString("level", null))
 
     fun writeLevel(context: Context, level: AiCompanionLevel) {
-        val prefs = context.applicationContext.getSharedPreferences(AI_COMPANION_PREFS, Context.MODE_PRIVATE)
-        prefs.edit().putString("level", level.key).apply()
+        prefs(context).edit().putString("level", level.key).apply()
         if (Looper.myLooper() == Looper.getMainLooper()) revision++
         else mainHandler.post { revision++ }
+    }
+
+    /** 读取某部作品（含全剧各集）已提醒过的熟面孔演员集合（归一化键）。 */
+    fun readAnnouncedActorsForWork(context: Context, workKey: String): Set<String> {
+        val raw = prefs(context).getString(KEY_FAMILIAR_WORK_ACTORS, null).orEmpty()
+        if (raw.isBlank() || workKey.isBlank()) return emptySet()
+        return raw.lineSequence()
+            .mapNotNull { line ->
+                val sep = line.indexOf('\t')
+                if (sep <= 0 || sep >= line.lastIndex) null
+                else line.substring(0, sep) to line.substring(sep + 1)
+            }
+            .filter { (w, _) -> w == workKey }
+            .map { (_, actor) -> actor }
+            .toSet()
+    }
+
+    /** 读取 24 小时冷却期内跨片已提及过的演员，避免追多部同主演影片时反复复读同一个人。 */
+    fun readRecentlyMentionedActors(context: Context, nowMs: Long = System.currentTimeMillis()): Set<String> {
+        val raw = prefs(context).getString(KEY_FAMILIAR_RECENT_ACTORS, null).orEmpty()
+        if (raw.isBlank()) return emptySet()
+        return raw.lineSequence()
+            .mapNotNull { line ->
+                val sep = line.indexOf('\t')
+                if (sep <= 0 || sep >= line.lastIndex) return@mapNotNull null
+                val ts = line.substring(sep + 1).toLongOrNull() ?: return@mapNotNull null
+                if (nowMs - ts in 0L..FAMILIAR_ACTOR_COOLDOWN_MS) line.substring(0, sep) else null
+            }
+            .toSet()
+    }
+
+    fun readFamiliarRotationCount(context: Context): Int =
+        prefs(context).getInt(KEY_FAMILIAR_ROTATION, 0).coerceAtLeast(0)
+
+    /** 持久化本次已播报的熟面孔，跨集、切后台、重进播放器与跨片冷却均生效。 */
+    fun recordFamiliarActor(
+        context: Context,
+        workKey: String,
+        actorName: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val normActor = AiCompanionEngine.normalizeActorKey(actorName)
+        if (normActor.isEmpty() || workKey.isBlank()) return
+        val sp = prefs(context)
+        val existingWork = sp.getString(KEY_FAMILIAR_WORK_ACTORS, null).orEmpty()
+            .lineSequence().filter { it.isNotBlank() }.toMutableList()
+        val workEntry = "$workKey\t$normActor"
+        existingWork.removeAll { it == workEntry }
+        existingWork.add(workEntry)
+        val trimmedWork = existingWork.takeLast(MAX_FAMILIAR_WORK_HISTORY)
+
+        val existingRecent = sp.getString(KEY_FAMILIAR_RECENT_ACTORS, null).orEmpty()
+            .lineSequence()
+            .mapNotNull { line ->
+                val sep = line.indexOf('\t')
+                if (sep <= 0 || sep >= line.lastIndex) return@mapNotNull null
+                val actor = line.substring(0, sep)
+                val ts = line.substring(sep + 1).toLongOrNull() ?: return@mapNotNull null
+                if (nowMs - ts in 0L..(FAMILIAR_ACTOR_COOLDOWN_MS * 2)) actor to ts else null
+            }
+            .filterNot { (actor, _) -> actor == normActor }
+            .toMutableList()
+        existingRecent.add(normActor to nowMs)
+        val trimmedRecent = existingRecent.takeLast(MAX_FAMILIAR_RECENT_ACTORS)
+        val nextRotation = (sp.getInt(KEY_FAMILIAR_ROTATION, 0) + 1) and 0x7FFF
+
+        sp.edit()
+            .putString(KEY_FAMILIAR_WORK_ACTORS, trimmedWork.joinToString("\n"))
+            .putString(KEY_FAMILIAR_RECENT_ACTORS, trimmedRecent.joinToString("\n") { "${it.first}\t${it.second}" })
+            .putInt(KEY_FAMILIAR_ROTATION, nextRotation)
+            .apply()
     }
 
     @Composable
@@ -103,6 +229,27 @@ internal object AiCompanionEngine {
         "原来", "早就", "难怪", "记得吗", "那时候", "那个人", "约定", "秘密", "线索",
         "当年", "其实", "伏笔", "一直都在", "骗了",
     )
+    private val invalidActorLabels = setOf(
+        "未知", "内详", "不详", "暂无", "无", "佚名", "演员", "主演", "群演", "其他", "等", "无名", "tba", "none", "unknown", "n/a",
+    )
+    private val sequelTailRegex = Regex(
+        """(?i)(?:[\s·:：\-]*(?:第[0-9一二三四五六七八九十百]+[季部辑篇回]|season\s*\d+|part\s*\d+|s\d{1,2}|[ivx]{2,4})|(?<=[\u3400-\u9fff])[0-9]{1,2}|(?<=\s)[0-9]{1,2})$""",
+    )
+
+    internal fun normalizeActorKey(raw: String): String {
+        val cleaned = raw.trim().lowercase().replace(Regex("""[\s·•・]+"""), "")
+        return if (cleaned in invalidActorLabels || cleaned.all { it.isDigit() }) "" else cleaned
+    }
+
+    /** 剥离音轨标签与季/续集尾缀，避免把《大王别慌张2》与《大王别慌张》或同片粤/国语版误认成跨片熟面孔。 */
+    internal fun franchiseBaseKey(movie: Movie): String {
+        var base = movie.recommendationTitleKey().first.withoutAudioSuffix().trim()
+        repeat(2) {
+            val stripped = base.replace(sequelTailRegex, "").trim()
+            if (stripped.length >= 2 && stripped != base) base = stripped
+        }
+        return base
+    }
 
     /** Stays strictly quiet during emotional climaxes or rapid intense dialogue. */
     fun shouldStayQuiet(recentSubtitles: String, currentSubtitle: String): Boolean {
@@ -116,26 +263,59 @@ internal object AiCompanionEngine {
         return false
     }
 
-    /** Finds a cast member in [currentMovie] whom the viewer has previously watched in another work. */
-    fun findFamiliarActorOverlap(currentMovie: Movie, watchedPool: List<Movie>): Pair<String, String>? {
+    /**
+     * Finds a fresh cast member in [currentMovie] whom the viewer has previously watched in another distinct work.
+     * Skips same-work versions, sequels/seasons of the same franchise, actors already announced for this work,
+     * and actors mentioned recently across other films; rotates among multiple fresh candidates so Momo never
+     * gets stuck repeating the exact same lead actor.
+     */
+    fun findFamiliarActorOverlap(
+        currentMovie: Movie,
+        watchedPool: List<Movie>,
+        announcedInWork: Set<String> = emptySet(),
+        recentlyMentionedActors: Set<String> = emptySet(),
+        rotationSeed: Int = 0,
+    ): Pair<String, String>? {
         if (currentMovie.cast.isBlank() || currentMovie.id.isDeviceMovieId()) return null
-        val currentActors = parseCreditNames(currentMovie.cast, limit = 8)
-            .filter { it.length >= 2 }
+        val currentActors = parseCreditNames(currentMovie.cast, limit = 10)
+            .filter { it.length >= 2 && normalizeActorKey(it).isNotEmpty() }
         if (currentActors.isEmpty()) return null
+
         val currentKey = currentMovie.workKey()
-        val currentTitleKey = currentMovie.recommendationTitleKey()
+        val currentTitleBase = currentMovie.recommendationTitleKey().first.withoutAudioSuffix()
+        val currentFranchise = franchiseBaseKey(currentMovie)
+        val announcedKeys = announcedInWork.map { normalizeActorKey(it) }.filter { it.isNotEmpty() }.toSet()
+        val recentKeys = recentlyMentionedActors.map { normalizeActorKey(it) }.filter { it.isNotEmpty() }.toSet()
+
+        // 收集所有不重复的跨片熟面孔候选，避免永远锁死在最近看过第一部片 × 第一主演。
+        val candidates = linkedMapOf<String, Pair<String, String>>()
         for (other in watchedPool) {
-            if (other.id.isDeviceMovieId() ||
-                other.workKey() == currentKey ||
-                other.recommendationTitleKey() == currentTitleKey ||
-                other.title.equals(currentMovie.title, ignoreCase = true) ||
-                other.cast.isBlank()
+            if (other.id.isDeviceMovieId() || other.cast.isBlank()) continue
+            val otherTitleBase = other.recommendationTitleKey().first.withoutAudioSuffix()
+            val otherFranchise = franchiseBaseKey(other)
+            if (other.workKey() == currentKey ||
+                otherTitleBase == currentTitleBase ||
+                (currentFranchise.length >= 2 && otherFranchise == currentFranchise) ||
+                other.title.equals(currentMovie.title, ignoreCase = true)
             ) continue
-            val otherActors = parseCreditNames(other.cast, limit = 10).toSet()
-            val shared = currentActors.firstOrNull { it in otherActors }
-            if (shared != null) return shared to other.title
+
+            val otherActorKeys = parseCreditNames(other.cast, limit = 12)
+                .map { normalizeActorKey(it) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            for (actor in currentActors) {
+                val key = normalizeActorKey(actor)
+                if (key.isEmpty() || key !in otherActorKeys) continue
+                if (key in announcedKeys || key in recentKeys) continue
+                if (key !in candidates) {
+                    candidates[key] = actor to other.title
+                }
+            }
         }
-        return null
+        if (candidates.isEmpty()) return null
+        val list = candidates.values.toList()
+        val pickIndex = Math.floorMod(rotationSeed, list.size)
+        return list[pickIndex]
     }
 
     fun selectTrigger(
@@ -220,65 +400,83 @@ internal fun AiCompanionBubble(
     onWriteDiary: (() -> Unit)?,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    compactPortrait: Boolean = false,
 ) {
     val reduced = LocalReducedMotion.current
+    val spec = remember(compactPortrait) { resolveCompanionBubbleSpec(compactPortrait) }
+    val textShadow = remember {
+        Shadow(color = Color.Black.copy(alpha = 0.72f), offset = Offset(0f, 1f), blurRadius = 3.5f)
+    }
     AnimatedVisibility(
         visible = remark != null,
         modifier = modifier,
         enter = ColorOs17Motion.popupEnter(
             reduced = reduced,
             initialScale = 0.90f,
-            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f),
+            transformOrigin = TransformOrigin(0f, 0f),
             slideOffsetY = { -it / 3 },
         ),
         exit = ColorOs17Motion.popupExit(
             reduced = reduced,
             targetScale = 0.92f,
-            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f),
+            transformOrigin = TransformOrigin(0f, 0f),
             slideOffsetY = { -it / 3 },
         ),
     ) {
         val current = remark ?: return@AnimatedVisibility
-        val shape = RoundedCornerShape(16.dp)
+        val shape = RoundedCornerShape(spec.cornerRadiusDp.dp)
+        // 保持正文（Theme.Type.Caption）与标签（Theme.Type.Micro）字号完全不变；
+        // 竖屏下收窄宽度与留白并显著提高背景透明度，配合柔和文字投影不遮挡视频画面。
+        val microStyle = Theme.Type.Micro.copy(shadow = textShadow)
+        val captionStyle = Theme.Type.Caption.copy(shadow = textShadow)
         Column(
             Modifier
-                .widthIn(max = 310.dp)
+                .widthIn(max = spec.maxWidthDp.dp)
                 .clip(shape)
-                .background(Color(0xD91A1816))
-                .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = 0.45f), shape)
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .background(Color(0xFF141210).copy(alpha = spec.backgroundAlpha))
+                .border(Theme.Space.Hairline, Theme.Colors.Accent.copy(alpha = spec.borderAlpha), shape)
+                .hapticClickable { onReplyInChat(current) }
+                .padding(horizontal = spec.horizontalPaddingDp.dp, vertical = spec.verticalPaddingDp.dp),
+            verticalArrangement = Arrangement.spacedBy(spec.contentSpacingDp.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MomoOrb(Modifier.size(18.dp), companion = true)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                MomoPixelAvatar(
+                    modifier = Modifier.size(spec.avatarSizeDp.dp),
+                    mood = companionAvatarMoodForTrigger(current.trigger),
+                )
                 AppText(
                     "$aiName · ${current.trigger.label}",
-                    style = Theme.Type.Micro,
+                    style = microStyle,
                     color = Theme.Colors.Accent,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                 )
                 AppText(
                     "×",
-                    Modifier.hapticClickable(onClick = onDismiss).padding(horizontal = 4.dp),
-                    style = Theme.Type.Caption,
-                    color = Color(0xCCFFFFFF),
+                    Modifier.hapticClickable(onClick = onDismiss).padding(horizontal = 3.dp),
+                    style = captionStyle,
+                    color = Color(0xE0FFFFFF),
                 )
             }
-            AppText(current.text, style = Theme.Type.Caption, color = Color(0xF2FFFFFF), maxLines = 3)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AppText(
+                current.text,
+                style = captionStyle,
+                color = Color(0xFAFFFFFF),
+                maxLines = spec.bodyMaxLines,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 AppText(
-                    "和${aiName}聊聊 ›",
-                    Modifier.hapticClickable { onReplyInChat(current) }.padding(vertical = 2.dp),
-                    style = Theme.Type.Micro,
+                    if (compactPortrait) "聊聊 ›" else "和${aiName}聊聊 ›",
+                    Modifier.hapticClickable { onReplyInChat(current) },
+                    style = microStyle,
                     color = Theme.Colors.Accent,
                 )
                 if (current.showDiaryAction && onWriteDiary != null) {
                     AppText(
-                        "写观影日记 ›",
-                        Modifier.hapticClickable { onWriteDiary() }.padding(vertical = 2.dp),
-                        style = Theme.Type.Micro,
-                        color = Color(0xE6FFD6A5),
+                        if (compactPortrait) "写日记 ›" else "写观影日记 ›",
+                        Modifier.hapticClickable { onWriteDiary() },
+                        style = microStyle,
+                        color = Color(0xF0FFD6A5),
                     )
                 }
             }

@@ -24,6 +24,37 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2027-01-01 · Antigravity · 墨墨二次元像素少女（Meowa 精绘 4 态帧动画）、熟面孔去重轮换 & 竖屏精简透明陪看气泡（`v3.4.2` · `versionCode = 216`）
+
+**背景与需求**：
+1. 用户反馈陪看模式「熟面孔提醒」总是重复说同一个人；
+2. 用户希望竖屏下陪看气泡更小、字号不变、更透明不遮挡视频内容；
+3. 用户安装 `Meowa-AI/meowa-skills`（`game-assets` v2026.12.29.3）并授权使用免费试用积分，将 `v3.4.1` 的 32×32 像素墨滴升级为真正高精度的 **128×128 虚拟二次元像素少女「墨墨」** 及 4 套丝滑透明帧动画。
+
+**本次修改的文件与具体改动**：
+1. **[app/src/main/assets/momo/](app/src/main/assets/momo/)（5 张无损透明 WebP，共 ~517 KB）**
+   - 使用 Meowa Pixel V2（`char_128_chibi_side`，20 积分）生成 4 套 128×128 同角色二次元像素少女母图（`0` 半透明脏边），再用 Meowa Anim V2（`--style-mode pixel --resolution 480p --frames 16 --remove-bg standard`，4×20=80 积分，余 10 积分）渲染 4 套透明动画，经 Pillow 统一脚底基线（`GROUND_Y = 122`）与朝向对齐并裁剪 `lifted` 为 12 帧纯悬空循环，压缩为无损 WebP 精灵表：`momo_idle.webp`（16 帧）、`momo_wave.webp`（16 帧）、`momo_popcorn.webp`（16 帧）、`momo_lifted.webp`（12 帧）及 `momo_avatars.webp`（4 张 64×64 动态表情半身像）。
+2. **[MomoPet.kt](app/src/main/java/com/moying/app/MomoPet.kt)**
+   - 升级桌宠为 `84.dp` 渲染的 128×128 二次元像素少女，新增 `MomoSpriteBank` 进程级 IO 线程懒加载缓存（`inScaled = false` 严守整数像素锐度 + `FilterQuality.None`），贴手机左/右边缘零分配水平镜像朝向片单；日常待机按 `IDLE → WAVE → POPCORN` 编排，拖动时即时切 `LIFTED` 悬空晃脚循环、松手吸边后开心招手一轮；保留 48×48 程序化像素少女兜底与 `LocalReducedMotion` / `lowPower` / 失焦静止省电策略。
+   - 新增可复用的 `MomoPixelAvatar(mood = IDLE|WAVE|POPCORN|CLAPPER)`，供陪看气泡与「墨墨与隐私」设置页共用。
+3. **[AiCompanionMode.kt](app/src/main/java/com/moying/app/AiCompanionMode.kt) & [PlayerScreen.kt](app/src/main/java/com/moying/app/PlayerScreen.kt)**
+   - **修复熟面孔重复说同一个人**：在 `AiCompanionPrefs` 持久化「本作品已播报演员表（跨集/切屏/重进播放器不重置）」与「24 小时跨片演员冷却队列 + 轮换计数」；`AiCompanionEngine.findFamiliarActorOverlap` 新增 `franchiseBaseKey()` 过滤同系列续集/分季与粤语/国语同片不同源，收集全部不重复重合演员并按轮换种子切换（不再死锁在第一主演），全部在冷却期则静默返回 `null`；同时从 `PlayerScreen` 陪看协程 key 中移除 `AiMemoryStore.generation` 并将 `lastCompanionSpokeAt` 跨集保持，避免发聊天或切集重置陪看冷却。
+   - **竖屏精简透明陪看气泡**：新增 `resolveCompanionBubbleSpec(compactPortrait)`，保持正文 `Theme.Type.Caption` 与标签 `Theme.Type.Micro` **字号完全不变**；竖屏下最大宽由 `310dp` 收窄至 `216dp`、内边距与行距收紧、正文最多 2 行、背景透明度由 `85%` 降至 **`42%`**（横屏 `56%`）并配柔和文字阴影防亮画面发虚，竖屏控件显出时自动右移避让左上返回键；气泡头像升级为随触发场景变表情的 `MomoPixelAvatar`。
+4. **[MomoPreferences.kt](app/src/main/java/com/moying/app/MomoPreferences.kt) & [CinemaSettingsSearch.kt](app/src/main/java/com/moying/app/CinemaSettingsSearch.kt)**
+   - 「墨墨与隐私 → 观影搭子」开关旁新增 44dp 像素少女头像预览，标题更新为「像素少女桌宠」，设置搜索同时兼容「像素桌宠 / 像素少女 / 二次元」。
+5. **[MomoPetTest.kt](app/src/test/java/com/moying/app/MomoPetTest.kt) & [AiMomoAgentTest.kt](app/src/test/java/com/moying/app/AiMomoAgentTest.kt) & [.gitignore](.gitignore) & [app/build.gradle.kts](app/build.gradle.kts)**
+   - 更新并新增资产头校验、熟面孔续集/音轨过滤与多演员轮换/冷却单测、竖屏精简透明气泡规格单测；`.gitignore` 新增 `.env` 防密钥误提交；版本升至 `v3.4.2`（`versionCode = 216`）。
+
+**验证记录**：
+- `:app:testDebugUnitTest`：**342/342 全部通过**（`failed=0, skipped=0`）。
+- `:app:compileDebugAndroidTestKotlin` & `:app:assembleRelease`：正式签名构建通过，APK 内确认打包全部 5 张 `assets/momo/*.webp`（总计 ~517 KB，APK 20.1 MB）。
+- **一加真机 `74a39eb6` 实测**：已覆盖安装 `v3.4.2` 并截屏确认：深色墨映周刊首页上 128×128 像素少女站立与用户实操拖动时的 `LIFTED` 悬空晃脚姿态均像素锐利、无绿边杂色、无闪退（`logcat` 零异常）；底栏液态玻璃与方圆角内透镜完全保持未受影响。
+
+**后续交接待办**：
+- Meowa 账号当前仍剩 **10 积分**试用额度，项目画布位于 `https://meowa.ai/canvas?projectId=proj_bf1690d9b88a5e26e207968977a4be25`；如需继续扩展第 5 套动画（如 `#4` 拍电影场记板或打瞌睡），直接基于该画布母图沿用 `128×128` 脚底对齐管线即可。
+
+---
+
 ### 2027-01-01 · Codex · 墨流穿场与像素墨墨（v3.4.1，versionCode 215，源码提交 `2cfc6fb`）
 
 - `InkOpening.kt` 改用透明 SurfaceView 与独立绘制线程，由 Choreographer 驱动。开场中的首页仍可取首屏数据，`MainActivity.kt` 暂停背后的主题调色、倾斜光效、补充请求和片库预取，保留退出、轻点跳过和系统减少动态效果。复用启动器轮廓，加厚投影侧壁，镜头对准播放三角后沿纵深绘制内壁、光环与光迹，远端透出真实首页。`InkPigment.kt` 在 Android 13 以上用随流场移动的纹理绘制墨流，低版本沿用原生矢量路径。

@@ -1330,6 +1330,7 @@ fun PlayerScreen(
     val companionLevel = AiCompanionPrefs.rememberLevel()
     val aiPersonaNow = AiPersonaStore.rememberCurrent()
     var companionRemark by remember(playbackKey) { mutableStateOf<AiCompanionRemark?>(null) }
+    var lastCompanionSpokeAt by remember(movie.workKey()) { mutableLongStateOf(0L) }
     val embeddedSubtitleHistory = remember(playbackKey) { ArrayDeque<Pair<Long, String>>() }
     LaunchedEffect(playbackKey, controller.activeEmbeddedCueText) {
         val text = controller.activeEmbeddedCueText?.trim().orEmpty()
@@ -1353,21 +1354,27 @@ fun PlayerScreen(
             companionRemark = null
         }
     }
-    LaunchedEffect(playbackKey, companionLevel, active, pipMode, AiMemoryStore.generation) {
+    LaunchedEffect(playbackKey, companionLevel, active, pipMode) {
         companionRemark = null
         if (!active || pipMode || movie.id.isDeviceMovieId() || companionLevel == AiCompanionLevel.QUIET) return@LaunchedEffect
         val appCtx = context.applicationContext
         val keyStore = AiKeyStore(appCtx)
         if (!keyStore.configured) return@LaunchedEffect
-        var lastSpokeAt = 0L
         var familiarActorAnnounced = false
         var episodeWrapAnnounced = false
         val allowRecall = AiMemoryStore.readSnapshot(appCtx).autoEnabled
+        val workKey = displayMovie.workKey()
         val watchedPool = if (!allowRecall) emptyList() else repository.history
             .filterNot { it.movieId.isDeviceMovieId() || it.movieId == movie.id }
             .mapNotNull { repository.getMovie(it.movieId) } +
             (repository as? TvBoxMovieRepository)?.favorites.orEmpty()
-        val familiarActor = AiCompanionEngine.findFamiliarActorOverlap(displayMovie, watchedPool)
+        var familiarActor = AiCompanionEngine.findFamiliarActorOverlap(
+            currentMovie = displayMovie,
+            watchedPool = watchedPool,
+            announcedInWork = AiCompanionPrefs.readAnnouncedActorsForWork(appCtx, workKey),
+            recentlyMentionedActors = AiCompanionPrefs.readRecentlyMentionedActors(appCtx),
+            rotationSeed = AiCompanionPrefs.readFamiliarRotationCount(appCtx),
+        )
         val movieMeta = buildAiMovieMeta(displayMovie)
         val moviePremise = buildAiMoviePremise(displayMovie)
         val epNum = if (episodes.size > 1 || displayMovie.episodeCount > 1) currentEpisode?.publishedIndex() ?: episode else null
@@ -1403,8 +1410,8 @@ fun PlayerScreen(
             ) ?: continue
             val allowNow = trigger == AiCompanionTrigger.EPISODE_WRAP ||
                 trigger == AiCompanionTrigger.SERIES_FINALE ||
-                lastSpokeAt == 0L ||
-                nowMs - lastSpokeAt >= companionLevel.cooldownMs
+                lastCompanionSpokeAt == 0L ||
+                nowMs - lastCompanionSpokeAt >= companionLevel.cooldownMs
             if (!allowNow) continue
             val apiKey = withContext(Dispatchers.IO) { runCatching { keyStore.read() }.getOrDefault("") }
             if (apiKey.isBlank()) continue
@@ -1433,13 +1440,20 @@ fun PlayerScreen(
                 }.getOrDefault("")
             }
             if (replyText.isNotBlank() && activeNow.value && !filmReader.chatting) {
-                lastSpokeAt = System.currentTimeMillis()
-                if (trigger == AiCompanionTrigger.FAMILIAR_ACTOR) familiarActorAnnounced = true
+                val spokeAt = System.currentTimeMillis()
+                lastCompanionSpokeAt = spokeAt
+                if (trigger == AiCompanionTrigger.FAMILIAR_ACTOR) {
+                    familiarActorAnnounced = true
+                    familiarActor?.first?.let { actorName ->
+                        AiCompanionPrefs.recordFamiliarActor(appCtx, workKey, actorName, spokeAt)
+                    }
+                    familiarActor = null
+                }
                 if (trigger == AiCompanionTrigger.EPISODE_WRAP || trigger == AiCompanionTrigger.SERIES_FINALE) {
                     episodeWrapAnnounced = true
                 }
                 companionRemark = AiCompanionRemark(
-                    id = lastSpokeAt,
+                    id = spokeAt,
                     text = replyText.take(90),
                     trigger = trigger,
                     showDiaryAction = trigger == AiCompanionTrigger.SERIES_FINALE || (trigger == AiCompanionTrigger.EPISODE_WRAP && episodes.size <= 1),
@@ -2661,11 +2675,16 @@ fun PlayerScreen(
                     }
                 },
                 onDismiss = { companionRemark = null },
+                compactPortrait = !fullscreen,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(
-                        start = Theme.Space.Medium,
-                        top = if (fullscreen) topInset + Theme.Space.Large else Theme.Space.Small,
+                        start = when {
+                            fullscreen -> Theme.Space.Medium
+                            playbackControlsVisible || !controller.isPlaying -> 54.dp
+                            else -> 8.dp
+                        },
+                        top = if (fullscreen) topInset + Theme.Space.Large else 6.dp,
                     ),
             )
             androidx.compose.animation.AnimatedVisibility(

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -65,12 +66,22 @@ internal fun MomoPreferences(
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AppearanceSection("观影搭子") {
-            MoyingSwitch(
-                label = "像素桌宠",
-                subtitle = "轻点聊天，拖动贴边，长按隐藏",
-                checked = pet.visible,
-                onCheckedChange = pet::show,
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Theme.Space.Medium),
+            ) {
+                MomoPixelAvatar(Modifier.size(44.dp), mood = if (pet.visible) MomoAvatarMood.WAVE else MomoAvatarMood.IDLE)
+                Box(Modifier.weight(1f)) {
+                    MoyingSwitch(
+                        label = "像素少女桌宠",
+                        subtitle = "轻点聊天，拖动拎起吸边，长按隐藏",
+                        checked = pet.visible,
+                        onCheckedChange = pet::show,
+                        horizontalPadding = 0.dp,
+                    )
+                }
+            }
             FilmDivider()
             SettingsNavigationRow("人设与称呼", "名字、语气与自定义提示词", aiName) { editingPersona = true }
             FilmDivider()

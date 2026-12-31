@@ -207,6 +207,52 @@ class AiMomoAgentTest {
         )
     }
 
+    @Test fun familiarActorSkipsSequelsAudioEditionsAndRotatesWithoutRepeatingSamePerson() {
+        val current = movie("m_now", "大王别慌张2 粤语版", cast = "土豆 / 吕严 / 马旭东 / 张哲华")
+        val watched = listOf(
+            // 同系列第一部 & 同片不同音轨版都不该被当成跨片熟面孔
+            movie("m_s1", "大王别慌张", cast = "土豆 / 吕严"),
+            movie("m_dup_audio", "大王别慌张2 国语版", cast = "土豆 / 吕严"),
+            movie("m_other_1", "少爷和我", cast = "张哲华 / 吕严 / 鑫仔"),
+            movie("m_other_2", "喜人奇妙夜", cast = "土豆 / 马旭东 / 吕严"),
+        )
+        // 不同轮换种子不再永远死锁在第一主演身上
+        val pick0 = AiCompanionEngine.findFamiliarActorOverlap(current, watched, rotationSeed = 0)
+        val pick1 = AiCompanionEngine.findFamiliarActorOverlap(current, watched, rotationSeed = 1)
+        assertNotNull(pick0)
+        assertNotNull(pick1)
+        assertNotEquals("Rotation should cycle across multiple familiar actors", pick0!!.first, pick1!!.first)
+        assertNotEquals("Should skip same-franchise prequel 《大王别慌张》", "大王别慌张", pick0.second)
+
+        // 本作品已提醒过的演员与 24h 冷却期内近期提及过的演员均严格跳过
+        val afterTwo = AiCompanionEngine.findFamiliarActorOverlap(
+            currentMovie = current,
+            watchedPool = watched,
+            announcedInWork = setOf("吕严", "张哲华"),
+            recentlyMentionedActors = setOf("土豆"),
+            rotationSeed = 0,
+        )
+        assertEquals("马旭东" to "喜人奇妙夜", afterTwo)
+
+        // 当全部熟面孔都在已播报或冷却期时返回 null，绝不复读同一个人
+        val allExhausted = AiCompanionEngine.findFamiliarActorOverlap(
+            currentMovie = current,
+            watchedPool = watched,
+            announcedInWork = setOf("吕严", "张哲华", "马旭东"),
+            recentlyMentionedActors = setOf("土豆"),
+        )
+        assertNull(allExhausted)
+    }
+
+    @Test fun portraitCompanionBubbleIsCompactAndMoreTranslucentThanLandscape() {
+        val portrait = resolveCompanionBubbleSpec(compactPortrait = true)
+        val landscape = resolveCompanionBubbleSpec(compactPortrait = false)
+        assertTrue("Portrait bubble must be narrower than landscape", portrait.maxWidthDp < landscape.maxWidthDp && portrait.maxWidthDp <= 224f)
+        assertTrue("Portrait bubble must be noticeably translucent (<= 0.45f)", portrait.backgroundAlpha <= 0.45f && portrait.backgroundAlpha < landscape.backgroundAlpha)
+        assertTrue("Portrait bubble keeps compact height (<= 2 body lines)", portrait.bodyMaxLines <= 2)
+        assertTrue("Portrait padding is tighter than landscape", portrait.horizontalPaddingDp < landscape.horizontalPaddingDp && portrait.verticalPaddingDp < landscape.verticalPaddingDp)
+    }
+
     @Test fun dailyPicksSelectsPlayableUnwatchedTitlesAndDropOffHeuristicRespectsThrottle() {
         val catalog = listOf(
             movie("m1", "已看过喜剧", genres = "喜剧", score = "9.0"),
