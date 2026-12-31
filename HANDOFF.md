@@ -24,6 +24,14 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2027-01-01 · Codex · 墨流穿场与像素墨墨（v3.4.1，versionCode 215，源码提交 `2cfc6fb`）
+
+- `InkOpening.kt` 改用透明 SurfaceView 与独立绘制线程，由 Choreographer 驱动。开场中的首页仍可取首屏数据，`MainActivity.kt` 暂停背后的主题调色、倾斜光效、补充请求和片库预取，保留退出、轻点跳过和系统减少动态效果。复用启动器轮廓，加厚投影侧壁，镜头对准播放三角后沿纵深绘制内壁、光环与光迹，远端透出真实首页。`InkPigment.kt` 在 Android 13 以上用随流场移动的纹理绘制墨流，低版本沿用原生矢量路径。
+- `MomoPet.kt` 是原创 32×32 透明像素墨滴，7 个姿态，支持眨眼、招手、拖动吸边、记住位置和长按隐藏。只在墨映浏览页面出现，不需系统悬浮权限。`CapsulePanel.kt` 与 `MainActivity.kt` 为它保留独立的搜索面板锚点。`MomoPreferences.kt` 和 `CinemaSettingsSearch.kt` 提供「墨墨与隐私 → 观影搭子 → 像素桌宠」开关和设置搜索。
+- `MomoMotion.kt`、`BottomGlassDock.kt`、`Components.kt` 让手机和平板上的墨墨入口使用琉璃光球与按压反馈，省电和失焦时停动，保留既有主题与液态玻璃采样。`app/build.gradle.kts` 更新版本。
+- GitHub 调研 [Android 性能示例](https://github.com/android/performance-samples)、[Compose 样例](https://github.com/android/compose-samples)、[Filament](https://github.com/google/filament)（Apache 2.0）和 [DesktopPet](https://github.com/danmeyy/DesktopPet)（MIT），2026 年 12 月均有更新。用平台 Canvas、AGSL 及 Compose 手势，避免引入引擎、在线模型或系统悬浮服务。未更改 Media3 和播放器接管逻辑。
+- `MomoPetTest` 2 项和 `PersonalCinemaTest` 10 项通过。OnePlus PJA110（Android 16）实机覆盖升级，在独立显示区域录屏。在 1080×2340 的 60 fps 上限录屏中，前 0.6 秒最大帧间隔从 3.4.0 的 94.6 ms 降至 53 ms，前 2.5 秒的 P95 从 33.7 ms 降至 25 ms。已检查墨流、图标、穿场、首页桌宠与光球。实机主屏随后打开墨映，独立显示区域的录屏没有捕获点击后的面板，未再打断主屏验证拖动和长按。帧间隔来自编码录像，不能等同于所有设备的渲染耗时。未跑模拟器或低版本设备回归。Release 构建、包名、签名、标签和 APK 回下载均已核验，19568644 字节，SHA-256 `4a1dc32c6148ed9c57d06ae398399fc8fe82d187f88a83d1aca6e6cab4f3d99d`。同步 `update.json`。
+
 ### 2027-01-01 · Codex · 墨流开场、小盒同步和墨墨助手（v3.4.0，versionCode 214，源码提交 `c83e7bc`）
 
 - `DefaultSourceFeed.kt`、`SourceImport.kt`、`TvBoxMovieRepository.kt` 和 `SourceImportPanel.kt` 沿用小盒 /v1 到 vip.json 的映射。启动优先读成功缓存或 APK 的 34 个入口。前台延后 4.5 秒检查，成功后间隔 6 小时，失败至少间隔 15 分钟，自动拒绝不足上次三分之一的残缺清单。仅接收 CMS、受限 XBPQ 和直播地址。按地址合并，保留手动导入 ID 与删除记录，清空全部时暂停自动同步。后续注意小盒域名或直连路径变更仍需更新映射。
