@@ -24,6 +24,18 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2026-12-31 · Codex · 导航栏优化（v3.3.3，versionCode 212，源码提交 `605c6a8`）
+
+- `CinemaDock.kt`、`Components.kt`、`BottomGlassDock.kt` 统一了手机底栏和平板侧栏页签。底栏按窗口可用宽度分配四个入口，宽屏居中。选中图标切换为实心，动漫图标保留原有图形。文字随滑块插值，支持回顶提示、减少动态效果和读屏操作。墨墨与搜索保留独立的展开锚点。
+- `MainActivity.kt`、`HistoryScreen.kt` 让片库查找时底栏纵向拖动与回顶跟随当前结果网格，退出后保留原列表滚动位置。不可把临时网格写进浏览记录。
+- `NavLiquidGlass.kt` 调整普通主题选中透镜的透色。保持 3.3.2 的滚动采样、遮罩、内外透镜同心圆角及周刊纸墨边框。`app/build.gradle.kts` 更新版本。
+- 参考 UI UX Pro Max、[Now in Android](https://github.com/android/nowinandroid) 的导航状态组织和 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) 的玻璃组件。两者使用 Apache-2.0 许可，均有近期维护。沿用项目既有 Compose 与 AGSL 实现，未引入新依赖或网络服务，未改播放器。
+- `PersonalCinemaTest.kt`、`GlassDynamicsTest.kt` 和 `Moying3PolishTest` 的双页导航用例共 15 项通过。对比度覆盖 12 款主题的深浅基色和影院氛围的 HSV 色样，JVM 无法直接执行 Android 海报取色接口。动态海报的每帧对比度与平板硬件仍需另行抽查。
+- 正式构建、签名及 GitHub 附件回读通过。APK 共 19,537,525 字节，SHA-256 为 `910b4b280bfd70c9d7f9d1a1e84941190473c2445ae482fa850c941bc72280b7`。真机覆盖安装后提取的 APK 与发布包校验值一致。手机正在使用，未接管前台进行交互验收。未运行模拟器。
+- 后续调整时请保留双页签和两个独立操作的语义，优先核对窄屏、大字体、搜索退出位置和面板收回锚点。3.3.1 和 3.3.2 历史日志中的 APK 摘要与发布附件有差异，两版正式附件均与对应版本的 `update.json` 相符，历史校验以发布附件为准。
+
+---
+
 ### 2026-12-31 · Antigravity · 修复方圆角主题底栏内透镜透出椭圆滑块（`v3.3.2` · `versionCode = 211`）
 
 **背景与根因**：

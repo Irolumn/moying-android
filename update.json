@@ -1,9 +1,9 @@
 {
-    "versionName":  "3.3.2",
-    "versionCode":  211,
-    "apkSize":  19532933,
-    "apkSha256":  "7a32db469c3e9f9cb38fd1932336fc661053bc06e6b24f6e614ff28cbdd2563b",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.3.2/moying-3.3.2.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.3.2",
-    "notes":  "## 墨映 3.3.2 更新日志\n\n### 底栏液态玻璃几何精修\n- **彻底消除方圆角主题方块下的椭圆玻璃滑块**：为 AGSL 导航双透镜着色器（`NAVIGATION_GLASS_SHADER`）与前景放大透镜（`DOCK_CONTENT_SHADER`）接入动态内滑块圆角 `capsuleCornerRadius` / `cornerRadius`，让「墨映周刊 / 胶片档案 / 票根 / 首映剧场」的内层液态玻璃折射、色散与边缘高光严格贴合同心方圆角选中框，不再透出半圆椭圆气泡；同时 9 款胶囊主题保持原汁原味的半圆胶囊玻璃质感。\n- **验证**：327/327 项单元测试通过，一加真机实测零着色器报错且 1:1 放大截图确认方圆角贴合度完美。"
+  "versionName": "3.3.3",
+  "versionCode": 212,
+  "apkSize": 19537525,
+  "apkSha256": "910b4b280bfd70c9d7f9d1a1e84941190473c2445ae482fa850c941bc72280b7",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.3.3/moying-3.3.3.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.3.3",
+  "notes": "## 墨映 3.3.3 · 导航栏优化\n\n- 手机底栏根据可用宽度分配首页、片库、墨墨和搜索的空间。平板侧栏同步调整，保留墨墨与搜索各自的展开动画。\n- 首页和片库增加选中图形，切换时文字连续变色。保留动漫图标、13 款主题和原有液态玻璃折射。\n- 浏览列表时，当前页签旁会出现回顶箭头。再点一次即可回到顶部，首页已经在顶部时仍可刷新。\n- 修复片库搜索时回顶和底栏纵向滑动可能作用于原列表的问题。退出搜索后保留原来的浏览位置。\n- 改进大字体、减少动态效果和屏幕阅读器下的使用体验。\n\n### 构建信息\n- versionCode 212\n- 提交 `605c6a8a9f273f82ddefeb21c39cdf9d7241aa33`\n- APK 大小 19537525 字节\n- SHA-256 `910b4b280bfd70c9d7f9d1a1e84941190473c2445ae482fa850c941bc72280b7`"
 }
