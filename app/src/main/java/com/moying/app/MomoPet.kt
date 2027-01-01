@@ -118,6 +118,8 @@ internal class MomoPetSettings(context: Context) {
         private set
     var talk by mutableStateOf(prefs.getBoolean("talk", true))
         private set
+    var cloud by mutableStateOf(prefs.getBoolean("cloud", false))
+        private set
     var allowHistory by mutableStateOf(prefs.getBoolean("historyAllowed", true))
         private set
 
@@ -131,20 +133,29 @@ internal class MomoPetSettings(context: Context) {
         prefs.edit().putBoolean("talk", value).apply()
     }
 
+    fun useCloud(value: Boolean) {
+        cloud = value
+        prefs.edit().putBoolean("cloud", value).apply()
+    }
+
     fun setHistoryAllowed(value: Boolean) {
         allowHistory = value
         prefs.edit().putBoolean("historyAllowed", value).apply()
     }
 
-    fun schedule() = PetSchedule(
-        prefs.getLong("bubbleAt", 0L), prefs.getLong("bubbleDay", -1L),
-        prefs.getInt("bubbleCount", 0), prefs.getString("bubbleKey", null).orEmpty(),
+    fun schedule(prefix: String = "bubble") = PetSchedule(
+        prefs.getLong(prefix + "At", 0L), prefs.getLong(prefix + "Day", -1L),
+        prefs.getInt(prefix + "Count", 0), prefs.getString(prefix + "Key", null).orEmpty(),
     )
 
-    fun markShown(key: String): Boolean {
-        val next = schedule().afterShowing(key) ?: return false
-        prefs.edit().putLong("bubbleAt", next.at).putLong("bubbleDay", next.day)
-            .putInt("bubbleCount", next.count).putString("bubbleKey", next.key).apply()
+    // Both reservations run on Main. A cancelled HTTP call can still have been billed.
+    fun reserveCloud(key: String) = record("request", key)
+    fun markShown(key: String) = record("bubble", key)
+
+    private fun record(prefix: String, key: String): Boolean {
+        val next = schedule(prefix).afterShowing(key) ?: return false
+        prefs.edit().putLong(prefix + "At", next.at).putLong(prefix + "Day", next.day)
+            .putInt(prefix + "Count", next.count).putString(prefix + "Key", next.key).apply()
         return true
     }
 
@@ -170,6 +181,7 @@ internal class MomoPetSettings(context: Context) {
                     "visible" -> visible = p.getBoolean(key, true)
                     "walk" -> walk = p.getBoolean(key, true)
                     "talk" -> talk = p.getBoolean(key, true)
+                    "cloud" -> cloud = p.getBoolean(key, false)
                     "historyAllowed" -> allowHistory = p.getBoolean(key, true)
                 }
             }
@@ -308,7 +320,7 @@ internal fun BoxScope.MomoPet(
             snapshotFlow { input.pressed }.first { !it }
             bubble = null
         }
-        LaunchedEffect(free, input.outside, width, height, canWalk, canTalk) {
+        LaunchedEffect(free, input.outside, width, height, canWalk, canTalk, settings.cloud, AiMemoryStore.generation) {
             if (!free || (!canWalk && !canTalk)) return@LaunchedEffect
             var firstTrip = true
             while (isActive) {
@@ -340,8 +352,11 @@ internal fun BoxScope.MomoPet(
                 }
                 if (canTalk) {
                     delay(if (firstTrip) 13_000L else 9_000L)
-                    val topic = choosePetTopic(appContext, repository, home, settings.schedule())
-                    if (topic != null && !input.pressed && settings.markShown(topic.key)) bubble = topic
+                    val topic = choosePetTopic(appContext, repository, home, settings, input.lastLines)
+                    if (topic != null && !input.pressed && settings.markShown(topic.key)) {
+                        input.lastLines = (input.lastLines + topic.text).takeLast(3)
+                        bubble = topic
+                    }
                 }
                 firstTrip = false
             }

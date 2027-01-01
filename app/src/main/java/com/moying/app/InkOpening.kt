@@ -53,6 +53,21 @@ internal fun InkOpening(reducedMotion: Boolean, finish: () -> Unit) {
     )
 }
 
+internal const val INK_DURATION_NS = 2_470_000_000L
+
+// Protect the forming logo from cold-start jumps. Once the camera moves, follow the
+// display clock so a slow buffer swap doesn't stretch all remaining frames.
+internal fun advanceInkClock(elapsed: Long, delta: Long): Long {
+    val remaining = INK_DURATION_NS - elapsed
+    val cap = if (elapsed < 1_560_000_000L) 40_000_000L else remaining
+    return elapsed + delta.coerceIn(0L, cap)
+}
+
+// The rounded opening around (51.4, 59.4) contains a circle of radius 5.4 logo units.
+// Keep a margin for the luminous stroke. Valid only when the camera is face-on.
+internal fun inkPastViewport(unit: Float, z: Float, radius: Float): Boolean =
+    unit * 115f * 5.2f >= radius * (115f + z)
+
 private class InkSurface(context: Context, val finish: () -> Unit) : SurfaceView(context), SurfaceHolder.Callback {
     @Volatile private var worker: HandlerThread? = null
 
@@ -80,14 +95,15 @@ private class InkSurface(context: Context, val finish: () -> Unit) : SurfaceView
                 override fun doFrame(frameTimeNanos: Long) {
                     if (worker !== thread || !holder.surface.isValid) return
                     val first = previous == 0L
-                    if (!first) elapsed += (frameTimeNanos - previous).coerceIn(0L, 40_000_000L)
+                    if (!first) elapsed = advanceInkClock(elapsed, frameTimeNanos - previous)
                     previous = frameTimeNanos
-                    val progress = (elapsed / 2_470_000_000f).coerceAtMost(1f)
+                    val progress = elapsed / INK_DURATION_NS.toFloat()
+                    val visible: Boolean
                     try {
                         val c = holder.lockHardwareCanvas()
                         try {
                             if (progress >= .63f) c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-                            renderer.draw(c, c.width.toFloat(), c.height.toFloat(), progress)
+                            visible = renderer.draw(c, c.width.toFloat(), c.height.toFloat(), progress)
                         } finally {
                             holder.unlockCanvasAndPost(c)
                         }
@@ -96,7 +112,7 @@ private class InkSurface(context: Context, val finish: () -> Unit) : SurfaceView
                         return
                     }
                     if (first) post { if (worker === thread) background = null }
-                    if (progress < 1f && worker === thread) frames.postFrameCallback(this)
+                    if (visible && worker === thread) frames.postFrameCallback(this)
                     else post { if (worker === thread) finish() }
                 }
             }
@@ -165,6 +181,12 @@ private class InkRenderer(mark: String, spark: String) {
     // Project a plane of the extruded launcher mark. The optical axis travels from the
     // centre of the silhouette to the in-centre of its playback cutout before the dolly.
     private fun project(z: Float, yaw: Float, pitch: Float, roll: Float, unit: Float, approach: Float) {
+        if (approach == 1f && yaw == 0f && pitch == 0f && roll == 0f) {
+            val scale = unit * 115f / (115f + z)
+            matrix.setScale(scale, scale)
+            matrix.postTranslate(-51.4f * scale, -59.4f * scale)
+            return
+        }
         val cy = cos(yaw)
         val sy = sin(yaw)
         val cx = cos(pitch)
@@ -204,12 +226,17 @@ private class InkRenderer(mark: String, spark: String) {
         0xfff8f5ff.toInt(), 0xffbea8fa.toInt(), 0xffe4ffff.toInt(), 0xff4cabbd.toInt(),
     ), null, Shader.TileMode.CLAMP)
 
-    private fun passage(c: Canvas, span: Float, unit: Float, rim: Float, far: Float, dive: Float) {
+    private fun passage(c: Canvas, span: Float, radius: Float, unit: Float, rim: Float, far: Float, dive: Float, inside: Boolean) {
         if (far - rim < .01f) return
         // Camera is square to the face at this point. Draw a hollow ring, keeping the
         // far aperture perfectly transparent, even when the near walls leave the viewport.
-        project(rim, 0f, 0f, 0f, unit, 1f)
-        aperture.transform(matrix, wall)
+        if (inside) {
+            wall.rewind()
+            wall.addRect(-c.width * .5f, -c.height * .5f, c.width * .5f, c.height * .5f, Path.Direction.CW)
+        } else {
+            project(rim, 0f, 0f, 0f, unit, 1f)
+            aperture.transform(matrix, wall)
+        }
         wall.fillType = Path.FillType.EVEN_ODD
         wall.addPath(hole)
         shade.setScale(span, span)
@@ -222,6 +249,7 @@ private class InkRenderer(mark: String, spark: String) {
             val f = (i + 1f - phase % 1f) / 6f
             val z = rim + (far - rim) * f
             val intensity = strength * sin(PI.toFloat() * f)
+            if (intensity < .005f || inkPastViewport(unit, z, radius)) continue
             project(z, 0f, 0f, 0f, unit, 1f)
             aperture.transform(matrix, wallLine)
             val tint = if (f < .53f) 0xff9beaff.toInt() else 0xffaf9eff.toInt()
@@ -255,8 +283,9 @@ private class InkRenderer(mark: String, spark: String) {
         c.drawPath(hole, fill(0xffb0ffff.toInt(), .78f * strength, stroke = span * .0028f))
     }
 
-    fun draw(c: Canvas, width: Float, height: Float, t: Float) {
-        if (width <= 0f || height <= 0f || t >= 1f) return
+    fun draw(c: Canvas, width: Float, height: Float, t: Float): Boolean {
+        if (t >= 1f) return false
+        if (width <= 0f || height <= 0f) return true
         val span = min(width, height)
         val radius = hypot(width, height) * .5f
         val formation = smooth(t, .29f, .535f)
@@ -270,11 +299,15 @@ private class InkRenderer(mark: String, spark: String) {
         val base = min(span * .00725f, 11f) * (.52f + .48f * formation + .05f * sin(PI.toFloat() * smooth(t,.38f,.63f)))
         val end = radius / 1.54f
         // Smoothly accelerate in camera space instead of linearly interpolating screen scale.
-        val travel = dive * dive * (2.6f - 1.6f * dive)
+        val travel = dive * dive * (2.32f - 1.32f * dive)
         val unit = base * (end / base).pow(travel)
         val depth = 11.8f
         val far = depth + 208f * smooth(t, .75f, .98f)
         val reveal = smooth(t, .645f, .936f)
+        // InkSurface already cleared this buffer. Post it once and release the overlay
+        // instead of redrawing transparent frames while the home screen is visible.
+        if (reveal == 1f && inkPastViewport(unit, far, radius)) return false
+        val inside = approach == 1f && inkPastViewport(unit, depth, radius)
         c.save()
         c.translate(width * .5f, height * .5f)
         if (dive > 0f) {
@@ -283,14 +316,16 @@ private class InkRenderer(mark: String, spark: String) {
             project(far, yaw, pitch, roll, unit, approach)
             aperture.transform(matrix, hole)
             if (reveal < 1f) c.drawPath(hole, fill(0xff0c0a20.toInt(), 1f - reveal))
-            sky.rewind()
-            sky.fillType = Path.FillType.EVEN_ODD
-            sky.addRect(-width*.5f, -height*.5f, width*.5f, height*.5f, Path.Direction.CW)
-            sky.addPath(hole)
-            shade.setScale(span * 1.08f, span * 1.08f)
-            glow.setLocalMatrix(shade)
-            c.drawPath(sky, fill(Color.WHITE, shader = glow))
-            passage(c, span, unit, depth, far, dive)
+            if (!inside) {
+                sky.rewind()
+                sky.fillType = Path.FillType.EVEN_ODD
+                sky.addRect(-width*.5f, -height*.5f, width*.5f, height*.5f, Path.Direction.CW)
+                sky.addPath(hole)
+                shade.setScale(span * 1.08f, span * 1.08f)
+                glow.setLocalMatrix(shade)
+                c.drawPath(sky, fill(Color.WHITE, shader = glow))
+            }
+            passage(c, span, radius, unit, depth, far, dive, inside)
         } else {
             c.drawColor(0xff0c0a20.toInt())
             halo(c, span * (.84f + .24f * formation), glow, smooth(t, 0f, .28f))
@@ -304,7 +339,7 @@ private class InkRenderer(mark: String, spark: String) {
         if (t < .39f) {
             c.drawCircle(0f, 0f, density * (1.8f + 4f * pulse), fill(0xffd4e6ff.toInt(), 1f - smooth(t, .27f, .39f)))
         }
-        if (formation > 0f && unit * 5f < radius) {
+        if (formation > 0f && !inside) {
             c.save()
             if (formation < 1f) {
                 matte.rewind()
@@ -358,6 +393,7 @@ private class InkRenderer(mark: String, spark: String) {
             c.restore()
         }
         c.restore()
+        return true
     }
 }
 

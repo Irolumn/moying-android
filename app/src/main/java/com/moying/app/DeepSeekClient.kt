@@ -3,6 +3,7 @@ package com.moying.app
 import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -10,8 +11,10 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -591,7 +594,31 @@ internal class DeepSeekClient(
         jsonObject: Boolean = false,
         systemPrompt: String = "",
         temperature: Double = 0.25,
-    ): String {
+    ): String = quickCall(key, prompt, maxTokens, jsonObject, systemPrompt, temperature)
+        .execute().use { quickText(it) }
+
+    /** The invitation only makes sense while the same idle window is still visible. */
+    suspend fun petLine(key: String, prompt: String, systemPrompt: String): String =
+        suspendCancellableCoroutine { pending ->
+            val call = quickCall(key, prompt, 112, false, systemPrompt, 1.05)
+            call.timeout().timeout(8, TimeUnit.SECONDS)
+            pending.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = pending.resume("")
+                override fun onResponse(call: Call, response: Response) {
+                    pending.resume(runCatching { response.use { quickText(it) } }.getOrDefault(""))
+                }
+            })
+        }
+
+    private fun quickCall(
+        key: String,
+        prompt: String,
+        maxTokens: Int,
+        jsonObject: Boolean,
+        systemPrompt: String,
+        temperature: Double,
+    ): Call {
         val messages = JSONArray()
         if (systemPrompt.isNotBlank()) {
             messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
@@ -614,19 +641,16 @@ internal class DeepSeekClient(
             .header("Accept", "application/json")
             .post(body.toString().toRequestBody(jsonMediaType))
             .build()
-        http.newCall(req).execute().use { response ->
-            if (!response.isSuccessful) return ""
-            val raw = response.body?.string().orEmpty()
-            if (raw.isBlank()) return ""
-            return runCatching {
-                JSONObject(raw)
-                    .optJSONArray("choices")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("message")
-                    ?.optString("content", "")
-                    .orEmpty()
-                    .trim()
-            }.getOrDefault("")
-        }
+        return http.newCall(req)
+    }
+
+    private fun quickText(response: Response): String {
+        if (!response.isSuccessful) return ""
+        val raw = response.body?.string().orEmpty()
+        if (raw.isBlank()) return ""
+        return runCatching {
+            JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)
+                ?.optJSONObject("message")?.optString("content", "").orEmpty().trim()
+        }.getOrDefault("")
     }
 }

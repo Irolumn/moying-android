@@ -5,6 +5,7 @@ internal data class PetSuggestion(
     val prompt: String,
     val movie: Movie? = null,
     val key: String,
+    val recent: List<PetViewing> = emptyList(),
 )
 
 private val petGenericTags = setOf("电影", "电视剧", "连续剧", "剧集", "其他", "其它", "未分类", "视频")
@@ -38,9 +39,12 @@ private fun petConversation(movie: Movie, history: WatchHistory, seed: Int): Pet
     val title = movie.bubbleTitle()
     val focus = episode.ifEmpty { time }
     val opening = if (focus.isEmpty()) title else "${title}看到$focus"
-    val (question, topic) = when (Math.floorMod(seed, 3)) {
+    val (question, topic) = when (Math.floorMod(seed, 6)) {
         0 -> "哪一幕让你停下来想了想？" to "先问问我对哪一幕印象最深"
         1 -> "你最想跟谁聊两句呀？" to "要是能和里面的人聊几句，你会选谁"
+        2 -> "有没有谁让你改观了？" to "聊聊哪个角色最让人改观"
+        3 -> "哪句台词还在你脑子里打转？" to "聊聊让人记得住的台词"
+        4 -> "你最想拉谁一起看？" to "聊聊这部片适合跟谁一起看"
         else -> "这个节奏你喜欢吗？" to "我想聊聊故事的节奏"
     }
     val progress = if (point.isEmpty()) "" else "我看到${point}了。"
@@ -68,10 +72,17 @@ internal fun petSuggestion(
     val anchors = momoTastePool(records.map { it.second }, memories).distinctBy { it.petKey("chat") }.take(4)
     if (anchors.isEmpty()) return null
 
+    // Project only eligible records into the small set of fields allowed in an invitation.
+    fun views(first: Movie? = null) = anchors.sortedByDescending { it == first }.take(3).map { film ->
+        val history = records.first { it.second == film }.first
+        PetViewing(film.title.aiLabel(), film.genres.petTags(), history.displayEpisode
+            .takeIf { it > 0 && (film.episodeCount > 1 || it > 1) }, history.positionMillis.coerceAtLeast(0))
+    }
+
     fun chat(): PetSuggestion? {
         for (movie in anchors) {
             val history = records.first { it.second == movie }.first
-            if (movie.chatKey(history) !in previous) return petConversation(movie, history, seed)
+            if (movie.chatKey(history) !in previous) return petConversation(movie, history, seed).copy(recent = views(movie))
         }
         return null
     }
@@ -104,5 +115,9 @@ internal fun petSuggestion(
     } else {
         "还想看${shared(movie.genres, genres)}吗？我给你挑了$title。"
     }
-    return PetSuggestion(text, prompt = "", movie = movie, key = movie.petKey("film"))
+    val related = anchors.firstOrNull { anchor ->
+        if (actor != null) actor in metadataValues(anchor.cast)
+        else metadataValues(anchor.genres).any { it == shared(movie.genres, genres) }
+    }
+    return PetSuggestion(text, prompt = "", movie = movie, key = movie.petKey("film"), recent = views(related))
 }

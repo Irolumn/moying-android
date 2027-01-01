@@ -96,11 +96,20 @@ internal fun MomoPreferences(
                     subtitle = when {
                         !pet.allowHistory -> "已暂停，开启聊天里的「参考最近」后恢复"
                         !memorySnapshot.autoEnabled -> "已暂停，开启观影记忆后恢复"
-                        else -> "在本机根据最近观看聊剧情、推荐影片。间隔至少 20 分钟，每天最多 3 次"
+                        else -> "根据最近观看聊剧情、推荐影片。间隔至少 20 分钟，每天最多 3 次"
                     },
                     checked = pet.talk,
                     onCheckedChange = pet::setTalking,
                 )
+                if (pet.talk) {
+                    FilmDivider()
+                    MoyingSwitch(
+                        label = "DeepSeek 主动气泡",
+                        subtitle = "开启后自动发送人设、近期片名与进度、候选影片和相关聊天记忆。每天最多 3 次，可能产生费用。未配置密钥时仅用本机内容",
+                        checked = pet.cloud,
+                        onCheckedChange = pet::useCloud,
+                    )
+                }
             }
             FilmDivider()
             SettingsNavigationRow("人设与称呼", "名字、语气与自定义提示词", aiName) { editingPersona = true }

@@ -41,6 +41,7 @@ internal data class PetSchedule(val at: Long, val day: Long, val count: Int, val
 
 /** Observe the existing root's input pass. Never consume a press or add a full-screen touch target. */
 internal class PetInput {
+    var lastLines = emptyList<String>()
     var nextWalk = 0L
     var target = Rect.Zero
     var pressed by mutableStateOf(false)
@@ -66,9 +67,15 @@ internal suspend fun choosePetTopic(
     app: Context,
     repository: MovieRepository,
     home: HomeState,
-    schedule: PetSchedule,
+    settings: MomoPetSettings,
+    previousLines: List<String>,
 ): PetSuggestion? {
+    val schedule = settings.schedule()
     if (!schedule.permits()) return null
+    val requests = if (settings.cloud && AiKeyStore(app).configured) settings.schedule("request") else null
+    if (requests != null && !requests.permits()) return null
+    val last = if (requests != null && requests.at > schedule.at) requests else schedule
+    val revision = AiMemoryStore.manualRevision
     val memory = AiMemoryStore.readSnapshot(app)
     if (!memory.autoEnabled) return null
     // Take copies of UI-owned lists before ranking off the main thread.
@@ -79,13 +86,16 @@ internal suspend fun choosePetTopic(
     if (history.isEmpty()) return null
     val catalog = home.movies.toList()
     val feedback = RecommendationFeedbackStore.get(app).snapshot
-    return withContext(Dispatchers.Default) {
+    val topic = withContext(Dispatchers.Default) {
         petSuggestion(
             history.sortedByDescending { it.first.watchedAt }, catalog, memory.recalled, feedback,
-            preferFilm = schedule.key.substringAfterLast('|').startsWith("chat:"), previous = schedule.shown(),
+            preferFilm = last.key.substringAfterLast('|').startsWith("chat:"),
+            previous = schedule.shown() + requests?.shown().orEmpty(),
             seed = (System.currentTimeMillis() / 60_000L).toInt(),
         )
-    }
+    } ?: return null
+    if (revision != AiMemoryStore.manualRevision) return null
+    return topic.withVoice(app, settings, memory.recalled, previousLines)
 }
 
 /** Text only. Touching the surface still scrolls or selects the underlying film. */

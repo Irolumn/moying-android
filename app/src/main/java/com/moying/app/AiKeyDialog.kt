@@ -103,7 +103,7 @@ internal fun AiKeyDialog(store: AiKeyStore, onChanged: () -> Unit, onDismiss: ()
                         if (removing) update(true) else removing = true
                     }.padding(vertical = 10.dp), style = Theme.Type.Label, color = Theme.Colors.Danger)
             }
-            AppText("仅在点击发送时，请求才会发往 DeepSeek。会附上最近几轮对话，以及你选择的观影记录或当前剧集、进度、字幕和可选画面。回答由 AI 生成，可能有误或含剧透。",
+            AppText("聊天发送时会附上最近对话和你选择的观影信息。另行开启主动气泡或每日推荐后，墨映也会自动请求 DeepSeek，可能产生费用。AI 回答可能有误或含剧透。",
                 style = Theme.Type.Caption, color = Theme.Colors.Secondary)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ActionButton("取消", animateDismiss, Modifier.weight(1f), primary = false, enabled = !saving)

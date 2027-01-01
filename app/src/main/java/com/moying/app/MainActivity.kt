@@ -485,6 +485,16 @@ class MainActivity : ComponentActivity() {
         val recommendationFeedback = remember { RecommendationFeedbackStore.get(applicationContext) }
         val momentBookmarksStore = remember { MomentBookmarksStore.get(applicationContext) }
         val reducedMotion = rememberReducedMotion()
+        // Don't compose the library, decode the pet and retire the SurfaceView in one frame.
+        var showCompanion by remember { mutableStateOf(!opening) }
+        var prefetchPages by remember { mutableStateOf(!opening) }
+        LaunchedEffect(opening) {
+            if (opening || prefetchPages) return@LaunchedEffect
+            repeat(2) { withFrameNanos { } }
+            showCompanion = true
+            repeat(4) { withFrameNanos { } }
+            prefetchPages = true
+        }
         val heroTransition = rememberHeroTransitionState()
         var closingSnapshotProvider by remember { mutableStateOf<(() -> androidx.compose.ui.graphics.ImageBitmap?)?>(null) }
         val density = LocalDensity.current
@@ -1469,7 +1479,7 @@ class MainActivity : ComponentActivity() {
                 HorizontalPager(
                     state = pager,
                     modifier = Modifier.fillMaxSize().then(railContentInset),
-                    beyondViewportPageCount = if (opening) 0 else Theme.PagerMotion.AdjacentPages,
+                    beyondViewportPageCount = if (prefetchPages) Theme.PagerMotion.AdjacentPages else 0,
                     userScrollEnabled = false,
                     // 主页切换由导航栏控制。禁用手滑本身并不会关闭 Pager 的嵌套预滚动。
                     pageNestedScrollConnection = NavigationOnlyPageConnection,
@@ -1783,7 +1793,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            if (hostStarted && !opening && !fullscreen && !playerOpen && !inPipMode && !floatingActive &&
+            if (hostStarted && showCompanion && !opening && !fullscreen && !playerOpen && !inPipMode && !floatingActive &&
                 !imeVisible && panels.presented == null && quickActionMovie == null && details == null &&
                 collectionPickerMovie == null && collectionEditorState == null && heroTransition.activeFlight == null &&
                 !watchReportVisible && !annualVisible && !diaryVisible && !ticketVisible && !issueVisible &&
