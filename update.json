@@ -1,9 +1,9 @@
 {
-  "versionName": "3.4.4",
-  "versionCode": 218,
-  "apkSize": 20116643,
-  "apkSha256": "f270d9cadb1b524b384b16b3ea31b43fd124c7da6d13d7442790bca328e4122c",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.4.4/moying-3.4.4.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.4.4",
-  "notes": "## 墨映 3.4.4 · 墨墨有话想说\n\n### 让墨墨用自己的口吻开场\n- 在「墨墨与隐私」里打开「主动搭话」和「DeepSeek 主动气泡」，配好密钥，墨墨就能结合最近看的片子、进度和以前聊过的观影喜好、共同梗来找你说话。\n- 点墨墨接着聊时，输入框会带上她刚才那句话。推荐仍从片库挑选，轻点人物可以看对应的影片详情。\n- DeepSeek 主动气泡默认关闭。开启后会自动发送人设、最多 3 条近期观看信息、候选片信息和最多 4 条相关记忆，不发送整段聊天，可能产生 API 费用。每次请求至少间隔 20 分钟，每天最多 3 次。关闭「参考最近」或暂停观影记忆后，主动搭话暂停。\n\n### 开场动画收尾\n- 穿过三角形时减少屏幕外的描边和重复绘制，末段按实际帧时间推进。\n- 分开处理开场退场、桌宠显示和相邻页面预加载，让首页衔接更轻。"
+    "versionName":  "3.4.5",
+    "versionCode":  219,
+    "apkSize":  20207212,
+    "apkSha256":  "b7c3f894e62c440e7bd1c4d16d020ed06939598a789e32400d21b35d5400dc74",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.4.5/moying-3.4.5.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.4.5",
+    "notes":  "## 墨映 3.4.5 更新日志\n\n### 1. 用 Meowa 3D 骨骼全面升级墨墨走路动画\n- 采用 Meowa `anim skeleton`（2.2 头身 Q 版少女自然步态 `female_walk_a4b00b21`、3/4 微侧视角 `SE`、720p 像素模式 + 透明抠图）重新制作 **16 帧无损透明走路精灵表** `momo_walk.webp`（仅 89 KB），取代此前基于待机首帧切腿拼接的程序化步态。\n- 与 `momo_idle.webp` / `momo_wave.webp` / `momo_popcorn.webp` 实现单像素级脚底基线（`y = 122`）与头身高度对齐，起步/停步零跳变、裙摆与发丝自然摆动、步幅与位移速度精准匹配不滑步，往返左右屏边零分配镜像翻转并记住新停靠侧。\n\n### 2. 彻底修复滑动页面一次后墨墨桌宠消失的问题\n- **修复 `ScrollNavigationState.isMoving` 缺少 Compose 可观察状态的致命短路 Bug**：此前 `isMoving` 读取非状态字段 `lastScrollAt` 与系统时钟且位于 `busy()` 的 `||` 首位，滑动一次后短路丢失其余 Compose 状态订阅，导致 90ms 停止滚动后不再重组、墨墨永久消失（同时修复滚动后倾斜玻璃高光可能停滞的问题）。\n- **滚动/翻页期间保持墨墨在屏边可见**：将滑动、翻页、轻提示与迷你播控改为仅暂停自主散步与主动气泡（散步中会立即贴回就近边缘，绝不遮挡海报），不再整只卸载闪烁；仅在关闭桌宠开关或弹出全屏/模态遮挡对话框时隐藏。"
 }
