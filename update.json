@@ -1,9 +1,9 @@
 {
-  "versionName": "3.4.3",
-  "versionCode": 217,
-  "apkSize": 20108931,
-  "apkSha256": "d4eb93eb674ae2c0954bb564b317f549e20ffa0ba2cf4bfac3b58278d6b2cbc3",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.4.3/moying-3.4.3.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.4.3",
-  "notes": "## 墨映 3.4.3 · 墨墨来串门了\n\n### 会散步的像素少女\n- 停下操作一会儿，墨墨会迈着小步走到另一侧，发梢和裙摆也跟着动。轻点聊天，拖动贴边，长按隐藏。\n- 走动中的墨墨和气泡都会让点击穿过去。滑动、输入、播放或打开面板时，墨墨会让开。\n\n### 偶尔聊两句\n- 墨墨从最近 30 天的观看记录里挑话题，结合实际集数和进度，或根据演员、题材推荐片库里的作品。当天聊过的集数和推荐过的片子不重复。\n- 气泡出现时，点墨墨本人可以接着聊或查看影片详情。聊天内容先放进输入框，由你决定是否发送。\n- 气泡只在本机生成，至少相隔 20 分钟，每天最多 3 次。暂停观影记忆或关闭「参考最近」时，墨墨不会主动搭话。\n- 在「墨墨与隐私」里可以分别开关「自由散步」和「主动搭话」。"
+  "versionName": "3.4.4",
+  "versionCode": 218,
+  "apkSize": 20116643,
+  "apkSha256": "f270d9cadb1b524b384b16b3ea31b43fd124c7da6d13d7442790bca328e4122c",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.4.4/moying-3.4.4.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.4.4",
+  "notes": "## 墨映 3.4.4 · 墨墨有话想说\n\n### 让墨墨用自己的口吻开场\n- 在「墨墨与隐私」里打开「主动搭话」和「DeepSeek 主动气泡」，配好密钥，墨墨就能结合最近看的片子、进度和以前聊过的观影喜好、共同梗来找你说话。\n- 点墨墨接着聊时，输入框会带上她刚才那句话。推荐仍从片库挑选，轻点人物可以看对应的影片详情。\n- DeepSeek 主动气泡默认关闭。开启后会自动发送人设、最多 3 条近期观看信息、候选片信息和最多 4 条相关记忆，不发送整段聊天，可能产生 API 费用。每次请求至少间隔 20 分钟，每天最多 3 次。关闭「参考最近」或暂停观影记忆后，主动搭话暂停。\n\n### 开场动画收尾\n- 穿过三角形时减少屏幕外的描边和重复绘制，末段按实际帧时间推进。\n- 分开处理开场退场、桌宠显示和相邻页面预加载，让首页衔接更轻。"
 }

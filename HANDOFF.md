@@ -24,6 +24,16 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2027-01-01 · Codex · 个性化主动气泡与开场退场优化（`v3.4.4` · `versionCode = 218` · `01812d7`）
+
+- `MomoPetVoice.kt`、`MomoPetSuggestions.kt` 和 `MomoPetInteraction.kt` 复用本机候选筛选，最多取 3 部近期作品和 4 条与话题有关的观影、口味及默契记忆，沿用 `aiCorePersonaPrompt`。不读取原始对话和生活心境，不发送媒体地址、字幕或画面。点击人物时接上这句气泡或查看本机选定的影片，模型不能执行操作。
+- `MomoPet.kt`、`MomoPreferences.kt`、`CinemaSettingsSearch.kt`、`AiKeyDialog.kt` 增加默认关闭的「DeepSeek 主动气泡」及费用说明。请求前预约额度，取消和失败也计数，独立于展示频控，均为每天最多 3 次、间隔至少 20 分钟。暂停记忆或关闭参考最近时停止主动搭话。
+- `DeepSeekClient.kt` 共享已有快速请求构造和响应解析，气泡使用 8 秒超时，手势中断或退出时取消请求。调研 GitHub 的 OkHttp（Apache-2.0）、aallam/openai-kotlin（MIT）、android/compose-samples 与 android/performance-samples（Apache-2.0）。沿用项目已有 OkHttp、Kotlin 协程和 Choreographer，减少额外依赖和请求，兼容现有 Compose 与 Media3。仅主动开启后访问原有 DeepSeek 端点。
+- `InkOpening.kt` 在后段按实际帧时钟更新，正对镜头时直接缩放平移，三角形包住视口后裁去外层与多余光环，全透明时立即结束。`MainActivity.kt` 将桌宠和相邻页预加载分别错开 2 帧与 6 帧。`app/build.gradle.kts` 递增版本。
+- 验证包括新增的 `MomoVoiceAndOpeningTest.kt` 与原有 3 组桌宠测试，共 11 项。Release 通过 aapt、apksigner、远端标签和 APK 回下载校验。SHA-256 为 `f270d9cadb1b524b384b16b3ea31b43fd124c7da6d13d7442790bca328e4122c`。R8 仍有 Kotlin 元数据解析警告，未改构建工具链。无在线实机，未启动模拟器，未使用私人密钥发起真实请求。下次有设备时关注冷启动最后 300 毫秒的帧间隔和实际生成的口吻。
+
+---
+
 ### 2027-01-01 · Codex · 墨墨散步与主动搭话（`v3.4.3` · `versionCode = 217` · `adf320c`）
 
 - 在 3.4.2 精灵表的基础上，`MomoWalk.kt` 后台按原画像素分层绘制并缓存八帧步态。`MomoPet.kt` 保留四套原动作、拖动吸边和长按隐藏，停手 8–13 秒后首次散步，两次出发间隔至少 60 秒，减少动态效果或低功耗时不走动。
