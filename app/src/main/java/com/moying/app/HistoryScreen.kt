@@ -341,23 +341,34 @@ internal fun HistoryScreen(
             active = isLibraryActive,
         ) {
             CompositionLocalProvider(LocalGlassTuning provides (switcherGlassTuning ?: LocalGlassTuning.current)) {
-                LibrarySectionSwitcher(
-                    selectedIndex = section.ordinal,
-                    historyCount = history.size,
-                    favoriteCount = favorites.size,
-                    offlineCount = offlineCount,
-                    activeDownloads = activeDownloads,
-                    linkedPosition = sectionNavigation.position,
-                    onSelect = ::selectSection,
-                    onPagerDragStart = sectionNavigation::beginDrag,
-                    onPagerDragPosition = sectionNavigation::dragTo,
-                    onPagerDragEnd = { target, velocity ->
-                        if (target != LibrarySection.HISTORY.ordinal) editing = false
-                        sectionNavigation.finishDrag(target, velocity)
-                    },
-                    onPagerDragCancel = sectionNavigation::cancelDrag,
-                    glassEnabled = switcherGlassEnabled,
-                )
+                Box(
+                    Modifier.fillMaxWidth().momoLedge(
+                        id = "library-switcher",
+                        kind = MomoLedgeKind.BAR,
+                        cornerRadius = Theme.Radius.Pill,
+                        allowPeekBehind = false,
+                        isFixed = true,
+                        label = "片库切换栏",
+                    ),
+                ) {
+                    LibrarySectionSwitcher(
+                        selectedIndex = section.ordinal,
+                        historyCount = history.size,
+                        favoriteCount = favorites.size,
+                        offlineCount = offlineCount,
+                        activeDownloads = activeDownloads,
+                        linkedPosition = sectionNavigation.position,
+                        onSelect = ::selectSection,
+                        onPagerDragStart = sectionNavigation::beginDrag,
+                        onPagerDragPosition = sectionNavigation::dragTo,
+                        onPagerDragEnd = { target, velocity ->
+                            if (target != LibrarySection.HISTORY.ordinal) editing = false
+                            sectionNavigation.finishDrag(target, velocity)
+                        },
+                        onPagerDragCancel = sectionNavigation::cancelDrag,
+                        glassEnabled = switcherGlassEnabled,
+                    )
+                }
             }
         }
 
@@ -401,7 +412,17 @@ internal fun HistoryScreen(
                             }
                             if (statsExpanded)
                             item(key = "history-watch-stats", contentType = "watch-stats", span = { GridItemSpan(maxLineSpan) }) {
-                                WatchStatsSummaryCard(watchReport, scrollMotion, onOpenWatchReport)
+                                Box(
+                                    Modifier.fillMaxWidth().momoLedge(
+                                        id = "library-watch-stats",
+                                        kind = MomoLedgeKind.CARD,
+                                        cornerRadius = Theme.Radius.Card,
+                                        allowPeekBehind = true,
+                                        label = "观影统计",
+                                    ),
+                                ) {
+                                    WatchStatsSummaryCard(watchReport, scrollMotion, onOpenWatchReport)
+                                }
                             }
                         }
                         if (!searchHistory && editing && history.isNotEmpty()) {
@@ -461,39 +482,54 @@ internal fun HistoryScreen(
                                 }
                             }
                         }
+                        var historyLedgeBudget = 3
                         groupedHistory.forEach { (bucket, entries) ->
                             item(key = "bucket-${bucket.name}", contentType = "bucket-header", span = { GridItemSpan(maxLineSpan) }) {
                                 LibraryHistoryGroup(bucket.label, entries.size)
                             }
-                            items(entries, key = { it.second.movieId }, contentType = { "watch-history" }) { (movie, record) ->
+                            itemsIndexed(entries, key = { _, item -> item.second.movieId }, contentType = { _, _ -> "watch-history" }) { entryIdx, (movie, record) ->
                                 val isSelected = record.movieId in selectedHistoryIds
+                                val allowCardLedge = !editing && !searchHistory && !historyWall && entryIdx < historyLedgeBudget
                                 if (historyWall && !editing && !searchHistory) {
                                     FavoritePosterWallTile(movie, null,
                                         if (isHistoryWatched(record)) "已看完" else resolveResumeSubtitle(movie, record, compact = true),
                                         deferHistoryPosters, heroState, onOpen = { onOpenMovie(movie, record) },
                                         onManageCollections = { editing = true; selectedHistoryIds.add(record.movieId) },
                                         slot = "history-wall")
-                                } else PlaybackHistoryGlassContainer(
-                                    movie = movie,
-                                    record = record,
-                                    motion = scrollMotion,
-                                    loadingDeferred = deferHistoryPosters,
-                                    compact = true,
-                                    editing = editing,
-                                    selected = isSelected,
-                                    heroState = heroState,
-                                    allowSwipeToDelete = !searchHistory,
-                                    onOpen = { onOpenMovie(movie, record) },
-                                    onToggleSelect = {
-                                        if (isSelected) selectedHistoryIds.remove(record.movieId)
-                                        else selectedHistoryIds.add(record.movieId)
-                                    },
-                                    onDelete = {
-                                        selectedHistoryIds.remove(movie.id)
-                                        removeHistory(listOf(record), "已移除「${movie.title}」记录")
-                                    },
-                                )
+                                } else Box(
+                                    if (allowCardLedge) {
+                                        Modifier.fillMaxWidth().momoLedge(
+                                            id = "library-history-${record.movieId}",
+                                            kind = MomoLedgeKind.CARD,
+                                            cornerRadius = Theme.Radius.Card,
+                                            allowPeekBehind = true,
+                                            label = movie.title,
+                                        )
+                                    } else Modifier.fillMaxWidth(),
+                                ) {
+                                    PlaybackHistoryGlassContainer(
+                                        movie = movie,
+                                        record = record,
+                                        motion = scrollMotion,
+                                        loadingDeferred = deferHistoryPosters,
+                                        compact = true,
+                                        editing = editing,
+                                        selected = isSelected,
+                                        heroState = heroState,
+                                        allowSwipeToDelete = !searchHistory,
+                                        onOpen = { onOpenMovie(movie, record) },
+                                        onToggleSelect = {
+                                            if (isSelected) selectedHistoryIds.remove(record.movieId)
+                                            else selectedHistoryIds.add(record.movieId)
+                                        },
+                                        onDelete = {
+                                            selectedHistoryIds.remove(movie.id)
+                                            removeHistory(listOf(record), "已移除「${movie.title}」记录")
+                                        },
+                                    )
+                                }
                             }
+                            historyLedgeBudget = (historyLedgeBudget - entries.size).coerceAtLeast(0)
                         }
                         if (groupedHistory.isEmpty()) {
                             item(key = "history-empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {

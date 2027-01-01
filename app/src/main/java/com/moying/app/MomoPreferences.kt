@@ -75,7 +75,7 @@ internal fun MomoPreferences(
                 Box(Modifier.weight(1f)) {
                     MoyingSwitch(
                         label = "像素少女桌宠",
-                        subtitle = "轻点聊天，拖动拎起吸边，长按隐藏",
+                        subtitle = "轻点聊天，拖到任意卡片顶边落脚，长按隐藏",
                         checked = pet.visible,
                         onCheckedChange = pet::show,
                         horizontalPadding = 0.dp,
@@ -85,11 +85,32 @@ internal fun MomoPreferences(
             if (pet.visible) {
                 FilmDivider()
                 MoyingSwitch(
-                    label = "自由散步",
-                    subtitle = "空闲时走到另一边，滑动时让开。省电或减少动态效果时暂停",
+                    label = "自由玩耍",
+                    subtitle = "空闲时在卡片与栏位间跳来跳去、坐栏晃脚、栏顶漫步或趴在栏后探头。省电或减少动态效果时暂停",
                     checked = pet.walk,
                     onCheckedChange = pet::setWalking,
                 )
+                if (pet.walk) {
+                    FilmDivider()
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = Theme.Space.Large, vertical = Theme.Space.Medium),
+                        verticalArrangement = Arrangement.spacedBy(Theme.Space.Small),
+                    ) {
+                        AppText("活跃度", style = Theme.Type.Label, color = Theme.Colors.Text)
+                        MoyingSegmentedControl(
+                            modifier = Modifier.heightIn(min = Theme.Size.Touch + 6.dp),
+                            options = MomoActivityLevel.entries,
+                            selected = pet.activityLevel,
+                            labelOf = { it.label },
+                            onSelect = pet::chooseActivityLevel,
+                        )
+                        AppText(
+                            pet.activityLevel.subtitle,
+                            style = Theme.Type.Caption,
+                            color = Theme.Colors.Secondary,
+                        )
+                    }
+                }
                 FilmDivider()
                 MoyingSwitch(
                     label = "主动搭话",

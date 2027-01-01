@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -18,10 +19,19 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -29,6 +39,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -37,17 +48,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.random.Random
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
 
 internal const val MOMO_SHEET_CELL_PX = 128
 internal const val MOMO_AVATAR_CELL_PX = 64
@@ -55,8 +69,8 @@ internal const val MOMO_FRAME_DURATION_MS = 125L
 internal const val MOMO_AVATARS_ASSET_PATH = "momo/momo_avatars.webp"
 
 /**
- * 墨墨二次元像素少女动作精灵表清单（128×128 统一脚底基线对齐，无损透明 WebP，Meowa Pixel V2 + Anim V2 精绘）。
- * 所有精灵表默认微侧朝右（金星发夹在左），贴手机左边缘时原向朝内看片，贴右边缘时零分配水平镜像朝内。
+ * 墨墨二次元像素少女动作精灵表清单（128×128 统一接触线对齐，无损透明 WebP，Meowa Pixel V2 + 720p 精绘）。
+ * 所有精灵表默认微侧朝右（金星发夹在左），贴右边缘或向左行动时零分配水平镜像。
  */
 internal enum class MomoPetAction(
     val assetPath: String,
@@ -68,6 +82,10 @@ internal enum class MomoPetAction(
     POPCORN("momo/momo_popcorn.webp", 16),
     LIFTED("momo/momo_lifted.webp", 12),
     WALK("momo/momo_walk.webp", 16, 95L),
+    JUMP("momo/momo_jump.webp", 16, 75L),
+    SIT("momo/momo_sit.webp", 16, 130L),
+    PEEK("momo/momo_peek.webp", 16, 130L),
+    CLIMB("momo/momo_climb.webp", 16, 85L),
 }
 
 /** 墨墨 64×64 二次元像素少女半身头像表情（供陪看气泡与设置页复用同一张无损精灵表）。 */
@@ -119,6 +137,8 @@ internal class MomoPetSettings(context: Context) {
 
     var walk by mutableStateOf(prefs.getBoolean("walk", true))
         private set
+    var activityLevel by mutableStateOf(MomoActivityLevel.fromKey(prefs.getString("activityLevel", null)))
+        private set
     var talk by mutableStateOf(prefs.getBoolean("talk", true))
         private set
     var cloud by mutableStateOf(prefs.getBoolean("cloud", false))
@@ -129,6 +149,11 @@ internal class MomoPetSettings(context: Context) {
     fun setWalking(value: Boolean) {
         walk = value
         prefs.edit().putBoolean("walk", value).apply()
+    }
+
+    fun chooseActivityLevel(level: MomoActivityLevel) {
+        activityLevel = level
+        prefs.edit().putString("activityLevel", level.key).apply()
     }
 
     fun setTalking(value: Boolean) {
@@ -183,6 +208,7 @@ internal class MomoPetSettings(context: Context) {
                 when (key) {
                     "visible" -> visible = p.getBoolean(key, true)
                     "walk" -> walk = p.getBoolean(key, true)
+                    "activityLevel" -> activityLevel = MomoActivityLevel.fromKey(p.getString(key, null))
                     "talk" -> talk = p.getBoolean(key, true)
                     "cloud" -> cloud = p.getBoolean(key, false)
                     "historyAllowed" -> allowHistory = p.getBoolean(key, true)
@@ -234,7 +260,7 @@ internal fun MomoPixelAvatar(
     }
 }
 
-/** 滚动/切页等忙碌态仅暂停散步与气泡，不卸载桌宠本体；只有用户关闭开关或全屏/弹窗遮挡时才隐藏。 */
+/** 滚动/切页等忙碌态仅暂停自主决策与气泡，不卸载桌宠本体；只有用户关闭开关或全屏/弹窗遮挡时才隐藏。 */
 internal fun shouldPauseMomoAutonomousBehavior(
     isBusy: Boolean,
     windowFocused: Boolean,
@@ -243,14 +269,29 @@ internal fun shouldPauseMomoAutonomousBehavior(
     pressed: Boolean,
 ): Boolean = isBusy || !windowFocused || moving || landingActive || pressed
 
+private enum class MomoMode {
+    EDGE_IDLE,
+    LEDGE_IDLE,
+    LEDGE_WALK,
+    LEDGE_SIT,
+    LEDGE_PEEK,
+    CLIMBING,
+    JUMPING,
+    DRAGGING,
+    DROPPING,
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun BoxScope.MomoPet(
     bottomInset: Dp,
     modifier: Modifier = Modifier,
+    safeStartInset: Dp = 0.dp,
+    activePageId: String = MOMO_PAGE_HOME,
     repository: MovieRepository,
     home: HomeState,
     input: PetInput,
+    scrollBusy: () -> Boolean = { false },
     busy: () -> Boolean,
     onFilm: (Movie) -> Unit,
     onOpen: (String?) -> Unit,
@@ -258,8 +299,10 @@ internal fun BoxScope.MomoPet(
     val settings = rememberMomoPetSettings()
     if (!settings.visible) return
     val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val latestScrollBusy by rememberUpdatedState(scrollBusy)
     val latestBusy by rememberUpdatedState(busy)
-    val isBusy by remember { derivedStateOf { latestBusy() } }
+    val isScrolling by remember { derivedStateOf { latestScrollBusy() } }
+    val isTransitionBusy by remember { derivedStateOf { latestBusy() } }
     val reduced = LocalReducedMotion.current || LocalGlassFeatures.current.lowPower
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -267,314 +310,1000 @@ internal fun BoxScope.MomoPet(
     val name = AiPersonaStore.rememberCurrent().displayName
     val side = 84.dp
 
-    // 后台预解码 5 张无损透明像素精灵表（含 Meowa 720p 3D 骨骼走路循环），首帧解码前优雅回退。
-    var walkSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.WALK.assetPath)) }
+    // 后台按需加载全部 9 套无损像素精灵表，首帧解码前优雅回退。
     var idleSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.IDLE.assetPath)) }
+    var walkSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.WALK.assetPath)) }
+    var jumpSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.JUMP.assetPath)) }
+    var sitSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.SIT.assetPath)) }
+    var peekSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.PEEK.assetPath)) }
+    var climbSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.CLIMB.assetPath)) }
     var waveSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.WAVE.assetPath)) }
     var popcornSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.POPCORN.assetPath)) }
     var liftedSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.LIFTED.assetPath)) }
     LaunchedEffect(appContext) {
         if (idleSheet == null) idleSheet = MomoSpriteBank.load(appContext, MomoPetAction.IDLE.assetPath)
         if (walkSheet == null) walkSheet = MomoSpriteBank.load(appContext, MomoPetAction.WALK.assetPath)
+        if (jumpSheet == null) jumpSheet = MomoSpriteBank.load(appContext, MomoPetAction.JUMP.assetPath)
+        if (sitSheet == null) sitSheet = MomoSpriteBank.load(appContext, MomoPetAction.SIT.assetPath)
+        if (peekSheet == null) peekSheet = MomoSpriteBank.load(appContext, MomoPetAction.PEEK.assetPath)
+        if (climbSheet == null) climbSheet = MomoSpriteBank.load(appContext, MomoPetAction.CLIMB.assetPath)
         if (waveSheet == null) waveSheet = MomoSpriteBank.load(appContext, MomoPetAction.WAVE.assetPath)
         if (popcornSheet == null) popcornSheet = MomoSpriteBank.load(appContext, MomoPetAction.POPCORN.assetPath)
         if (liftedSheet == null) liftedSheet = MomoSpriteBank.load(appContext, MomoPetAction.LIFTED.assetPath)
     }
 
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val safeDrawing = WindowInsets.safeDrawing
+    val safeTopPx = safeDrawing.getTop(density) + with(density) { 52.dp.toPx() }
+    val safeBottomPadPx = safeDrawing.getBottom(density) + with(density) { 4.dp.toPx() }
+    val safeLeftPx = safeDrawing.getLeft(density, layoutDirection) + with(density) { (safeStartInset + 4.dp).toPx() }
+    val safeRightPadPx = safeDrawing.getRight(density, layoutDirection) + with(density) { 4.dp.toPx() }
+    val edgeBottomInsetPx = with(density) { (bottomInset + 4.dp).toPx() }
+
+    var rootOrigin by remember { mutableStateOf(Offset.Zero) }
+
     BoxWithConstraints(
-        Modifier.fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-            .padding(start = 4.dp, top = 64.dp, end = 4.dp, bottom = bottomInset + 4.dp)
-            .onGloballyPositioned { input.controls.origin = it.positionInRoot() },
+        Modifier.fillMaxSize().onGloballyPositioned {
+            rootOrigin = it.positionInRoot()
+            input.controls.origin = rootOrigin
+        },
         contentAlignment = AbsoluteAlignment.TopLeft,
     ) {
-        if (maxWidth < side || maxHeight < side) return@BoxWithConstraints
-        val pixels = with(LocalDensity.current) { side.roundToPx() }
-        val width = (constraints.maxWidth - pixels).toFloat()
-        val height = (constraints.maxHeight - pixels).toFloat()
-        val scope = rememberCoroutineScope()
-        // Automatic detours are temporary. Scrolling past a button must not overwrite
-        // the height chosen by dragging or make subsequent walks drift vertically.
-        var preferred by remember(width, height) { mutableStateOf(settings.initial(width, height)) }
-        var position by remember(width, height) { mutableStateOf(preferred) }
-        var dodging by remember { mutableStateOf(false) }
-        var crowded by remember { mutableStateOf(false) }
-        var moving by remember { mutableStateOf(false) }
-        var settledTick by remember { mutableIntStateOf(0) }
-        var landing by remember(width, height, reduced) { mutableStateOf<Job?>(null) }
-        var walking by remember(width, height) { mutableStateOf(false) }
-        var goingLeft by remember { mutableStateOf(false) }
-        var stride by remember { mutableIntStateOf(0) }
-        val canTalk = settings.talk && settings.allowHistory && maxWidth >= 244.dp && maxHeight >= 120.dp
-        var bubble by remember(input.outside, canTalk, moving, width, height) { mutableStateOf<PetSuggestion?>(null) }
-        DisposableEffect(width, height, reduced) {
-            onDispose {
-                landing?.cancel()
-                input.target = androidx.compose.ui.geometry.Rect.Zero
-            }
-        }
-        val right by remember(width, height) { derivedStateOf { position.x >= width * .5f } }
+        val fullW = constraints.maxWidth.toFloat()
+        val fullH = constraints.maxHeight.toFloat()
+        val spritePx = with(density) { side.toPx() }
+        val pixels = with(density) { side.roundToPx() }
+        if (fullW < spritePx || fullH < spritePx) return@BoxWithConstraints
 
-        fun clearSpot(anchor: Offset) =
-            input.controls.restingSpot(anchor, width, height, pixels.toFloat())
-
-        val canAdjust = !moving && !walking && landing == null && !input.pressed
-        LaunchedEffect(width, height, canAdjust, reduced, isBusy) {
-            if (!canAdjust) return@LaunchedEffect
-            input.controls.changes.collectLatest {
-                // Let layout finish and coalesce scroll/transition callbacks.
-                if (isBusy) delay(90) else withFrameNanos { }
-                val target = clearSpot(preferred)
-                crowded = target == null
-                if (target == null) {
-                    input.target = androidx.compose.ui.geometry.Rect.Zero
-                    bubble = null
-                    return@collectLatest
-                }
-                if (target == position) return@collectLatest
-                val from = position
-                if (reduced) {
-                    position = target
-                    return@collectLatest
-                }
-                input.target = androidx.compose.ui.geometry.Rect.Zero
-                dodging = true
-                try {
-                    Animatable(0f).animateTo(1f, tween(200)) {
-                        position = from + (target - from) * value
-                    }
-                } finally {
-                    position = target
-                    dodging = false
-                }
-            }
-        }
-
-        fun settle() {
-            moving = false
-            val from = position
-            preferred = from.copy(x = if (right) width else 0f)
-            settings.place(right, from.y / height.coerceAtLeast(1f))
-            val end = clearSpot(preferred) ?: preferred
-            if (reduced) {
-                position = end
-            } else {
-                landing = scope.launch {
-                    Animatable(0f).animateTo(1f, spring(dampingRatio = .86f, stiffness = 390f)) {
-                        position = from + (end - from) * value.coerceIn(0f, 1f)
-                    }
-                    settledTick++
-                    landing = null
-                }
-            }
-        }
-
-        val canWalk = !reduced && settings.walk && width >= pixels
-        val free = !shouldPauseMomoAutonomousBehavior(
-            isBusy = isBusy,
-            windowFocused = windowFocused,
-            moving = moving,
-            landingActive = landing != null || dodging || crowded,
-            pressed = input.pressed,
+        val safeViewport = Rect(
+            left = safeLeftPx.coerceIn(0f, (fullW - spritePx).coerceAtLeast(0f)),
+            top = safeTopPx.coerceIn(0f, (fullH - spritePx).coerceAtLeast(0f)),
+            right = (fullW - safeRightPadPx).coerceAtLeast(safeLeftPx + spritePx),
+            bottom = (fullH - safeBottomPadPx).coerceAtLeast(safeTopPx + spritePx),
         )
-        LaunchedEffect(isBusy, windowFocused) {
-            if (isBusy || !windowFocused) bubble = null
+        val edgeMinX = safeViewport.left + spritePx * 0.5f
+        val edgeMaxX = (safeViewport.right - spritePx * 0.5f).coerceAtLeast(edgeMinX)
+        val edgeMinY = (safeViewport.top + spritePx * 0.95f).coerceAtMost(safeViewport.bottom)
+        val edgeMaxY = (fullH - edgeBottomInsetPx).coerceIn(edgeMinY, safeViewport.bottom)
+
+        fun initialEdgeFoot(): Offset {
+            val saved = settings.initial(edgeMaxX - edgeMinX, edgeMaxY - edgeMinY)
+            return Offset(edgeMinX + saved.x, edgeMinY + saved.y)
+        }
+
+        val scope = rememberCoroutineScope()
+        // 单一动作控制器：递增 actionToken 彻底杜绝旧协程被取消后在 finally 回写瞬移。
+        var actionToken by remember(fullW, fullH) { mutableLongStateOf(0L) }
+        var activeJob by remember(fullW, fullH) { mutableStateOf<Job?>(null) }
+
+        var mode by remember(fullW, fullH) { mutableStateOf(MomoMode.EDGE_IDLE) }
+        var worldFoot by remember(fullW, fullH) { mutableStateOf(initialEdgeFoot()) }
+        var preferredEdgeFoot by remember(fullW, fullH) { mutableStateOf(worldFoot) }
+        var facingLeft by remember(fullW, fullH) { mutableStateOf(worldFoot.x >= (edgeMinX + edgeMaxX) * 0.5f) }
+
+        // 当前绑定平台（仅在 LEDGE_* / CLIMBING 态有效；偏移相对平台未裁切左边，保证横纵随卡片实时同帧联动）。
+        var boundLedgeId by remember(fullW, fullH) { mutableStateOf<String?>(null) }
+        var boundOffsetX by remember(fullW, fullH) { mutableFloatStateOf(0f) }
+
+        // 动作播放期逐帧进度与精灵索引
+        var motionFrame by remember { mutableIntStateOf(0) }
+        var motionTiltDeg by remember { mutableFloatStateOf(0f) }
+        var jumpElevationPx by remember { mutableFloatStateOf(0f) }
+        var climbProgress by remember { mutableFloatStateOf(0f) }
+        var peekSlidePx by remember { mutableFloatStateOf(0f) }
+        var settledWaveTick by remember { mutableIntStateOf(0) }
+        var idleAction by remember { mutableStateOf(MomoPetAction.IDLE) }
+        var idleFrame by remember { mutableIntStateOf(0) }
+
+        val canTalk = settings.talk && settings.allowHistory && maxWidth >= 244.dp && maxHeight >= 120.dp
+        var bubble by remember(input.outside, canTalk, fullW, fullH) { mutableStateOf<PetSuggestion?>(null) }
+        var pinnedBubble by remember { mutableStateOf<PetSuggestion?>(null) }
+
+        DisposableEffect(fullW, fullH, reduced) {
+            onDispose {
+                actionToken++
+                activeJob?.cancel()
+                activeJob = null
+                input.target = Rect.Zero
+            }
+        }
+
+        fun cancelAction(): Long {
+            val token = ++actionToken
+            activeJob?.cancel()
+            activeJob = null
+            motionTiltDeg = 0f
+            jumpElevationPx = 0f
+            peekSlidePx = 0f
+            return token
+        }
+
+        fun launchAction(block: suspend (token: Long) -> Unit) {
+            val token = cancelAction()
+            activeJob = scope.launch {
+                try {
+                    block(token)
+                } catch (_: CancellationException) {
+                    // 取消只停手，绝不回写旧目标位置。
+                } finally {
+                    if (actionToken == token) {
+                        activeJob = null
+                    }
+                }
+            }
+        }
+
+        /** 同帧解析绑定平台的最新几何坐标（转成相对于本 Box 的局部坐标）。 */
+        fun resolveLedgeLocal(id: String): MomoLedgeSnapshot? {
+            val snap = input.stage.resolve(id, activePageId) ?: return null
+            if (rootOrigin == Offset.Zero) return snap
+            return snap.copy(
+                unclippedBounds = snap.unclippedBounds.translate(-rootOrigin),
+                visibleBounds = snap.visibleBounds.translate(-rootOrigin),
+            )
+        }
+
+        fun visibleLedgesLocal(): List<MomoLedgeSnapshot> {
+            val rootSafe = if (rootOrigin == Offset.Zero) safeViewport else safeViewport.translate(rootOrigin)
+            return input.stage.visibleLedges(activePageId, rootSafe, spritePx).map { snap ->
+                if (rootOrigin == Offset.Zero) snap else snap.copy(
+                    unclippedBounds = snap.unclippedBounds.translate(-rootOrigin),
+                    visibleBounds = snap.visibleBounds.translate(-rootOrigin),
+                )
+            }
+        }
+
+        fun clearEdgeFoot(anchor: Offset): Offset {
+            val raw = Offset(
+                (anchor.x - spritePx * 0.5f - safeViewport.left).coerceIn(0f, (safeViewport.width - spritePx).coerceAtLeast(0f)),
+                (anchor.y - spritePx * MomoAnchorGround.yFraction - safeViewport.top).coerceIn(0f, (edgeMaxY - edgeMinY).coerceAtLeast(0f)),
+            )
+            val obstacles = input.controls.restingSpot(
+                preferred = raw,
+                width = (safeViewport.width - spritePx).coerceAtLeast(0f),
+                height = (edgeMaxY - edgeMinY).coerceAtLeast(0f),
+                side = spritePx,
+            )
+            return if (obstacles != null) {
+                Offset(
+                    (safeViewport.left + obstacles.x + spritePx * 0.5f).coerceIn(edgeMinX, edgeMaxX),
+                    (safeViewport.top + obstacles.y + spritePx * MomoAnchorGround.yFraction).coerceIn(edgeMinY, edgeMaxY),
+                )
+            } else {
+                Offset(
+                    if (anchor.x >= (edgeMinX + edgeMaxX) * 0.5f) edgeMaxX else edgeMinX,
+                    anchor.y.coerceIn(edgeMinY, edgeMaxY),
+                )
+            }
+        }
+
+        // 实时绘制期同步：订阅 geometryRevision，在 120Hz 惯性滚动同帧锁死卡片真实顶边。
+        val liveState by remember(activePageId, safeViewport, spritePx) {
+            derivedStateOf {
+                @Suppress("UNUSED_VARIABLE")
+                val rev = input.stage.geometryRevision
+                val ledgeId = boundLedgeId
+                val ledgeBound = mode == MomoMode.LEDGE_IDLE ||
+                    mode == MomoMode.LEDGE_WALK ||
+                    mode == MomoMode.LEDGE_SIT ||
+                    mode == MomoMode.LEDGE_PEEK ||
+                    mode == MomoMode.CLIMBING
+                val liveLedge = if (ledgeBound && ledgeId != null) resolveLedgeLocal(ledgeId) else null
+                if (liveLedge != null && liveLedge.isTopExposed) {
+                    val range = momoPatrolRange(liveLedge, safeViewport, spritePx)
+                    val targetX = (liveLedge.unclippedBounds.left + boundOffsetX).let { rawX ->
+                        if (range != null) rawX.coerceIn(range.start, range.endInclusive)
+                        else rawX.coerceIn(liveLedge.flatLeft, liveLedge.flatRight)
+                    }
+                    val contact = Offset(targetX, liveLedge.topY + peekSlidePx)
+                    val topOutOfBounds = liveLedge.topY < safeViewport.top + spritePx * 0.50f ||
+                        liveLedge.topY > safeViewport.bottom + 2f
+                    val peekInvalid = mode == MomoMode.LEDGE_PEEK && !liveLedge.canPeekBehind(spritePx)
+                    Triple(contact, liveLedge, topOutOfBounds || peekInvalid)
+                } else if (ledgeBound && ledgeId != null) {
+                    // 平台被滚出视口或跨页卸载，保持最后安全坐标并立刻请求安全撤离。
+                    val clamped = Offset(
+                        worldFoot.x.coerceIn(safeViewport.left + spritePx * 0.3f, safeViewport.right - spritePx * 0.3f),
+                        worldFoot.y.coerceIn(safeViewport.top + spritePx * 0.6f, safeViewport.bottom),
+                    )
+                    Triple(clamped, null, true)
+                } else {
+                    Triple(worldFoot, null, false)
+                }
+            }
+        }
+
+        val currentContact = liveState.first
+        val currentLiveLedge = liveState.second
+        val needsRetreat = liveState.third
+
+        fun runJumpTo(
+            from: Offset,
+            targetLedgeId: String?,
+            initialTargetFoot: Offset,
+            afterLand: MomoMode = MomoMode.LEDGE_IDLE,
+            durationMs: Int = 560,
+        ) {
+            launchAction { token ->
+                val goingLeft = initialTargetFoot.x < from.x
+                facingLeft = goingLeft
+                boundLedgeId = null
+                mode = MomoMode.JUMPING
+                worldFoot = from
+                jumpElevationPx = 0f
+                motionTiltDeg = 0f
+                input.target = Rect.Zero
+                bubble = null
+
+                // 1) 起跳前屈膝蓄力（看准目标栏位）
+                val crouchFrames = 5
+                for (f in 0 until crouchFrames) {
+                    if (actionToken != token) return@launchAction
+                    motionFrame = f
+                    delay(28L)
+                }
+
+                // 2) 恒定重力抛物线腾空段（途中如目标卡片微移则小幅修正，若消失则切到安全落点）
+                var activeTargetId = targetLedgeId
+                var activeTarget = initialTargetFoot
+                val anim = Animatable(0f)
+                anim.animateTo(1f, tween(durationMs, easing = LinearEasing)) {
+                    if (actionToken != token) return@animateTo
+                    val t = value
+                    if (activeTargetId != null && t < 0.72f) {
+                        val updated = resolveLedgeLocal(activeTargetId!!)
+                        if (updated != null && updated.isTopExposed &&
+                            updated.topY in (safeViewport.top + spritePx * 0.52f)..safeViewport.bottom
+                        ) {
+                            val r = momoPatrolRange(updated, safeViewport, spritePx)
+                            if (r != null) {
+                                val nextX = activeTarget.x.coerceIn(r.start, r.endInclusive)
+                                if (abs(updated.topY - activeTarget.y) < spritePx * 1.4f) {
+                                    activeTarget = Offset(nextX, updated.topY)
+                                }
+                            }
+                        } else {
+                            // 目标滚走了，改落固定底栏或就近边缘
+                            val retreat = pickMomoSafeRetreatLedge(activeTargetId, worldFoot, visibleLedgesLocal(), safeViewport, spritePx)
+                            if (retreat != null) {
+                                activeTargetId = retreat.first.id
+                                activeTarget = Offset(retreat.second, retreat.first.topY)
+                            } else {
+                                activeTargetId = null
+                                activeTarget = clearEdgeFoot(Offset(activeTarget.x, preferredEdgeFoot.y))
+                            }
+                        }
+                    }
+                    val arcPos = evaluateMomoJumpArc(from, activeTarget, t, safeViewport.top, spritePx)
+                    worldFoot = arcPos
+                    val baselineY = from.y + (activeTarget.y - from.y) * t
+                    jumpElevationPx = (baselineY - arcPos.y).coerceAtLeast(0f)
+                    motionTiltDeg = sin(t * Math.PI).toFloat() * (if (goingLeft) -6.5f else 6.5f)
+                    motionFrame = (5 + (t * 5f).toInt()).coerceIn(5, 9)
+                }
+                if (actionToken != token) return@launchAction
+
+                // 3) 落地前最终校验平台合法性，避免落空
+                jumpElevationPx = 0f
+                motionTiltDeg = 0f
+                val finalLedge = activeTargetId?.let(::resolveLedgeLocal)?.takeIf {
+                    it.isTopExposed && it.topY in (safeViewport.top + spritePx * 0.50f)..safeViewport.bottom
+                }
+                val landedFoot = if (finalLedge != null) {
+                    val r = momoPatrolRange(finalLedge, safeViewport, spritePx)
+                    val fx = if (r != null) activeTarget.x.coerceIn(r.start, r.endInclusive) else activeTarget.x
+                    boundLedgeId = finalLedge.id
+                    boundOffsetX = fx - finalLedge.unclippedBounds.left
+                    Offset(fx, finalLedge.topY)
+                } else {
+                    boundLedgeId = null
+                    clearEdgeFoot(activeTarget)
+                }
+                worldFoot = landedFoot
+
+                // 4) 软着陆压膝缓冲（f10..f15）
+                for (f in 10 until MomoPetAction.JUMP.frameCount) {
+                    if (actionToken != token) return@launchAction
+                    motionFrame = f
+                    delay(32L)
+                }
+                if (actionToken != token) return@launchAction
+
+                if (finalLedge != null) {
+                    val resolvedMode = when (afterLand) {
+                        MomoMode.LEDGE_PEEK -> if (finalLedge.canPeekBehind(spritePx)) MomoMode.LEDGE_PEEK else MomoMode.LEDGE_IDLE
+                        MomoMode.LEDGE_SIT -> MomoMode.LEDGE_SIT
+                        else -> MomoMode.LEDGE_IDLE
+                    }
+                    if (resolvedMode == MomoMode.LEDGE_PEEK) {
+                        mode = MomoMode.LEDGE_PEEK
+                        peekSlidePx = spritePx * 0.24f
+                        Animatable(spritePx * 0.24f).animateTo(0f, tween(210, easing = FastOutSlowInEasing)) {
+                            if (actionToken == token) peekSlidePx = value
+                        }
+                        if (actionToken == token) peekSlidePx = 0f
+                    } else {
+                        mode = resolvedMode
+                    }
+                } else {
+                    val landedRight = landedFoot.x >= (edgeMinX + edgeMaxX) * 0.5f
+                    facingLeft = landedRight
+                    preferredEdgeFoot = landedFoot
+                    mode = MomoMode.EDGE_IDLE
+                }
+            }
+        }
+
+        fun runClimbUpFromPeek() {
+            val ledgeId = boundLedgeId ?: return
+            launchAction { token ->
+                val snap = resolveLedgeLocal(ledgeId) ?: run {
+                    boundLedgeId = null
+                    mode = MomoMode.EDGE_IDLE
+                    return@launchAction
+                }
+                mode = MomoMode.CLIMBING
+                climbProgress = 0f
+                peekSlidePx = 0f
+                input.target = Rect.Zero
+                val totalFrames = MomoPetAction.CLIMB.frameCount
+                for (f in 0 until totalFrames) {
+                    if (actionToken != token) return@launchAction
+                    motionFrame = f
+                    climbProgress = f / (totalFrames - 1).coerceAtLeast(1).toFloat()
+                    delay(MomoPetAction.CLIMB.frameDurationMs)
+                }
+                if (actionToken != token) return@launchAction
+                climbProgress = 1f
+                if (resolveLedgeLocal(ledgeId)?.isTopExposed == true) {
+                    mode = MomoMode.LEDGE_IDLE
+                } else {
+                    boundLedgeId = null
+                    worldFoot = clearEdgeFoot(Offset(snap.unclippedBounds.left + boundOffsetX, snap.topY))
+                    mode = MomoMode.EDGE_IDLE
+                }
+            }
+        }
+
+        fun runDropAfterDrag(releaseFoot: Offset, cancelled: Boolean) {
+            val ledges = visibleLedgesLocal()
+            val drop = if (!cancelled) pickMomoDropTarget(releaseFoot, ledges, safeViewport, spritePx) else null
+            launchAction { token ->
+                mode = MomoMode.DROPPING
+                boundLedgeId = null
+                input.target = Rect.Zero
+                val from = releaseFoot
+                if (drop != null) {
+                    val (targetLedge, targetX) = drop
+                    val dest = Offset(targetX, targetLedge.topY)
+                    val dist = abs(dest.y - from.y) + abs(dest.x - from.x) * 0.5f
+                    val fallMs = (160 + dist * 0.55f).roundToInt().coerceIn(170, 380)
+                    Animatable(0f).animateTo(1f, tween(fallMs, easing = FastOutSlowInEasing)) {
+                        if (actionToken != token) return@animateTo
+                        worldFoot = from + (dest - from) * value
+                        motionFrame = (value * MomoPetAction.LIFTED.frameCount).toInt() % MomoPetAction.LIFTED.frameCount
+                    }
+                    if (actionToken != token) return@launchAction
+                    val live = resolveLedgeLocal(targetLedge.id)
+                    if (live != null && live.isTopExposed) {
+                        val r = momoPatrolRange(live, safeViewport, spritePx)
+                        val fx = if (r != null) targetX.coerceIn(r.start, r.endInclusive) else targetX
+                        boundLedgeId = live.id
+                        boundOffsetX = fx - live.unclippedBounds.left
+                        worldFoot = Offset(fx, live.topY)
+                        // 落到卡片顶后轻压膝缓冲，再开心招手
+                        mode = MomoMode.JUMPING
+                        for (f in 10 until MomoPetAction.JUMP.frameCount) {
+                            if (actionToken != token) return@launchAction
+                            motionFrame = f
+                            delay(28L)
+                        }
+                        if (actionToken != token) return@launchAction
+                        facingLeft = fx >= (safeViewport.left + safeViewport.right) * 0.5f
+                        mode = MomoMode.LEDGE_IDLE
+                        settledWaveTick++
+                        return@launchAction
+                    }
+                }
+                // 无下方平台或拖动取消：优雅贴回屏幕左右边缘并记录偏好高度
+                val toRight = from.x >= (edgeMinX + edgeMaxX) * 0.5f
+                val edgeTarget = clearEdgeFoot(Offset(if (toRight) edgeMaxX else edgeMinX, from.y))
+                if (!cancelled) {
+                    preferredEdgeFoot = edgeTarget
+                    settings.place(toRight, (edgeTarget.y - edgeMinY) / (edgeMaxY - edgeMinY).coerceAtLeast(1f))
+                }
+                if (reduced) {
+                    worldFoot = edgeTarget
+                } else {
+                    Animatable(0f).animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 380f)) {
+                        if (actionToken != token) return@animateTo
+                        worldFoot = from + (edgeTarget - from) * value.coerceIn(0f, 1f)
+                    }
+                }
+                if (actionToken != token) return@launchAction
+                worldFoot = edgeTarget
+                facingLeft = toRight
+                mode = MomoMode.EDGE_IDLE
+                settledWaveTick++
+            }
+        }
+
+        // 紧急安全撤离：当前栖息卡片被滚出安全区、被顶部裁切或翻页切换时，立刻轻盈起跳换到固定底栏或安全边。
+        LaunchedEffect(needsRetreat, activePageId, isTransitionBusy) {
+            if (!needsRetreat && !(isTransitionBusy && boundLedgeId != null && currentLiveLedge?.isFixed != true)) {
+                return@LaunchedEffect
+            }
+            if (mode == MomoMode.DRAGGING || mode == MomoMode.JUMPING || mode == MomoMode.DROPPING) return@LaunchedEffect
+            val retreat = pickMomoSafeRetreatLedge(boundLedgeId, currentContact, visibleLedgesLocal(), safeViewport, spritePx)
+            if (reduced) {
+                cancelAction()
+                if (retreat != null) {
+                    boundLedgeId = retreat.first.id
+                    boundOffsetX = retreat.second - retreat.first.unclippedBounds.left
+                    worldFoot = Offset(retreat.second, retreat.first.topY)
+                    mode = MomoMode.LEDGE_IDLE
+                } else {
+                    boundLedgeId = null
+                    worldFoot = clearEdgeFoot(preferredEdgeFoot)
+                    mode = MomoMode.EDGE_IDLE
+                }
+            } else if (retreat != null) {
+                runJumpTo(
+                    from = currentContact,
+                    targetLedgeId = retreat.first.id,
+                    initialTargetFoot = Offset(retreat.second, retreat.first.topY),
+                    afterLand = MomoMode.LEDGE_IDLE,
+                    durationMs = 380,
+                )
+            } else {
+                val safeEdge = clearEdgeFoot(preferredEdgeFoot)
+                runJumpTo(
+                    from = currentContact,
+                    targetLedgeId = null,
+                    initialTargetFoot = safeEdge,
+                    afterLand = MomoMode.EDGE_IDLE,
+                    durationMs = 360,
+                )
+            }
+        }
+
+        // 边缘模式时避让搜索/刷新等按钮障碍物
+        LaunchedEffect(fullW, fullH, mode, reduced, isScrolling, isTransitionBusy) {
+            if (mode != MomoMode.EDGE_IDLE || isScrolling || isTransitionBusy) return@LaunchedEffect
+            input.controls.changes.collectLatest {
+                withFrameNanos { }
+                if (mode != MomoMode.EDGE_IDLE || activeJob != null) return@collectLatest
+                val target = clearEdgeFoot(preferredEdgeFoot)
+                if (abs(target.x - worldFoot.x) < 1f && abs(target.y - worldFoot.y) < 1f) return@collectLatest
+                if (reduced) {
+                    worldFoot = target
+                } else {
+                    launchAction { token ->
+                        val from = worldFoot
+                        Animatable(0f).animateTo(1f, tween(200)) {
+                            if (actionToken == token) worldFoot = from + (target - from) * value
+                        }
+                        if (actionToken == token) worldFoot = target
+                    }
+                }
+            }
+        }
+
+        // 滚动或切页时收起主动气泡；非主动气泡超时收起前先等手势结束，防止点击目标漂移。
+        LaunchedEffect(isScrolling, isTransitionBusy, windowFocused) {
+            if (isScrolling || isTransitionBusy || !windowFocused) bubble = null
         }
         LaunchedEffect(bubble) {
             if (bubble == null) return@LaunchedEffect
             delay(7_000)
-            // Let a press that began on this invitation finish before changing its destination.
             snapshotFlow { input.pressed }.first { !it }
             bubble = null
         }
-        LaunchedEffect(free, input.outside, width, height, canWalk, canTalk, settings.cloud, AiMemoryStore.generation) {
-            if (!free || (!canWalk && !canTalk)) return@LaunchedEffect
-            var firstTrip = true
+
+        // 自主生活行为调度器：按「自然悠闲 / 活泼好动」两档自然驱动跨栏跳、栏顶漫步、落坐晃脚与栏后趴边探头。
+        val canAutonomous = !shouldPauseMomoAutonomousBehavior(
+            isBusy = isScrolling || isTransitionBusy,
+            windowFocused = windowFocused,
+            moving = mode == MomoMode.DRAGGING || mode == MomoMode.DROPPING || mode == MomoMode.JUMPING ||
+                mode == MomoMode.LEDGE_WALK || mode == MomoMode.CLIMBING,
+            landingActive = activeJob != null,
+            pressed = input.pressed,
+        )
+        val canPlay = !reduced && settings.walk
+        LaunchedEffect(
+            canAutonomous,
+            input.outside,
+            fullW,
+            fullH,
+            activePageId,
+            canPlay,
+            canTalk,
+            settings.activityLevel,
+            settings.cloud,
+            AiMemoryStore.generation,
+        ) {
+            if (!canAutonomous || (!canPlay && !canTalk)) return@LaunchedEffect
+            var firstBeat = true
+            var comboRemaining = 0
             while (isActive) {
-                delay(if (firstTrip) Random.nextLong(8_000, 13_000) else Random.nextLong(62_000, 99_000))
-                if (canWalk && bubble == null && android.os.SystemClock.uptimeMillis() >= input.nextWalk) {
-                    val idle = idleSheet
-                    if (walkSheet == null) {
-                        walkSheet = MomoSpriteBank.load(appContext, MomoPetAction.WALK.assetPath)
-                            ?: idle?.let { momoWalkingSheet(it) }
-                    }
-                    val activeWalk = walkSheet
-                    val destination = preferred.copy(x = if (right) 0f else width)
-                    val end = clearSpot(destination)
-                    if (activeWalk != null && end != null && end.x == destination.x) {
-                        val from = position
-                        goingLeft = right
-                        // Meowa 16 帧走路精灵表内置完整 2 组左右步态，按步幅匹配移动速度避免滑步。
-                        val sheetFrames = (activeWalk.width / MOMO_SHEET_CELL_PX).coerceAtLeast(1)
-                        val stepFrames = if (sheetFrames >= MomoPetAction.WALK.frameCount) MomoPetAction.WALK.frameCount else WALK_FRAMES
-                        val cycles = if (stepFrames >= MomoPetAction.WALK.frameCount) {
-                            (width / pixels * 0.72f).roundToInt().coerceIn(2, 10)
-                        } else {
-                            (width / pixels * 2.9f).roundToInt().coerceIn(3, 15)
-                        }
-                        val totalFrames = cycles * stepFrames
-                        val frameDurationMs = if (stepFrames >= MomoPetAction.WALK.frameCount) {
-                            MomoPetAction.WALK.frameDurationMs.toInt()
-                        } else 95
-                        stride = 0
-                        input.target = androidx.compose.ui.geometry.Rect.Zero
-                        input.nextWalk = android.os.SystemClock.uptimeMillis() + 60_000L
-                        walking = true
-                        try {
-                            Animatable(0f).animateTo(1f, tween(totalFrames * frameDurationMs, easing = LinearEasing)) {
-                                stride = (value * totalFrames).toInt() % stepFrames
-                                position = from + (end - from) * value
+                val level = settings.activityLevel
+                val waitMs = when {
+                    comboRemaining > 0 -> Random.nextLong(1_400L, 2_800L)
+                    firstBeat -> Random.nextLong(level.initialDelayRangeMs.first, level.initialDelayRangeMs.last)
+                    else -> Random.nextLong(level.idleCooldownRangeMs.first, level.idleCooldownRangeMs.last)
+                }
+                delay(waitMs)
+                if (!canAutonomous || bubble != null || input.pressed || activeJob != null) continue
+
+                if (canPlay) {
+                    val ledges = visibleLedgesLocal()
+                    val currentLedge = boundLedgeId?.let(::resolveLedgeLocal)?.takeIf { it.isTopExposed }
+
+                    when (mode) {
+                        MomoMode.LEDGE_PEEK -> {
+                            // 趴在栏后玩够了：大多数时候双手一撑翻爬上栏顶，偶尔沿顶边悄悄挪动探头。
+                            val range = currentLedge?.let { momoPatrolRange(it, safeViewport, spritePx) }
+                            val canShimmy = range != null && (range.endInclusive - range.start) > spritePx * 0.6f
+                            if (canShimmy && Random.nextFloat() < 0.30f) {
+                                val r = range!!
+                                val targetX = r.start + (r.endInclusive - r.start) * (0.2f + Random.nextFloat() * 0.6f)
+                                val startX = currentContact.x
+                                launchAction { token ->
+                                    facingLeft = targetX < startX
+                                    val dur = (abs(targetX - startX) / spritePx * 420f).roundToInt().coerceIn(320, 900)
+                                    Animatable(startX).animateTo(targetX, tween(dur, easing = FastOutSlowInEasing)) {
+                                        if (actionToken == token) {
+                                            val live = boundLedgeId?.let(::resolveLedgeLocal)
+                                            if (live != null) boundOffsetX = value - live.unclippedBounds.left
+                                        }
+                                    }
+                                }
+                            } else {
+                                runClimbUpFromPeek()
+                                if (Random.nextFloat() < level.comboChance) comboRemaining = 1
                             }
-                        } finally {
-                            // A touch cancels the crossing. Never leave a clickable pet mid-list.
-                            val landedRight = position.x >= width / 2f
-                            preferred = preferred.copy(x = if (landedRight) width else 0f)
-                            position = clearSpot(preferred) ?: preferred
-                            settings.place(landedRight, preferred.y / height.coerceAtLeast(1f))
-                            walking = false
                         }
+
+                        MomoMode.LEDGE_SIT -> {
+                            // 先自然起身站稳，再走下一步，杜绝坐姿瞬间切站姿走/跳的生硬感。
+                            mode = MomoMode.LEDGE_IDLE
+                            comboRemaining = 1
+                        }
+
+                        MomoMode.EDGE_IDLE, MomoMode.LEDGE_IDLE -> {
+                            val roll = Random.nextFloat()
+                            val jumpCut = level.jumpWeight
+                            val sitCut = jumpCut + level.sitWeight
+                            val patrolCut = sitCut + level.patrolWeight
+
+                            var acted = false
+                            if (roll < jumpCut && ledges.isNotEmpty()) {
+                                val jumpPick = pickMomoNextJumpTarget(
+                                    currentLedgeId = currentLedge?.id,
+                                    currentFoot = currentContact,
+                                    ledges = ledges,
+                                    safeViewport = safeViewport,
+                                    spritePx = spritePx,
+                                )
+                                if (jumpPick != null) {
+                                    val (destLedge, destX) = jumpPick
+                                    val nextPosture = when {
+                                        destLedge.canPeekBehind(spritePx) && Random.nextFloat() < 0.26f -> MomoMode.LEDGE_PEEK
+                                        Random.nextFloat() < 0.36f -> MomoMode.LEDGE_SIT
+                                        else -> MomoMode.LEDGE_IDLE
+                                    }
+                                    runJumpTo(
+                                        from = currentContact,
+                                        targetLedgeId = destLedge.id,
+                                        initialTargetFoot = Offset(destX, destLedge.topY),
+                                        afterLand = nextPosture,
+                                        durationMs = (460 + abs(destX - currentContact.x) * 0.22f).roundToInt().coerceIn(480, 680),
+                                    )
+                                    acted = true
+                                }
+                            } else if (roll < sitCut && currentLedge != null) {
+                                mode = MomoMode.LEDGE_SIT
+                                acted = true
+                            } else if (roll < patrolCut && currentLedge != null) {
+                                val range = momoPatrolRange(currentLedge, safeViewport, spritePx)
+                                if (range != null && (range.endInclusive - range.start) >= spritePx * 0.55f) {
+                                    val span = range.endInclusive - range.start
+                                    val fromX = currentContact.x.coerceIn(range.start, range.endInclusive)
+                                    val toRightHalf = fromX < (range.start + range.endInclusive) * 0.5f
+                                    val destX = if (toRightHalf) {
+                                        range.start + span * (0.62f + Random.nextFloat() * 0.32f)
+                                    } else {
+                                        range.start + span * (0.06f + Random.nextFloat() * 0.32f)
+                                    }
+                                    if (abs(destX - fromX) >= spritePx * 0.38f) {
+                                        val activeWalk = walkSheet ?: MomoSpriteBank.load(appContext, MomoPetAction.WALK.assetPath)
+                                            ?: idleSheet?.let { momoWalkingSheet(it) }
+                                        if (activeWalk != null) {
+                                            walkSheet = activeWalk
+                                            launchAction { token ->
+                                                mode = MomoMode.LEDGE_WALK
+                                                facingLeft = destX < fromX
+                                                input.target = Rect.Zero
+                                                val sheetFrames = (activeWalk.width / MOMO_SHEET_CELL_PX).coerceAtLeast(1)
+                                                val stepFrames = if (sheetFrames >= MomoPetAction.WALK.frameCount) {
+                                                    MomoPetAction.WALK.frameCount
+                                                } else WALK_FRAMES
+                                                val dist = abs(destX - fromX)
+                                                val cycles = (dist / spritePx * 0.72f).roundToInt().coerceIn(1, 8)
+                                                val totalFrames = cycles * stepFrames
+                                                val durMs = (totalFrames * MomoPetAction.WALK.frameDurationMs.toInt()).coerceIn(650, 3_600)
+                                                Animatable(0f).animateTo(1f, tween(durMs, easing = LinearEasing)) {
+                                                    if (actionToken != token) return@animateTo
+                                                    motionFrame = (value * totalFrames).toInt() % stepFrames
+                                                    val live = boundLedgeId?.let(::resolveLedgeLocal)
+                                                    if (live != null && live.isTopExposed) {
+                                                        val curX = fromX + (destX - fromX) * value
+                                                        val r = momoPatrolRange(live, safeViewport, spritePx)
+                                                        val safeX = if (r != null) curX.coerceIn(r.start, r.endInclusive) else curX
+                                                        boundOffsetX = safeX - live.unclippedBounds.left
+                                                    }
+                                                }
+                                                if (actionToken == token) {
+                                                    mode = MomoMode.LEDGE_IDLE
+                                                }
+                                            }
+                                            acted = true
+                                        }
+                                    }
+                                }
+                            } else {
+                                // 尝试趴在当前卡片或附近可藏身的大卡片背后，像在悬崖边探头张望！
+                                val peekTarget = currentLedge?.takeIf { it.canPeekBehind(spritePx) }
+                                    ?: ledges.filter { it.canPeekBehind(spritePx) }.randomOrNull()
+                                if (peekTarget != null) {
+                                    if (peekTarget.id == currentLedge?.id) {
+                                        launchAction { token ->
+                                            mode = MomoMode.LEDGE_PEEK
+                                            peekSlidePx = spritePx * 0.28f
+                                            Animatable(spritePx * 0.28f).animateTo(0f, tween(230, easing = FastOutSlowInEasing)) {
+                                                if (actionToken == token) peekSlidePx = value
+                                            }
+                                            if (actionToken == token) peekSlidePx = 0f
+                                        }
+                                        acted = true
+                                    } else {
+                                        val r = momoPatrolRange(peekTarget, safeViewport, spritePx)
+                                        if (r != null) {
+                                            val px = r.start + (r.endInclusive - r.start) * (0.25f + Random.nextFloat() * 0.50f)
+                                            runJumpTo(
+                                                from = currentContact,
+                                                targetLedgeId = peekTarget.id,
+                                                initialTargetFoot = Offset(px, peekTarget.topY),
+                                                afterLand = MomoMode.LEDGE_PEEK,
+                                            )
+                                            acted = true
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 兜底：若当前未落到任何栏位上且有可见栏位，立刻跳上第一个栏顶安家！
+                            if (!acted && ledges.isNotEmpty()) {
+                                val pick = pickMomoNextJumpTarget(currentLedge?.id, currentContact, ledges, safeViewport, spritePx)
+                                if (pick != null) {
+                                    runJumpTo(
+                                        from = currentContact,
+                                        targetLedgeId = pick.first.id,
+                                        initialTargetFoot = Offset(pick.second, pick.first.topY),
+                                        afterLand = if (Random.nextFloat() < 0.4f) MomoMode.LEDGE_SIT else MomoMode.LEDGE_IDLE,
+                                    )
+                                    acted = true
+                                }
+                            }
+                            if (acted && comboRemaining == 0 && Random.nextFloat() < level.comboChance) {
+                                comboRemaining = 1
+                            } else if (comboRemaining > 0) {
+                                comboRemaining--
+                            }
+                        }
+
+                        else -> Unit
                     }
                 }
-                if (canTalk) {
-                    delay(if (firstTrip) 13_000L else 9_000L)
+
+                if (canTalk && mode in setOf(MomoMode.EDGE_IDLE, MomoMode.LEDGE_IDLE, MomoMode.LEDGE_SIT, MomoMode.LEDGE_PEEK)) {
                     val topic = choosePetTopic(appContext, repository, home, settings, input.lastLines)
                     if (topic != null && !input.pressed && settings.markShown(topic.key)) {
                         input.lastLines = (input.lastLines + topic.text).takeLast(3)
                         bubble = topic
                     }
                 }
-                firstTrip = false
+                firstBeat = false
             }
         }
 
-        val active = !walking && !crowded && !reduced && windowFocused
-        var currentAction by remember { mutableStateOf(MomoPetAction.IDLE) }
-        var frameIndex by remember { mutableIntStateOf(0) }
+        // 静态/待机精灵循环（严格按姿势隔离，坐姿与趴边不会突兀切到站姿挥手/吃爆米花）
+        val animateLoop = !reduced && windowFocused &&
+            mode in setOf(MomoMode.EDGE_IDLE, MomoMode.LEDGE_IDLE, MomoMode.LEDGE_SIT, MomoMode.LEDGE_PEEK, MomoMode.DRAGGING)
+        LaunchedEffect(animateLoop, mode, settledWaveTick, bubble) {
+            if (!animateLoop) {
+                idleAction = when (mode) {
+                    MomoMode.LEDGE_SIT -> MomoPetAction.SIT
+                    MomoMode.LEDGE_PEEK -> MomoPetAction.PEEK
+                    MomoMode.DRAGGING -> MomoPetAction.LIFTED
+                    else -> MomoPetAction.IDLE
+                }
+                idleFrame = 0
+                return@LaunchedEffect
+            }
+            when (mode) {
+                MomoMode.DRAGGING -> {
+                    idleAction = MomoPetAction.LIFTED
+                    idleFrame = 0
+                    while (isActive) {
+                        delay(MomoPetAction.LIFTED.frameDurationMs)
+                        idleFrame = (idleFrame + 1) % MomoPetAction.LIFTED.frameCount
+                    }
+                }
 
-        LaunchedEffect(active, moving, settledTick, bubble) {
-            if (bubble != null && active) {
-                currentAction = MomoPetAction.WAVE
-                for (f in 0 until MomoPetAction.WAVE.frameCount) {
-                    frameIndex = f
-                    delay(MomoPetAction.WAVE.frameDurationMs)
+                MomoMode.LEDGE_SIT -> {
+                    idleAction = MomoPetAction.SIT
+                    idleFrame = 0
+                    while (isActive) {
+                        delay(MomoPetAction.SIT.frameDurationMs)
+                        idleFrame = (idleFrame + 1) % MomoPetAction.SIT.frameCount
+                    }
                 }
-                currentAction = MomoPetAction.IDLE
-                frameIndex = 0
-                return@LaunchedEffect
-            }
-            if (moving && !reduced) {
-                currentAction = MomoPetAction.LIFTED
-                frameIndex = 0
-                while (true) {
-                    delay(MomoPetAction.LIFTED.frameDurationMs)
-                    frameIndex = (frameIndex + 1) % MomoPetAction.LIFTED.frameCount
+
+                MomoMode.LEDGE_PEEK -> {
+                    idleAction = MomoPetAction.PEEK
+                    idleFrame = 0
+                    while (isActive) {
+                        delay(MomoPetAction.PEEK.frameDurationMs)
+                        idleFrame = (idleFrame + 1) % MomoPetAction.PEEK.frameCount
+                    }
                 }
-            }
-            if (!active) {
-                currentAction = MomoPetAction.IDLE
-                frameIndex = 0
-                return@LaunchedEffect
-            }
-            if (settledTick > 0 && !walking) {
-                // 拖动拎起松手贴边后，开心招手一轮致意再切回日常待机循环。
-                currentAction = MomoPetAction.WAVE
-                for (f in 0 until MomoPetAction.WAVE.frameCount) {
-                    frameIndex = f
-                    delay(MomoPetAction.WAVE.frameDurationMs)
-                }
-            }
-            while (true) {
-                for ((action, loops) in momoIdleRoutine) {
-                    currentAction = action
-                    repeat(loops) {
-                        for (f in 0 until action.frameCount) {
-                            frameIndex = f
-                            delay(action.frameDurationMs)
+
+                else -> {
+                    if (bubble != null) {
+                        idleAction = MomoPetAction.WAVE
+                        for (f in 0 until MomoPetAction.WAVE.frameCount) {
+                            idleFrame = f
+                            delay(MomoPetAction.WAVE.frameDurationMs)
+                        }
+                        idleAction = MomoPetAction.IDLE
+                        idleFrame = 0
+                        return@LaunchedEffect
+                    }
+                    if (settledWaveTick > 0) {
+                        idleAction = MomoPetAction.WAVE
+                        for (f in 0 until MomoPetAction.WAVE.frameCount) {
+                            idleFrame = f
+                            delay(MomoPetAction.WAVE.frameDurationMs)
+                        }
+                    }
+                    while (isActive) {
+                        for ((action, loops) in momoIdleRoutine) {
+                            idleAction = action
+                            repeat(loops) {
+                                for (f in 0 until action.frameCount) {
+                                    idleFrame = f
+                                    delay(action.frameDurationMs)
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Leave both the controls and their labels clear until an edge is free.
-        if (crowded) return@BoxWithConstraints
+        // 计算当前精灵动作、锚点与画布左上角
+        val renderAction = when (mode) {
+            MomoMode.LEDGE_WALK -> MomoPetAction.WALK
+            MomoMode.JUMPING -> MomoPetAction.JUMP
+            MomoMode.CLIMBING -> MomoPetAction.CLIMB
+            MomoMode.DRAGGING, MomoMode.DROPPING -> MomoPetAction.LIFTED
+            MomoMode.LEDGE_SIT -> MomoPetAction.SIT
+            MomoMode.LEDGE_PEEK -> MomoPetAction.PEEK
+            else -> idleAction
+        }
+        val renderFrame = when (mode) {
+            MomoMode.LEDGE_WALK, MomoMode.JUMPING, MomoMode.CLIMBING, MomoMode.DROPPING -> motionFrame
+            else -> idleFrame
+        }
+        val activeAnchor = when (mode) {
+            MomoMode.LEDGE_SIT -> MomoAnchorSit
+            MomoMode.LEDGE_PEEK -> MomoAnchorPeek
+            else -> MomoAnchorGround
+        }
+        val spriteTopLeft = activeAnchor.canvasTopLeft(currentContact, spritePx, mirror = facingLeft)
+
         val invitation = bubble
-        if (invitation != null) PetBubble(invitation, name, position, right)
+        if (invitation != null) {
+            val bubbleRight = currentContact.x >= (safeViewport.left + safeViewport.right) * 0.5f
+            PetBubble(
+                topic = invitation,
+                name = name,
+                position = Offset(
+                    spriteTopLeft.x.coerceIn(0f, (fullW - spritePx).coerceAtLeast(0f)),
+                    spriteTopLeft.y.coerceIn(safeViewport.top, (fullH - spritePx).coerceAtLeast(safeViewport.top)),
+                ),
+                right = bubbleRight,
+            )
+        }
 
-        // Restrict the touch target to her figure. Walking sprites have no pointer handlers.
-        val canTouch = !walking && !dodging
-        val touch = if (!canTouch) Modifier else modifier
-                .onGloballyPositioned { input.target = it.boundsInRoot() }
-                .semantics { contentDescription = invitation?.text ?: "$name，二次元像素少女桌宠" }
-                .pointerInput(width, height, reduced) {
-                    detectDragGestures(
-                        onDragStart = { landing?.cancel(); moving = true },
-                        onDragCancel = { settle() },
-                        onDragEnd = { settle() },
-                    ) { change, shift ->
-                        change.consume()
-                        position = Offset(
-                            (position.x + shift.x).coerceIn(0f, width),
-                            (position.y + shift.y).coerceIn(0f, height),
-                        )
-                    }
-                }
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    role = Role.Button,
-                    onClickLabel = if (invitation?.movie == null) "打开$name" else "查看影片详情",
-                    onClick = {
-                        haptics.tap()
-                        val film = invitation?.movie
-                        if (film != null) onFilm(film) else onOpen(invitation?.prompt?.replaceFirst("墨墨，", "$name，"))
-                    },
-                    onLongClickLabel = "隐藏桌宠",
-                    onLongClick = {
-                        haptics.hold()
-                        settings.show(false)
-                        Toast.makeText(context, "已隐藏桌宠，可在「墨墨与隐私」里重新开启", Toast.LENGTH_SHORT).show()
-                    },
+        // 严格限定交互热区只覆盖卡片顶边之上的身体区域：
+        // - 坐姿垂腿下方始终穿透到卡片，绝不抢影片点击；
+        // - 跳跃/行走/翻爬/下落期间移除触摸节点。
+        val canTouch = mode in setOf(MomoMode.EDGE_IDLE, MomoMode.LEDGE_IDLE, MomoMode.LEDGE_SIT, MomoMode.LEDGE_PEEK)
+        val hitWidthDp = if (mode == MomoMode.LEDGE_PEEK) 56.dp else 52.dp
+        val hitHeightDp = if (mode == MomoMode.LEDGE_PEEK) 44.dp else 62.dp
+        val hitWidthPx = with(density) { hitWidthDp.toPx() }
+        val hitHeightPx = with(density) { hitHeightDp.toPx() }
+        val hitTopLeft = Offset(
+            (currentContact.x - hitWidthPx * 0.5f).coerceIn(0f, (fullW - hitWidthPx).coerceAtLeast(0f)),
+            (currentContact.y - hitHeightPx).coerceIn(0f, (fullH - hitHeightPx).coerceAtLeast(0f)),
+        )
+
+        if (!canTouch) {
+            SideEffect { input.target = Rect.Zero }
+        }
+
+        // 1) 全屏零裁剪精灵画布（支持 ClipOp.Difference 栏后遮罩 + 柔和接触阴影）
+        val behindMaskPath = remember { Path() }
+        Canvas(Modifier.fillMaxSize()) {
+            val activeSheet = when (renderAction) {
+                MomoPetAction.IDLE -> idleSheet
+                MomoPetAction.WAVE -> waveSheet ?: idleSheet
+                MomoPetAction.POPCORN -> popcornSheet ?: idleSheet
+                MomoPetAction.LIFTED -> liftedSheet ?: idleSheet
+                MomoPetAction.WALK -> walkSheet ?: idleSheet
+                MomoPetAction.JUMP -> jumpSheet ?: liftedSheet ?: idleSheet
+                MomoPetAction.SIT -> sitSheet ?: idleSheet
+                MomoPetAction.PEEK -> peekSheet ?: idleSheet
+                MomoPetAction.CLIMB -> climbSheet ?: peekSheet ?: idleSheet
+            }
+
+            // 柔和接触阴影：贴在栏顶/脚下，随跳跃高度自然缩放淡出，赋予真实着地感
+            val shadowAlpha = when (mode) {
+                MomoMode.DRAGGING, MomoMode.DROPPING -> 0f
+                MomoMode.JUMPING -> (0.20f * (1f - (jumpElevationPx / (spritePx * 1.4f)).coerceIn(0f, 0.85f)))
+                MomoMode.LEDGE_PEEK -> 0.16f
+                else -> 0.22f
+            }
+            if (shadowAlpha > 0.02f) {
+                val shadowW = spritePx * (if (mode == MomoMode.LEDGE_PEEK) 0.44f else 0.36f) *
+                    (if (mode == MomoMode.JUMPING) (1f - (jumpElevationPx / (spritePx * 2.2f)).coerceIn(0f, 0.45f)) else 1f)
+                val shadowH = spritePx * 0.055f
+                val shadowY = if (mode == MomoMode.JUMPING) currentContact.y + jumpElevationPx else currentContact.y
+                drawOval(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.Black.copy(alpha = shadowAlpha), Color.Transparent),
+                        center = Offset(currentContact.x, shadowY),
+                        radius = (shadowW * 0.5f).coerceAtLeast(1f),
+                    ),
+                    topLeft = Offset(currentContact.x - shadowW * 0.5f, shadowY - shadowH * 0.5f),
+                    size = Size(shadowW, shadowH),
                 )
-        Box(
-            Modifier.absoluteOffset { IntOffset(position.x.roundToInt(), position.y.roundToInt()) }.size(side)
-        ) {
-            if (canTouch) Box(Modifier.align(androidx.compose.ui.Alignment.Center).size(52.dp, 72.dp).then(touch))
-            Canvas(Modifier.matchParentSize()) {
-                val activeSheet = if (walking) walkSheet else when (currentAction) {
-                    MomoPetAction.IDLE -> idleSheet
-                    MomoPetAction.WAVE -> waveSheet ?: idleSheet
-                    MomoPetAction.POPCORN -> popcornSheet ?: idleSheet
-                    MomoPetAction.LIFTED -> liftedSheet ?: idleSheet
-                    MomoPetAction.WALK -> walkSheet ?: idleSheet
-                }
+            }
+
+            fun drawMomoSprite() {
                 val dst = IntSize(pixels, pixels)
-                if (activeSheet != null) {
-                    val maxFrames = (activeSheet.width / MOMO_SHEET_CELL_PX).coerceAtLeast(1)
-                    val safeFrame = (if (walking) stride else frameIndex).coerceIn(0, maxFrames - 1)
-                    val srcOffset = IntOffset(safeFrame * MOMO_SHEET_CELL_PX, 0)
-                    val srcSize = IntSize(MOMO_SHEET_CELL_PX, MOMO_SHEET_CELL_PX)
-                    // 精灵表默认微侧朝右：靠左边缘时原向朝右看片，靠右边缘时镜像朝左看片。
-                    val mirror = if (walking) goingLeft else right
-                    if (mirror) {
-                        withTransform({ scale(-1f, 1f, pivot = Offset(pixels * 0.5f, pixels * 0.5f)) }) {
-                            drawImage(activeSheet, srcOffset = srcOffset, srcSize = srcSize, dstSize = dst, filterQuality = FilterQuality.None)
-                        }
+                val pivot = Offset(spriteTopLeft.x + spritePx * 0.5f, spriteTopLeft.y + spritePx * 0.5f)
+                withTransform({
+                    if (motionTiltDeg != 0f) rotate(motionTiltDeg, pivot = pivot)
+                    if (facingLeft) scale(-1f, 1f, pivot = pivot)
+                    translate(left = spriteTopLeft.x, top = spriteTopLeft.y)
+                }) {
+                    if (activeSheet != null) {
+                        val maxFrames = (activeSheet.width / MOMO_SHEET_CELL_PX).coerceAtLeast(1)
+                        val safeFrame = renderFrame.coerceIn(0, maxFrames - 1)
+                        drawImage(
+                            image = activeSheet,
+                            srcOffset = IntOffset(safeFrame * MOMO_SHEET_CELL_PX, 0),
+                            srcSize = IntSize(MOMO_SHEET_CELL_PX, MOMO_SHEET_CELL_PX),
+                            dstSize = dst,
+                            filterQuality = FilterQuality.None,
+                        )
                     } else {
-                        drawImage(activeSheet, srcOffset = srcOffset, srcSize = srcSize, dstSize = dst, filterQuality = FilterQuality.None)
+                        val fallbackPose = when (renderAction) {
+                            MomoPetAction.WAVE -> PetPose.WAVE
+                            MomoPetAction.POPCORN -> PetPose.POPCORN
+                            MomoPetAction.LIFTED, MomoPetAction.JUMP -> PetPose.LIFTED
+                            else -> PetPose.IDLE
+                        }
+                        val fallback = if (facingLeft) fallbackPose.leftSprite else fallbackPose.rightSprite
+                        drawImage(fallback, dstSize = dst, filterQuality = FilterQuality.None)
                     }
-                } else {
-                    val fallbackPose = when (currentAction) {
-                        MomoPetAction.IDLE -> PetPose.IDLE
-                        MomoPetAction.WAVE -> PetPose.WAVE
-                        MomoPetAction.POPCORN -> PetPose.POPCORN
-                        MomoPetAction.LIFTED -> PetPose.LIFTED
-                        MomoPetAction.WALK -> PetPose.IDLE
-                    }
-                    val fallback = if (right) fallbackPose.rightSprite else fallbackPose.leftSprite
-                    drawImage(fallback, dstSize = dst, filterQuality = FilterQuality.None)
                 }
             }
+
+            val maskLedge = currentLiveLedge
+            val applyBehindMask = maskLedge != null && (
+                mode == MomoMode.LEDGE_PEEK || (mode == MomoMode.CLIMBING && climbProgress < 0.36f)
+            )
+            if (applyBehindMask) {
+                // 留出顶边向下 ~5px 的扒边指尖带不被裁切，下方整个不透明卡片圆角区域及下方延伸全部反向遮罩，
+                // 让墨墨身子自然藏在卡片背后且绝不从底边/侧角露馅。
+                val fingerLipPx = spritePx * (6f / 128f)
+                val maskTop = maskLedge.topY + fingerLipPx
+                val r = maskLedge.cornerRadiusPx.coerceAtLeast(0f)
+                behindMaskPath.rewind()
+                behindMaskPath.addRoundRect(
+                    RoundRect(
+                        left = maskLedge.unclippedBounds.left,
+                        top = maskTop,
+                        right = maskLedge.unclippedBounds.right,
+                        bottom = maxOf(maskLedge.unclippedBounds.bottom, spriteTopLeft.y + spritePx + 8f),
+                        topLeftCornerRadius = CornerRadius(r * 0.45f, r * 0.45f),
+                        topRightCornerRadius = CornerRadius(r * 0.45f, r * 0.45f),
+                        bottomLeftCornerRadius = CornerRadius(r, r),
+                        bottomRightCornerRadius = CornerRadius(r, r),
+                    ),
+                )
+                clipPath(behindMaskPath, clipOp = ClipOp.Difference) {
+                    drawMomoSprite()
+                }
+            } else {
+                drawMomoSprite()
+            }
+        }
+
+        // 2) 紧凑、同步的点击/长按/拖拽热区（仅位于接触点上方，完全不遮挡卡片正文）
+        if (canTouch || mode == MomoMode.DRAGGING) {
+            Box(
+                Modifier
+                    .absoluteOffset { IntOffset(hitTopLeft.x.roundToInt(), hitTopLeft.y.roundToInt()) }
+                    .size(hitWidthDp, hitHeightDp)
+                    .then(modifier)
+                    .onGloballyPositioned { input.target = it.boundsInRoot() }
+                    .semantics { contentDescription = invitation?.text ?: "$name，二次元像素少女桌宠" }
+                    .pointerInput(fullW, fullH, reduced) {
+                        var dragFoot = Offset.Zero
+                        detectDragGestures(
+                            onDragStart = {
+                                cancelAction()
+                                pinnedBubble = null
+                                bubble = null
+                                dragFoot = currentContact
+                                boundLedgeId = null
+                                worldFoot = dragFoot
+                                mode = MomoMode.DRAGGING
+                            },
+                            onDragCancel = {
+                                runDropAfterDrag(dragFoot, cancelled = true)
+                            },
+                            onDragEnd = {
+                                runDropAfterDrag(dragFoot, cancelled = false)
+                            },
+                        ) { change, dragAmount ->
+                            change.consume()
+                            dragFoot = Offset(
+                                (dragFoot.x + dragAmount.x).coerceIn(safeViewport.left + spritePx * 0.35f, safeViewport.right - spritePx * 0.35f),
+                                (dragFoot.y + dragAmount.y).coerceIn(safeViewport.top + spritePx * 0.5f, safeViewport.bottom),
+                            )
+                            worldFoot = dragFoot
+                        }
+                    }
+                    .combinedClickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Button,
+                        onClickLabel = if (invitation?.movie == null) "打开$name" else "查看影片详情",
+                        onClick = {
+                            if (mode == MomoMode.DRAGGING) return@combinedClickable
+                            haptics.tap()
+                            val locked = pinnedBubble ?: invitation
+                            pinnedBubble = null
+                            val film = locked?.movie
+                            if (film != null) onFilm(film)
+                            else onOpen(locked?.prompt?.replaceFirst("墨墨，", "$name，"))
+                        },
+                        onLongClickLabel = "隐藏桌宠",
+                        onLongClick = {
+                            if (mode == MomoMode.DRAGGING) return@combinedClickable
+                            haptics.hold()
+                            settings.show(false)
+                            Toast.makeText(context, "已隐藏桌宠，可在「墨墨与隐私」里重新开启", Toast.LENGTH_SHORT).show()
+                        },
+                    ),
+            )
         }
     }
 }

@@ -38,7 +38,15 @@ internal fun CinemaLibraryHeader(
     }
     val ink = Theme.Colors.Accent
     val shape = RoundedCornerShape(Theme.Radius.Card)
-    Column(Modifier.fillMaxWidth().clip(shape).background(Theme.Colors.Surface)
+    Column(Modifier.fillMaxWidth()
+        .momoLedge(
+            id = "library-cinema-header",
+            kind = MomoLedgeKind.HERO_CARD,
+            cornerRadius = Theme.Radius.Card,
+            allowPeekBehind = true,
+            label = "我的影院",
+        )
+        .clip(shape).background(Theme.Colors.Surface)
         .background(Brush.horizontalGradient(listOf(ink.copy(alpha = .09f), ink.copy(alpha = .015f))))
         .padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -301,7 +301,15 @@ internal fun CinemaSpotlight(
     )
 
     Box(
-        Modifier.fillMaxWidth().height(height).then(when {
+        Modifier.fillMaxWidth().height(height)
+            .momoLedge(
+                id = "home-spotlight",
+                kind = MomoLedgeKind.HERO_CARD,
+                cornerRadius = radius,
+                allowPeekBehind = !dragging && !pager.isScrollInProgress && !stub,
+                label = current.title,
+            )
+            .then(when {
             stub -> Modifier.clip(StubShape(radius, 40.dp)).background(Color(0xFFDBEBDF))
             edition -> Modifier.clip(shape).background(Theme.Colors.Surface).border(1.dp, Theme.Colors.Border, shape)
             pack == AppStylePack.DARKROOM -> Modifier.clip(shape).background(Brush.linearGradient(listOf(shade, Color(0xFF0B0E10))))
@@ -520,13 +528,26 @@ internal fun CompactResumeStrip(
             resumeLabel = resumeLabels[movie.id],
             heroState = heroState,
             onLongClick = onLongClick?.let { handler -> { handler(movie) } },
+            modifier = Modifier.momoLedge(
+                id = "home-resume-strip",
+                kind = MomoLedgeKind.CARD,
+                cornerRadius = Theme.Radius.Card,
+                allowPeekBehind = false,
+                label = movie.title,
+            ),
         ) { onOpen(movie, record) }
         return
     }
     val pager = rememberPagerState(pageCount = { recent.size })
     HorizontalPager(
         state = pager,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().momoLedge(
+            id = "home-resume-strip",
+            kind = MomoLedgeKind.CARD,
+            cornerRadius = Theme.Radius.Card,
+            allowPeekBehind = false,
+            label = recent.getOrNull(pager.settledPage)?.first?.title.orEmpty(),
+        ),
         contentPadding = PaddingValues(end = 30.dp),
         pageSpacing = Theme.Space.Small,
         key = { recent[it].first.id },

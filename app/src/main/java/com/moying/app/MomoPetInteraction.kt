@@ -42,6 +42,7 @@ internal data class PetSchedule(val at: Long, val day: Long, val count: Int, val
 /** Observe the existing root's input pass. Never consume a press or add a full-screen touch target. */
 internal class PetInput {
     val controls = PetControls()
+    val stage = MomoStageRegistry()
     var lastLines = emptyList<String>()
     var nextWalk = 0L
     var target = Rect.Zero

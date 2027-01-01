@@ -396,7 +396,18 @@ internal fun HomeScreen(
                     }
                 }
                 CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
-                    CatalogBrowseHeader(state, Modifier.padding(top = Theme.Space.Large).petObstacle())
+                    CatalogBrowseHeader(
+                        state,
+                        Modifier.padding(top = Theme.Space.Large)
+                            .momoLedge(
+                                id = "home-categories",
+                                kind = MomoLedgeKind.BAR,
+                                cornerRadius = 16.dp,
+                                allowPeekBehind = false,
+                                label = "分类栏",
+                            )
+                            .petObstacle(),
+                    )
                 }
                 val showRecommendations = state.catalogKey.isRecommendation
                 val spotlight = if (cinemaHome && showRecommendations) {
@@ -787,7 +798,19 @@ internal fun HomeScreen(
                         RecommendationMode.entries.map { SlidingPillItem(it.name, it.label) }
                     }
                     CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
-                        Box(Modifier.fillMaxWidth().padding(top = Theme.Space.Small).petObstacle(), contentAlignment = Alignment.CenterStart) {
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .padding(top = Theme.Space.Small)
+                                .momoLedge(
+                                    id = "home-mode-bar",
+                                    kind = MomoLedgeKind.BAR,
+                                    cornerRadius = Theme.Radius.Dock,
+                                    allowPeekBehind = false,
+                                    label = "推荐分栏",
+                                )
+                                .petObstacle(),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
                             AmbientGlassSurface(
                                 shape = RoundedCornerShape(Theme.Radius.Dock),
                                 lightResponse = false,
@@ -1264,6 +1287,13 @@ private fun CinemaResumeHeroCard(
 
     Box(
         sizeModifier
+            .momoLedge(
+                id = "home-resume-hero",
+                kind = MomoLedgeKind.HERO_CARD,
+                cornerRadius = 24.dp,
+                allowPeekBehind = true,
+                label = movie.title,
+            )
             .appleFloatingShadow(heroShape, elevation = 20.dp)
             .clip(heroShape)
             .heroPosterAnchor(heroState, movie.id, slot = "hero", artwork = artwork, cornerRadius = 24.dp, hideWhileFlying = false)

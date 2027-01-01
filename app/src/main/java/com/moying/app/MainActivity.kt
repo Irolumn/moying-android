@@ -1418,6 +1418,7 @@ class MainActivity : ComponentActivity() {
 
         CompositionLocalProvider(LocalPageBackdrop provides pageBackdrop,
             LocalPetControls provides petInput.controls,
+            LocalMomoStage provides petInput.stage,
             LocalAmbientBackdrop provides ambientBackdrop,
             LocalPhotoWallpaper provides (background == AppBackgroundStyle.CUSTOM),
             LocalGlassTuning provides appearance.glassTuningState,
@@ -1502,6 +1503,7 @@ class MainActivity : ComponentActivity() {
                     when (index) {
                         Theme.PagerMotion.HomePage -> Box(Modifier.fillMaxSize().statusBarsPadding().then(landscapeSideInset)) {
                             CompositionLocalProvider(
+                                LocalMomoPageId provides MOMO_PAGE_HOME,
                                 LocalGlassTuning provides appearance.glassTuningState(GlassArea.CONTINUE),
                                 LocalPageActive provides (pageActiveReady && pageNavigation.activePage == index && !playerOpen && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && collectionEditorState == null && !watchReportVisible && !ticketVisible && !issueVisible),
                             ) {
@@ -1524,7 +1526,10 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Theme.PagerMotion.HistoryPage -> Box(Modifier.fillMaxSize().statusBarsPadding().then(landscapeSideInset)) {
-                            CompositionLocalProvider(LocalGlassTuning provides appearance.glassTuningState(GlassArea.HISTORY)) {
+                            CompositionLocalProvider(
+                                LocalMomoPageId provides MOMO_PAGE_LIBRARY,
+                                LocalGlassTuning provides appearance.glassTuningState(GlassArea.HISTORY),
+                            ) {
                                 HistoryScreen(
                                     repository = repository,
                                     onOpenMovie = ::openMovie,
@@ -1814,19 +1819,20 @@ class MainActivity : ComponentActivity() {
                 !mealVisible && !showUpdates && confirmDialogHost.active == null &&
                 dropOffCandidate == null && pendingRestoreBackup == null && !showOverlayPermissionGuide
             ) {
-                Box(Modifier.matchParentSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                    .padding(start = if (showTabletRail) windowLayout.railOuterWidthDp.dp else 0.dp)) {
+                val activePetPage = if (pageNavigation.committedPage == Theme.PagerMotion.HomePage) {
+                    MOMO_PAGE_HOME
+                } else MOMO_PAGE_LIBRARY
+                Box(Modifier.matchParentSize()) {
                     MomoPet(
                         bottomInset = pageBottomPadding,
+                        safeStartInset = if (showTabletRail) windowLayout.railOuterWidthDp.dp else 0.dp,
+                        activePageId = activePetPage,
                         modifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH, CapsuleAnchorSlots.MomoPet),
                         repository = repository,
                         home = homeState,
                         input = petInput,
-                        busy = {
-                            scrollNavigation.isMoving || dockGrid.isScrollInProgress || pageNavigation.isTransitioning ||
-                                miniPlayerVisible || toastHost.current != null
-                        },
+                        scrollBusy = { scrollNavigation.isMoving || dockGrid.isScrollInProgress },
+                        busy = { pageNavigation.isTransitioning || toastHost.current != null },
                         onFilm = { details = it },
                     ) { prompt ->
                         petPrompt = prompt

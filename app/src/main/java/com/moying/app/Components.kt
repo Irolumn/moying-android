@@ -417,6 +417,15 @@ fun BottomNavigation(
                 destinations.size,
                 Modifier.weight(1f)
                     .height(Theme.Size.NavHeight)
+                    .momoLedge(
+                        id = "global-dock",
+                        kind = MomoLedgeKind.DOCK,
+                        cornerRadius = Theme.Radius.Dock,
+                        allowPeekBehind = false,
+                        isFixed = true,
+                        pageIdOverride = MOMO_PAGE_GLOBAL,
+                        label = "底部导航栏",
+                    )
                     .liquidGlassShadow({ navPillShape }) { defaultLiquidGlassShadow(CatalogGlassStyle.BOTTOM_TABS, isDarkNav, lowPowerNav) }
                     .then(verticalDrag),
                 scrollState = scrollState,

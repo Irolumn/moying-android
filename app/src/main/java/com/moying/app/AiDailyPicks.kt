@@ -347,7 +347,15 @@ internal fun MomoDailyPicksSection(
     if (picks.isEmpty()) return
     val accent = Theme.Colors.Accent
     val containerShape = RoundedCornerShape(Theme.Radius.Card)
-    Column(Modifier.fillMaxWidth().clip(containerShape)
+    Column(Modifier.fillMaxWidth()
+        .momoLedge(
+            id = "home-daily-picks",
+            kind = MomoLedgeKind.HERO_CARD,
+            cornerRadius = Theme.Radius.Card,
+            allowPeekBehind = true,
+            label = "${aiName}今天想给你看",
+        )
+        .clip(containerShape)
         .background(Theme.Colors.Surface)
         .background(Brush.verticalGradient(listOf(accent.copy(alpha = .085f), accent.copy(alpha = .01f))))
         .padding(horizontal = 12.dp).padding(bottom = 12.dp),

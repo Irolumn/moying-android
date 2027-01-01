@@ -24,6 +24,50 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2027-01-02 · Antigravity（联合 `gpt-6-astra xhigh` 架构评审）· 墨墨桌宠深度绑定 UI 平台系统 & 4 套 Meowa 720p 新动作（`v3.5.0` · `versionCode = 223`）
+
+**背景与方案调研**：
+- 用户需求：让墨墨桌宠与应用内 UI 元素深度绑定，实现跨栏抛物线跳跃、坐栏晃脚、栏顶漫步、钻到栏后像悬崖边趴着一样探头及翻爬上栏，同时提供「自然悠闲 / 活泼好动」两档活跃度设置。
+- 开源与架构评审：调研了 GitHub 上的 `hushino/akimeji-shimeji-and-padorus`、`Kohei-SAWADA/floating-pet-android` 与 Compose `onGloballyPositioned` 无重组坐标追踪模式；经本地 `codex` MCP 调用 `gpt-6-astra`（`xhigh`）完成一次性架构评审，落地了以下关键护栏：
+  1. 区分真实未裁切顶边（`localToRoot`）与祖先裁切可见区（`boundsInRoot`），杜绝滚过顶边时站到虚拟裁切线；
+  2. 通过 `pageId + generation` 严格隔离 `HorizontalPager` 离屏页与复用节点；
+  3. 拆离 `scrollBusy`（保持实时贴栏跟随、仅暂停新决策）与 `transitionBusy`（切页撤回固定底栏），不再将迷你播控条归入禁用条件，反而将其登记为可落脚平台；
+  4. `allowPeekBehind` 默认关闭，仅在不透明、轴对齐、高度/平直宽度足够的大卡片启用（严禁在透明液态玻璃底栏、轮播拖动期、大圆角薄胶囊背后藏身）；
+  5. 单一 `actionToken` 动作控制器彻底消灭旧 `finally` 回写瞬移，交互热区严格限定在接触点上方绝不抢卡片点击；
+  6. 统一 128×128 接触锚点契约（`IDLE/WALK/JUMP/PEEK/CLIMB` 共享 `GROUND_Y = 122`，`SIT` 臀部接触线 `SEAT_Y = 108` 让双脚自然垂过栏顶 14px）。
+
+**本次修改的文件与具体改动**：
+1. **Meowa 720p 新增 4 套无损像素精灵表（共耗 154 积分，账号余 274 积分，画布 `proj_cf9d04317ac56165659001ff4ffc2fd4`）**：
+   - [momo_jump.webp](app/src/main/assets/momo/momo_jump.webp)（16 帧 132 KB，`anim skeleton` `jump_8ccad0e1` 原地屈膝起跳/腾空/着陆缓冲，`SE` `chibi` 2.2）
+   - [momo_sit.webp](app/src/main/assets/momo/momo_sit.webp)（16 帧 47 KB，`anim skeleton` `sit_idle` 3/4 坐姿双腿下垂，`SE` `chibi` 2.2）
+   - [momo_peek.webp](app/src/main/assets/momo/momo_peek.webp)（16 帧 61 KB，`tools edit` `nano-banana-3` 精绘扒边原画 + `anim v2` 720p 循环，双手锁定 `y = 122` 顶边、指尖垂过前缘 4px、眨眼眯眼笑与呆毛轻晃）
+   - [momo_climb.webp](app/src/main/assets/momo/momo_climb.webp)（16 帧 79 KB，`anim v2` 720p 首尾帧过渡 `peek_at_ground → master_at_ground`，双手撑边用力翻爬起身、零跳变落回 `y = 122` 站立）
+2. **[MomoStage.kt](app/src/main/java/com/moying/app/MomoStage.kt)（新增）**
+   - 实现 `MomoActivityLevel`（`RELAXED` / `LIVELY`）、`MomoLedgeKind`、`MomoLedgeSnapshot`、`MomoContactAnchor`、`MomoStageRegistry` 与轻量 `Modifier.momoLedge(...)`；
+   - 实现 `C¹` 恒定重力抛物线 `evaluateMomoJumpArc`、圆角内缩漫步边界 `momoPatrolRange`、拖拽正下方吸附 `pickMomoDropTarget`、自主跨栏目标挑选 `pickMomoNextJumpTarget` 与滚动离屏撤离 `pickMomoSafeRetreatLedge`。
+3. **[MomoPet.kt](app/src/main/java/com/moying/app/MomoPet.kt) & [MomoPetInteraction.kt](app/src/main/java/com/moying/app/MomoPetInteraction.kt)**
+   - 升级 `MomoPetAction` 为完整 9 态精灵表；在 `MomoPetSettings` 持久化并监听 `activityLevel`；
+   - 重写为根坐标系统一空间 + 单一 `actionToken` 控制器（`EDGE_IDLE / LEDGE_IDLE / LEDGE_WALK / LEDGE_SIT / LEDGE_PEEK / CLIMBING / JUMPING / DRAGGING / DROPPING`）；
+   - 通过订阅 `stage.geometryRevision` 在绘制/偏移阶段实现 120Hz 同帧卡片跟随与自动安全跳伞，不触动首页/片库列表重组；
+   - 绘制层对 `LEDGE_PEEK` 与早期 `CLIMBING`（`climbProgress < 0.36f`）采用圆角 `ClipOp.Difference` 反向遮罩（保留 `topY + 6/128` 扒边指尖带），并叠加随跳高淡出的柔和接触阴影；
+   - 拖拽松手支持空投落到正下方任意可见栏顶；热区收缩在接触点上方，坐姿垂腿下方点卡片零误触。
+4. **UI 平台挂接与设置入口**：
+   - [MainActivity.kt](app/src/main/java/com/moying/app/MainActivity.kt)（提供 `LocalMomoStage` 与 `LocalMomoPageId`，全屏挂载 `MomoPet` 并拆分 `scrollBusy / busy`）、[Components.kt](app/src/main/java/com/moying/app/Components.kt)（`global-dock`）、[BottomGlassDock.kt](app/src/main/java/com/moying/app/BottomGlassDock.kt)（`global-mini-player`）、[HomeScreen.kt](app/src/main/java/com/moying/app/HomeScreen.kt)（分类栏、续播大卡、推荐分栏）、[CinemaHome.kt](app/src/main/java/com/moying/app/CinemaHome.kt)（本周精选、紧凑续播条）、[AiDailyPicks.kt](app/src/main/java/com/moying/app/AiDailyPicks.kt)（墨墨今日推荐）、[CinemaLibrary.kt](app/src/main/java/com/moying/app/CinemaLibrary.kt)（我的影院头卡）、[HistoryScreen.kt](app/src/main/java/com/moying/app/HistoryScreen.kt)（片库切换栏、统计卡与顶部 3 张历史卡）；均不改动 `PageBackdropHost` 与底栏液态玻璃 Z 轴。
+   - [MomoPreferences.kt](app/src/main/java/com/moying/app/MomoPreferences.kt) & [CinemaSettingsSearch.kt](app/src/main/java/com/moying/app/CinemaSettingsSearch.kt)：新增「活跃度：自然悠闲 / 活泼好动」分段开关与检索关键词。
+5. **[MomoPetTest.kt](app/src/test/java/com/moying/app/MomoPetTest.kt) & [app/build.gradle.kts](app/build.gradle.kts)**
+   - 新增 `jumpArcStartsAndLandsExactlyOnTargetLedgesWhileRespectingSafeTop` 与 `ledgeClipGuardPeekEligibilityDropAndSafeRetreatBehaveStrictly` 单测，并自动校验全部 10 张 `assets/momo/*.webp` 无损精灵表；版本升至 `v3.5.0`（`versionCode = 223`）。
+
+**验证记录**：
+- `:app:testDebugUnitTest`：**365/365 全部通过**（`failed=0, skipped=0`）；`:app:compileDebugAndroidTestKotlin` 与 `:app:assembleRelease` 正式签名包构建通过，经 `scripts/release.ps1` 完成 `aapt`、`apksigner`、Baseline Profile、远端标签与回环 SHA-256 核验。
+- 全部 4 套新动作已通过 `jump_qa_all.png` / `sit_qa_all.png` / `peek_qa_all.png` / `climb_qa_all.png` 逐帧人工质检，确认无绿边、无裁头、与 `y = 122` / `y = 108` 接触线严格对齐。本次无在线 ADB 设备，后续插机实测建议重点检查：120Hz 惯性滚动卡片跟手度、翻页切台、跳跃中拖起、点击坐姿垂腿下方打开卡片、以及液态玻璃底栏折射是否完全无损。
+
+**后续交接待办**：
+- `MomoStageRegistry` 严禁在 `HomeScreen` / `HistoryScreen` 组合阶段读取 `geometryRevision`（只允许 `MomoPet` 内部读取），避免滚屏触发整页重组。
+- `allowPeekBehind = true` 仅可用于不透明大卡片；切勿在透明液态玻璃底栏或迷你播控胶囊上开启。
+- Meowa 账号当前余额 **274 积分**（画布 `https://meowa.ai/canvas?projectId=proj_cf9d04317ac56165659001ff4ffc2fd4`）。
+
+---
+
 ### 2027-01-02 · Codex · 墨墨图文回复、表情与可调字号（`v3.4.8` · `versionCode = 222`）
 
 源码提交 `0abacf4bfd92cd697ce540ae052239cd3c1db500`，安装包 `moying-3.4.8.apk` 共 20237297 字节，SHA-256 为 `b071b7e65c6b2be543c8a54c23823adb58a3b7b7c36b64af8a6f17c51c675666`。沿用分发签名。更新入口与发布附件一致。

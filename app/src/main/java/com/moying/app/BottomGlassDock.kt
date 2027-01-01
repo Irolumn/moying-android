@@ -361,6 +361,15 @@ internal fun LiquidMiniPlayerBar(
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
                 .height(MiniPlayerCapsuleHeight)
+                .momoLedge(
+                    id = "global-mini-player",
+                    kind = MomoLedgeKind.MINI_PLAYER,
+                    cornerRadius = Theme.Radius.Pill,
+                    allowPeekBehind = false,
+                    isFixed = true,
+                    pageIdOverride = MOMO_PAGE_GLOBAL,
+                    label = currentMovie.title,
+                )
                 .graphicsLayer {
                     translationY = (scrollState?.offsetY ?: 0f) * 0.75f
                 },
