@@ -44,7 +44,7 @@
 
 年度报告参考了 [Compose 官方示例](https://github.com/android/compose-samples) 的状态管理方式，也评估了 [Vico](https://github.com/patrykandpatrick/vico) 图表库。两个项目均采用 Apache 2.0 许可。年报只需展示十二个可点选的月份，因此沿用现有的 Compose 布局、Android Canvas 与长图分享功能，无需引入额外依赖、网络服务或更改 Media3 播放流程。
 
-调研了持续维护的 [RikkaHub](https://github.com/rikkahub/rikkahub)（AGPL-3.0）与 [openai-kotlin](https://github.com/aallam/openai-kotlin)（MIT）。前者是完整的 Compose 客户端，仅参考会话状态的组织方式，不移植代码。后者提供多平台能力，但另需 Ktor 引擎。首版只连接一个服务，沿用项目已有的 [OkHttp](https://github.com/square/okhttp) 和 [Media3](https://github.com/androidx/media)（均为 Apache-2.0），结合平台 PixelCopy、Android Keystore 与 Compose。未新增运行时依赖、权限或第二个解码器。
+调研了持续维护的 [RikkaHub](https://github.com/rikkahub/rikkahub)（AGPL-3.0）与 [openai-kotlin](https://github.com/aallam/openai-kotlin)（MIT）。前者是完整的 Compose 客户端，仅参考会话状态的组织方式，不移植代码。后者提供多平台能力，但另需 Ktor 引擎。首版只连接一个服务，沿用项目已有的 [OkHttp](https://github.com/lysine-dev/okhttp) 和 [Media3](https://github.com/androidx/media)（均为 Apache-2.0），结合平台 PixelCopy、Android Keystore 与 Compose。未新增运行时依赖、权限或第二个解码器。
 
 ### 回归
 
