@@ -24,6 +24,17 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2027-01-01 · Codex · 墨墨散步与主动搭话（`v3.4.3` · `versionCode = 217` · `adf320c`）
+
+- 在 3.4.2 精灵表的基础上，`MomoWalk.kt` 后台按原画像素分层绘制并缓存八帧步态。`MomoPet.kt` 保留四套原动作、拖动吸边和长按隐藏，停手 8–13 秒后首次散步，两次出发间隔至少 60 秒，减少动态效果或低功耗时不走动。
+- `MainActivity.kt` 和 `MomoPetInteraction.kt` 只在应用内观察手势。滑动、面板、键盘和播放时让开，行走和气泡均无点击处理器，站定后人物区域可点。主动搭话仅在前台空闲时展示约 7 秒，间隔至少 20 分钟，每天最多 3 次。本地只为去重记录日期、时间、计数和当天的短标识。
+- `MomoPetSuggestions.kt` 从最近 30 天内的观看记录中选题，结合集数进度、题材、演员、记忆偏好和不感兴趣反馈，排除本机视频、直播和已看片的重复推荐。`SearchPanel.kt` 点击人物预填聊天或由主界面打开详情，不自动发送、播放或请求模型。
+- `AiConversation.kt`、`AiChatPane.kt` 记住搜片聊天的「参考最近」开关。关闭参考最近或暂停观影记忆时不主动搭话。`MomoPreferences.kt` 和 `CinemaSettingsSearch.kt` 加入两个独立开关和搜索词。`app/build.gradle.kts` 递增版本。
+- 调研 GitHub 的 android/compose-samples（Apache-2.0）、android/nowinandroid（Apache-2.0）、danmeyy/DesktopPet（MIT）和 SpriteView-KMP。优先沿用维护中的 Compose 原生协程与 Canvas、现有动画图集和本机推荐逻辑，减少常驻层和依赖，无新增联网、系统悬浮权限、运行库或媒体资源，不改动 Media3 和底栏玻璃。
+- 已查看实际 Kotlin 像素算法的步态帧，定向运行 `MomoPetTest`、`MomoPetSuggestionsTest`、`PetScheduleTest`，共 8 项通过。正式包通过 aapt、apksigner、标签指向和远程下载校验，APK SHA-256 为 `d4eb93eb674ae2c0954bb564b317f549e20ffa0ba2cf4bfac3b58278d6b2cbc3`。ADB 未发现在线实机，按用户偏好未用模拟器。R8 仍报与 3.4.1 同类的 Kotlin 元数据解析警告，本次未变更工具链。下次有实机时优先看滚动避让、步幅和点击气泡旁人物的体验。更换少女原画时请同步检查 `MomoWalk.kt` 对应的衣袖、膝踝分层坐标。
+
+---
+
 ### 2027-01-01 · Antigravity · 墨墨二次元像素少女（Meowa 精绘 4 态帧动画）、熟面孔去重轮换 & 竖屏精简透明陪看气泡（`v3.4.2` · `versionCode = 216`）
 
 **背景与需求**：
