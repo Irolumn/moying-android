@@ -24,6 +24,18 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2027-01-02 · Codex · 墨墨图文回复、表情与可调字号（`v3.4.8` · `versionCode = 222`）
+
+源码提交 `0abacf4bfd92cd697ce540ae052239cd3c1db500`，安装包 `moying-3.4.8.apk` 共 20237297 字节，SHA-256 为 `b071b7e65c6b2be543c8a54c23823adb58a3b7b7c36b64af8a6f17c51c675666`。沿用分发签名。更新入口与发布附件一致。
+
+- `AiContext.kt`、`MomoPetVoice.kt`、`AiCompanionMode.kt` 允许按场景使用 emoji 或颜文字。聊天和看剧共享轻量排版提示，沿用用户自定义人设、剧透偏好与剧情依据要求。桌宠和画面短评继续使用简短纯文本。
+- `AiChatPane.kt`、`AiConversation.kt`、`MomoReplyBlocks.kt`、`MomoReplyText.kt` 让流式回答和历史回答共用段落、标题、重点、引用、列表和片名高亮。长段落只在自然句尾分隔。保留原始对话和搜片提取，继续过滤工具标记。播放器空会话提供人物关系和时间线提问。
+- `MomoAnswerDiagram.kt` 用 Compose 原生文本、布局和局部绘制显示时间线、人物关系和影片对比。标题单占一行，数据行用「- 标签｜说明」。长名字在窄屏或较大字号时竖排，不完整的数据保留为可读文字，不加载外部图像。
+- `MomoPreferences.kt`、`MomoReplyStyle.kt`、`CinemaSettingsSearch.kt` 加入可搜索的「回复字号」和本地图示预览。提供紧凑 14/22、标准 16/26、大字 18/29 sp 三档字号与行高，跟随系统缩放。独立保存字号，不改用户人设。版本见 `app/build.gradle.kts`。
+- 选型参考 GitHub 的 android/compose-samples、mikepenz/multiplatform-markdown-renderer 和 patrykandpatrick/vico。三者均为 Apache 2.0、近年有更新。这里只需有限的文本标记和非数值图示，复用现有 Compose AnnotatedString、Canvas 和 Layout 更适合实时对话，不引入完整 Markdown 引擎、图表库或额外网络服务，Media3 保持不变。
+- 新增 `MomoReplyBlocksTest.kt`。连同 AiContextTest、MomoVoiceAndOpeningTest 共 32 项通过，正式构建、签名、GitHub 标签和附件回下载校验通过。PJA110 真机从 3.4.7 覆盖升级并打开「墨墨与隐私」的本地预览，确认三档字号即时切换、加粗、emoji 换行、人物关系图箭头和文字显示，已恢复默认标准档。没有使用模拟器。
+- 下次注意同步维护提示词、解析规则和预览。不要把富文本标记写回历史副本，也不要让流式排版影响思考区。未调用真实 DeepSeek 验证模型遵循率。R8 的 Kotlin 元数据解析警告仍存在。
+
 ### 2027-01-01 · Codex · 搜索荐片、桌宠避让、聊片首屏与玻璃和开场优化（`v3.4.7` · `versionCode = 221`）
 
 源码提交 `220a804fa6551c2b3d097019e6c44157ffbe5eac`，正式包 `moying-3.4.7.apk` 共 20219277 字节，SHA-256 为 `b2dc6533f650bed7198a4254b4b6cb92e74a8ce678de8cd86a2e5097e7f10a7f`。沿用原分发签名，更新入口与发布附件一致。

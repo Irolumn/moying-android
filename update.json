@@ -1,9 +1,9 @@
 {
-  "versionName": "3.4.7",
-  "versionCode": 221,
-  "apkSize": 20219277,
-  "apkSha256": "b2dc6533f650bed7198a4254b4b6cb92e74a8ce678de8cd86a2e5097e7f10a7f",
-  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.4.7/moying-3.4.7.apk",
-  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.4.7",
-  "notes": "## 墨映 3.4.7 更新说明\n\n- **桌宠让开常用按钮**。墨墨会根据播放、搜其他源、换一批等按钮的位置挪动，空间不足时暂时隐去，离开后仍记得你拖放的位置。\n- **搜索后也有片可选**。墨墨从当前片源的首页片单中挑选推荐，搜索和分类不会把候选缩成眼前的几条结果。切换片源时同步更换候选。\n- **保留开场的立体穿梭**。图标转正后减少被遮住的侧壁绘制，穿过三角形时缩小逐像素计算范围，保留透视、倒角和六层光环。\n- **聊片开场白从头显示**。空白会话从顶部打开，已有对话仍能跟随最新回复。\n- **海报上的字更清楚**。底栏和迷你播放器保留实时液态玻璃折射，局部调整文字和控件附近的明暗。\n\n---\n\n- 版本号 `3.4.7`（`versionCode = 221`）\n- 源码提交 `220a804fa6551c2b3d097019e6c44157ffbe5eac`\n- 安装包 `moying-3.4.7.apk`（20219277 字节）\n- SHA-256 `b2dc6533f650bed7198a4254b4b6cb92e74a8ce678de8cd86a2e5097e7f10a7f`"
+  "versionName": "3.4.8",
+  "versionCode": 222,
+  "apkSize": 20237297,
+  "apkSha256": "b071b7e65c6b2be543c8a54c23823adb58a3b7b7c36b64af8a6f17c51c675666",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.4.8/moying-3.4.8.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.4.8",
+  "notes": "## 墨映 3.4.8 更新说明\n\n- **文字大小由你定**。在「设置 → 墨墨与隐私 → 回复字号」选择紧凑、标准或大字。默认 16sp，行距随字号调整，还可以展开预览看效果。\n- **长回复更容易读**。搜索聊天和播放页聊片支持小标题、加粗、引用、分点和片名高亮。旧对话中的长段落也会在句末自然分开。\n- **边聊边看图**。问墨墨人物之间的关系、剧情先后或几部影片有什么区别，她可以给出关系图、时间线和对比卡。图示由手机本地排版，不需要另外开通绘图服务。\n- **聊天多一点表情**。墨墨会看语境使用 emoji 和颜文字，也会尊重你对语气的偏好。\n\n---\n\n- 版本号 `3.4.8`（`versionCode = 222`）\n- 源码提交 `0abacf4bfd92cd697ce540ae052239cd3c1db500`\n- 安装包 `moying-3.4.8.apk`（20237297 字节）\n- SHA-256 `b071b7e65c6b2be543c8a54c23823adb58a3b7b7c36b64af8a6f17c51c675666`"
 }
