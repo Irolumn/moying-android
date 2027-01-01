@@ -653,7 +653,10 @@ internal fun AiChatPane(
     val watching = scene != null
     val appContext = LocalContext.current.applicationContext
     val focus = LocalFocusManager.current
-    val scroll = key(chat) { rememberScrollState() }
+    // A greeting has no latest reply to follow. Never reuse the last turn's offset
+    // after clearing a thread or returning from full screen.
+    val hasMessages = chat.turns.isNotEmpty() || chat.pending != null
+    val scroll = key(chat, hasMessages) { rememberScrollState() }
     val persona = AiPersonaStore.rememberCurrent()
     var lobby by remember(chat) { mutableStateOf(!watching && startAtHome && chat.pending == null) }
     val aiName = persona.displayName
@@ -776,7 +779,11 @@ internal fun AiChatPane(
     }
     // One scroll owner. Only a real drag opts out, never an animation or a height change.
     val dragging by scroll.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(chat, scroll) {
+    LaunchedEffect(chat, scroll, hasMessages) {
+        if (!hasMessages) {
+            scroll.scrollTo(0)
+            return@LaunchedEffect
+        }
         var follow = true
         var wasDragged = false
         var previousTurn: Long? = null

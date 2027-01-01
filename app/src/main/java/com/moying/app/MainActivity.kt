@@ -851,6 +851,7 @@ class MainActivity : ComponentActivity() {
                 repository.compactCatalog(catalogTrimRequested) {
                     homeState.movies.mapTo(hashSetOf(movieId)) { it.id }.apply {
                         homeState.feed.extras.mapTo(this) { it.id }
+                        homeState.recommendationCatalog.mapTo(this) { it.id }
                         homeState.crossSourceGroups.forEach { group -> group.matches.mapTo(this) { it.movie.id } }
                         quickActionMovie?.let { add(it.id) }
                         details?.let { add(it.id) }
@@ -1416,6 +1417,7 @@ class MainActivity : ComponentActivity() {
         }
 
         CompositionLocalProvider(LocalPageBackdrop provides pageBackdrop,
+            LocalPetControls provides petInput.controls,
             LocalAmbientBackdrop provides ambientBackdrop,
             LocalPhotoWallpaper provides (background == AppBackgroundStyle.CUSTOM),
             LocalGlassTuning provides appearance.glassTuningState,

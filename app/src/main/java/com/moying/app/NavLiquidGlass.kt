@@ -116,11 +116,12 @@ fun NavLiquidGlass(
     val density = LocalDensity.current
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     // Keep the compiled material and its last uniform snapshot across switch changes.
-    val material by remember(density.density, Theme.isDark) {
-        lazy(LazyThreadSafetyMode.NONE) { createNavigationGlassEffect(density.density, CatalogGlassStyle.BOTTOM_TABS) }
+    val reading = if (usePageBackdrop && itemCount == 2) DockReading.TABS else DockReading.NONE
+    val material by remember(density.density, Theme.isDark, reading) {
+        lazy(LazyThreadSafetyMode.NONE) { createNavigationGlassEffect(density.density, CatalogGlassStyle.BOTTOM_TABS, reading) }
     }
-    val blurredMaterial by remember(density.density, Theme.isDark) {
-        lazy(LazyThreadSafetyMode.NONE) { createNavigationGlassEffect(density.density * .5f, CatalogGlassStyle.BOTTOM_TABS) }
+    val blurredMaterial by remember(density.density, Theme.isDark, reading) {
+        lazy(LazyThreadSafetyMode.NONE) { createNavigationGlassEffect(density.density * .5f, CatalogGlassStyle.BOTTOM_TABS, reading) }
     }
     val glassLayer = rememberGraphicsLayer()
     val animationScope = rememberCoroutineScope()
@@ -333,6 +334,7 @@ fun NavLiquidGlass(
         val outline = androidx.compose.ui.graphics.Outline.Rounded(
             androidx.compose.ui.geometry.RoundRect(Rect(Offset.Zero, size), CornerRadius(radius)))
         val outerRim = Brush.verticalGradient(listOf(Theme.NavGlass.TopRim, Theme.NavGlass.QuietRim, Theme.NavGlass.BottomRim))
+        val drawFallbackInk = dockFallback(reading)
         var recordedLayer: GraphicsLayer? = null
         var recordedOffset = Offset.Unspecified
         var recordedScale = Size.Unspecified
@@ -363,6 +365,7 @@ fun NavLiquidGlass(
                 val fill = if (glassEnabled) Theme.NavGlass.FallbackFill.copy(alpha = tuning.translucentOpacity)
                     else Theme.NavGlass.FallbackFill
                 drawRoundRect(fill, cornerRadius = CornerRadius(radius))
+                drawFallbackInk()
             }
             if (effect != null && inputLayer != null && inputBounds != null && placed != null) {
                 val origin = placed.localToRoot(Offset.Zero)

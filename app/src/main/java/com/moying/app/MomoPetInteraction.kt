@@ -41,6 +41,7 @@ internal data class PetSchedule(val at: Long, val day: Long, val count: Int, val
 
 /** Observe the existing root's input pass. Never consume a press or add a full-screen touch target. */
 internal class PetInput {
+    val controls = PetControls()
     var lastLines = emptyList<String>()
     var nextWalk = 0L
     var target = Rect.Zero
@@ -84,7 +85,7 @@ internal suspend fun choosePetTopic(
         else repository.getMovie(item.movieId)?.let { item to it }
     }
     if (history.isEmpty()) return null
-    val catalog = home.movies.toList()
+    val catalog = home.recommendationCatalog
     val feedback = RecommendationFeedbackStore.get(app).snapshot
     val topic = withContext(Dispatchers.Default) {
         petSuggestion(

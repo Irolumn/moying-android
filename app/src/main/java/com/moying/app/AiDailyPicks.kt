@@ -361,7 +361,7 @@ internal fun MomoDailyPicksSection(
             AppText("${aiName}今天想给你看", style = Theme.Type.Label, modifier = Modifier.weight(1f), maxLines = 1)
             AppText(
                 "换一批",
-                Modifier.hapticClickable(onClick = onRefresh).padding(horizontal = 8.dp, vertical = 16.dp),
+                Modifier.petObstacle().hapticClickable(onClick = onRefresh).padding(horizontal = 8.dp, vertical = 16.dp),
                 style = Theme.Type.Caption,
                 color = accent,
             )

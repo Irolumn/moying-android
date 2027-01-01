@@ -394,7 +394,7 @@ internal fun HistoryScreen(
                         if (!searchHistory && !editing && watchReport != null && shouldShowWatchStatsSummary(watchReport.totalSeconds) && onOpenWatchReport != null) {
                             item(key = "history-watch-toggle", span = { GridItemSpan(maxLineSpan) }) {
                                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    .hapticClickable { statsExpanded = !statsExpanded }, verticalAlignment = Alignment.CenterVertically) {
+                                    .petObstacle().hapticClickable { statsExpanded = !statsExpanded }, verticalAlignment = Alignment.CenterVertically) {
                                     WallpaperText("近期观影统计", Modifier.weight(1f), style = Theme.Type.Label)
                                     AppText(if (statsExpanded) "收起" else "展开", style = Theme.Type.Caption, color = Theme.Colors.Accent)
                                 }
@@ -430,7 +430,7 @@ internal fun HistoryScreen(
                                             Modifier.heightIn(min = 44.dp)
                                                 .clip(RoundedCornerShape(Theme.Radius.Pill))
                                                 .background(Theme.Colors.AccentSurface.copy(alpha = 0.72f))
-                                                .hapticClickable {
+                                                .petObstacle().hapticClickable {
                                                     if (allSelected) {
                                                         selectedHistoryIds.clear()
                                                     } else {
@@ -451,7 +451,7 @@ internal fun HistoryScreen(
                                             Modifier.heightIn(min = 44.dp)
                                                 .clip(RoundedCornerShape(Theme.Radius.Pill))
                                                 .background(Theme.Colors.Danger.copy(alpha = .16f))
-                                                .hapticClickable { confirmClear = true }
+                                                .petObstacle().hapticClickable { confirmClear = true }
                                                 .padding(horizontal = Theme.Space.Medium),
                                             contentAlignment = Alignment.Center,
                                         ) {
@@ -549,7 +549,7 @@ internal fun HistoryScreen(
                                         Box(
                                             Modifier.heightIn(min = 42.dp)
                                                 .clip(RoundedCornerShape(Theme.Radius.Pill))
-                                                .hapticClickable(enabled = !tvBox.checkingFavorites) {
+                                                .petObstacle().hapticClickable(enabled = !tvBox.checkingFavorites) {
                                                     scope.launch { tvBox.refreshFavorites(automatic = false) }
                                                 }
                                                 .padding(horizontal = Theme.Space.Small),
@@ -567,7 +567,7 @@ internal fun HistoryScreen(
                                             Modifier.heightIn(min = 42.dp)
                                                 .clip(RoundedCornerShape(Theme.Radius.Pill))
                                                 .background(Theme.Colors.AccentSurface.copy(alpha = 0.65f))
-                                                .hapticClickable { favoritesPosterWall = !favoritesPosterWall }
+                                                .petObstacle().hapticClickable { favoritesPosterWall = !favoritesPosterWall }
                                                 .padding(horizontal = Theme.Space.Medium),
                                             contentAlignment = Alignment.Center,
                                         ) {
@@ -624,7 +624,7 @@ internal fun HistoryScreen(
                                                     Modifier.heightIn(min = 44.dp)
                                                         .clip(RoundedCornerShape(Theme.Radius.Pill))
                                                         .background(Theme.Colors.AccentSurface.copy(alpha = 0.50f))
-                                                        .hapticClickable { onEditCollection?.invoke(activeCol) {} }
+                                                        .petObstacle().hapticClickable { onEditCollection?.invoke(activeCol) {} }
                                                         .padding(horizontal = Theme.Space.Medium),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
@@ -634,7 +634,7 @@ internal fun HistoryScreen(
                                                     Modifier.heightIn(min = 44.dp)
                                                         .clip(RoundedCornerShape(Theme.Radius.Pill))
                                                         .background(Theme.Colors.Danger.copy(alpha = 0.14f))
-                                                        .hapticClickable { confirmDeleteCollection = activeCol }
+                                                        .petObstacle().hapticClickable { confirmDeleteCollection = activeCol }
                                                         .padding(horizontal = Theme.Space.Medium),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
@@ -825,7 +825,7 @@ internal fun HistoryScreen(
                                                         Modifier.heightIn(min = 44.dp)
                                                             .clip(RoundedCornerShape(Theme.Radius.Pill))
                                                             .background(Theme.Colors.AccentSurface.copy(alpha = 0.55f))
-                                                            .hapticClickable { onManageMovieCollections(movie) }
+                                                            .petObstacle().hapticClickable { onManageMovieCollections(movie) }
                                                             .padding(horizontal = Theme.Space.Medium),
                                                         contentAlignment = Alignment.Center,
                                                     ) {
@@ -898,7 +898,7 @@ internal fun HistoryScreen(
         val count = selectedHistoryIds.size
         val dockShape = RoundedCornerShape(Theme.Radius.Pill)
         AmbientGlassSurface(
-            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth().petObstacle(),
             shape = dockShape,
             style = CatalogGlassStyle.BOTTOM_TABS,
         ) {
@@ -1112,7 +1112,7 @@ private fun LibrarySectionSwitcher(
     NavLiquidGlass(
         selectedIndex = selectedIndex,
         itemCount = LibrarySection.entries.size,
-        modifier = barWidth.fillMaxWidth().height(54.dp)
+        modifier = barWidth.fillMaxWidth().height(54.dp).petObstacle()
             .liquidGlassShadow({ libraryNavShape }) { defaultLiquidGlassShadow(CatalogGlassStyle.BOTTOM_TABS, isDarkBar, lowPowerBar) },
         onSelected = onSelect,
         linkedPosition = linkedPosition,

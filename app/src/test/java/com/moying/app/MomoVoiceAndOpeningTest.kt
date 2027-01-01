@@ -47,6 +47,15 @@ class MomoVoiceAndOpeningTest {
         assertTrue(inkPastViewport(1000f / 1.54f, 219.8f, 1000f))
     }
 
+    @Test fun keepBothDepthPlanesButRetireIntermediateSlicesAsTheLogoTurns() {
+        val steps = (0..100).map { inkBevelSlices(it / 100f) }
+        assertEquals(7, steps.first())
+        assertEquals(1, steps.last())
+        assertTrue(steps.all { it >= 1 })
+        assertTrue(steps.zipWithNext().all { (a, b) -> a >= b })
+        assertTrue(inkBevelSlices(.7f) < inkBevelSlices(.3f))
+    }
+
     @Test fun exactApertureAndOuterFaceCullingRetiresFinalFramesCleanly() {
         val halfW = 632f
         val halfH = 1390f

@@ -418,7 +418,7 @@ internal fun CinemaSpotlight(
             }
         }
         if (signature && fontScale < 1.6f && !(films.size == 5 && !wide && fontScale > 1.2f)) {
-            Row(Modifier.align(Alignment.BottomEnd).padding(end = 13.dp, bottom = 14.dp),
+            Row(Modifier.align(Alignment.BottomEnd).padding(end = 13.dp, bottom = 14.dp).petObstacle(),
                 verticalAlignment = Alignment.CenterVertically) {
                 AppText("详情", style = Theme.Type.Caption, color = navigationInk, maxLines = 1)
                 AppIcon(Theme.IconPaths.Chevron, Modifier.size(14.dp), tint = navigationInk)
@@ -427,7 +427,7 @@ internal fun CinemaSpotlight(
         // 外置固定底部指示条：滑动过程不随页面飘走，当前项内嵌平滑自动轮播进度填充，支持轻点最短路径跳转。
         if (films.size > 1) {
             Row(
-                Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 6.dp),
+                Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 6.dp).petObstacle(),
                 horizontalArrangement = Arrangement.spacedBy(0.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -651,7 +651,7 @@ internal fun CompactResume(
                 ThinProgressFraction(display.visualProgress)
             }
             Box(
-                Modifier.size(Theme.Size.Touch)
+                Modifier.size(Theme.Size.Touch).petObstacle()
                     .clip(playShape)
                     .background(
                         Brush.verticalGradient(

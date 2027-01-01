@@ -217,6 +217,9 @@ internal fun SearchPanelContent(
     }
 
     if (asking) {
+        LaunchedEffect(state, state.catalogKey, repository) {
+            if (repository != null) state.ensureRecommendationCatalog(repository)
+        }
         val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
         val films = remember(history, repository) { recentAiFilms(history) { repository?.getMovie(it) } }
         val watchSignals = remember(history, favorites, repository) {
@@ -272,7 +275,7 @@ internal fun SearchPanelContent(
                 style = CatalogGlassStyle.OSHIN_PANEL, lightResponse = false) {
                 AiChatPane(
                     ai, films, watchSignals = watchSignals, annualRepository = repository,
-                    catalog = movies, startAtHome = enterLobby && ai.draft.isBlank(),
+                    catalog = state.recommendationCatalog, startAtHome = enterLobby && ai.draft.isBlank(),
                     openAnnualMovie = onOpenAnnualMovie,
                     appToolHost = appToolHost,
                     onPlayMovieCard = { card ->

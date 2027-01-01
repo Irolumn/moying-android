@@ -9,9 +9,13 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalDensity
@@ -24,6 +28,40 @@ import androidx.core.graphics.PathParser
 import kotlin.math.abs
 
 internal data class CinemaDockMetrics(val margin: Float, val gap: Float, val action: Float)
+
+internal enum class DockReading(val mode: Float) {
+    NONE(0f), TABS(2f), ACTION(1f), MINI(-1f), MINI_RTL(-2f)
+}
+
+/** 以黑/白为基准限定文字正下方的亮度偏移，供玻璃采样和前景选色共用。 */
+internal fun dockInkRange(dark: Boolean): Float = if (dark) .235f else .15f
+
+internal fun dockInkLimit(dark: Boolean): Color {
+    val level = if (dark) dockInkRange(true) else 1f - dockInkRange(false)
+    return Color(level, level, level)
+}
+
+/** 低版本或暂时没有可采样背景时，缓存局部柔光，保留原玻璃明暗与边缘。 */
+internal fun CacheDrawScope.dockFallback(reading: DockReading): DrawScope.() -> Unit {
+    if (reading == DockReading.NONE || size.isEmpty()) return {}
+    val color = if (Theme.isDark) Color.Black else Color.White
+    val core = color.copy(alpha = if (Theme.isDark) .65f else .74f)
+    val clear = color.copy(alpha = 0f)
+    if (reading == DockReading.MINI || reading == DockReading.MINI_RTL) {
+        val gradient = Brush.verticalGradient(0f to clear, .22f to core, .78f to core, 1f to clear)
+        val inset = 43.dp.toPx().coerceAtMost(size.width)
+        val bounds = Size(size.width - inset, size.height)
+        val start = Offset(if (reading == DockReading.MINI) inset else 0f, 0f)
+        return { drawRoundRect(gradient, start, bounds, CornerRadius(size.height * .5f)) }
+    }
+    val radius = minOf(31.dp.toPx(), size.height * .5f, size.width * .5f)
+    val offset = if (reading == DockReading.TABS) (size.width - Theme.NavGlass.CapsuleInset.toPx() * 2f) * .25f else 0f
+    val centers = if (offset > 0f) listOf(size.width * .5f - offset, size.width * .5f + offset) else listOf(size.width * .5f)
+    val brushes = centers.map { x ->
+        Brush.radialGradient(.65f to core, 1f to clear, center = Offset(x, size.height * .5f), radius = radius)
+    }
+    return { brushes.forEach { drawRect(it) } }
+}
 
 /** The two tabs share the sliding lens. Reserve both 48dp hit areas and both 4dp insets first. */
 internal fun cinemaDockMetrics(widthDp: Float, actions: Int): CinemaDockMetrics {
@@ -60,10 +98,10 @@ internal fun dockLabelStyle(): TextStyle {
     return Theme.Type.Caption.copy(
         fontSize = with(density) { minOf(Theme.BottomTabsGlass.LabelSize.toDp(), 16.dp).toSp() },
         lineHeight = with(density) { minOf(Theme.BottomTabsGlass.LabelLineHeight.toDp(), 21.dp).toSp() },
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         shadow = Shadow(
-            if (Theme.isDark) Color.Black.copy(alpha = .54f) else Color.White.copy(alpha = .84f),
-            blurRadius = with(density) { 1.8.dp.toPx() },
+            if (Theme.isDark) Color.Black.copy(alpha = .76f) else Color.White.copy(alpha = .94f),
+            blurRadius = with(density) { 2.dp.toPx() },
         ),
     )
 }
@@ -83,7 +121,8 @@ internal fun dockInkBackground(active: Boolean): Color {
         Theme.stylePack.usesPrintNavigation -> if (Theme.isDark) .24f else .15f
         else -> Theme.NavGlass.CapsuleTintAlpha
     }
-    return Theme.Colors.Accent.copy(alpha = fillAlpha).compositeOver(Theme.NavGlass.Tint)
+    val backdrop = Theme.NavGlass.ReadingVeil.compositeOver(dockInkLimit(Theme.isDark))
+    return Theme.Colors.Accent.copy(alpha = fillAlpha).compositeOver(backdrop)
 }
 
 // Matching silhouettes at 24dp. The door and the play mark are transparent cut-outs over the glass.

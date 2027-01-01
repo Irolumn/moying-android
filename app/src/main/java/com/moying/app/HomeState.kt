@@ -19,6 +19,30 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
+/** Daily picks use the latest unfiltered home batch, never the transient search list. */
+internal class MomoRecommendationPool(private val homeChannel: String) {
+    private var owner: HomeState.CatalogKey? = null
+    var movies by mutableStateOf<List<Movie>>(emptyList())
+        private set
+
+    fun navigate(key: HomeState.CatalogKey) {
+        val old = owner
+        if (old == null || old.sourceId != key.sourceId || old.revision != key.revision) movies = emptyList()
+        owner = key
+    }
+
+    fun homeKey(key: HomeState.CatalogKey) =
+        HomeState.CatalogKey(key.sourceId, homeChannel, "", key.revision)
+
+    fun publish(key: HomeState.CatalogKey, snapshot: List<Movie>) {
+        val active = owner ?: return
+        if (key != homeKey(active)) return
+        // SnapshotStateList.toList() already gives an immutable snapshot. Bound references
+        // retained across searches so catalog compaction can still release old pages.
+        movies = if (snapshot.size <= 240) snapshot else snapshot.takeLast(240)
+    }
+}
+
 /** 由 Main 常驻持有；页面离开 Composition 时仍保留片单、分页和滚动位置。 */
 @Stable
 class HomeState internal constructor(
@@ -56,6 +80,33 @@ class HomeState internal constructor(
     internal var catalogRetry by mutableIntStateOf(0)
         private set
     val movies = mutableStateListOf<Movie>()
+    private val recommendations = MomoRecommendationPool(initialCatalog.channels.first().id).apply {
+        navigate(catalogKey)
+    }
+    internal val recommendationCatalog: List<Movie> get() = recommendations.movies
+
+    /** A source may be switched with an active search, or a search may win the cold-start race. */
+    internal suspend fun ensureRecommendationCatalog(repository: MovieRepository) {
+        val active = catalogKey
+        val home = recommendations.homeKey(active)
+        if (active == home || recommendationCatalog.isNotEmpty()) return
+        val tvBox = repository as? TvBoxMovieRepository
+        val page = try {
+            SourceRequests.run(timeoutMillis = 5_000L) {
+                if (tvBox == null) repository.getMovies(Catalog.FirstPage, home.category)
+                else tvBox.getCatalogMovies(home.sourceId, Catalog.FirstPage, home.category, "", emptyMap())
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // An optional recommendation failure must not alter search results or their retry state.
+            return
+        }
+        if (catalogKey != active || recommendationCatalog.isNotEmpty() ||
+            (tvBox != null && tvBox.sourceRevision != home.revision)) return
+        recommendations.publish(home, page.items.distinctBy { it.recommendationTitleKey() })
+    }
+
     internal val feed = HomeFeed()
     private val searchHistoryStore = mutableStateListOf<String>().apply {
         val raw = appContext?.getSharedPreferences(SEARCH_HISTORY_PREFS, Context.MODE_PRIVATE)
@@ -267,6 +318,7 @@ class HomeState internal constructor(
         resetCrossSourceSearch()
         if (filmQuery.keyword != next.query) filmQuery = parseFilmQuery(next.query)
         catalogKey = next
+        recommendations.navigate(next)
         page = Catalog.FirstPage
         loadedPage = Catalog.FirstPage - 1
         hasMore = false
@@ -297,6 +349,7 @@ class HomeState internal constructor(
                 (!isRecommendation || seenRecommendationTitles.add(movie.recommendationTitleKey()))
         }
         movies.addAll(unique)
+        recommendations.publish(catalogKey, movies.toList())
         searchOrigin?.let { appendMatches(it, unique) }
         loadedPage = requestedPage
         // 部分 CMS 忽略页码且没有 pagecount，列表不增长时避免在页尾持续发请求。

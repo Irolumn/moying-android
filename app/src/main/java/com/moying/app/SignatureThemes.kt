@@ -149,7 +149,7 @@ internal fun BoxScope.SignatureSpotlight(
         }
         if (darkroom || stub) {
             Row(Modifier.padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(24.dp)).background(accent)
+                Row(Modifier.heightIn(min = 44.dp).petObstacle().clip(RoundedCornerShape(24.dp)).background(accent)
                     .hapticClickable { play() }.padding(horizontal = 14.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     AppIcon(Theme.IconPaths.Play, Modifier.size(17.dp), tint = ThemeContrast.foreground(accent), filled = true)
@@ -170,7 +170,7 @@ internal fun SpotlightSave(film: Movie, favorite: Boolean, ink: Color, accent: C
     val darkroom = Theme.stylePack == AppStylePack.DARKROOM
     val surface = if (darkroom) Modifier.size(44.dp).clip(RoundedCornerShape(22.dp))
         .background(Color.Black.copy(alpha = .56f)) else Modifier.size(54.dp, 48.dp)
-    Box(surface.hapticClickable { toggle() }.semantics {
+    Box(surface.petObstacle().hapticClickable { toggle() }.semantics {
         contentDescription = (if (favorite) "取消收藏" else "收藏") + film.title
         selected = favorite
         role = Role.Button

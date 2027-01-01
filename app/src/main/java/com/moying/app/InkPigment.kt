@@ -297,18 +297,24 @@ float3 innerLipGrad(float2 lp) {
 
 half4 main(float2 pos) {
     float r = length(pos);
+    float scaleFar = unit * 115.0 / (115.0 + far);
+    float scaleRim = unit * 115.0 / (115.0 + rim);
+    float revAlpha = clamp(1.0 - reveal, 0.0, 1.0);
+    float4 holeCol = float4(float3(0.0471, 0.0392, 0.1255) * revAlpha, revAlpha);
+    // Outside these conservative radii no ray can hit the bevel or a luminous
+    // ring. Keep the exact quadratic intersection only where it affects a pixel.
+    if (r < 5.5 * scaleFar - span * 0.035 - 2.0) return half4(holeCol);
+    if (drawFront > 0.5 && r > unit * 15.5 + 2.0)
+        return half4(enamelGrad(pos / unit + float2(51.4, 59.4)), 1.0);
+    if (drawFront < 0.5 && drawSky > 0.5 && r > scaleRim * 15.0 + 3.0)
+        return half4(skyGrad(r), 1.0);
     float2 dir = (r > 1e-4) ? (pos / r) : float2(1.0, 0.0);
     float2 apt = evalAperture(dir);
     float R = apt.x;
     float ca = apt.y;
 
-    float scaleFar = unit * 115.0 / (115.0 + far);
-    float scaleRim = unit * 115.0 / (115.0 + rim);
     float dFar = (r - R * scaleFar) * ca;
     float dRim = (r - R * scaleRim) * ca;
-
-    float revAlpha = clamp(1.0 - reveal, 0.0, 1.0);
-    float4 holeCol = float4(float3(0.0471, 0.0392, 0.1255) * revAlpha, revAlpha);
 
     float passageDepth = far - rim;
     if (passageDepth < 0.01) {

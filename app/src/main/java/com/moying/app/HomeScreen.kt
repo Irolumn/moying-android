@@ -390,13 +390,13 @@ internal fun HomeScreen(
                         ) {
                             WallpaperText(queryHint, style = Theme.Type.Caption, color = Theme.Colors.Secondary, maxLines = Theme.Size.SingleLine)
                         }
-                        Box(Modifier.heightIn(min = Theme.Size.Touch).hapticClickable { state.setQuery("") }.padding(horizontal = Theme.Space.Medium), contentAlignment = Alignment.Center) {
+                        Box(Modifier.heightIn(min = Theme.Size.Touch).petObstacle().hapticClickable { state.setQuery("") }.padding(horizontal = Theme.Space.Medium), contentAlignment = Alignment.Center) {
                             AppText("清空", style = Theme.Type.Label, color = Theme.Colors.Accent)
                         }
                     }
                 }
                 CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
-                    CatalogBrowseHeader(state, Modifier.padding(top = Theme.Space.Large))
+                    CatalogBrowseHeader(state, Modifier.padding(top = Theme.Space.Large).petObstacle())
                 }
                 val showRecommendations = state.catalogKey.isRecommendation
                 val spotlight = if (cinemaHome && showRecommendations) {
@@ -412,7 +412,7 @@ internal fun HomeScreen(
                 val showRecentRow = recent.isNotEmpty() && showRecommendations && panels.active != HomePanel.SEARCH
                 if (showRecommendations && panels.active != HomePanel.SEARCH) {
                     Row(
-                        Modifier.fillMaxWidth().padding(top = Theme.Space.Medium),
+                        Modifier.fillMaxWidth().padding(top = Theme.Space.Medium).petObstacle(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Theme.Space.Small),
                     ) {
@@ -661,7 +661,7 @@ internal fun HomeScreen(
                                 ) {
                                     Box(
                                         Modifier.heightIn(min = Theme.Size.Touch)
-                                            .hapticClickable {
+                                            .petObstacle().hapticClickable {
                                                 if (state.crossSourceTotal > 0) state.resetCrossSourceSearch()
                                                 else tvBox?.let(state::searchOtherSources)
                                             }
@@ -787,7 +787,7 @@ internal fun HomeScreen(
                         RecommendationMode.entries.map { SlidingPillItem(it.name, it.label) }
                     }
                     CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
-                        Box(Modifier.fillMaxWidth().padding(top = Theme.Space.Small), contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.fillMaxWidth().padding(top = Theme.Space.Small).petObstacle(), contentAlignment = Alignment.CenterStart) {
                             AmbientGlassSurface(
                                 shape = RoundedCornerShape(Theme.Radius.Dock),
                                 lightResponse = false,
@@ -852,7 +852,7 @@ internal fun HomeScreen(
                             CompositionLocalProvider(LocalGlassTuning provides panelGlass) {
                                 PlayerChip(
                                     text = if (multiSource) "多源 · 开" else "多源 · 关",
-                                    modifier = Modifier.semantics {
+                                    modifier = Modifier.petObstacle().semantics {
                                         role = Role.Switch
                                         contentDescription = if (multiSource) "多源推荐已开启" else "多源推荐已关闭"
                                     },
@@ -866,7 +866,7 @@ internal fun HomeScreen(
                             Box(
                                 Modifier.heightIn(min = Theme.Size.Touch)
                                     .clip(RoundedCornerShape(Theme.Radius.Pill))
-                                    .hapticClickable { similarAnchorIndex++ }
+                                    .petObstacle().hapticClickable { similarAnchorIndex++ }
                                     .padding(horizontal = Theme.Space.Medium),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -880,7 +880,7 @@ internal fun HomeScreen(
                         if (state.canReplaceRecommendations) {
                             Row(
                                 Modifier.heightIn(min = Theme.Size.Touch).widthIn(min = Theme.Size.Touch)
-                                    .hapticClickable(enabled = !state.loading, onClick = state::replaceRecommendations)
+                                    .petObstacle().hapticClickable(enabled = !state.loading, onClick = state::replaceRecommendations)
                                     .semantics {
                                         role = Role.Button
                                         contentDescription = "换一批推荐影片"
@@ -1382,7 +1382,7 @@ private fun CinemaResumeHeroCard(
             val playShape = RoundedCornerShape(Theme.Radius.Pill)
             Box(
                 Modifier.size(48.dp)
-                    .appleFloatingShadow(playShape, elevation = 12.dp)
+                    .petObstacle().appleFloatingShadow(playShape, elevation = 12.dp)
                     .clip(playShape)
                     .background(
                         Brush.verticalGradient(

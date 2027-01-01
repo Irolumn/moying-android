@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.os.Handler
@@ -33,6 +34,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -98,6 +100,16 @@ internal fun inkOuterFacePastViewport(scale: Float, halfWidth: Float, halfHeight
 
 internal fun inkStarPastViewport(scale: Float, halfWidth: Float, halfHeight: Float): Boolean =
     scale > 0f && (scale * 9.2f >= halfWidth || scale * 21.0f >= halfHeight)
+
+// Keep the original front and back planes at every angle. Only the near-coincident
+// intermediate sidewall slices go away as the camera turns towards the aperture.
+internal fun inkBevelSlices(approach: Float): Int = when {
+    approach >= .9f -> 1
+    approach >= .66f -> 2
+    approach >= .4f -> 3
+    approach >= .2f -> 5
+    else -> 7
+}
 
 private class InkSurface(context: Context, val finish: () -> Unit) : SurfaceView(context), SurfaceHolder.Callback {
     private val surfaceLock = Any()
@@ -214,7 +226,10 @@ private class InkRenderer(mark: String, spark: String) {
     private val star = requireNotNull(PathParser.createPathFromPathData(spark))
     private val hole = Path()
     private val matte = Path()
-    private val sky = Path()
+    private val revealPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xff0c0a20.toInt()
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+    }
     private val frontCutout = Path()
     private val shade = Matrix()
     private val matrix = Matrix()
@@ -252,6 +267,12 @@ private class InkRenderer(mark: String, spark: String) {
         c.scale(radius, radius)
         c.drawCircle(0f, 0f, 1f, fill(Color.WHITE, alpha, shader))
         c.restore()
+    }
+
+    private fun drawSky(c: Canvas, halfW: Float, halfH: Float, span: Float) {
+        shade.setScale(span * 1.08f, span * 1.08f)
+        glow.setLocalMatrix(shade)
+        c.drawRect(-halfW, -halfH, halfW, halfH, fill(Color.WHITE, shader = glow))
     }
 
     // Project a plane of the extruded launcher mark. The optical axis travels from the
@@ -447,13 +468,22 @@ private class InkRenderer(mark: String, spark: String) {
             tunnelWarmedUp = true
             tunnel.warmUp(c)
         }
-        if (dive > 0f && !useTunnelShader) {
-            c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-        }
         c.save()
         c.translate(halfW, halfH)
         if (dive > 0f) {
             if (useTunnelShader) {
+                // The rim is the largest of all six projected rings. Bound the expensive
+                // ray tests by the control hull of its three quadratic corners, plus AA.
+                // Once the shader owns the enamel as well, it needs the full viewport.
+                val bounded = !inside && !frontInShader &&
+                    (scaleDepth * 22f < halfH * 1.7f || scaleDepth * 22f < halfW * 1.7f)
+                if (bounded) {
+                    drawSky(c, halfW, halfH, span)
+                    val pad = span * .004f + 3f
+                    c.save()
+                    c.clipRect(-7.4f * scaleDepth - pad, -10.4f * scaleDepth - pad,
+                        14.6f * scaleDepth + pad, 11.6f * scaleDepth + pad)
+                }
                 tunnel!!.draw(
                     canvas = c,
                     w = width,
@@ -467,21 +497,18 @@ private class InkRenderer(mark: String, spark: String) {
                     drawSky = !inside,
                     drawFront = frontInShader,
                 )
+                if (bounded) c.restore()
                 drawStrands(c, halfW, halfH, span, unit, depth, far, dive, nearTrim = if (frontInShader) .015f else 0f)
             } else {
                 // Fallback for pre-Android 13 or the brief tilted transition before approach == 1.
                 project(far, yaw, pitch, roll, unit, approach)
                 aperture.transform(matrix, hole)
-                if (reveal < 1f) c.drawPath(hole, fill(0xff0c0a20.toInt(), 1f - reveal))
-                if (!inside) {
-                    sky.rewind()
-                    sky.fillType = Path.FillType.EVEN_ODD
-                    sky.addRect(-halfW, -halfH, halfW, halfH, Path.Direction.CW)
-                    sky.addPath(hole)
-                    shade.setScale(span * 1.08f, span * 1.08f)
-                    glow.setLocalMatrix(shade)
-                    c.drawPath(sky, fill(Color.WHITE, shader = glow))
-                }
+                // One opaque fill + a small SRC cutout instead of clearing and then
+                // rasterizing an inverse path the size of the display every frame.
+                if (!inside) drawSky(c, halfW, halfH, span)
+                else c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                revealPaint.alpha = (255f * (1f - reveal)).roundToInt()
+                c.drawPath(hole, revealPaint)
                 passageFallback(c, halfW, halfH, span, unit, depth, far, dive, inside)
             }
         } else {
@@ -508,7 +535,7 @@ private class InkRenderer(mark: String, spark: String) {
             // the same perspective as the front face, including during camera motion.
             // Once the camera is almost perpendicular the back face alone spans the sidewall.
             // Keep the narrow rim as an outline, without redrawing a stack of opaque full screens.
-            val slices = if (dive > .31f) 1 else 7
+            val slices = inkBevelSlices(approach)
             for (i in slices downTo 0) {
                 val zSlice = depth * i / slices
                 project(zSlice, yaw, pitch, roll, unit, approach)

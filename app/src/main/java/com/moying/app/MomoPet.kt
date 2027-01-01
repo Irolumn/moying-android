@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -40,6 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -282,7 +284,8 @@ internal fun BoxScope.MomoPet(
     BoxWithConstraints(
         Modifier.fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-            .padding(start = 4.dp, top = 64.dp, end = 4.dp, bottom = bottomInset + 4.dp),
+            .padding(start = 4.dp, top = 64.dp, end = 4.dp, bottom = bottomInset + 4.dp)
+            .onGloballyPositioned { input.controls.origin = it.positionInRoot() },
         contentAlignment = AbsoluteAlignment.TopLeft,
     ) {
         if (maxWidth < side || maxHeight < side) return@BoxWithConstraints
@@ -290,7 +293,12 @@ internal fun BoxScope.MomoPet(
         val width = (constraints.maxWidth - pixels).toFloat()
         val height = (constraints.maxHeight - pixels).toFloat()
         val scope = rememberCoroutineScope()
-        var position by remember(width, height) { mutableStateOf(settings.initial(width, height)) }
+        // Automatic detours are temporary. Scrolling past a button must not overwrite
+        // the height chosen by dragging or make subsequent walks drift vertically.
+        var preferred by remember(width, height) { mutableStateOf(settings.initial(width, height)) }
+        var position by remember(width, height) { mutableStateOf(preferred) }
+        var dodging by remember { mutableStateOf(false) }
+        var crowded by remember { mutableStateOf(false) }
         var moving by remember { mutableStateOf(false) }
         var settledTick by remember { mutableIntStateOf(0) }
         var landing by remember(width, height, reduced) { mutableStateOf<Job?>(null) }
@@ -307,17 +315,53 @@ internal fun BoxScope.MomoPet(
         }
         val right by remember(width, height) { derivedStateOf { position.x >= width * .5f } }
 
+        fun clearSpot(anchor: Offset) =
+            input.controls.restingSpot(anchor, width, height, pixels.toFloat())
+
+        val canAdjust = !moving && !walking && landing == null && !input.pressed
+        LaunchedEffect(width, height, canAdjust, reduced, isBusy) {
+            if (!canAdjust) return@LaunchedEffect
+            input.controls.changes.collectLatest {
+                // Let layout finish and coalesce scroll/transition callbacks.
+                if (isBusy) delay(90) else withFrameNanos { }
+                val target = clearSpot(preferred)
+                crowded = target == null
+                if (target == null) {
+                    input.target = androidx.compose.ui.geometry.Rect.Zero
+                    bubble = null
+                    return@collectLatest
+                }
+                if (target == position) return@collectLatest
+                val from = position
+                if (reduced) {
+                    position = target
+                    return@collectLatest
+                }
+                input.target = androidx.compose.ui.geometry.Rect.Zero
+                dodging = true
+                try {
+                    Animatable(0f).animateTo(1f, tween(200)) {
+                        position = from + (target - from) * value
+                    }
+                } finally {
+                    position = target
+                    dodging = false
+                }
+            }
+        }
+
         fun settle() {
             moving = false
             val from = position
-            val end = if (right) width else 0f
+            preferred = from.copy(x = if (right) width else 0f)
             settings.place(right, from.y / height.coerceAtLeast(1f))
+            val end = clearSpot(preferred) ?: preferred
             if (reduced) {
-                position = from.copy(x = end)
+                position = end
             } else {
                 landing = scope.launch {
-                    Animatable(from.x).animateTo(end, spring(dampingRatio = .86f, stiffness = 390f)) {
-                        position = from.copy(x = value.coerceIn(0f, width))
+                    Animatable(0f).animateTo(1f, spring(dampingRatio = .86f, stiffness = 390f)) {
+                        position = from + (end - from) * value.coerceIn(0f, 1f)
                     }
                     settledTick++
                     landing = null
@@ -330,7 +374,7 @@ internal fun BoxScope.MomoPet(
             isBusy = isBusy,
             windowFocused = windowFocused,
             moving = moving,
-            landingActive = landing != null,
+            landingActive = landing != null || dodging || crowded,
             pressed = input.pressed,
         )
         LaunchedEffect(isBusy, windowFocused) {
@@ -355,10 +399,11 @@ internal fun BoxScope.MomoPet(
                             ?: idle?.let { momoWalkingSheet(it) }
                     }
                     val activeWalk = walkSheet
-                    if (activeWalk != null) {
+                    val destination = preferred.copy(x = if (right) 0f else width)
+                    val end = clearSpot(destination)
+                    if (activeWalk != null && end != null && end.x == destination.x) {
                         val from = position
                         goingLeft = right
-                        val end = if (goingLeft) 0f else width
                         // Meowa 16 帧走路精灵表内置完整 2 组左右步态，按步幅匹配移动速度避免滑步。
                         val sheetFrames = (activeWalk.width / MOMO_SHEET_CELL_PX).coerceAtLeast(1)
                         val stepFrames = if (sheetFrames >= MomoPetAction.WALK.frameCount) MomoPetAction.WALK.frameCount else WALK_FRAMES
@@ -378,13 +423,14 @@ internal fun BoxScope.MomoPet(
                         try {
                             Animatable(0f).animateTo(1f, tween(totalFrames * frameDurationMs, easing = LinearEasing)) {
                                 stride = (value * totalFrames).toInt() % stepFrames
-                                position = from.copy(x = from.x + (end - from.x) * value)
+                                position = from + (end - from) * value
                             }
                         } finally {
                             // A touch cancels the crossing. Never leave a clickable pet mid-list.
                             val landedRight = position.x >= width / 2f
-                            position = from.copy(x = if (landedRight) width else 0f)
-                            settings.place(landedRight, position.y / height.coerceAtLeast(1f))
+                            preferred = preferred.copy(x = if (landedRight) width else 0f)
+                            position = clearSpot(preferred) ?: preferred
+                            settings.place(landedRight, preferred.y / height.coerceAtLeast(1f))
                             walking = false
                         }
                     }
@@ -401,7 +447,7 @@ internal fun BoxScope.MomoPet(
             }
         }
 
-        val active = !walking && !reduced && windowFocused
+        val active = !walking && !crowded && !reduced && windowFocused
         var currentAction by remember { mutableStateOf(MomoPetAction.IDLE) }
         var frameIndex by remember { mutableIntStateOf(0) }
 
@@ -450,11 +496,14 @@ internal fun BoxScope.MomoPet(
             }
         }
 
+        // Leave both the controls and their labels clear until an edge is free.
+        if (crowded) return@BoxWithConstraints
         val invitation = bubble
         if (invitation != null) PetBubble(invitation, name, position, right)
 
         // Restrict the touch target to her figure. Walking sprites have no pointer handlers.
-        val touch = if (walking) Modifier else modifier
+        val canTouch = !walking && !dodging
+        val touch = if (!canTouch) Modifier else modifier
                 .onGloballyPositioned { input.target = it.boundsInRoot() }
                 .semantics { contentDescription = invitation?.text ?: "$name，二次元像素少女桌宠" }
                 .pointerInput(width, height, reduced) {
@@ -490,7 +539,7 @@ internal fun BoxScope.MomoPet(
         Box(
             Modifier.absoluteOffset { IntOffset(position.x.roundToInt(), position.y.roundToInt()) }.size(side)
         ) {
-            if (!walking) Box(Modifier.align(androidx.compose.ui.Alignment.Center).size(52.dp, 72.dp).then(touch))
+            if (canTouch) Box(Modifier.align(androidx.compose.ui.Alignment.Center).size(52.dp, 72.dp).then(touch))
             Canvas(Modifier.matchParentSize()) {
                 val activeSheet = if (walking) walkSheet else when (currentAction) {
                     MomoPetAction.IDLE -> idleSheet

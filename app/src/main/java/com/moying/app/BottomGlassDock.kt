@@ -41,6 +41,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -59,6 +61,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.ceil
 
@@ -111,6 +114,7 @@ internal fun PageBackdropGlassSurface(
     cornerRadius: Dp = Theme.Radius.Pill,
     glassEnabled: Boolean = true,
     style: CatalogGlassStyle = CatalogGlassStyle.BOTTOM_TABS,
+    reading: DockReading = DockReading.NONE,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val tuningState = LocalGlassTuning.current
@@ -122,11 +126,11 @@ internal fun PageBackdropGlassSurface(
     val samplingScale = remember(tuningState, style) {
         derivedStateOf { glassSampleScale(catalogBlurRadius(style, 0f, tuningState.value)) }
     }
-    val material by remember(density.density, Theme.isDark, style) {
-        lazy(LazyThreadSafetyMode.NONE) { createNavigationGlassEffect(density.density, style) }
+    val material by remember(density.density, Theme.isDark, style, reading) {
+        lazy(LazyThreadSafetyMode.NONE) { createNavigationGlassEffect(density.density, style, reading) }
     }
-    val blurredMaterial by remember(density.density, Theme.isDark, style) {
-        lazy(LazyThreadSafetyMode.NONE) { createNavigationGlassEffect(density.density * .5f, style) }
+    val blurredMaterial by remember(density.density, Theme.isDark, style, reading) {
+        lazy(LazyThreadSafetyMode.NONE) { createNavigationGlassEffect(density.density * .5f, style, reading) }
     }
     val glassLayer = rememberGraphicsLayer()
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
@@ -148,6 +152,7 @@ internal fun PageBackdropGlassSurface(
                 val radii = floatArrayOf(resolvedRadius, resolvedRadius, resolvedRadius, resolvedRadius)
                 val outerStroke = Theme.NavGlass.OuterStroke.toPx()
                 val outerRim = Brush.verticalGradient(listOf(Theme.NavGlass.TopRim, Theme.NavGlass.QuietRim, Theme.NavGlass.BottomRim))
+                val drawFallbackInk = dockFallback(reading)
                 var recordedLayer: GraphicsLayer? = null
                 var recordedOffset = Offset.Unspecified
                 var recordedScale = Size.Unspecified
@@ -209,6 +214,7 @@ internal fun PageBackdropGlassSurface(
                         val fill = if (glassEnabled) Theme.NavGlass.FallbackFill.copy(alpha = tuning.translucentOpacity)
                         else Theme.NavGlass.FallbackFill
                         drawRoundRect(fill, cornerRadius = CornerRadius(resolvedRadius))
+                        drawFallbackInk()
                         if (!glassEnabled || inputLayer != null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                             drawRoundRect(
                                 outerRim,
@@ -249,6 +255,7 @@ internal fun FloatingSearchGlassButton(
         cornerRadius = Theme.Radius.Dock,
         glassEnabled = glassEnabled,
         style = CatalogGlassStyle.BOTTOM_TABS,
+        reading = DockReading.ACTION,
     ) {
         Box(
             Modifier.fillMaxSize()
@@ -329,6 +336,7 @@ internal fun LiquidMiniPlayerBar(
             shadow = Shadow(shadowColor, blurRadius = shadowRadius),
         )
         val subtitleStyle = Theme.Type.NumericMicro.copy(
+            fontWeight = FontWeight.SemiBold,
             shadow = Shadow(shadowColor, blurRadius = shadowRadius),
         )
         val progress = if (durationMillis > 0L) {
@@ -359,8 +367,12 @@ internal fun LiquidMiniPlayerBar(
             cornerRadius = Theme.Radius.Pill,
             glassEnabled = glassEnabled,
             style = CatalogGlassStyle.BOTTOM_TABS,
+            reading = if (LocalLayoutDirection.current == LayoutDirection.Rtl) DockReading.MINI_RTL else DockReading.MINI,
         ) {
-            val readabilityVeil = if (Theme.isDark) Color.Black.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.26f)
+            val readabilityVeil = if (Theme.isDark) Color.Black.copy(alpha = .16f) else Color.White.copy(alpha = .20f)
+            val limit = readabilityVeil.compositeOver(dockInkLimit(Theme.isDark))
+            val subtitle = if (playing) Theme.Colors.Accent else Theme.Colors.Secondary
+            val subtitleInk = remember(subtitle, limit) { ThemeContrast.readable(subtitle, limit, limit, limit) }
             Box(
                 Modifier.fillMaxSize()
                     .clip(capsuleShape)
@@ -408,7 +420,7 @@ internal fun LiquidMiniPlayerBar(
                         AppText(
                             statusText,
                             style = subtitleStyle,
-                            color = if (playing) Theme.Colors.Accent else Theme.Colors.Secondary,
+                            color = subtitleInk,
                             maxLines = 1,
                         )
                     }
@@ -447,7 +459,7 @@ internal fun LiquidMiniPlayerBar(
                         AppIcon(
                             Theme.IconPaths.Close,
                             Modifier.size(14.dp),
-                            tint = Theme.Colors.Secondary,
+                            tint = Theme.Colors.Text,
                         )
                     }
                 }

@@ -51,9 +51,13 @@ internal interface NavigationGlassEffect {
         capsuleCornerRadius: Float? = null)
 }
 
-internal fun createNavigationGlassEffect(density: Float, style: CatalogGlassStyle = CatalogGlassStyle.DEFAULT): NavigationGlassEffect? =
+internal fun createNavigationGlassEffect(
+    density: Float,
+    style: CatalogGlassStyle = CatalogGlassStyle.DEFAULT,
+    reading: DockReading = DockReading.NONE,
+): NavigationGlassEffect? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        runCatching { Api33NavigationGlassEffect(density, style) }.getOrNull()
+        runCatching { Api33NavigationGlassEffect(density, style, reading) }.getOrNull()
     } else null
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -65,6 +69,7 @@ internal object SharedNavigationGlassProgram {
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private data class IdleGlassEffectKey(
     val style: CatalogGlassStyle,
+    val reading: DockReading,
     val density: Float,
     val width: Float,
     val height: Float,
@@ -250,8 +255,12 @@ internal fun bindNavigationGlassUniforms(
     panelExpansion: Float = 1f,
     externalHighlight: Boolean = false,
     capsuleCornerRadius: Float? = null,
+    reading: DockReading = DockReading.NONE,
 ) {
     val isBottomTabs = style == CatalogGlassStyle.BOTTOM_TABS
+    // 与采样分辨率同步，包括半分辨率模糊。共享程序的非底栏调用也必须重置此值。
+    shader.setFloatUniform("dockReading", reading.mode, density,
+        if (Theme.isDark) 0f else 1f, dockInkRange(Theme.isDark))
     val tunable = style.isTunable
     val lensScale = if (tunable) tuning.refraction / GlassTuning.Default.refraction else 1f
     shader.setFloatUniform("size", size.width, size.height)
@@ -337,7 +346,11 @@ internal fun bindNavigationGlassUniforms(
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private class Api33NavigationGlassEffect(private val density: Float, private val style: CatalogGlassStyle) : NavigationGlassEffect {
+private class Api33NavigationGlassEffect(
+    private val density: Float,
+    private val style: CatalogGlassStyle,
+    private val reading: DockReading,
+) : NavigationGlassEffect {
     private val shader = SharedNavigationGlassProgram.shader
     private var blur: RenderEffect? = null
     private var previousBlurRadius = Float.NaN
@@ -376,6 +389,7 @@ private class Api33NavigationGlassEffect(private val density: Float, private val
             val defaultR = size.height / 2f
             val key = IdleGlassEffectKey(
                 style = style,
+                reading = reading,
                 density = density,
                 width = size.width,
                 height = size.height,
@@ -394,14 +408,14 @@ private class Api33NavigationGlassEffect(private val density: Float, private val
             )
             boundEffect = SharedIdleGlassEffects.getOrCreate(key) {
                 bindNavigationGlassUniforms(shader, density, size, padding, Rect.Zero, Offset.Zero, 0f, cornerRadii,
-                    false, surfaceTint, 0f, style, tuning, lightDirection, panelExpansion, externalHighlight, null)
+                    false, surfaceTint, 0f, style, tuning, lightDirection, panelExpansion, externalHighlight, null, reading)
                 val idleBlur = createNavigationGlassBlur(density, style, 0f, tuning, panelExpansion)
                 snapshotNavigationGlassFilter(shader, idleBlur).asComposeRenderEffect()
             }
         } else {
             bindNavigationGlassUniforms(shader, density, size, padding, capsule, touch, press, cornerRadii,
                 selectionLens, surfaceTint, releaseProgress, style, tuning, lightDirection, panelExpansion,
-                externalHighlight, capsuleCornerRadius)
+                externalHighlight, capsuleCornerRadius, reading)
             // Skia 在创建 ImageFilter 时快照 uniforms；只更新 shader 不会改变已有 effect。
             // 缓存编译后的 shader 和 blur，仅参数改变时重新绑定轻量效果；不创建像素位图。
             val blurRadius = catalogBlurRadius(style, press, tuning, panelExpansion)
@@ -432,6 +446,7 @@ private class Api33NavigationGlassEffect(private val density: Float, private val
 // 圆弧透镜、七色色散及方向高光来自所附 Backdrop Catalog APK；保留应用原有互动时间线。
 internal const val NAVIGATION_GLASS_SHADER = """
 uniform shader content;
+uniform float4 dockReading;
 uniform float2 size;
 uniform float padding;
 uniform float4 cornerRadii;
@@ -633,6 +648,33 @@ half4 main(float2 coord) {
         + (shellLight.y + capsuleLight.y) * directionalAdd;
     color += half3(half(additive * highlight));
     color = clamp(color, half3(0.0), half3(1.0));
+    // 只校正字形附近过亮或过暗的折射结果。保留已合适的像素、外缘色散和真实背景的运动。
+    if (dockReading.x != 0.0) {
+        float2 dp = centered / dockReading.y;
+        float widthDp = size.x / dockReading.y;
+        float weight;
+        if (dockReading.x > 0.0) {
+            // 双目的地内缩 4dp，独立搜索/助手各占一格。
+            float dx = abs(dp.x) - (dockReading.x > 1.0 ? (widthDp - 8.0) * 0.25 : 0.0);
+            float glyph = length(float2(dx, dp.y + 9.0) / float2(23.0, 22.0));
+            float label = length(float2(dx, dp.y - 13.0) / float2(31.0, 17.0));
+            weight = 1.0 - smoothstep(0.59, 1.0, min(glyph, label));
+        } else {
+            // 迷你播放器：跳过封面，分别保护文字、播放键与关闭键。
+            float x = widthDp * 0.5 + (dockReading.x < -1.0 ? -dp.x : dp.x);
+            float endDist = widthDp - x;
+            float lines = smoothstep(43.0, 55.0, x) * smoothstep(87.0, 100.0, endDist)
+                * (1.0 - smoothstep(15.0, 25.0, abs(dp.y)));
+            float playKey = length(float2(endDist - 71.0, dp.y)) / 21.0;
+            float closeKey = length(float2(endDist - 25.0, dp.y)) / 18.0;
+            weight = max(lines, 1.0 - smoothstep(0.52, 1.0, min(playKey, closeKey)));
+        }
+        float3 paper = float3(dockReading.z);
+        float3 diff = float3(color) - paper;
+        float distanceToPaper = sqrt(dot(diff * diff, float3(0.2126, 0.7152, 0.0722)));
+        float correction = max(0.0, 1.0 - dockReading.w / max(distanceToPaper, 0.001));
+        color = mix(color, half3(paper), half(weight * correction));
+    }
     half alpha = half(mask);
     return half4(color * alpha, alpha);
 }
