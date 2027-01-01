@@ -46,4 +46,26 @@ class MomoVoiceAndOpeningTest {
         assertFalse(inkPastViewport(300f, 219.8f, 1000f))
         assertTrue(inkPastViewport(1000f / 1.54f, 219.8f, 1000f))
     }
+
+    @Test fun exactApertureAndOuterFaceCullingRetiresFinalFramesCleanly() {
+        val halfW = 632f
+        val halfH = 1390f
+        // Far aperture (z = 219.8) still visible at scale ~200, cleanly past all four corners by scale ~235.
+        val scale200Unit = 200f * (115f + 219.8f) / 115f
+        val scale240Unit = 240f * (115f + 219.8f) / 115f
+        assertFalse(inkAperturePastViewport(scale200Unit, 219.8f, halfW, halfH, strokePadPx = 6f))
+        assertTrue(inkAperturePastViewport(scale240Unit, 219.8f, halfW, halfH, strokePadPx = 6f))
+        // Landscape viewport (2780x1264) also respects all 6 inner aperture half-planes.
+        assertFalse(inkAperturePastViewport(scale200Unit, 219.8f, halfH, halfW, strokePadPx = 6f))
+        assertTrue(inkAperturePastViewport(scale240Unit, 219.8f, halfH, halfW, strokePadPx = 6f))
+        // Near front face (z = 0) requires extra logoInset for the 1.05-unit luminous stroke.
+        assertFalse(inkAperturePastViewport(228f, 0f, halfW, halfH, logoInset = 0.55f))
+        assertTrue(inkAperturePastViewport(250f, 0f, halfW, halfH, logoInset = 0.55f))
+        // Outer M-silhouette valley (55, 47) stays inside portrait viewport until scale >= 129.
+        assertFalse(inkOuterFacePastViewport(120f, halfW, halfH))
+        assertTrue(inkOuterFacePastViewport(130f, halfW, halfH))
+        // Star leaves portrait viewport well before the final tunnel frames.
+        assertFalse(inkStarPastViewport(40f, halfW, halfH))
+        assertTrue(inkStarPastViewport(70f, halfW, halfH))
+    }
 }

@@ -16,6 +16,7 @@ import android.os.HandlerThread
 import android.os.Build
 import android.os.Process
 import android.view.Choreographer
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
@@ -68,8 +69,40 @@ internal fun advanceInkClock(elapsed: Long, delta: Long): Long {
 internal fun inkPastViewport(unit: Float, z: Float, radius: Float): Boolean =
     unit * 115f * 5.2f >= radius * (115f + z)
 
+// Exact 6-plane conservative inner chord hexagon of the rounded aperture
+// (46,51)-(48,50)-(64,58)-(64,61)-(47,69)-(44,68) relative to optical centre (51.4, 59.4).
+// Returns true iff every viewport corner (plus strokePadPx) is strictly inside the aperture.
+internal fun inkAperturePastViewport(
+    unit: Float,
+    z: Float,
+    halfWidth: Float,
+    halfHeight: Float,
+    strokePadPx: Float = 0f,
+    logoInset: Float = 0f,
+): Boolean {
+    if (halfWidth <= 0f || halfHeight <= 0f) return true
+    val scale = unit * 115f / (115f + z)
+    if (scale <= 0f) return false
+    return (9.9281f - logoInset) * scale >= halfWidth * 0.44721f + halfHeight * 0.89443f + strokePadPx &&
+        (6.8871f - logoInset) * scale >= halfWidth * 0.44721f + halfHeight * 0.89443f + strokePadPx &&
+        (12.6000f - logoInset) * scale >= halfWidth + strokePadPx &&
+        (6.8128f - logoInset) * scale >= halfWidth * 0.42580f + halfHeight * 0.90482f + strokePadPx &&
+        (10.4988f - logoInset) * scale >= halfWidth * 0.31623f + halfHeight * 0.94868f + strokePadPx &&
+        (6.3445f - logoInset) * scale >= halfWidth * 0.99315f + halfHeight * 0.11684f + strokePadPx
+}
+
+// Conservative box strictly inside the outer M-silhouette (with 1.2 logo-unit stroke margin).
+// Once exceeded at face-on camera, zero pixels of the outer M-contour remain in the viewport.
+internal fun inkOuterFacePastViewport(scale: Float, halfWidth: Float, halfHeight: Float): Boolean =
+    scale > 0f && scale * 16.5f >= halfWidth && scale * 10.8f >= halfHeight
+
+internal fun inkStarPastViewport(scale: Float, halfWidth: Float, halfHeight: Float): Boolean =
+    scale > 0f && (scale * 9.2f >= halfWidth || scale * 21.0f >= halfHeight)
+
 private class InkSurface(context: Context, val finish: () -> Unit) : SurfaceView(context), SurfaceHolder.Callback {
+    private val surfaceLock = Any()
     @Volatile private var worker: HandlerThread? = null
+    @Volatile private var surfaceActive = false
 
     init {
         setZOrderOnTop(true)
@@ -80,12 +113,32 @@ private class InkSurface(context: Context, val finish: () -> Unit) : SurfaceView
         setOnClickListener { finish() }
     }
 
+    private fun requestSeamlessHighFrameRate(holder: SurfaceHolder) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val targetHz = display?.refreshRate?.takeIf { it.isFinite() && it >= 60f } ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                holder.surface.setFrameRate(
+                    targetHz,
+                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS,
+                )
+            } else {
+                holder.surface.setFrameRate(targetHz, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            }
+        }
+    }
+
     override fun surfaceCreated(holder: SurfaceHolder) {
+        requestSeamlessHighFrameRate(holder)
         val thread = HandlerThread("MoyingInk", Process.THREAD_PRIORITY_DISPLAY)
-        worker = thread
+        synchronized(surfaceLock) {
+            surfaceActive = true
+            worker = thread
+        }
         thread.start()
         Handler(thread.looper).post {
-            if (worker !== thread) return@post
+            if (worker !== thread || !surfaceActive) return@post
             val frames = Choreographer.getInstance()
             val renderer = InkRenderer(context.getString(R.string.brand_mark_path), context.getString(R.string.brand_sparkle_path))
             val tick = object : Choreographer.FrameCallback {
@@ -93,27 +146,42 @@ private class InkSurface(context: Context, val finish: () -> Unit) : SurfaceView
                 var elapsed = 0L
 
                 override fun doFrame(frameTimeNanos: Long) {
-                    if (worker !== thread || !holder.surface.isValid) return
+                    if (worker !== thread || !surfaceActive) return
                     val first = previous == 0L
                     if (!first) elapsed = advanceInkClock(elapsed, frameTimeNanos - previous)
                     previous = frameTimeNanos
                     val progress = elapsed / INK_DURATION_NS.toFloat()
-                    val visible: Boolean
-                    try {
-                        val c = holder.lockHardwareCanvas()
-                        try {
-                            if (progress >= .63f) c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-                            visible = renderer.draw(c, c.width.toFloat(), c.height.toFloat(), progress)
-                        } finally {
-                            holder.unlockCanvasAndPost(c)
+                    // Register for the next VSync before posting so near-boundary buffer swaps
+                    // on 120 Hz LTPO displays never slip an extra VSync interval.
+                    frames.postFrameCallback(this)
+                    var visible = false
+                    var failed = false
+                    synchronized(surfaceLock) {
+                        if (!surfaceActive || worker !== thread || !holder.surface.isValid) {
+                            frames.removeFrameCallback(this)
+                            return
                         }
-                    } catch (_: RuntimeException) {
+                        try {
+                            val c = holder.lockHardwareCanvas()
+                            try {
+                                visible = renderer.draw(c, c.width.toFloat(), c.height.toFloat(), progress)
+                            } finally {
+                                holder.unlockCanvasAndPost(c)
+                            }
+                        } catch (_: RuntimeException) {
+                            failed = true
+                        }
+                    }
+                    if (failed) {
+                        frames.removeFrameCallback(this)
                         post { if (worker === thread) finish() }
                         return
                     }
                     if (first) post { if (worker === thread) background = null }
-                    if (visible && worker === thread) frames.postFrameCallback(this)
-                    else post { if (worker === thread) finish() }
+                    if (!visible || worker !== thread || !surfaceActive) {
+                        frames.removeFrameCallback(this)
+                        if (!visible) post { if (worker === thread) finish() }
+                    }
                 }
             }
             frames.postFrameCallback(tick)
@@ -123,8 +191,13 @@ private class InkSurface(context: Context, val finish: () -> Unit) : SurfaceView
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
-        worker?.quitSafely()
-        worker = null
+        val thread = synchronized(surfaceLock) {
+            surfaceActive = false
+            val current = worker
+            worker = null
+            current
+        }
+        thread?.quitSafely()
     }
 }
 
@@ -142,12 +215,15 @@ private class InkRenderer(mark: String, spark: String) {
     private val hole = Path()
     private val matte = Path()
     private val sky = Path()
+    private val frontCutout = Path()
     private val shade = Matrix()
     private val matrix = Matrix()
     private val quad = floatArrayOf(20f,20f, 86f,20f, 86f,84f, 20f,84f)
     private val projected = FloatArray(8)
     private val ink by lazy(LazyThreadSafetyMode.NONE) { InkStreams() }
     private val pigment = if (Build.VERSION.SDK_INT >= 33) runCatching { InkPigment() }.getOrNull() else null
+    private val tunnel = if (Build.VERSION.SDK_INT >= 33) runCatching { InkTunnel() }.getOrNull() else null
+    private var tunnelWarmedUp = false
     private val glow = RadialGradient(0f, 0f, 1f, intArrayOf(0xff483a90.toInt(), 0xff211b4e.toInt(), 0xff0c0a20.toInt()),
         floatArrayOf(0f, .56f, 1f), Shader.TileMode.CLAMP)
     private val bloom = RadialGradient(0f, 0f, 1f, intArrayOf(0xffecffff.toInt(), 0x8876dfff.toInt(), 0x0032adff),
@@ -214,7 +290,6 @@ private class InkRenderer(mark: String, spark: String) {
     // cross-section in camera space is replaced by the actual rounded cutout. Layers
     // are spaced in depth, not in screen pixels. Only thin lines are redrawn over the wall.
     private val wall = Path()
-    private val wallLine = Path()
     private val wallShader = LinearGradient(0f, -.42f, .15f, .45f, intArrayOf(
         0xff57349c.toInt(), 0xff252052.toInt(), 0xff0a1231.toInt(), 0xff1b5383.toInt(), 0xff60d5d8.toInt(),
     ), null, Shader.TileMode.CLAMP)
@@ -226,38 +301,24 @@ private class InkRenderer(mark: String, spark: String) {
         0xfff8f5ff.toInt(), 0xffbea8fa.toInt(), 0xffe4ffff.toInt(), 0xff4cabbd.toInt(),
     ), null, Shader.TileMode.CLAMP)
 
-    private fun passage(c: Canvas, span: Float, radius: Float, unit: Float, rim: Float, far: Float, dive: Float, inside: Boolean) {
+    private fun drawStrands(
+        c: Canvas,
+        halfW: Float,
+        halfH: Float,
+        span: Float,
+        unit: Float,
+        rim: Float,
+        far: Float,
+        dive: Float,
+        nearTrim: Float = 0f,
+    ) {
         if (far - rim < .01f) return
-        // Camera is square to the face at this point. Draw a hollow ring, keeping the
-        // far aperture perfectly transparent, even when the near walls leave the viewport.
-        if (inside) {
-            wall.rewind()
-            wall.addRect(-c.width * .5f, -c.height * .5f, c.width * .5f, c.height * .5f, Path.Direction.CW)
-        } else {
-            project(rim, 0f, 0f, 0f, unit, 1f)
-            aperture.transform(matrix, wall)
-        }
-        wall.fillType = Path.FillType.EVEN_ODD
-        wall.addPath(hole)
-        shade.setScale(span, span)
-        wallShader.setLocalMatrix(shade)
-        c.drawPath(wall, fill(Color.WHITE, shader = wallShader))
-
-        val strength = smooth(dive,.34f,.65f)
+        val strength = smooth(dive, .34f, .65f)
+        if (strength <= .005f) return
         val phase = dive * dive * 3.7f
-        for (i in 0..5) {
-            val f = (i + 1f - phase % 1f) / 6f
-            val z = rim + (far - rim) * f
-            val intensity = strength * sin(PI.toFloat() * f)
-            if (intensity < .005f || inkPastViewport(unit, z, radius)) continue
-            project(z, 0f, 0f, 0f, unit, 1f)
-            aperture.transform(matrix, wallLine)
-            val tint = if (f < .53f) 0xff9beaff.toInt() else 0xffaf9eff.toInt()
-            val thickness = (unit * 115f / (115f + z) * .043f).coerceIn(.75f, span * .006f)
-            c.drawPath(wallLine, fill(tint, .12f * intensity, stroke = thickness * 5f))
-            c.drawPath(wallLine, fill(tint, .85f * intensity, stroke = thickness))
-        }
-        // Thin specular streaks follow the three receding edges toward the vanishing point.
+        val maxW = halfW + span * .02f
+        val maxH = halfH + span * .02f
+        var count = 0
         for (i in 0 until 18) {
             val q = (i % 6 + .48f) / 6f
             val dx = when (i / 6) {
@@ -271,21 +332,84 @@ private class InkRenderer(mark: String, spark: String) {
                 else -> 68f - 17f * q
             } - 59.4f
             val z = (i * .618f + 5f - phase) % 1f
-            val z0 = (z - .15f).coerceAtLeast(0f)
+            val z0 = (z - .15f).coerceAtLeast(nearTrim)
+            if (z <= z0 + .002f) continue
             val scale0 = unit * 115f / (115f + rim + (far - rim) * z0)
             val scale1 = unit * 115f / (115f + rim + (far - rim) * z)
-            strands[i*4] = dx * scale0
-            strands[i*4+1] = dy * scale0
-            strands[i*4+2] = dx * scale1
-            strands[i*4+3] = dy * scale1
+            val x0 = dx * scale0
+            val y0 = dy * scale0
+            val x1 = dx * scale1
+            val y1 = dy * scale1
+            // Skip segments whose bounding box lies completely outside the viewport.
+            if ((x0 < -maxW && x1 < -maxW) || (x0 > maxW && x1 > maxW) ||
+                (y0 < -maxH && y1 < -maxH) || (y0 > maxH && y1 > maxH)
+            ) continue
+            strands[count++] = x0
+            strands[count++] = y0
+            strands[count++] = x1
+            strands[count++] = y1
         }
-        c.drawLines(strands, fill(0xffdbfcff.toInt(), .47f * strength, stroke = span * .0017f))
+        if (count > 0) {
+            c.drawLines(strands, 0, count, fill(0xffdbfcff.toInt(), .47f * strength, stroke = span * .0017f))
+        }
+    }
+
+    private fun passageFallback(
+        c: Canvas,
+        halfW: Float,
+        halfH: Float,
+        span: Float,
+        unit: Float,
+        rim: Float,
+        far: Float,
+        dive: Float,
+        inside: Boolean,
+    ) {
+        if (far - rim < .01f) return
+        // Camera is square to the face at this point. Draw a hollow ring, keeping the
+        // far aperture perfectly transparent, even when the near walls leave the viewport.
+        if (inside) {
+            wall.rewind()
+            wall.addRect(-halfW, -halfH, halfW, halfH, Path.Direction.CW)
+        } else {
+            project(rim, 0f, 0f, 0f, unit, 1f)
+            aperture.transform(matrix, wall)
+        }
+        wall.fillType = Path.FillType.EVEN_ODD
+        wall.addPath(hole)
+        shade.setScale(span, span)
+        wallShader.setLocalMatrix(shade)
+        c.drawPath(wall, fill(Color.WHITE, shader = wallShader))
+
+        val strength = smooth(dive, .34f, .65f)
+        val phase = dive * dive * 3.7f
+        for (i in 0..5) {
+            val f = (i + 1f - phase % 1f) / 6f
+            val z = rim + (far - rim) * f
+            val intensity = strength * sin(PI.toFloat() * f)
+            val scale = unit * 115f / (115f + z)
+            val thickness = (scale * .043f).coerceIn(.75f, span * .006f)
+            if (intensity < .005f || inkAperturePastViewport(unit, z, halfW, halfH, strokePadPx = thickness * 3f)) continue
+            project(z, 0f, 0f, 0f, unit, 1f)
+            val tint = if (f < .53f) 0xff9beaff.toInt() else 0xffaf9eff.toInt()
+            c.save()
+            c.concat(matrix)
+            c.drawPath(aperture, fill(tint, .12f * intensity, stroke = thickness * 5f / scale))
+            c.drawPath(aperture, fill(tint, .85f * intensity, stroke = thickness / scale))
+            c.restore()
+        }
+        drawStrands(c, halfW, halfH, span, unit, rim, far, dive)
         c.drawPath(hole, fill(0xffb0ffff.toInt(), .78f * strength, stroke = span * .0028f))
     }
 
     fun draw(c: Canvas, width: Float, height: Float, t: Float): Boolean {
-        if (t >= 1f) return false
+        if (t >= 1f) {
+            c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            return false
+        }
         if (width <= 0f || height <= 0f) return true
+        val halfW = width * .5f
+        val halfH = height * .5f
         val span = min(width, height)
         val radius = hypot(width, height) * .5f
         val formation = smooth(t, .29f, .535f)
@@ -304,28 +428,62 @@ private class InkRenderer(mark: String, spark: String) {
         val depth = 11.8f
         val far = depth + 208f * smooth(t, .75f, .98f)
         val reveal = smooth(t, .645f, .936f)
-        // InkSurface already cleared this buffer. Post it once and release the overlay
-        // instead of redrawing transparent frames while the home screen is visible.
-        if (reveal == 1f && inkPastViewport(unit, far, radius)) return false
-        val inside = approach == 1f && inkPastViewport(unit, depth, radius)
+        // Release the overlay as soon as the far aperture + luminous rim clears all four corners
+        // of the viewport instead of drawing giant invisible off-screen frames.
+        val holePad = span * .003f + 2f
+        if (reveal == 1f && approach == 1f && inkAperturePastViewport(unit, far, halfW, halfH, strokePadPx = holePad)) {
+            c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            return false
+        }
+        val inside = approach == 1f &&
+            inkAperturePastViewport(unit, 0f, halfW, halfH, logoInset = .55f) &&
+            inkAperturePastViewport(unit, depth, halfW, halfH, logoInset = .15f)
+        val scaleDepth = unit * 115f / (115f + depth)
+        val outerPast = approach == 1f && inkOuterFacePastViewport(scaleDepth, halfW, halfH)
+        val useTunnelShader = Build.VERSION.SDK_INT >= 33 && tunnel != null && dive > 0f && approach == 1f
+        val frontInShader = useTunnelShader && !inside && outerPast
+
+        if (dive == 0f && !tunnelWarmedUp && Build.VERSION.SDK_INT >= 33 && tunnel != null) {
+            tunnelWarmedUp = true
+            tunnel.warmUp(c)
+        }
+        if (dive > 0f && !useTunnelShader) {
+            c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        }
         c.save()
-        c.translate(width * .5f, height * .5f)
+        c.translate(halfW, halfH)
         if (dive > 0f) {
-            // Keep the background and the opening in one even-odd path. In particular avoid
-            // a full-screen inverse clip around every layer while zooming through the logo.
-            project(far, yaw, pitch, roll, unit, approach)
-            aperture.transform(matrix, hole)
-            if (reveal < 1f) c.drawPath(hole, fill(0xff0c0a20.toInt(), 1f - reveal))
-            if (!inside) {
-                sky.rewind()
-                sky.fillType = Path.FillType.EVEN_ODD
-                sky.addRect(-width*.5f, -height*.5f, width*.5f, height*.5f, Path.Direction.CW)
-                sky.addPath(hole)
-                shade.setScale(span * 1.08f, span * 1.08f)
-                glow.setLocalMatrix(shade)
-                c.drawPath(sky, fill(Color.WHITE, shader = glow))
+            if (useTunnelShader) {
+                tunnel!!.draw(
+                    canvas = c,
+                    w = width,
+                    h = height,
+                    span = span,
+                    unit = unit,
+                    rim = depth,
+                    far = far,
+                    dive = dive,
+                    reveal = reveal,
+                    drawSky = !inside,
+                    drawFront = frontInShader,
+                )
+                drawStrands(c, halfW, halfH, span, unit, depth, far, dive, nearTrim = if (frontInShader) .015f else 0f)
+            } else {
+                // Fallback for pre-Android 13 or the brief tilted transition before approach == 1.
+                project(far, yaw, pitch, roll, unit, approach)
+                aperture.transform(matrix, hole)
+                if (reveal < 1f) c.drawPath(hole, fill(0xff0c0a20.toInt(), 1f - reveal))
+                if (!inside) {
+                    sky.rewind()
+                    sky.fillType = Path.FillType.EVEN_ODD
+                    sky.addRect(-halfW, -halfH, halfW, halfH, Path.Direction.CW)
+                    sky.addPath(hole)
+                    shade.setScale(span * 1.08f, span * 1.08f)
+                    glow.setLocalMatrix(shade)
+                    c.drawPath(sky, fill(Color.WHITE, shader = glow))
+                }
+                passageFallback(c, halfW, halfH, span, unit, depth, far, dive, inside)
             }
-            passage(c, span, radius, unit, depth, far, dive, inside)
         } else {
             c.drawColor(0xff0c0a20.toInt())
             halo(c, span * (.84f + .24f * formation), glow, smooth(t, 0f, .28f))
@@ -339,7 +497,7 @@ private class InkRenderer(mark: String, spark: String) {
         if (t < .39f) {
             c.drawCircle(0f, 0f, density * (1.8f + 4f * pulse), fill(0xffd4e6ff.toInt(), 1f - smooth(t, .27f, .39f)))
         }
-        if (formation > 0f && !inside) {
+        if (formation > 0f && !inside && !frontInShader) {
             c.save()
             if (formation < 1f) {
                 matte.rewind()
@@ -352,34 +510,60 @@ private class InkRenderer(mark: String, spark: String) {
             // Keep the narrow rim as an outline, without redrawing a stack of opaque full screens.
             val slices = if (dive > .31f) 1 else 7
             for (i in slices downTo 0) {
-                project(depth * i / slices, yaw, pitch, roll, unit, approach)
+                val zSlice = depth * i / slices
+                project(zSlice, yaw, pitch, roll, unit, approach)
                 c.save()
-                c.concat(matrix)
-                if (i > 0) {
-                    c.drawPath(face, fill(Color.WHITE, shader = bevel))
-                    if (slices > 1) {
-                        c.drawPath(face, fill(0xff160d4c.toInt(), .72f * i / slices))
-                        if (i == slices || i == 2) c.drawPath(face, fill(0xffb9f9ff.toInt(), .65f, stroke = .18f))
+                if (outerPast && slices == 1) {
+                    // API < 33 fallback once outer M-silhouette leaves viewport: avoid stroking
+                    // the massive off-screen outer contour by using a screen-sized cutout path.
+                    frontCutout.rewind()
+                    frontCutout.fillType = Path.FillType.EVEN_ODD
+                    val invScale = (115f + zSlice) / (unit * 115f)
+                    val lLeft = 51.4f - halfW * invScale
+                    val lTop = 59.4f - halfH * invScale
+                    val lRight = 51.4f + halfW * invScale
+                    val lBottom = 59.4f + halfH * invScale
+                    frontCutout.addRect(lLeft, lTop, lRight, lBottom, Path.Direction.CW)
+                    frontCutout.addPath(aperture)
+                    c.concat(matrix)
+                    if (i > 0) {
+                        c.drawPath(frontCutout, fill(Color.WHITE, shader = bevel))
+                        c.drawPath(aperture, fill(0xffb6ffff.toInt(), .85f, stroke = .24f))
+                    } else {
+                        c.drawPath(frontCutout, fill(Color.WHITE, shader = enamel))
+                        c.drawPath(aperture, fill(Color.WHITE, shader = edgeLight, stroke = 1.05f))
+                        c.drawPath(aperture, fill(Color.WHITE, shader = innerLip, stroke = .89f))
+                        c.drawPath(aperture, fill(Color.WHITE, .88f, stroke = .21f))
                     }
-                    if (i == slices) c.drawPath(aperture, fill(0xffb6ffff.toInt(), .85f, stroke = .24f))
                 } else {
-                    c.drawPath(face, fill(Color.WHITE, shader = enamel))
-                    c.drawPath(face, fill(Color.WHITE, shader = edgeLight, stroke = 1.05f))
-                    c.drawPath(aperture, fill(Color.WHITE, shader = innerLip, stroke = .89f))
-                    c.drawPath(face, fill(Color.WHITE, .88f, stroke = .21f))
-                    if (t >= .476f && t <= .744f) {
-                        c.save()
-                        c.clipPath(face)
-                        c.translate(13f + 98f * ramp(t,.476f,.744f), 56f)
-                        c.rotate(28f)
-                        c.drawRect(-10f, -50f, 10f, 50f, fill(Color.WHITE, .86f, light))
-                        c.restore()
+                    c.concat(matrix)
+                    if (i > 0) {
+                        c.drawPath(face, fill(Color.WHITE, shader = bevel))
+                        if (slices > 1) {
+                            c.drawPath(face, fill(0xff160d4c.toInt(), .72f * i / slices))
+                            if (i == slices || i == 2) c.drawPath(face, fill(0xffb9f9ff.toInt(), .65f, stroke = .18f))
+                        }
+                        if (i == slices) c.drawPath(aperture, fill(0xffb6ffff.toInt(), .85f, stroke = .24f))
+                    } else {
+                        c.drawPath(face, fill(Color.WHITE, shader = enamel))
+                        c.drawPath(face, fill(Color.WHITE, shader = edgeLight, stroke = 1.05f))
+                        c.drawPath(aperture, fill(Color.WHITE, shader = innerLip, stroke = .89f))
+                        c.drawPath(face, fill(Color.WHITE, .88f, stroke = .21f))
+                        if (t >= .476f && t <= .744f) {
+                            c.save()
+                            c.clipPath(face)
+                            c.translate(13f + 98f * ramp(t,.476f,.744f), 56f)
+                            c.rotate(28f)
+                            c.drawRect(-10f, -50f, 10f, 50f, fill(Color.WHITE, .86f, light))
+                            c.restore()
+                        }
                     }
                 }
                 c.restore()
             }
             val twinkle = smooth(t, .429f, .588f)
-            if (twinkle > 0f && dive < .92f) {
+            val starOffscreen = approach == 1f && inkStarPastViewport(unit, halfW, halfH)
+            if (twinkle > 0f && dive < .92f && !starOffscreen) {
                 c.concat(matrix)
                 val size = twinkle + .22f * sin(PI.toFloat() * smooth(t,.51f,.687f))
                 c.scale(size, size, 71f, 30f)

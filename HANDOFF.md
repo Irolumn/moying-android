@@ -24,6 +24,37 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2027-01-01 · Antigravity · 修复开屏动画末段掉帧卡顿（AGSL 单通道隧道着色器 + 精准 6 平面裁切 + 120Hz 高刷保持 + 退场任务错峰，`v3.4.6` · `versionCode = 220`）
+
+**背景与根因**：
+用户反馈「开屏动画后面几帧有些卡」。按 60/120Hz 逐帧模拟 `InkOpening.kt` 几何尺度并结合主线程冷启动时序，定位到 4 处叠加瓶颈：
+1. **末段 Skia 巨型曲边路径与粗描边爆炸**：`t = 0.78~0.985` 镜头加速穿越播放三角洞时，`face` 被 `matrix` 放大至 `6,000~16,000 px`，`edgeLight`/`innerLip` 等曲边描边随之放大到 `100~330 px`；同时 `passage()` 每帧重建 `wall`（全屏 `EVEN_ODD` 挖洞）并 `transform` 改写 6 个 `wallLine` 曲边路径 × 双描边（含 `38 px` 宽外晕），导致 Skia 路径缓存 0% 命中并触发 CPU 描边/软件遮罩回退。
+2. **圆近似裁切过晚**：旧 `inkPastViewport` 按半径 `5.2` 估算内切圆，在竖屏 `1264×2780` 上直到 `scale = 293.6` 才退出，而实际三角洞在 `scale = 229.2` 已完全越出四角，导致末段多画 3~5 帧全离屏巨型路径，且 `star` 与外层 M 轮廓离屏后仍持续绘制。
+3. **120Hz LTPO 降频与 VSync 排程抖动**：`InkSurface` 未调用 `Surface.setFrameRate` 保持无缝高刷，ColorOS 触控升频约 2 秒到期时容易在末段降到 60Hz；且 `frames.postFrameCallback` 在 `unlockCanvasAndPost` 之后才注册，贴近 VSync 边界易掉半帧。
+4. **冷启动后台定时器与退场唤醒撞车**：`MainActivity.kt` 的 `delay(2000L)` 前台检查更新与 `delay(2500L)` 追剧刷新恰好落在开屏 `2.0~2.47s` 最后几帧；退场瞬间 `LocalPageActive`、`animateAmbient`、`GlassLight` 传感器循环与 `SurfaceView` 销毁同帧触发。
+
+**本次修改的文件与具体改动**：
+1. **[InkPigment.kt](app/src/main/java/com/moying/app/InkPigment.kt)**
+   - 新增 `@RequiresApi(33)` 的 `InkTunnel` 单通道 AGSL `RuntimeShader`：采用严格解析的 3 线段 + 3 二次贝塞尔射线求交（0 误差匹配 `aperture` 原始路径），通过 `BlendMode.SRC` 一次 GPU `drawRect` 绘制 `sky`、隧道渐变壁、全部 6 层双晕光环、远端透明挖孔与青色光边，并在外层 M 轮廓离屏后接管 `bevel` 与 `enamel`/`edgeLight`/`innerLip` 前面层（末段完全零 `drawPath`、零全屏 `CLEAR`）；内部空洞像素早期剪枝（`dFar < -span * 0.035`）直接返回透明；并在首帧暗场预热编译 PSO，杜绝切入时编译卡顿。
+2. **[InkOpening.kt](app/src/main/java/com/moying/app/InkOpening.kt)**
+   - 新增精确 6 平面凸包内六边形裁切 `inkAperturePastViewport`、外层 M 轮廓离屏判定 `inkOuterFacePastViewport` 与星芒离屏判定 `inkStarPastViewport`（保留原 `inkPastViewport` 签名兼容单测）。
+   - `InkSurface` 新增 API 30+/31+ 无缝高刷请求 `Surface.setFrameRate(..., CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)`、在 `lockHardwareCanvas` 前注册下一帧 VSync 回调，并通过 `surfaceLock` + `surfaceActive` 严格保护 `surfaceDestroyed` 不与正在提交的硬件画布竞态。
+   - `drawStrands` 剔除完全离屏的流光线段；API < 33 回退路径改用稳定 `aperture` + `c.concat(matrix)` 与屏幕裁切洞 `frontCutout`，同样消除巨型外轮廓描边。
+3. **[MainActivity.kt](app/src/main/java/com/moying/app/MainActivity.kt)**
+   - 将追剧自动刷新、前台更新检查与启动旧包清理门控到 `!opening` 之后执行，避免在开屏最后 500ms 抢占 CPU/网络与触发首页重组。
+   - 新增 `pageActiveReady` 错峰状态：开屏结束后延迟 2 帧再唤醒 `LocalPageActive`、`AppBackground` 氛围动画与 `GlassLight` 重力监听，随后依次挂载桌宠（+4 帧）与相邻页预加载（+8 帧），让 `SurfaceView` 退场帧完全轻载。
+4. **[MomoVoiceAndOpeningTest.kt](app/src/test/java/com/moying/app/MomoVoiceAndOpeningTest.kt) & [app/build.gradle.kts](app/build.gradle.kts)**
+   - 新增 `exactApertureAndOuterFaceCullingRetiresFinalFramesCleanly` 单测覆盖竖/横屏 6 平面裁切、描边余量、外轮廓 M 凹谷与星芒离屏判定；版本升至 `v3.4.6`（`versionCode = 220`）。
+
+**验证记录**：
+- `:app:testDebugUnitTest`：**352/352 全部通过**（`failed=0, skipped=0`）；`:app:compileDebugAndroidTestKotlin` 与 `:app:assembleRelease` 正式签名包构建通过，经 `scripts/release.ps1` 完成 `aapt`、`apksigner`、Baseline Profile、远端标签与回环 SHA-256 核验。
+- Python 离线逐帧渲染校验 `ink_tunnel_preview.png` 核对了 `t = 0.87 / 0.925 / 0.955` 三帧与原 Canvas 渐变、圆角和光环一致，且逐行复核了 `TUNNEL_SHADER` 全部 `smoothstep` 参数顺序符合 Adreno SkSL 规范。本次仍无在线 ADB 设备，下次连上手机建议冷启动实测观察末段帧间隔。
+
+**后续交接待办**：
+- AGSL `TUNNEL_SHADER` 内所有 `smoothstep(edge0, edge1, x)` 必须严格保证 `edge0 < edge1`（Adreno GPU 对反向区间属于未定义行为），修改着色器后务必复核。
+
+---
+
 ### 2027-01-01 · Antigravity · 修复滑屏一次桌宠消失 & Meowa 720p 3D 骨骼走路动画升级（`v3.4.5` · `versionCode = 219`）
 
 **背景与根因**：

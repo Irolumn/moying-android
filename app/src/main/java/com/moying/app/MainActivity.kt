@@ -485,15 +485,24 @@ class MainActivity : ComponentActivity() {
         val recommendationFeedback = remember { RecommendationFeedbackStore.get(applicationContext) }
         val momentBookmarksStore = remember { MomentBookmarksStore.get(applicationContext) }
         val reducedMotion = rememberReducedMotion()
-        // Don't compose the library, decode the pet and retire the SurfaceView in one frame.
+        // Don't compose the library, wake ambient/sensor loops, decode the pet and retire the SurfaceView in one frame.
+        var pageActiveReady by remember { mutableStateOf(!opening) }
         var showCompanion by remember { mutableStateOf(!opening) }
         var prefetchPages by remember { mutableStateOf(!opening) }
         LaunchedEffect(opening) {
-            if (opening || prefetchPages) return@LaunchedEffect
-            repeat(2) { withFrameNanos { } }
-            showCompanion = true
-            repeat(4) { withFrameNanos { } }
-            prefetchPages = true
+            if (opening) return@LaunchedEffect
+            if (!pageActiveReady) {
+                repeat(2) { withFrameNanos { } }
+                pageActiveReady = true
+            }
+            if (!showCompanion) {
+                repeat(2) { withFrameNanos { } }
+                showCompanion = true
+            }
+            if (!prefetchPages) {
+                repeat(4) { withFrameNanos { } }
+                prefetchPages = true
+            }
         }
         val heroTransition = rememberHeroTransitionState()
         var closingSnapshotProvider by remember { mutableStateOf<(() -> androidx.compose.ui.graphics.ImageBitmap?)?>(null) }
@@ -553,8 +562,8 @@ class MainActivity : ComponentActivity() {
         val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (!granted) toastHost.show("未授予通知权限，追剧更新将仅在应用内提醒")
         }
-        LaunchedEffect(hostStarted, appearance.checkFavorites, appearance.seriesNotify) {
-            if (hostStarted && appearance.checkFavorites && hasUnmeteredConnection()) {
+        LaunchedEffect(hostStarted, opening, appearance.checkFavorites, appearance.seriesNotify) {
+            if (hostStarted && !opening && appearance.checkFavorites && hasUnmeteredConnection()) {
                 delay(2500L)
                 repository.refreshFavorites(automatic = true)?.let { check ->
                     if (check.updated.isNotEmpty()) {
@@ -874,7 +883,7 @@ class MainActivity : ComponentActivity() {
                 !fullscreen && !inPipMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
             fixedAngle = appearance.glassLightAngle,
         ) {
-            opening || scrollNavigation.isMoving || homeState.gridState.isScrollInProgress ||
+            !pageActiveReady || scrollNavigation.isMoving || homeState.gridState.isScrollInProgress ||
                 libraryGrid.isScrollInProgress || pageNavigation.isTransitioning
         }
         val navigationGlassEnabled = appearance.navigationGlassEnabled
@@ -902,13 +911,16 @@ class MainActivity : ComponentActivity() {
         val updateController = remember(applicationContext) {
             AppUpdateController(applicationContext, scope, toastHost::show)
         }
-        LaunchedEffect(applicationContext) {
+        var startupUpdateChecked by remember { mutableStateOf(false) }
+        LaunchedEffect(applicationContext, opening) {
+            if (opening || startupUpdateChecked) return@LaunchedEffect
+            startupUpdateChecked = true
             withContext(Dispatchers.IO) { AppUpdateManager.cleanupStaleApks(applicationContext) }
-            delay(3_500L)
+            delay(1_500L)
             updateController.checkOnStartup()
         }
-        LaunchedEffect(hostStarted) {
-            if (hostStarted) {
+        LaunchedEffect(hostStarted, opening) {
+            if (hostStarted && !opening) {
                 delay(2_000L)
                 updateController.checkOnForegroundResume()
             }
@@ -1466,7 +1478,7 @@ class MainActivity : ComponentActivity() {
                         cinemaGlow = cinemaTheme,
                         wallpaperSoftness = appearance.wallpaperSoftness,
                         ambientMotif = stylePack.ambientMotif,
-                        animateAmbient = !opening && !fullscreen && !inPipMode && !modalOccludingBackground && !playerOpen,
+                        animateAmbient = pageActiveReady && !fullscreen && !inPipMode && !modalOccludingBackground && !playerOpen,
                     )
                 }
                 val railContentInset = if (showTabletRail) {
@@ -1489,7 +1501,7 @@ class MainActivity : ComponentActivity() {
                         Theme.PagerMotion.HomePage -> Box(Modifier.fillMaxSize().statusBarsPadding().then(landscapeSideInset)) {
                             CompositionLocalProvider(
                                 LocalGlassTuning provides appearance.glassTuningState(GlassArea.CONTINUE),
-                                LocalPageActive provides (!opening && pageNavigation.activePage == index && !playerOpen && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && collectionEditorState == null && !watchReportVisible && !ticketVisible && !issueVisible),
+                                LocalPageActive provides (pageActiveReady && pageNavigation.activePage == index && !playerOpen && panels.active == null && quickActionMovie == null && details == null && collectionPickerMovie == null && collectionEditorState == null && !watchReportVisible && !ticketVisible && !issueVisible),
                             ) {
                                 HomeScreen(repository, homeState, ::openSearchResult, panels,
                                     firstUse = firstUseActions,
