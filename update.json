@@ -1,9 +1,9 @@
 {
-    "versionName":  "3.4.5",
-    "versionCode":  219,
-    "apkSize":  20207212,
-    "apkSha256":  "b7c3f894e62c440e7bd1c4d16d020ed06939598a789e32400d21b35d5400dc74",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.4.5/moying-3.4.5.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.4.5",
-    "notes":  "## 墨映 3.4.5 更新日志\n\n### 1. 用 Meowa 3D 骨骼全面升级墨墨走路动画\n- 采用 Meowa `anim skeleton`（2.2 头身 Q 版少女自然步态 `female_walk_a4b00b21`、3/4 微侧视角 `SE`、720p 像素模式 + 透明抠图）重新制作 **16 帧无损透明走路精灵表** `momo_walk.webp`（仅 89 KB），取代此前基于待机首帧切腿拼接的程序化步态。\n- 与 `momo_idle.webp` / `momo_wave.webp` / `momo_popcorn.webp` 实现单像素级脚底基线（`y = 122`）与头身高度对齐，起步/停步零跳变、裙摆与发丝自然摆动、步幅与位移速度精准匹配不滑步，往返左右屏边零分配镜像翻转并记住新停靠侧。\n\n### 2. 彻底修复滑动页面一次后墨墨桌宠消失的问题\n- **修复 `ScrollNavigationState.isMoving` 缺少 Compose 可观察状态的致命短路 Bug**：此前 `isMoving` 读取非状态字段 `lastScrollAt` 与系统时钟且位于 `busy()` 的 `||` 首位，滑动一次后短路丢失其余 Compose 状态订阅，导致 90ms 停止滚动后不再重组、墨墨永久消失（同时修复滚动后倾斜玻璃高光可能停滞的问题）。\n- **滚动/翻页期间保持墨墨在屏边可见**：将滑动、翻页、轻提示与迷你播控改为仅暂停自主散步与主动气泡（散步中会立即贴回就近边缘，绝不遮挡海报），不再整只卸载闪烁；仅在关闭桌宠开关或弹出全屏/模态遮挡对话框时隐藏。"
+    "versionName":  "3.4.6",
+    "versionCode":  220,
+    "apkSize":  20211862,
+    "apkSha256":  "8fce6c2c38ce5a78adacd21b7f4145087e3d7789cefd2c3b71af082bf602bc08",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.4.6/moying-3.4.6.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.4.6",
+    "notes":  "## 墨映 3.4.6 更新说明\n\n### 开屏动画末段流畅度大幅优化\n- **单通道 AGSL 隧道着色器（Android 13+）**：开屏穿越 Logo 播放孔与光隧道阶段改为一次 GPU 解析着色器渲染（精确匹配原二次贝塞尔圆角三角、6 层双晕光环、透明挖孔与前后面过渡），彻底消除末段 15+ 个巨型曲边路径与百像素级 CPU 描边引发的掉帧，并在首帧暗场预热管线避免切换卡顿。\n- **精确 6 平面视口裁切**：按播放三角孔实际内六边形边界精确判定出屏时机，提前收敛末尾全离屏无效帧，同步剔除离屏外轮廓、星芒与流光线段（Android 12 及以下回退路径同步优化）。\n- **120Hz 高刷保持与 VSync 防抖**：为开屏 `SurfaceView` 请求无缝匹配屏幕刷新率，防止 LTPO 屏幕在触控升频结束后中途降频；提前注册下一帧 VSync 回调并同步保护 Surface 销毁生命周期。\n- **冷启动后台任务与退场错峰**：将追剧自动刷新、前台更新检查延后至开屏结束，退场后分帧错峰唤醒首页氛围动画、玻璃光感、墨墨桌宠与相邻页预加载，让最后几帧到首页的过渡更加跟手丝滑。\n\n---\n\n- 版本号：`3.4.6`（`versionCode = 220`）\n- 源码提交：`2f8f4d24ff82788ccd0514913167b84d66bf1cd3`\n- 安装包 SHA-256：`8fce6c2c38ce5a78adacd21b7f4145087e3d7789cefd2c3b71af082bf602bc08`"
 }
