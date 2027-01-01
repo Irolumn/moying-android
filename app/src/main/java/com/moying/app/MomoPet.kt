@@ -6,7 +6,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -22,6 +24,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -34,10 +38,13 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.random.Random
 import kotlin.math.roundToInt
 
 internal const val MOMO_SHEET_CELL_PX = 128
@@ -107,6 +114,40 @@ internal class MomoPetSettings(context: Context) {
     var visible by mutableStateOf(prefs.getBoolean("visible", true))
         private set
 
+    var walk by mutableStateOf(prefs.getBoolean("walk", true))
+        private set
+    var talk by mutableStateOf(prefs.getBoolean("talk", true))
+        private set
+    var allowHistory by mutableStateOf(prefs.getBoolean("historyAllowed", true))
+        private set
+
+    fun setWalking(value: Boolean) {
+        walk = value
+        prefs.edit().putBoolean("walk", value).apply()
+    }
+
+    fun setTalking(value: Boolean) {
+        talk = value
+        prefs.edit().putBoolean("talk", value).apply()
+    }
+
+    fun setHistoryAllowed(value: Boolean) {
+        allowHistory = value
+        prefs.edit().putBoolean("historyAllowed", value).apply()
+    }
+
+    fun schedule() = PetSchedule(
+        prefs.getLong("bubbleAt", 0L), prefs.getLong("bubbleDay", -1L),
+        prefs.getInt("bubbleCount", 0), prefs.getString("bubbleKey", null).orEmpty(),
+    )
+
+    fun markShown(key: String): Boolean {
+        val next = schedule().afterShowing(key) ?: return false
+        prefs.edit().putLong("bubbleAt", next.at).putLong("bubbleDay", next.day)
+            .putInt("bubbleCount", next.count).putString("bubbleKey", next.key).apply()
+        return true
+    }
+
     fun show(value: Boolean) {
         visible = value
         prefs.edit().putBoolean("visible", value).apply()
@@ -125,7 +166,12 @@ internal class MomoPetSettings(context: Context) {
     fun ObserveVisibility() {
         DisposableEffect(prefs) {
             val listener = SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
-                if (key == "visible") visible = p.getBoolean("visible", true)
+                when (key) {
+                    "visible" -> visible = p.getBoolean(key, true)
+                    "walk" -> walk = p.getBoolean(key, true)
+                    "talk" -> talk = p.getBoolean(key, true)
+                    "historyAllowed" -> allowHistory = p.getBoolean(key, true)
+                }
             }
             prefs.registerOnSharedPreferenceChangeListener(listener)
             onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
@@ -175,9 +221,18 @@ internal fun MomoPixelAvatar(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun BoxScope.MomoPet(bottomInset: Dp, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+internal fun BoxScope.MomoPet(
+    bottomInset: Dp,
+    modifier: Modifier = Modifier,
+    repository: MovieRepository,
+    home: HomeState,
+    input: PetInput,
+    busy: () -> Boolean,
+    onFilm: (Movie) -> Unit,
+    onOpen: (String?) -> Unit,
+) {
     val settings = rememberMomoPetSettings()
-    if (!settings.visible) return
+    if (!settings.visible || busy() || !LocalWindowInfo.current.isWindowFocused) return
     val reduced = LocalReducedMotion.current || LocalGlassFeatures.current.lowPower
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -186,6 +241,7 @@ internal fun BoxScope.MomoPet(bottomInset: Dp, modifier: Modifier = Modifier, on
     val side = 84.dp
 
     // 后台预解码 4 张无损透明像素精灵表，首帧解码前优雅回退到内置 48×48 像素立绘。
+    var walkSheet by remember { mutableStateOf<ImageBitmap?>(null) }
     var idleSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.IDLE.assetPath)) }
     var waveSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.WAVE.assetPath)) }
     var popcornSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.POPCORN.assetPath)) }
@@ -211,9 +267,17 @@ internal fun BoxScope.MomoPet(bottomInset: Dp, modifier: Modifier = Modifier, on
         var position by remember(width, height) { mutableStateOf(settings.initial(width, height)) }
         var moving by remember { mutableStateOf(false) }
         var settledTick by remember { mutableIntStateOf(0) }
-        var landing by remember { mutableStateOf<Job?>(null) }
+        var landing by remember(width, height, reduced) { mutableStateOf<Job?>(null) }
+        var walking by remember(width, height) { mutableStateOf(false) }
+        var goingLeft by remember { mutableStateOf(false) }
+        var stride by remember { mutableIntStateOf(0) }
+        val canTalk = settings.talk && settings.allowHistory && maxWidth >= 244.dp && maxHeight >= 120.dp
+        var bubble by remember(input.outside, canTalk, moving, width, height) { mutableStateOf<PetSuggestion?>(null) }
         DisposableEffect(width, height, reduced) {
-            onDispose { landing?.cancel() }
+            onDispose {
+                landing?.cancel()
+                input.target = androidx.compose.ui.geometry.Rect.Zero
+            }
         }
         val right by remember(width, height) { derivedStateOf { position.x >= width * .5f } }
 
@@ -230,15 +294,74 @@ internal fun BoxScope.MomoPet(bottomInset: Dp, modifier: Modifier = Modifier, on
                         position = from.copy(x = value.coerceIn(0f, width))
                     }
                     settledTick++
+                    landing = null
                 }
             }
         }
 
-        val active = LocalWindowInfo.current.isWindowFocused && !reduced
+        val canWalk = !reduced && settings.walk && width >= pixels
+        val free = !moving && landing == null && !input.pressed
+        LaunchedEffect(bubble) {
+            if (bubble == null) return@LaunchedEffect
+            delay(7_000)
+            // Let a press that began on this invitation finish before changing its destination.
+            snapshotFlow { input.pressed }.first { !it }
+            bubble = null
+        }
+        LaunchedEffect(free, input.outside, width, height, canWalk, canTalk) {
+            if (!free || (!canWalk && !canTalk)) return@LaunchedEffect
+            var firstTrip = true
+            while (isActive) {
+                delay(if (firstTrip) Random.nextLong(8_000, 13_000) else Random.nextLong(62_000, 99_000))
+                if (canWalk && bubble == null && android.os.SystemClock.uptimeMillis() >= input.nextWalk) {
+                    val idle = idleSheet
+                    if (walkSheet == null && idle != null) walkSheet = momoWalkingSheet(idle)
+                    if (walkSheet != null) {
+                        val from = position
+                        goingLeft = right
+                        val end = if (goingLeft) 0f else width
+                        val cycles = (width / pixels * 2.9f).roundToInt().coerceIn(3, 15)
+                        val frames = cycles * WALK_FRAMES
+                        stride = 0
+                        input.target = androidx.compose.ui.geometry.Rect.Zero
+                        input.nextWalk = android.os.SystemClock.uptimeMillis() + 60_000L
+                        walking = true
+                        try {
+                            Animatable(0f).animateTo(1f, tween(frames * 95, easing = LinearEasing)) {
+                                stride = (value * frames).toInt() % WALK_FRAMES
+                                position = from.copy(x = from.x + (end - from.x) * value)
+                            }
+                        } finally {
+                            // A touch cancels the crossing. Never leave a clickable pet mid-list.
+                            position = from.copy(x = if (position.x >= width / 2) width else 0f)
+                            walking = false
+                        }
+                    }
+                }
+                if (canTalk) {
+                    delay(if (firstTrip) 13_000L else 9_000L)
+                    val topic = choosePetTopic(appContext, repository, home, settings.schedule())
+                    if (topic != null && !input.pressed && settings.markShown(topic.key)) bubble = topic
+                }
+                firstTrip = false
+            }
+        }
+
+        val active = !walking && !reduced
         var currentAction by remember { mutableStateOf(MomoPetAction.IDLE) }
         var frameIndex by remember { mutableIntStateOf(0) }
 
-        LaunchedEffect(active, moving, settledTick) {
+        LaunchedEffect(active, moving, settledTick, bubble) {
+            if (bubble != null && active) {
+                currentAction = MomoPetAction.WAVE
+                for (f in 0 until MomoPetAction.WAVE.frameCount) {
+                    frameIndex = f
+                    delay(MomoPetAction.WAVE.frameDurationMs)
+                }
+                currentAction = MomoPetAction.IDLE
+                frameIndex = 0
+                return@LaunchedEffect
+            }
             if (moving && !reduced) {
                 currentAction = MomoPetAction.LIFTED
                 frameIndex = 0
@@ -252,7 +375,7 @@ internal fun BoxScope.MomoPet(bottomInset: Dp, modifier: Modifier = Modifier, on
                 frameIndex = 0
                 return@LaunchedEffect
             }
-            if (settledTick > 0) {
+            if (settledTick > 0 && !walking) {
                 // 拖动拎起松手贴边后，开心招手一轮致意再切回日常待机循环。
                 currentAction = MomoPetAction.WAVE
                 for (f in 0 until MomoPetAction.WAVE.frameCount) {
@@ -273,10 +396,13 @@ internal fun BoxScope.MomoPet(bottomInset: Dp, modifier: Modifier = Modifier, on
             }
         }
 
-        Canvas(
-            Modifier.absoluteOffset { IntOffset(position.x.roundToInt(), position.y.roundToInt()) }
-                .size(side).then(modifier)
-                .semantics { contentDescription = "$name，二次元像素少女桌宠" }
+        val invitation = bubble
+        if (invitation != null) PetBubble(invitation, name, position, right)
+
+        // Restrict the touch target to her figure. Walking sprites have no pointer handlers.
+        val touch = if (walking) Modifier else modifier
+                .onGloballyPositioned { input.target = it.boundsInRoot() }
+                .semantics { contentDescription = invitation?.text ?: "$name，二次元像素少女桌宠" }
                 .pointerInput(width, height, reduced) {
                     detectDragGestures(
                         onDragStart = { landing?.cancel(); moving = true },
@@ -294,45 +420,55 @@ internal fun BoxScope.MomoPet(bottomInset: Dp, modifier: Modifier = Modifier, on
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     role = Role.Button,
-                    onClickLabel = "打开$name",
-                    onClick = { haptics.tap(); onOpen() },
+                    onClickLabel = if (invitation?.movie == null) "打开$name" else "查看影片详情",
+                    onClick = {
+                        haptics.tap()
+                        val film = invitation?.movie
+                        if (film != null) onFilm(film) else onOpen(invitation?.prompt?.replaceFirst("墨墨，", "$name，"))
+                    },
                     onLongClickLabel = "隐藏桌宠",
                     onLongClick = {
                         haptics.hold()
                         settings.show(false)
                         Toast.makeText(context, "已隐藏桌宠，可在「墨墨与隐私」里重新开启", Toast.LENGTH_SHORT).show()
                     },
-                ),
+                )
+        Box(
+            Modifier.absoluteOffset { IntOffset(position.x.roundToInt(), position.y.roundToInt()) }.size(side)
         ) {
-            val activeSheet = when (currentAction) {
-                MomoPetAction.IDLE -> idleSheet
-                MomoPetAction.WAVE -> waveSheet ?: idleSheet
-                MomoPetAction.POPCORN -> popcornSheet ?: idleSheet
-                MomoPetAction.LIFTED -> liftedSheet ?: idleSheet
-            }
-            val dst = IntSize(pixels, pixels)
-            if (activeSheet != null) {
-                val maxFrames = (activeSheet.width / MOMO_SHEET_CELL_PX).coerceAtLeast(1)
-                val safeFrame = frameIndex.coerceIn(0, maxFrames - 1)
-                val srcOffset = IntOffset(safeFrame * MOMO_SHEET_CELL_PX, 0)
-                val srcSize = IntSize(MOMO_SHEET_CELL_PX, MOMO_SHEET_CELL_PX)
-                // 精灵表默认微侧朝右：靠左边缘时原向朝右看片，靠右边缘时镜像朝左看片。
-                if (right) {
-                    withTransform({ scale(-1f, 1f, pivot = Offset(pixels * 0.5f, pixels * 0.5f)) }) {
+            if (!walking) Box(Modifier.align(androidx.compose.ui.Alignment.Center).size(52.dp, 72.dp).then(touch))
+            Canvas(Modifier.matchParentSize()) {
+                val activeSheet = if (walking) walkSheet else when (currentAction) {
+                    MomoPetAction.IDLE -> idleSheet
+                    MomoPetAction.WAVE -> waveSheet ?: idleSheet
+                    MomoPetAction.POPCORN -> popcornSheet ?: idleSheet
+                    MomoPetAction.LIFTED -> liftedSheet ?: idleSheet
+                }
+                val dst = IntSize(pixels, pixels)
+                if (activeSheet != null) {
+                    val maxFrames = (activeSheet.width / MOMO_SHEET_CELL_PX).coerceAtLeast(1)
+                    val safeFrame = (if (walking) stride else frameIndex).coerceIn(0, maxFrames - 1)
+                    val srcOffset = IntOffset(safeFrame * MOMO_SHEET_CELL_PX, 0)
+                    val srcSize = IntSize(MOMO_SHEET_CELL_PX, MOMO_SHEET_CELL_PX)
+                    // 精灵表默认微侧朝右：靠左边缘时原向朝右看片，靠右边缘时镜像朝左看片。
+                    val mirror = if (walking) goingLeft else right
+                    if (mirror) {
+                        withTransform({ scale(-1f, 1f, pivot = Offset(pixels * 0.5f, pixels * 0.5f)) }) {
+                            drawImage(activeSheet, srcOffset = srcOffset, srcSize = srcSize, dstSize = dst, filterQuality = FilterQuality.None)
+                        }
+                    } else {
                         drawImage(activeSheet, srcOffset = srcOffset, srcSize = srcSize, dstSize = dst, filterQuality = FilterQuality.None)
                     }
                 } else {
-                    drawImage(activeSheet, srcOffset = srcOffset, srcSize = srcSize, dstSize = dst, filterQuality = FilterQuality.None)
+                    val fallbackPose = when (currentAction) {
+                        MomoPetAction.IDLE -> PetPose.IDLE
+                        MomoPetAction.WAVE -> PetPose.WAVE
+                        MomoPetAction.POPCORN -> PetPose.POPCORN
+                        MomoPetAction.LIFTED -> PetPose.LIFTED
+                    }
+                    val fallback = if (right) fallbackPose.rightSprite else fallbackPose.leftSprite
+                    drawImage(fallback, dstSize = dst, filterQuality = FilterQuality.None)
                 }
-            } else {
-                val fallbackPose = when (currentAction) {
-                    MomoPetAction.IDLE -> PetPose.IDLE
-                    MomoPetAction.WAVE -> PetPose.WAVE
-                    MomoPetAction.POPCORN -> PetPose.POPCORN
-                    MomoPetAction.LIFTED -> PetPose.LIFTED
-                }
-                val fallback = if (right) fallbackPose.rightSprite else fallbackPose.leftSprite
-                drawImage(fallback, dstSize = dst, filterQuality = FilterQuality.None)
             }
         }
     }

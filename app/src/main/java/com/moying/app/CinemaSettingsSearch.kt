@@ -33,7 +33,7 @@ private val settingIndex = buildList {
         add(CinemaSetting(title, tags, tab, page))
     }
     with(SettingsTab.APPEARANCE) {
-        addEntry(this, "墨墨与隐私", "AI 人设 记忆 密钥 DeepSeek API 观影搭子 像素桌宠 像素少女 二次元 悬浮 宠物", SettingsSubpage.MOMO)
+        addEntry(this, "墨墨与隐私", "AI 人设 记忆 密钥 DeepSeek API 观影搭子 像素桌宠 像素少女 二次元 悬浮 宠物 自由散步 主动搭话 聊天 气泡 推荐影片", SettingsSubpage.MOMO)
         addEntry(this, "主题套装", "皮肤 光影 经典 颜色 配色 " + AppStylePack.entries.joinToString(" ") { it.label }, SettingsSubpage.STYLE_PACKS)
         addEntry(this, "显示模式", "深色 浅色 跟随系统 夜间 暗色")
         addEntry(this, "个性化定制", "首页 轮播 海报 推荐 大图")

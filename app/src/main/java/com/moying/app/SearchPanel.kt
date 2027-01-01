@@ -72,6 +72,8 @@ internal fun SearchPanelContent(
     onOpenLocalMovie: ((Movie, WatchHistory?) -> Unit)? = null,
     onOpenAiMovie: ((Movie, WatchHistory?) -> Unit)? = onOpenLocalMovie,
     startWithMomo: Boolean = false,
+    petPrompt: String? = null,
+    onPetPromptUsed: () -> Unit = {},
     onOpenBookmark: ((MomentBookmark) -> Unit)? = null,
     onOpenAnnualMovie: ((String) -> Unit)? = null,
     onOpenDiary: (() -> Unit)? = null,
@@ -108,8 +110,14 @@ internal fun SearchPanelContent(
     val canSearchAll = onSearchOtherSources != null
     val history = repository?.history?.toList().orEmpty()
     var asking by remember(state, startWithMomo) { mutableStateOf(startWithMomo) }
-    var enterLobby by remember(state, startWithMomo) { mutableStateOf(startWithMomo) }
+    var enterLobby by remember(state, startWithMomo) { mutableStateOf(startWithMomo && petPrompt.isNullOrBlank()) }
     val ai = rememberAiConversation("search", persistKey = "search")
+    LaunchedEffect(ai, petPrompt) {
+        if (!petPrompt.isNullOrBlank()) {
+            if (ai.useHistory && ai.draft.isBlank()) ai.draft = petPrompt.take(600)
+            onPetPromptUsed()
+        }
+    }
     val aiPersona = AiPersonaStore.rememberCurrent()
     val askAiLabel = if (aiPersona.displayName.length <= 3) "问${aiPersona.displayName}" else "问 AI"
     val favorites = tvBoxRepo?.favorites.orEmpty()

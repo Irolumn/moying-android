@@ -82,6 +82,26 @@ internal fun MomoPreferences(
                     )
                 }
             }
+            if (pet.visible) {
+                FilmDivider()
+                MoyingSwitch(
+                    label = "自由散步",
+                    subtitle = "空闲时走到另一边，滑动时让开。省电或减少动态效果时暂停",
+                    checked = pet.walk,
+                    onCheckedChange = pet::setWalking,
+                )
+                FilmDivider()
+                MoyingSwitch(
+                    label = "主动搭话",
+                    subtitle = when {
+                        !pet.allowHistory -> "已暂停，开启聊天里的「参考最近」后恢复"
+                        !memorySnapshot.autoEnabled -> "已暂停，开启观影记忆后恢复"
+                        else -> "在本机根据最近观看聊剧情、推荐影片。间隔至少 20 分钟，每天最多 3 次"
+                    },
+                    checked = pet.talk,
+                    onCheckedChange = pet::setTalking,
+                )
+            }
             FilmDivider()
             SettingsNavigationRow("人设与称呼", "名字、语气与自定义提示词", aiName) { editingPersona = true }
             FilmDivider()

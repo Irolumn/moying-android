@@ -522,6 +522,8 @@ class MainActivity : ComponentActivity() {
         val themeMinute = if (timeTheme) rememberLocalThemeMinute(this) else 0
         val scope = rememberCoroutineScope()
         val panels = rememberCapsulePanelState()
+        val petInput = remember { PetInput() }
+        var petPrompt by remember { mutableStateOf<String?>(null) }
         val savedPanels = rememberSaveableStateHolder()
         val focusManager = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
@@ -1429,6 +1431,7 @@ class MainActivity : ComponentActivity() {
         Box(
             Modifier.fillMaxSize()
                 .background(windowColor)
+                .observePetInput(petInput)
                 .onPreviewKeyEvent { event ->
                     // 输入法可能在提交搜索后继续派发同一个回车。退场时不能让它按到底层刚获得焦点的按钮。
                     panels.presented == HomePanel.SEARCH && panels.active == null &&
@@ -1789,7 +1792,20 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.matchParentSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     .padding(start = if (showTabletRail) windowLayout.railOuterWidthDp.dp else 0.dp)) {
-                    MomoPet(pageBottomPadding, Modifier.capsuleAnchor(panels, HomePanel.SEARCH, CapsuleAnchorSlots.MomoPet)) {
+                    MomoPet(
+                        bottomInset = pageBottomPadding,
+                        modifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH, CapsuleAnchorSlots.MomoPet),
+                        repository = repository,
+                        home = homeState,
+                        input = petInput,
+                        busy = {
+                            scrollNavigation.isMoving || dockGrid.isScrollInProgress || pageNavigation.isTransitioning ||
+                                miniPlayerVisible || dropOffCandidate != null || pendingRestoreBackup != null ||
+                                toastHost.current != null || showOverlayPermissionGuide
+                        },
+                        onFilm = { details = it },
+                    ) { prompt ->
+                        petPrompt = prompt
                         panels.open(HomePanel.SEARCH, slot = CapsuleAnchorSlots.MomoPet)
                     }
                 }
@@ -1844,6 +1860,8 @@ class MainActivity : ComponentActivity() {
                             onOpenLocalMovie = ::openSearchResult,
                             onOpenAiMovie = ::openMovie,
                             startWithMomo = panels.openMomo,
+                            petPrompt = if (panels.openMomo) petPrompt else null,
+                            onPetPromptUsed = { petPrompt = null },
                             onOpenBookmark = ::openBookmarkInPlayer,
                             onOpenAnnualMovie = { pendingOpenMovieId = it },
                             onOpenDiary = {

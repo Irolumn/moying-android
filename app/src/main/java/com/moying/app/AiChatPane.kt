@@ -767,6 +767,7 @@ internal fun AiChatPane(
     fun toggleHistory() {
         shortcutResult = null
         chat.useHistory = !chat.useHistory
+        if (!watching) MomoPetSettings(appContext).setHistoryAllowed(chat.useHistory)
         if (!chat.useHistory) {
             val draft = chat.draft
             chat.clear()

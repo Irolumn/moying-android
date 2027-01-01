@@ -51,7 +51,9 @@ internal class AiConversation(
 ) {
     var draft by mutableStateOf("")
     var includeFrame by mutableStateOf(false)
-    var useHistory by mutableStateOf(true)
+    var useHistory by mutableStateOf(
+        if (persistKey == "search" && appContext != null) MomoPetSettings(appContext).allowHistory else true
+    )
     var webSearch by mutableStateOf(true)
     var deepThinking by mutableStateOf(true)
     var turns by mutableStateOf(listOf<AiTurn>())
