@@ -24,6 +24,19 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2027-01-01 · Codex · 搜索荐片、桌宠避让、聊片首屏与玻璃和开场优化（`v3.4.7` · `versionCode = 221`）
+
+源码提交 `220a804fa6551c2b3d097019e6c44157ffbe5eac`，正式包 `moying-3.4.7.apk` 共 20219277 字节，SHA-256 为 `b2dc6533f650bed7198a4254b4b6cb92e74a8ce678de8cd86a2e5097e7f10a7f`。沿用原分发签名，更新入口与发布附件一致。
+
+- `MomoPetClearance.kt`、`MomoPet.kt`、`MomoPetInteraction.kt`、`MainActivity.kt` 增加按窗口坐标避让的逻辑。`HomeScreen.kt`、`CinemaHome.kt`、`HistoryScreen.kt`、`AiDailyPicks.kt`、`SignatureThemes.kt` 在关键控件登记与释放边界。优先沿原边缘找最近空位，另一侧也放不下时暂时隐藏。自动避让不覆盖用户拖放的偏好，行走和避让中不接管点击。
+- `HomeState.kt`、`SearchPanel.kt`、`MomoPetInteraction.kt`、`MainActivity.kt` 按片源和修订号保留最多 240 部未筛选的首页候选，搜索和分类不会冲掉它。没有首页快照时，打开墨墨才按需补一页，旧请求不能写入新片源。压缩影片缓存时保留候选 ID，仍过滤已看和负反馈。
+- `InkOpening.kt`、`InkPigment.kt` 保留原相机、景深、立体倒角、六层光环及穿越播放孔。侧壁按转正角度递减重复绘制，天空和透明孔改为分区合成，AGSL 对孔内外明确区域跳过曲线交点计算。保留低版本 Canvas 路径。
+- `AiChatPane.kt` 分离开场白和有消息的滚动状态。无消息从顶部显示，有消息才跟随流式回复。
+- `NavigationGlassEffect.kt`、`NavLiquidGlass.kt`、`BottomGlassDock.kt`、`CinemaDock.kt` 为标签和迷你播放器局部做亮度校正，并保留低版本回退。继续使用 PageBackdrop、全出血滚动、原棱边与胶囊圆角，未提高 ReadingVeil 或底部遮罩透明度。
+- `app/build.gradle.kts` 升版，`MomoPetTest.kt`、`MomoRecommendationPoolTest.kt`、`MomoVoiceAndOpeningTest.kt` 覆盖遮挡、片源切换、搜索后推荐及侧壁细分。调研了 GitHub 上的 android/compose-samples、android/nowinandroid、android/performance-samples 和 Kyant0/AndroidLiquidGlass（Apache 2.0）。沿用项目现有 Compose、Canvas 和 AGSL 实现，避免新增依赖与网络服务，Media3 版本不变。
+- 验证结果为 44 项定向测试通过，正式 R8 构建、包名、版本、签名及 GitHub 草稿回下载校验通过，已核对公开附件。PJA110 真机后台用系统 RuntimeShader 编译本版玻璃与隧道 AGSL 并校验新增参数，通过后已清理临时检查包。手机前台在使用中，未覆盖安装、未做前台界面和帧间隔复测，未使用模拟器。3.4.6 曾在 90 Hz 下采得 192 个呈现间隔中有 14 个超过 18 ms，本版尚无同条件数据。
+- 交接注意事项：新增边缘操作请沿用 `petObstacle()`。以后检查玻璃时用亮色海报在按钮下滚动，保持各主题的折射。开屏对比请单独采 SurfaceFlinger 的 BLAST 实际呈现时间，同刷新率下比较，避免同时录屏。R8 仍有旧版已有的 Kotlin 元数据解析警告，后续可在专门的构建工具升级中处理。
+
 ### 2027-01-01 · Antigravity · 修复开屏动画末段掉帧卡顿（AGSL 单通道隧道着色器 + 精准 6 平面裁切 + 120Hz 高刷保持 + 退场任务错峰，`v3.4.6` · `versionCode = 220`）
 
 **背景与根因**：

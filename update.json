@@ -1,9 +1,9 @@
 {
-    "versionName":  "3.4.6",
-    "versionCode":  220,
-    "apkSize":  20211862,
-    "apkSha256":  "8fce6c2c38ce5a78adacd21b7f4145087e3d7789cefd2c3b71af082bf602bc08",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.4.6/moying-3.4.6.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.4.6",
-    "notes":  "## 墨映 3.4.6 更新说明\n\n### 开屏动画末段流畅度大幅优化\n- **单通道 AGSL 隧道着色器（Android 13+）**：开屏穿越 Logo 播放孔与光隧道阶段改为一次 GPU 解析着色器渲染（精确匹配原二次贝塞尔圆角三角、6 层双晕光环、透明挖孔与前后面过渡），彻底消除末段 15+ 个巨型曲边路径与百像素级 CPU 描边引发的掉帧，并在首帧暗场预热管线避免切换卡顿。\n- **精确 6 平面视口裁切**：按播放三角孔实际内六边形边界精确判定出屏时机，提前收敛末尾全离屏无效帧，同步剔除离屏外轮廓、星芒与流光线段（Android 12 及以下回退路径同步优化）。\n- **120Hz 高刷保持与 VSync 防抖**：为开屏 `SurfaceView` 请求无缝匹配屏幕刷新率，防止 LTPO 屏幕在触控升频结束后中途降频；提前注册下一帧 VSync 回调并同步保护 Surface 销毁生命周期。\n- **冷启动后台任务与退场错峰**：将追剧自动刷新、前台更新检查延后至开屏结束，退场后分帧错峰唤醒首页氛围动画、玻璃光感、墨墨桌宠与相邻页预加载，让最后几帧到首页的过渡更加跟手丝滑。\n\n---\n\n- 版本号：`3.4.6`（`versionCode = 220`）\n- 源码提交：`2f8f4d24ff82788ccd0514913167b84d66bf1cd3`\n- 安装包 SHA-256：`8fce6c2c38ce5a78adacd21b7f4145087e3d7789cefd2c3b71af082bf602bc08`"
+  "versionName": "3.4.7",
+  "versionCode": 221,
+  "apkSize": 20219277,
+  "apkSha256": "b2dc6533f650bed7198a4254b4b6cb92e74a8ce678de8cd86a2e5097e7f10a7f",
+  "apkUrl": "https://github.com/Irolumn/moying-android/releases/download/v3.4.7/moying-3.4.7.apk",
+  "htmlUrl": "https://github.com/Irolumn/moying-android/releases/tag/v3.4.7",
+  "notes": "## 墨映 3.4.7 更新说明\n\n- **桌宠让开常用按钮**。墨墨会根据播放、搜其他源、换一批等按钮的位置挪动，空间不足时暂时隐去，离开后仍记得你拖放的位置。\n- **搜索后也有片可选**。墨墨从当前片源的首页片单中挑选推荐，搜索和分类不会把候选缩成眼前的几条结果。切换片源时同步更换候选。\n- **保留开场的立体穿梭**。图标转正后减少被遮住的侧壁绘制，穿过三角形时缩小逐像素计算范围，保留透视、倒角和六层光环。\n- **聊片开场白从头显示**。空白会话从顶部打开，已有对话仍能跟随最新回复。\n- **海报上的字更清楚**。底栏和迷你播放器保留实时液态玻璃折射，局部调整文字和控件附近的明暗。\n\n---\n\n- 版本号 `3.4.7`（`versionCode = 221`）\n- 源码提交 `220a804fa6551c2b3d097019e6c44157ffbe5eac`\n- 安装包 `moying-3.4.7.apk`（20219277 字节）\n- SHA-256 `b2dc6533f650bed7198a4254b4b6cb92e74a8ce678de8cd86a2e5097e7f10a7f`"
 }
