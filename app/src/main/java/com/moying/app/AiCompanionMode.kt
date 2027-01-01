@@ -386,7 +386,7 @@ internal object AiCompanionEngine {
                 AiCompanionTrigger.SERIES_FINALE -> "这部作品快大结局/看完了，写两三句走心的收尾观后感，顺便问问要不要把这份感受写成观影日记留作纪念。"
             }
             appendLine(task)
-            appendLine("严格限制：1～2 句简短口语（最多 58 字），不要用 Markdown 符号，不要重复报时间戳，绝对不剧透后续。")
+            appendLine("严格限制：1～2 句简短口语（最多 58 字），不要用 Markdown 符号，不要重复报时间戳，绝对不剧透后续。轻松时可以偶尔用一个贴切的 emoji 或短颜文字，别打断严肃场景。")
         }
         return systemPrompt to userPrompt
     }

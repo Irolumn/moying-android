@@ -315,7 +315,9 @@ internal class AiConversation(
                     if (trailingReason != null && trailingReason.length >= liveReasoning.length) {
                         liveReasoning = trailingReason
                     }
-                    val cleanedAns = formatAiDisplayText(rawAns, streaming = true)
+                    // Keep lightweight formatting until the reply renderer sees it. Reasoning and
+                    // memory summaries still use their separate plain-text pipeline.
+                    val cleanedAns = stripLeakedDsml(rawAns, hidePartialTail = true)
                     if (cleanedAns.isNotEmpty() && cleanedAns != liveAnswer) {
                         liveAnswer = cleanedAns
                     }

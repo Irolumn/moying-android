@@ -120,6 +120,7 @@ internal fun MomoPreferences(
             SettingsNavigationRow("DeepSeek 密钥", "管理本机的 API 密钥",
                 if (configured) "已配置" else "未配置") { settings = true }
         }
+        MomoReplySizeSection()
         if (onClearChat != null) {
             AppearanceSection("本次对话") {
                 SettingsNavigationRow(if (confirm) "确认清空当前对话" else "清空对话",

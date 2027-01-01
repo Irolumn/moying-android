@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import kotlin.math.ceil
@@ -305,6 +306,7 @@ private fun AiThinkingCard(
 
 @Composable
 private fun AiStreamingAnswerText(
+    body: TextStyle,
     answerProvider: () -> String,
     searchingQueryProvider: () -> String?,
     hasReasoning: Boolean,
@@ -314,7 +316,7 @@ private fun AiStreamingAnswerText(
 ) {
     val liveAns = answerProvider()
     if (liveAns.isNotBlank()) {
-        AppText(liveAns)
+        MomoReplyText(liveAns, body, streaming = true)
         return
     }
     val sq = searchingQueryProvider()
@@ -503,6 +505,7 @@ private fun AiBookmarkActionCard(
 @Composable
 private fun AiExchange(
     turn: AiTurn,
+    replyStyle: TextStyle,
     streaming: Boolean,
     chat: AiConversation? = null,
     searchTitle: ((String) -> Unit)?,
@@ -538,6 +541,7 @@ private fun AiExchange(
                 AiConfirmationCard(cfm) { approved -> chat.resolveConfirmation(approved) }
             }
             AiStreamingAnswerText(
+                body = replyStyle,
                 answerProvider = { chat.liveAnswer },
                 searchingQueryProvider = { chat.searchingQuery },
                 hasReasoning = hasLiveReasoning,
@@ -546,10 +550,7 @@ private fun AiExchange(
                 latestStep = turn.steps.lastOrNull(),
             )
         } else {
-            val displayAnswer = remember(turn.answer) { formatAiDisplayText(turn.answer) }
-            if (displayAnswer.isNotBlank()) {
-                AppText(displayAnswer)
-            }
+            MomoReplyText(turn.answer, replyStyle)
         }
         if (turn.movieCards.isNotEmpty()) {
             turn.movieCards.take(6).forEach { card ->
@@ -909,18 +910,20 @@ internal fun AiChatPane(
                     AppText(films.joinToString("  ·  "), style = Theme.Type.Caption, color = Theme.Colors.Secondary)
                 }
                 val prompts = when {
-                    watching -> listOf("刚才那句台词有什么暗示？", "帮我梳理一下人物关系")
+                    watching -> listOf("刚才那句台词有什么暗示？", "画一张人物关系图", "按时间线梳理看到这里的剧情")
                     historyAvailable && chat.useHistory -> listOf("找一部像最近口味的搞笑短剧", "上次存的搞笑片段在哪？")
                     else -> listOf("推荐一部喜剧", "最近有什么高分新片？")
                 }
                 prompts.forEach { prompt -> AiChip(prompt) { chat.draft = prompt } }
             }
+            val replyStyle = rememberMomoReplyStyle()
             val exchanges = if (pending == null) chat.turns else chat.turns + pending
             exchanges.forEach { turn ->
                 key(turn.number) {
                     val live = turn === pending
                     AiExchange(
                         turn = turn,
+                        replyStyle = replyStyle,
                         streaming = live,
                         chat = if (live) chat else null,
                         searchTitle = if (live) null else searchTitle,

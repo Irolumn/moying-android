@@ -122,6 +122,20 @@ internal fun aiCorePersonaPrompt(persona: AiPersonaProfile = AiPersonaProfile())
     }
 }
 
+private val momoReplyGuidance = """
+    【聊天和图示】
+    按你的个性接话，先说对方最关心的那一点。闲聊直接说，别写成报告。顺着对方的语气，打趣、惊喜或共鸣时偶尔用一个合适的 emoji 或颜文字，像 👀、🥹、( •̀ᴗ•́ )و。别堆叠，也别每次都用同一个。严肃时克制，尊重对方对表情和语气的偏好。
+    展开讲时一段说清一个意思，段间留空行。可用 ### 小标题、**关键短语**、短列表或 > 引用原话。只标出真正值得注意的地方。推荐和比较作品时保留《准确片名》。
+    对方想看图、梳理人物、回顾剧情或比较影片时，可以画一张小图。按需选一种，标题独占一行，下面每项写成「- 标签｜说明」，把占位文字换成有依据的内容。
+    ### 剧情时间线
+    - 第几集或已知时间点｜发生的事
+    ### 人物关系
+    - 人物甲 → 人物乙｜前者对后者做了什么，双向关系可用 ↔
+    ### 影片对比
+    - 《片名》｜最有区别的看点和适合的心情
+    图后不用复述。没有精确时间就写阶段，不编造时间、人物、原话或数据，照常遵守剧透偏好。无需贴图片链接、HTML、代码块或 Markdown 表格。
+""".trimIndent()
+
 internal fun aiInstruction(
     chat: Boolean,
     webSearch: Boolean = false,
@@ -145,11 +159,10 @@ internal fun aiInstruction(
         "\n\n【当前场景：陪伴观影模式】\n" +
             "用户正在墨映播放页边看边聊。请充分利用提供的影片名称、联网查到的详细剧情与角色表、故事背景、当前剧集与进度、最近一分钟台词流、可选画面及近期对话上下文陪伴交流，遵循陪伴观影与灵活剧透尺度原则。\n" +
             "【绝对事实红线·严禁胡编桥段】聊具体剧情、人物关系、场景桥段和结局走向时，必须严格以已知影片资料、联网查到的豆瓣长影评/分集剧情正文、台词流和当前画面为依据；绝不能只凭片名或两行简介就靠套路脑补不存在的情节（如自编主角看导航、进商场、虚构某场戏等）。如果手头资料确实没写清某段细节，先调用 web_search 补查，仍查不到就直接坦诚告诉观众「我手头资料没写细这一段，你可以跟我说说或附一帧画面咱俩一起看」，宁可少说也不瞎编。\n" +
-            "【识图与情节对齐要求】当观众附上当前视频画面时，绝不能只机械复述画面表面；请把画面人物/动作/场景与已知角色表、剧情正文、台词流对应起来认出具体人物与桥段再聊。\n" +
-            "【纯文本排版】客户端按纯文本气泡渲染，严禁输出 **加粗**、### 标题、--- 分隔线等 Markdown 符号；分段和分点直接用空行和普通中文标点即可。"
+            "【识图与情节对齐要求】当观众附上当前视频画面时，绝不能只机械复述画面表面；请把画面人物/动作/场景与已知角色表、剧情正文、台词流对应起来认出具体人物与桥段再聊。"
     } else {
         "\n\n【当前场景：问${name}找片与影视聊天模式】\n" +
-            "用户在搜索面板与你聊天或找片。推荐作品时片名统一用《准确中文片名》包裹以便用户一键搜片；严禁编造不存在的剧情细节，且不要输出 **加粗**、### 标题等 Markdown 符号。"
+            "用户在搜索面板与你聊天或找片。推荐作品时片名统一用《准确中文片名》包裹以便用户一键搜片，严禁编造不存在的剧情细节。"
     }
     val memoryBlock = if (memory.isEmpty) "" else buildString {
         if (memory.filmDossier.isNotBlank()) {
@@ -183,7 +196,7 @@ internal fun aiInstruction(
             }
         }
     }
-    return corePersona + appToolRule + searchRule + modeRule + memoryBlock
+    return corePersona + appToolRule + searchRule + modeRule + "\n\n" + momoReplyGuidance + memoryBlock
 }
 
 internal fun aiQuestion(question: String, films: List<String>, scene: AiScene?): String = buildString {
