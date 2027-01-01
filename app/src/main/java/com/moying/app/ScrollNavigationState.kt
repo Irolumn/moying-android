@@ -9,6 +9,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -55,8 +56,9 @@ class ScrollNavigationState internal constructor(private val scope: CoroutineSco
     private var page = ""
     private var density = 1f
     private var lastScrollAt = 0L
-    internal val isMoving: Boolean get() = lastScrollAt != 0L &&
-        SystemClock.uptimeMillis() - lastScrollAt <= NavigationScroll.IdleMillis
+    // 必须使用 Compose 可观察状态，避免被短路的读取方在滚动结束后永远收不到恢复重组。
+    internal var isMoving by mutableStateOf(false)
+        private set
     private var returning = false
     private var boundarySent = false
     private var returnJob: Job? = null
@@ -73,12 +75,14 @@ class ScrollNavigationState internal constructor(private val scope: CoroutineSco
     internal fun configure(value: Boolean, currentPage: String, currentDensity: Float) {
         density = currentDensity.coerceAtLeast(1f)
         if (enabled != value || page != currentPage) {
-            returnJob?.cancel()
+            val previousJob = returnJob
             returnJob = null
             returning = false
+            isMoving = false
             rawOffsetY = 0f
             lastScrollAt = 0L
             boundarySent = false
+            previousJob?.cancel()
         }
         enabled = value
         page = currentPage
@@ -90,10 +94,12 @@ class ScrollNavigationState internal constructor(private val scope: CoroutineSco
         val gap = if (lastScrollAt == 0L) NavigationScroll.FirstEventMillis else (now - lastScrollAt).coerceAtLeast(1L)
         if (gap > NavigationScroll.IdleMillis || lastScrollAt == 0L) boundarySent = false
         lastScrollAt = now
+        isMoving = true
         if (returning) {
-            returnJob?.cancel()
+            val previousJob = returnJob
             returnJob = null
             returning = false
+            previousJob?.cancel()
         }
         val speed = distance / density / gap * NavigationScroll.MillisPerSecond
         val limit = (if (speed < 0f) Theme.NavGlass.TetherUp.value else Theme.NavGlass.TetherDown.value) * density
@@ -106,13 +112,15 @@ class ScrollNavigationState internal constructor(private val scope: CoroutineSco
             boundaryEvent++
         }
         if (returnJob?.isActive == true) return
-        returnJob = scope.launch {
+        var job: Job? = null
+        job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 while (enabled) {
                     val remaining = NavigationScroll.IdleMillis - (SystemClock.uptimeMillis() - lastScrollAt)
                     if (remaining <= 0L) break
                     delay(remaining)
                 }
+                if (returnJob === job) isMoving = false
                 returning = true
                 Animatable(rawOffsetY).animateTo(
                     targetValue = 0f,
@@ -120,14 +128,23 @@ class ScrollNavigationState internal constructor(private val scope: CoroutineSco
                 ) { rawOffsetY = value }
                 rawOffsetY = 0f
             } finally {
-                returning = false
+                if (returnJob === job) {
+                    isMoving = false
+                    returning = false
+                    returnJob = null
+                }
             }
         }
+        returnJob = job
+        job.start()
     }
 
     internal fun dispose() {
         enabled = false
-        returnJob?.cancel()
+        val previousJob = returnJob
         returnJob = null
+        returning = false
+        isMoving = false
+        previousJob?.cancel()
     }
 }

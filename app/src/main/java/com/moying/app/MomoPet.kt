@@ -65,6 +65,7 @@ internal enum class MomoPetAction(
     WAVE("momo/momo_wave.webp", 16),
     POPCORN("momo/momo_popcorn.webp", 16),
     LIFTED("momo/momo_lifted.webp", 12),
+    WALK("momo/momo_walk.webp", 16, 95L),
 }
 
 /** 墨墨 64×64 二次元像素少女半身头像表情（供陪看气泡与设置页复用同一张无损精灵表）。 */
@@ -231,6 +232,15 @@ internal fun MomoPixelAvatar(
     }
 }
 
+/** 滚动/切页等忙碌态仅暂停散步与气泡，不卸载桌宠本体；只有用户关闭开关或全屏/弹窗遮挡时才隐藏。 */
+internal fun shouldPauseMomoAutonomousBehavior(
+    isBusy: Boolean,
+    windowFocused: Boolean,
+    moving: Boolean,
+    landingActive: Boolean,
+    pressed: Boolean,
+): Boolean = isBusy || !windowFocused || moving || landingActive || pressed
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun BoxScope.MomoPet(
@@ -244,7 +254,10 @@ internal fun BoxScope.MomoPet(
     onOpen: (String?) -> Unit,
 ) {
     val settings = rememberMomoPetSettings()
-    if (!settings.visible || busy() || !LocalWindowInfo.current.isWindowFocused) return
+    if (!settings.visible) return
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val latestBusy by rememberUpdatedState(busy)
+    val isBusy by remember { derivedStateOf { latestBusy() } }
     val reduced = LocalReducedMotion.current || LocalGlassFeatures.current.lowPower
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -252,14 +265,15 @@ internal fun BoxScope.MomoPet(
     val name = AiPersonaStore.rememberCurrent().displayName
     val side = 84.dp
 
-    // 后台预解码 4 张无损透明像素精灵表，首帧解码前优雅回退到内置 48×48 像素立绘。
-    var walkSheet by remember { mutableStateOf<ImageBitmap?>(null) }
+    // 后台预解码 5 张无损透明像素精灵表（含 Meowa 720p 3D 骨骼走路循环），首帧解码前优雅回退。
+    var walkSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.WALK.assetPath)) }
     var idleSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.IDLE.assetPath)) }
     var waveSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.WAVE.assetPath)) }
     var popcornSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.POPCORN.assetPath)) }
     var liftedSheet by remember { mutableStateOf(MomoSpriteBank.cached(MomoPetAction.LIFTED.assetPath)) }
     LaunchedEffect(appContext) {
         if (idleSheet == null) idleSheet = MomoSpriteBank.load(appContext, MomoPetAction.IDLE.assetPath)
+        if (walkSheet == null) walkSheet = MomoSpriteBank.load(appContext, MomoPetAction.WALK.assetPath)
         if (waveSheet == null) waveSheet = MomoSpriteBank.load(appContext, MomoPetAction.WAVE.assetPath)
         if (popcornSheet == null) popcornSheet = MomoSpriteBank.load(appContext, MomoPetAction.POPCORN.assetPath)
         if (liftedSheet == null) liftedSheet = MomoSpriteBank.load(appContext, MomoPetAction.LIFTED.assetPath)
@@ -312,7 +326,16 @@ internal fun BoxScope.MomoPet(
         }
 
         val canWalk = !reduced && settings.walk && width >= pixels
-        val free = !moving && landing == null && !input.pressed
+        val free = !shouldPauseMomoAutonomousBehavior(
+            isBusy = isBusy,
+            windowFocused = windowFocused,
+            moving = moving,
+            landingActive = landing != null,
+            pressed = input.pressed,
+        )
+        LaunchedEffect(isBusy, windowFocused) {
+            if (isBusy || !windowFocused) bubble = null
+        }
         LaunchedEffect(bubble) {
             if (bubble == null) return@LaunchedEffect
             delay(7_000)
@@ -327,25 +350,41 @@ internal fun BoxScope.MomoPet(
                 delay(if (firstTrip) Random.nextLong(8_000, 13_000) else Random.nextLong(62_000, 99_000))
                 if (canWalk && bubble == null && android.os.SystemClock.uptimeMillis() >= input.nextWalk) {
                     val idle = idleSheet
-                    if (walkSheet == null && idle != null) walkSheet = momoWalkingSheet(idle)
-                    if (walkSheet != null) {
+                    if (walkSheet == null) {
+                        walkSheet = MomoSpriteBank.load(appContext, MomoPetAction.WALK.assetPath)
+                            ?: idle?.let { momoWalkingSheet(it) }
+                    }
+                    val activeWalk = walkSheet
+                    if (activeWalk != null) {
                         val from = position
                         goingLeft = right
                         val end = if (goingLeft) 0f else width
-                        val cycles = (width / pixels * 2.9f).roundToInt().coerceIn(3, 15)
-                        val frames = cycles * WALK_FRAMES
+                        // Meowa 16 帧走路精灵表内置完整 2 组左右步态，按步幅匹配移动速度避免滑步。
+                        val sheetFrames = (activeWalk.width / MOMO_SHEET_CELL_PX).coerceAtLeast(1)
+                        val stepFrames = if (sheetFrames >= MomoPetAction.WALK.frameCount) MomoPetAction.WALK.frameCount else WALK_FRAMES
+                        val cycles = if (stepFrames >= MomoPetAction.WALK.frameCount) {
+                            (width / pixels * 0.72f).roundToInt().coerceIn(2, 10)
+                        } else {
+                            (width / pixels * 2.9f).roundToInt().coerceIn(3, 15)
+                        }
+                        val totalFrames = cycles * stepFrames
+                        val frameDurationMs = if (stepFrames >= MomoPetAction.WALK.frameCount) {
+                            MomoPetAction.WALK.frameDurationMs.toInt()
+                        } else 95
                         stride = 0
                         input.target = androidx.compose.ui.geometry.Rect.Zero
                         input.nextWalk = android.os.SystemClock.uptimeMillis() + 60_000L
                         walking = true
                         try {
-                            Animatable(0f).animateTo(1f, tween(frames * 95, easing = LinearEasing)) {
-                                stride = (value * frames).toInt() % WALK_FRAMES
+                            Animatable(0f).animateTo(1f, tween(totalFrames * frameDurationMs, easing = LinearEasing)) {
+                                stride = (value * totalFrames).toInt() % stepFrames
                                 position = from.copy(x = from.x + (end - from.x) * value)
                             }
                         } finally {
                             // A touch cancels the crossing. Never leave a clickable pet mid-list.
-                            position = from.copy(x = if (position.x >= width / 2) width else 0f)
+                            val landedRight = position.x >= width / 2f
+                            position = from.copy(x = if (landedRight) width else 0f)
+                            settings.place(landedRight, position.y / height.coerceAtLeast(1f))
                             walking = false
                         }
                     }
@@ -362,7 +401,7 @@ internal fun BoxScope.MomoPet(
             }
         }
 
-        val active = !walking && !reduced
+        val active = !walking && !reduced && windowFocused
         var currentAction by remember { mutableStateOf(MomoPetAction.IDLE) }
         var frameIndex by remember { mutableIntStateOf(0) }
 
@@ -458,6 +497,7 @@ internal fun BoxScope.MomoPet(
                     MomoPetAction.WAVE -> waveSheet ?: idleSheet
                     MomoPetAction.POPCORN -> popcornSheet ?: idleSheet
                     MomoPetAction.LIFTED -> liftedSheet ?: idleSheet
+                    MomoPetAction.WALK -> walkSheet ?: idleSheet
                 }
                 val dst = IntSize(pixels, pixels)
                 if (activeSheet != null) {
@@ -480,6 +520,7 @@ internal fun BoxScope.MomoPet(
                         MomoPetAction.WAVE -> PetPose.WAVE
                         MomoPetAction.POPCORN -> PetPose.POPCORN
                         MomoPetAction.LIFTED -> PetPose.LIFTED
+                        MomoPetAction.WALK -> PetPose.IDLE
                     }
                     val fallback = if (right) fallbackPose.rightSprite else fallbackPose.leftSprite
                     drawImage(fallback, dstSize = dst, filterQuality = FilterQuality.None)

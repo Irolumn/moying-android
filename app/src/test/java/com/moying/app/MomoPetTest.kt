@@ -3,6 +3,7 @@ package com.moying.app
 import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,5 +49,14 @@ class MomoPetTest {
                 setOf(MomoPetAction.IDLE, MomoPetAction.WAVE, MomoPetAction.POPCORN),
             ),
         )
+    }
+
+    @Test fun scrollingOrBusyPausesAutonomousStrollWithoutUnmountingPet() {
+        assertTrue(shouldPauseMomoAutonomousBehavior(isBusy = true, windowFocused = true, moving = false, landingActive = false, pressed = false))
+        assertTrue(shouldPauseMomoAutonomousBehavior(isBusy = false, windowFocused = false, moving = false, landingActive = false, pressed = false))
+        assertTrue(shouldPauseMomoAutonomousBehavior(isBusy = false, windowFocused = true, moving = true, landingActive = false, pressed = false))
+        assertTrue(shouldPauseMomoAutonomousBehavior(isBusy = false, windowFocused = true, moving = false, landingActive = true, pressed = false))
+        assertTrue(shouldPauseMomoAutonomousBehavior(isBusy = false, windowFocused = true, moving = false, landingActive = false, pressed = true))
+        assertFalse(shouldPauseMomoAutonomousBehavior(isBusy = false, windowFocused = true, moving = false, landingActive = false, pressed = false))
     }
 }

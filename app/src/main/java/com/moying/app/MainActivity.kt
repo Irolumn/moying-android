@@ -1797,7 +1797,8 @@ class MainActivity : ComponentActivity() {
                 !imeVisible && panels.presented == null && quickActionMovie == null && details == null &&
                 collectionPickerMovie == null && collectionEditorState == null && heroTransition.activeFlight == null &&
                 !watchReportVisible && !annualVisible && !diaryVisible && !ticketVisible && !issueVisible &&
-                !mealVisible && !showUpdates && confirmDialogHost.active == null
+                !mealVisible && !showUpdates && confirmDialogHost.active == null &&
+                dropOffCandidate == null && pendingRestoreBackup == null && !showOverlayPermissionGuide
             ) {
                 Box(Modifier.matchParentSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
@@ -1810,8 +1811,7 @@ class MainActivity : ComponentActivity() {
                         input = petInput,
                         busy = {
                             scrollNavigation.isMoving || dockGrid.isScrollInProgress || pageNavigation.isTransitioning ||
-                                miniPlayerVisible || dropOffCandidate != null || pendingRestoreBackup != null ||
-                                toastHost.current != null || showOverlayPermissionGuide
+                                miniPlayerVisible || toastHost.current != null
                         },
                         onFilm = { details = it },
                     ) { prompt ->

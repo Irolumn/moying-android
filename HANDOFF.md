@@ -24,6 +24,36 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2027-01-01 · Antigravity · 修复滑屏一次桌宠消失 & Meowa 720p 3D 骨骼走路动画升级（`v3.4.5` · `versionCode = 219`）
+
+**背景与根因**：
+1. 用户反馈 `v3.4.4` 中「滑动一次页面墨墨桌宠就消失了」。排查定位到双叠加根因：
+   - **致命 Compose 状态短路 Bug**：`ScrollNavigationState.isMoving` 原本读取非 Compose 状态的普通变量 `lastScrollAt` 与 `SystemClock.uptimeMillis()`，而 `MainActivity.kt` 中 `MomoPet` 的 `busy()` 将 `scrollNavigation.isMoving` 放在 `||` 首位。页面滑动一次触发重组时 `isMoving` 返回 `true` 并短路跳过 `dockGrid.isScrollInProgress` 等后续状态订阅，`MomoPet` 命中 `if (busy()) return` 提前返回；90ms 后滑动停止却无任何 Compose 状态通知触发重组，导致桌宠永久消失（同样也影响 `rememberGlassLight`）。
+   - **滚动卸载体验问题**：`MomoPet` 在 `busy()` 时直接 `return` 卸载整只桌宠，导致滚动、翻页、弹轻提示或迷你播控存在时反复闪没。
+2. 用户要求用 `meowa-skills` 优化走路动画，替代 `v3.4.3` 基于待机首帧切腿拼接的程序化步态。
+
+**本次修改的文件与具体改动**：
+1. **[ScrollNavigationState.kt](app/src/main/java/com/moying/app/ScrollNavigationState.kt)**
+   - 将 `isMoving` 改为真正的 Compose 可观察状态 `mutableStateOf(false)`，滚动开始置 `true`，经 `CoroutineStart.LAZY` 启动的 `returnJob` 在静置 90ms 后（以及 `configure` / `dispose` / 同句柄 `finally` 中）无竞态地置回 `false`，彻底消除短路后永不重组的缺陷。
+2. **[MomoPet.kt](app/src/main/java/com/moying/app/MomoPet.kt) & [MainActivity.kt](app/src/main/java/com/moying/app/MainActivity.kt)**
+   - **滚动不消失、仅暂停自主散步与气泡**：移除 `MomoPet` 内 `if (busy() || !windowFocused) return` 的硬卸载逻辑；新增纯函数 `shouldPauseMomoAutonomousBehavior(...)`，在滚动、翻页、轻提示、迷你播控或失焦时保持墨墨稳稳停留在屏边，仅立即收起气泡与中止散步（若正走在屏幕中间则自动贴回就近边缘，绝不遮挡海报）；`dropOffCandidate` / `pendingRestoreBackup` / `showOverlayPermissionGuide` 三个模态遮挡条件移至 `MainActivity.kt` 外层显示判断；使用 `rememberUpdatedState(busy)` + `derivedStateOf` 确保切换首页/片库后始终追踪当前网格滚动状态。
+   - **接入 Meowa 16 帧走路精灵表**：`MomoPetAction` 新增 `WALK("momo/momo_walk.webp", 16, 95L)`，优先加载 Meowa 渲染的 16 帧走路图集（`momoWalkingSheet` 退为异常兜底），按 16 帧内置 2 组完整步态匹配步幅与横向移动速度防滑步，散步抵达对侧边缘后同步持久化停靠边。
+3. **[app/src/main/assets/momo/momo_walk.webp](app/src/main/assets/momo/momo_walk.webp)**
+   - 使用 Meowa `anim skeleton`（`female_walk_a4b00b21`、2.2 头身 `chibi`、`side` 0°、`SE` 3/4 微侧视角、`720p` 像素模式 + `--remove-bg standard`，42 积分，账号余 68 积分）生成 16 帧透明走路动画，经 Pillow 按 `GROUND_Y = 122` 与 `momo_idle.webp` 实现单像素级脚底基线与 112px 高度对齐，无损压缩为 89 KB WebP（`2048×128`）。
+4. **[MomoPetTest.kt](app/src/test/java/com/moying/app/MomoPetTest.kt) & [app/build.gradle.kts](app/build.gradle.kts)**
+   - 新增 `scrollingOrBusyPausesAutonomousStrollWithoutUnmountingPet` 单测，`bundledMeowaLosslessSpriteSheetsAndAvatarsArePresentAndValid` 自动覆盖校验全部 6 张 `assets/momo/*.webp`；版本升至 `v3.4.5`（`versionCode = 219`）。
+
+**验证记录**：
+- `:app:testDebugUnitTest`：**351/351 全部通过**（`failed=0, skipped=0`）。
+- `:app:compileDebugAndroidTestKotlin` & `:app:assembleRelease`：正式签名包构建通过（APK 20.2 MB，内含全部 6 张 `assets/momo/*.webp`），并由 `release.ps1` 完成 `aapt`、`apksigner`、Baseline Profile、远端标签与回下载校验。
+- 像素质检：通过 `momo_walk_qa_all.png` 逐帧检查 16 帧透明边缘无绿边杂色，通过 `momo_walk_aligned_qa.png` 核对 `idle f0` 与 `walk f0/f1/f4` 同脚底红线对齐零跳变。本次无在线 ADB 设备，后续连接手机时可顺手实机观察一次滑屏留存与横穿散步速度。
+
+**后续交接待办**：
+- 新 Meowa 账号当前画布 `https://meowa.ai/canvas?projectId=proj_cf9d04317ac56165659001ff4ffc2fd4`，剩余 **68 积分**；如需继续扩展动作（如打瞌睡或拍场记板），直接复用 `01_output_0.png` 与 `GROUND_Y = 122` 对齐流程即可。
+- 严禁再将非 Compose 状态的时钟/标志位直接读入 `busy()` 短路条件或用 `if (busy()) return` 卸载桌宠。
+
+---
+
 ### 2027-01-01 · Codex · 个性化主动气泡与开场退场优化（`v3.4.4` · `versionCode = 218` · `01812d7`）
 
 - `MomoPetVoice.kt`、`MomoPetSuggestions.kt` 和 `MomoPetInteraction.kt` 复用本机候选筛选，最多取 3 部近期作品和 4 条与话题有关的观影、口味及默契记忆，沿用 `aiCorePersonaPrompt`。不读取原始对话和生活心境，不发送媒体地址、字幕或画面。点击人物时接上这句气泡或查看本机选定的影片，模型不能执行操作。
