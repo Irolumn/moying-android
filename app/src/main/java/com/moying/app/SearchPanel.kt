@@ -270,43 +270,51 @@ internal fun SearchPanelContent(
                     style = Theme.Type.Label, color = Theme.Colors.Accent)
             }
             Spacer(Modifier.height(Theme.Space.Medium))
-            AmbientGlassSurface(Modifier.fillMaxWidth().heightIn(max = 580.dp),
-                shape = RoundedCornerShape(Theme.Appearance.PanelRadius),
-                style = CatalogGlassStyle.OSHIN_PANEL, lightResponse = false) {
-                AiChatPane(
-                    ai, films, watchSignals = watchSignals, annualRepository = repository,
-                    catalog = state.recommendationCatalog, startAtHome = enterLobby && ai.draft.isBlank(),
-                    openAnnualMovie = onOpenAnnualMovie,
-                    appToolHost = appToolHost,
-                    onPlayMovieCard = { card ->
-                        val movie = repository?.getMovie(card.movieId)
-                        if (movie != null && onOpenAiMovie != null) {
-                            onDismiss()
-                            onOpenAiMovie(movie, repository.historyFor(movie.id))
-                        } else {
-                            field = card.title.asSearchFieldValue()
-                            state.recordSearchHistory(card.title)
-                            state.setQuery(card.title)
+            Box(Modifier.fillMaxWidth()) {
+                AmbientGlassSurface(Modifier.fillMaxWidth().heightIn(max = 580.dp),
+                    shape = RoundedCornerShape(Theme.Appearance.PanelRadius),
+                    style = CatalogGlassStyle.OSHIN_PANEL, lightResponse = false) {
+                    AiChatPane(
+                        ai, films, watchSignals = watchSignals, annualRepository = repository,
+                        catalog = state.recommendationCatalog, startAtHome = enterLobby && ai.draft.isBlank(),
+                        openAnnualMovie = onOpenAnnualMovie,
+                        appToolHost = appToolHost,
+                        onPlayMovieCard = { card ->
+                            val movie = repository?.getMovie(card.movieId)
+                            if (movie != null && onOpenAiMovie != null) {
+                                onDismiss()
+                                onOpenAiMovie(movie, repository.historyFor(movie.id))
+                            } else {
+                                field = card.title.asSearchFieldValue()
+                                state.recordSearchHistory(card.title)
+                                state.setQuery(card.title)
+                                asking = false
+                            }
+                        },
+                        onJumpBookmarkCard = { card ->
+                            val bm = (bookmarkStore ?: MomentBookmarksStore.get(appContext)).bookmarks
+                                .firstOrNull { it.id == card.bookmarkId }
+                            if (bm != null && onOpenBookmark != null) {
+                                onDismiss()
+                                onOpenBookmark(bm)
+                            }
+                        },
+                        onOpenDiary = onOpenDiary,
+                        searchTitle = { title ->
+                            field = title.asSearchFieldValue()
+                            confirming = false
+                            activeTab = SearchPanelTab.CURRENT_SOURCE
+                            state.recordSearchHistory(title)
+                            state.setQuery(title)
                             asking = false
-                        }
-                    },
-                    onJumpBookmarkCard = { card ->
-                        val bm = (bookmarkStore ?: MomentBookmarksStore.get(appContext)).bookmarks
-                            .firstOrNull { it.id == card.bookmarkId }
-                        if (bm != null && onOpenBookmark != null) {
-                            onDismiss()
-                            onOpenBookmark(bm)
-                        }
-                    },
-                    onOpenDiary = onOpenDiary,
-                    searchTitle = { title ->
-                        field = title.asSearchFieldValue()
-                        confirming = false
-                        activeTab = SearchPanelTab.CURRENT_SOURCE
-                        state.recordSearchHistory(title)
-                        state.setQuery(title)
-                        asking = false
-                    },
+                        },
+                    )
+                }
+                MomoPanelPeek(
+                    thinking = ai.pending != null,
+                    searching = ai.searchingQuery != null,
+                    happyTick = ai.turns.lastOrNull()?.number ?: 0L,
+                    modifier = Modifier.align(Alignment.TopEnd).offset(x = (-66).dp, y = (-22).dp),
                 )
             }
         }
@@ -412,14 +420,15 @@ internal fun SearchPanelContent(
             }
         }
         Spacer(Modifier.height(Theme.Space.Medium))
-        AmbientGlassSurface(
-            Modifier.fillMaxWidth(), shape = RoundedCornerShape(Theme.Appearance.PanelRadius),
-            style = CatalogGlassStyle.OSHIN_PANEL, lightResponse = false,
-        ) {
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(resultsScroll).padding(Theme.Space.Large),
-                verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+        Box(Modifier.fillMaxWidth()) {
+            AmbientGlassSurface(
+                Modifier.fillMaxWidth(), shape = RoundedCornerShape(Theme.Appearance.PanelRadius),
+                style = CatalogGlassStyle.OSHIN_PANEL, lightResponse = false,
             ) {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(resultsScroll).padding(Theme.Space.Large),
+                    verticalArrangement = Arrangement.spacedBy(Theme.Space.Large),
+                ) {
                 if (confirming) {
                     AppText(if (intent.raw.isEmpty()) "未识别到片名，请在上方输入" else "请确认上方片名，可直接修改",
                         style = Theme.Type.Label)
@@ -773,6 +782,21 @@ internal fun SearchPanelContent(
                     )
                 }
             }
+            }
+            MomoPanelPeek(
+                typing = trimmedQuery.isNotEmpty() && localHits.isEmpty() && currentSourceHits.isEmpty() && state.crossSourceGroups.isEmpty(),
+                searching = state.crossSourceRunning,
+                hasResults = trimmedQuery.isNotEmpty() && (localHits.isNotEmpty() || currentSourceHits.isNotEmpty() || state.crossSourceGroups.isNotEmpty()),
+                modifier = Modifier.align(Alignment.TopEnd).offset(x = (-66).dp, y = (-22).dp),
+                onClick = {
+                    keyboard?.hide()
+                    if (ai.draft.isBlank() && field.text.isNotBlank() && !confirming && !looksLikeShare(field.text)) {
+                        ai.draft = field.text.trim().take(600)
+                    }
+                    enterLobby = false
+                    asking = true
+                },
+            )
         }
     }
 }

@@ -153,4 +153,72 @@ class MomoPetTest {
         assertEquals(MomoActivityLevel.LIVELY, MomoActivityLevel.fromKey("lively"))
         assertTrue(MomoActivityLevel.LIVELY.idleCooldownRangeMs.last < MomoActivityLevel.RELAXED.idleCooldownRangeMs.first)
     }
+
+    @Test fun soulfulnessClockPokeShakeAffinityEmotesAndSfxAssetsAreValid() {
+        // Bio-clock boundaries
+        assertEquals(MomoTimeMood.LATE_NIGHT, momoTimeMoodAt(23, 45))
+        assertEquals(MomoTimeMood.LATE_NIGHT, momoTimeMoodAt(2, 10))
+        assertEquals(MomoTimeMood.MORNING, momoTimeMoodAt(8, 30))
+        assertEquals(MomoTimeMood.MEALTIME, momoTimeMoodAt(12, 15))
+        assertEquals(MomoTimeMood.MEALTIME, momoTimeMoodAt(18, 40))
+        assertEquals(MomoTimeMood.DAYTIME, momoTimeMoodAt(15, 0))
+        assertTrue(MomoTimeMood.LATE_NIGHT.intervalMultiplier > 1.4f)
+
+        // Poke state machine: 1st wave -> 2nd sparkle -> 3rd pout & hide
+        val poker = MomoPokeTracker(burstWindowMs = 10_000L)
+        assertEquals(MomoPokeReaction.HAPPY_WAVE, poker.registerPoke(1_000L))
+        assertEquals(MomoPokeReaction.PLAYFUL_SPARKLE, poker.registerPoke(4_000L))
+        assertEquals(MomoPokeReaction.POUT_AND_HIDE, poker.registerPoke(7_000L))
+        assertEquals(MomoPokeReaction.HAPPY_WAVE, poker.registerPoke(8_000L))
+
+        // Drag shake detector: 3 rapid reversals trigger dizzy; single direction does not
+        val shaker = MomoDragShakeDetector()
+        assertFalse(shaker.onDragDelta(32f, 100L))
+        assertFalse(shaker.onDragDelta(32f, 160L))
+        assertFalse(shaker.onDragDelta(-34f, 240L))
+        assertFalse(shaker.onDragDelta(34f, 340L))
+        assertTrue(shaker.onDragDelta(-34f, 440L))
+        assertTrue(shaker.dizzyTriggered)
+
+        // Reunion guard (48h)
+        assertFalse(shouldTriggerMomoReunion(0L, 10_000_000_000L))
+        assertFalse(shouldTriggerMomoReunion(1_000L, 1_000L + 12 * 3_600_000L))
+        assertTrue(shouldTriggerMomoReunion(1_000L, 1_000L + MOMO_REUNION_THRESHOLD_MS))
+
+        // Familiar film affinity + tap-to-ledge lookup
+        val favLedge = MomoLedgeSnapshot(
+            id = "home-spotlight",
+            pageId = MOMO_PAGE_HOME,
+            kind = MomoLedgeKind.HERO_CARD,
+            unclippedBounds = Rect(40f, 300f, 1040f, 820f),
+            visibleBounds = Rect(40f, 300f, 1040f, 820f),
+            cornerRadiusPx = 40f,
+            allowPeekBehind = true,
+            isFixed = false,
+            label = "大王别慌张",
+            movieId = "m-fav",
+            movieTitle = "大王别慌张",
+            movieGenres = "喜剧/古装",
+        )
+        val suspenseLedge = favLedge.copy(id = "home-resume-hero", movieId = "m-other", movieTitle = "无证之罪", movieGenres = "悬疑/犯罪")
+        assertEquals(MomoFilmAffinity.FAVORITE, momoRecognizeLedgeAffinity(favLedge, setOf("m-fav"), emptySet(), ""))
+        assertEquals(MomoFilmAffinity.MEMORY_DISCUSSED, momoRecognizeLedgeAffinity(favLedge, emptySet(), emptySet(), "很喜欢大王别慌张"))
+        assertEquals(MomoFilmAffinity.SUSPENSE_GENRE, momoRecognizeLedgeAffinity(suspenseLedge, emptySet(), emptySet(), ""))
+        val hit = findMomoLedgeForPoint(Offset(500f, 520f), listOf(favLedge), Rect(0f, 120f, 1080f, 2240f), 210f)
+        assertEquals("home-spotlight", hit?.first?.id)
+
+        // All 11 pixel micro-emotes are non-empty and visually distinct
+        val emoteMaps = MomoEmote.entries.map { momoEmotePixels(it) }
+        assertEquals(emoteMaps.size, emoteMaps.map { it.contentHashCode() }.distinct().size)
+        assertTrue(emoteMaps.all { arr -> arr.size == MOMO_EMOTE_PX * MOMO_EMOTE_PX && arr.any { it != 0 } })
+
+        // All 4 offline PlinkFX OGG micro-SFX assets exist with valid OggS header
+        val assetsRoot = sequenceOf(File("src/main/assets"), File("app/src/main/assets")).first { it.isDirectory }
+        for (sfx in MomoSfx.entries) {
+            val file = File(assetsRoot, sfx.assetPath)
+            assertTrue("Missing Momo SFX asset: ${sfx.assetPath}", file.isFile && file.length() > 512)
+            val header = file.inputStream().use { s -> ByteArray(4).also { s.read(it) } }
+            assertEquals("OggS", String(header, Charsets.US_ASCII))
+        }
+    }
 }

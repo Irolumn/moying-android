@@ -1293,6 +1293,9 @@ private fun CinemaResumeHeroCard(
                 cornerRadius = 24.dp,
                 allowPeekBehind = true,
                 label = movie.title,
+                movieId = movie.id,
+                movieTitle = movie.title,
+                movieGenres = movie.genres,
             )
             .appleFloatingShadow(heroShape, elevation = 20.dp)
             .clip(heroShape)

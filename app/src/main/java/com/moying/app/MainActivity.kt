@@ -593,6 +593,7 @@ class MainActivity : ComponentActivity() {
         var diaryVisible by remember { mutableStateOf(false) }
         var diaryFocusMovie by remember { mutableStateOf<Movie?>(null) }
         var playerOpenedAt by remember { mutableLongStateOf(0L) }
+        var postPlayerReturnTick by remember { mutableIntStateOf(0) }
         var dropOffCandidate by remember { mutableStateOf<AiDropOffCandidate?>(null) }
         val diaryEntries = AiViewingDiaryStore.rememberAll()
         val tickets = playbackSession.tickets
@@ -1361,6 +1362,7 @@ class MainActivity : ComponentActivity() {
             val exitPos = controller.getPosition().coerceAtLeast(0L)
             val exitDur = controller.getDuration().coerceAtLeast(exitingMovie?.durationMillis ?: 0L)
             val sessionWatchSec = if (playerOpenedAt > 0L) ((System.currentTimeMillis() - playerOpenedAt) / 1000L).coerceAtLeast(0L) else 0L
+            if (sessionWatchSec >= 180L) postPlayerReturnTick++
             val nowMs = System.currentTimeMillis()
             if (exitingMovie != null && AiDailyPicksLogic.shouldAskDropOffFeedback(
                     movie = exitingMovie,
@@ -1822,11 +1824,16 @@ class MainActivity : ComponentActivity() {
                 val activePetPage = if (pageNavigation.committedPage == Theme.PagerMotion.HomePage) {
                     MOMO_PAGE_HOME
                 } else MOMO_PAGE_LIBRARY
+                val diaryMovieIdSet = remember(diaryEntries) { diaryEntries.mapTo(hashSetOf()) { it.movieId } }
                 Box(Modifier.matchParentSize()) {
                     MomoPet(
                         bottomInset = pageBottomPadding,
                         safeStartInset = if (showTabletRail) windowLayout.railOuterWidthDp.dp else 0.dp,
                         activePageId = activePetPage,
+                        miniPlayerPlaying = miniPlayerVisible && controller.playbackRequested,
+                        postPlayerReturnTick = postPlayerReturnTick,
+                        milestoneCount = tickets.items.size + diaryEntries.size + repository.history.size / 3,
+                        diaryMovieIds = diaryMovieIdSet,
                         modifier = Modifier.capsuleAnchor(panels, HomePanel.SEARCH, CapsuleAnchorSlots.MomoPet),
                         repository = repository,
                         home = homeState,

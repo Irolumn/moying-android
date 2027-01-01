@@ -308,6 +308,9 @@ internal fun CinemaSpotlight(
                 cornerRadius = radius,
                 allowPeekBehind = !dragging && !pager.isScrollInProgress && !stub,
                 label = current.title,
+                movieId = current.id,
+                movieTitle = current.title,
+                movieGenres = current.genres,
             )
             .then(when {
             stub -> Modifier.clip(StubShape(radius, 40.dp)).background(Color(0xFFDBEBDF))
@@ -534,6 +537,9 @@ internal fun CompactResumeStrip(
                 cornerRadius = Theme.Radius.Card,
                 allowPeekBehind = false,
                 label = movie.title,
+                movieId = movie.id,
+                movieTitle = movie.title,
+                movieGenres = movie.genres,
             ),
         ) { onOpen(movie, record) }
         return
@@ -547,6 +553,9 @@ internal fun CompactResumeStrip(
             cornerRadius = Theme.Radius.Card,
             allowPeekBehind = false,
             label = recent.getOrNull(pager.settledPage)?.first?.title.orEmpty(),
+            movieId = recent.getOrNull(pager.settledPage)?.first?.id.orEmpty(),
+            movieTitle = recent.getOrNull(pager.settledPage)?.first?.title.orEmpty(),
+            movieGenres = recent.getOrNull(pager.settledPage)?.first?.genres.orEmpty(),
         ),
         contentPadding = PaddingValues(end = 30.dp),
         pageSpacing = Theme.Space.Small,

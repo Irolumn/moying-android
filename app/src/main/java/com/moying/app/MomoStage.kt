@@ -93,6 +93,9 @@ internal data class MomoLedgeSnapshot(
     val allowPeekBehind: Boolean,
     val isFixed: Boolean,
     val label: String = "",
+    val movieId: String = "",
+    val movieTitle: String = "",
+    val movieGenres: String = "",
 ) {
     /** 除去左右圆角弧段后的平直可站立区间，避免脚底悬空在大圆角外。 */
     val flatLeft: Float
@@ -163,6 +166,9 @@ internal class MomoStageRegistry {
         var allowPeekBehind: Boolean,
         var isFixed: Boolean,
         var label: String,
+        var movieId: String,
+        var movieTitle: String,
+        var movieGenres: String,
         var coordinates: LayoutCoordinates? = null,
     )
 
@@ -187,6 +193,9 @@ internal class MomoStageRegistry {
         allowPeekBehind: Boolean,
         isFixed: Boolean,
         label: String,
+        movieId: String = "",
+        movieTitle: String = "",
+        movieGenres: String = "",
         coordinates: LayoutCoordinates?,
     ) {
         val existing = entries[id]
@@ -203,15 +212,22 @@ internal class MomoStageRegistry {
             existing.pageId != pageId ||
             existing.kind != kind ||
             existing.allowPeekBehind != allowPeekBehind ||
-            existing.isFixed != isFixed
+            existing.isFixed != isFixed ||
+            existing.movieId != movieId
         if (existing == null || existing.generation != generation) {
-            entries[id] = Entry(id, pageId, generation, kind, cornerRadiusPx, allowPeekBehind, isFixed, label, coordinates)
+            entries[id] = Entry(
+                id, pageId, generation, kind, cornerRadiusPx, allowPeekBehind, isFixed,
+                label, movieId, movieTitle, movieGenres, coordinates,
+            )
         } else {
             existing.kind = kind
             existing.cornerRadiusPx = cornerRadiusPx
             existing.allowPeekBehind = allowPeekBehind
             existing.isFixed = isFixed
             existing.label = label
+            existing.movieId = movieId
+            existing.movieTitle = movieTitle
+            existing.movieGenres = movieGenres
             existing.coordinates = coordinates
         }
         geometryRevision++
@@ -249,6 +265,9 @@ internal class MomoStageRegistry {
             allowPeekBehind = entry.allowPeekBehind,
             isFixed = entry.isFixed,
             label = entry.label,
+            movieId = entry.movieId,
+            movieTitle = entry.movieTitle,
+            movieGenres = entry.movieGenres,
         )
     }
 
@@ -294,6 +313,9 @@ internal fun Modifier.momoLedge(
     isFixed: Boolean = false,
     pageIdOverride: String? = null,
     label: String = "",
+    movieId: String = "",
+    movieTitle: String = "",
+    movieGenres: String = "",
 ): Modifier = composed {
     val stage = LocalMomoStage.current ?: return@composed Modifier
     val pageId = pageIdOverride ?: LocalMomoPageId.current
@@ -312,6 +334,9 @@ internal fun Modifier.momoLedge(
             allowPeekBehind = allowPeekBehind,
             isFixed = isFixed,
             label = label,
+            movieId = movieId,
+            movieTitle = movieTitle,
+            movieGenres = movieGenres,
             coordinates = coords,
         )
     }
@@ -402,6 +427,7 @@ internal fun pickMomoNextJumpTarget(
     ledges: List<MomoLedgeSnapshot>,
     safeViewport: Rect,
     spritePx: Float,
+    preferredLedgeIds: Set<String> = emptySet(),
     random: Random = Random.Default,
 ): Pair<MomoLedgeSnapshot, Float>? {
     val candidates = ledges.mapNotNull { ledge ->
@@ -415,7 +441,8 @@ internal fun pickMomoNextJumpTarget(
         }
         val dist = sqrt((targetX - currentFoot.x).let { it * it } + (ledge.topY - currentFoot.y).let { it * it })
         if (dist < spritePx * 0.65f || dist > safeViewport.height * 0.85f) return@mapNotNull null
-        val weight = ledge.kind.priority.toFloat() * (if (ledge.allowPeekBehind) 1.25f else 1f)
+        val affinityBoost = if (ledge.id in preferredLedgeIds) 2.2f else 1f
+        val weight = ledge.kind.priority.toFloat() * (if (ledge.allowPeekBehind) 1.25f else 1f) * affinityBoost
         Triple(ledge, targetX, weight)
     }
     if (candidates.isEmpty()) return null
@@ -427,6 +454,21 @@ internal fun pickMomoNextJumpTarget(
     }
     val last = candidates.last()
     return last.first to last.second
+}
+
+/** 根据用户点击/停留点定位对应可见卡片平台，供好奇凑近或目光跟随使用。 */
+internal fun findMomoLedgeForPoint(
+    point: Offset,
+    ledges: List<MomoLedgeSnapshot>,
+    safeViewport: Rect,
+    spritePx: Float,
+): Pair<MomoLedgeSnapshot, Float>? {
+    val hit = ledges
+        .filter { it.visibleBounds.contains(point) }
+        .maxByOrNull { it.kind.priority }
+        ?: return null
+    val range = momoPatrolRange(hit, safeViewport, spritePx) ?: return null
+    return hit to point.x.coerceIn(range.start, range.endInclusive)
 }
 
 /** 滚动把当前栖息卡片推向安全区边缘时，挑选紧急撤离落点（优先固定底栏/迷你播控，其次屏内稳定大卡）。 */

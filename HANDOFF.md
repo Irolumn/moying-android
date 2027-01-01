@@ -24,6 +24,47 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2027-01-02 · Antigravity · 墨墨「灵性进化」：操作因果、像素微情绪、生物钟、微音效与 3 套 Meowa 720p 新微表情（`v3.6.0` · `versionCode = 224`）
+
+**背景与目标**：
+- 用户在 `v3.5.0` 完成 UI 元素落脚点深度绑定后，希望进一步提升墨墨的“灵性”，并明确拍板一、二阶段全做：让动作从“随机计时器驱动”升级为**操作因果 + 注意力追随 + 傲娇小脾气 + 现实生物钟 + 熟片记忆共鸣 + 搜片/聊片探头合一**，同时补齐 `SLEEP / POUT / SURPRISE` 三套 720p 像素微表情与零积分 PlinkFX 像素微音效。
+
+**本次修改的文件与具体改动**：
+1. **Meowa 720p 新增 3 套无损像素微表情精灵表（共耗 120 积分，账号余 154 积分，画布 `proj_cf9d04317ac56165659001ff4ffc2fd4`）**：
+   - [momo_sleep.webp](app/src/main/assets/momo/momo_sleep.webp)（16 帧 72.8 KB，`nano-banana-3` 原画 + `anim v2` 720p 循环，双手托腮蜷膝安睡轻点头，严丝合缝对齐 `y = 122`）
+   - [momo_pout.webp](app/src/main/assets/momo/momo_pout.webp)（16 帧 121.4 KB，`nano-banana-3` 原画 + `anim v2` 720p 循环，双臂抱胸鼓嘴撇头轻跺脚，傲娇小脾气）
+   - [momo_surprise.webp](app/src/main/assets/momo/momo_surprise.webp)（16 帧 118.8 KB，`nano-banana-3` 原画 + `anim v2` 720p 循环，瞪大眼睛张小嘴抬手呆毛直立微跳，惊吓/惊喜反应）
+2. **免费离线 PlinkFX 像素微音效（0 积分，CC0，总计 16.8 KB）**：
+   - 通过 `game-assets` 离线 `sfx/cli.mjs` 渲染并转码 4 条 22kHz 单声道 OGG：[momo_jump.ogg](app/src/main/assets/momo/sfx/momo_jump.ogg)、[momo_land.ogg](app/src/main/assets/momo/sfx/momo_land.ogg)、[momo_emote.ogg](app/src/main/assets/momo/sfx/momo_emote.ogg)、[momo_poke.ogg](app/src/main/assets/momo/sfx/momo_poke.ogg)，默认关闭，可在「墨墨与隐私」一键开启并即时试听。
+3. **[MomoSoul.kt](app/src/main/java/com/moying/app/MomoSoul.kt)（新增）**
+   - 实现现实生物钟 `MomoTimeMood` / `momoTimeMoodAt`（早/饭点/日间/深夜 23:30–05:59 自动放慢并偏爱蜷身打盹）；
+   - 实现熟片亲和识别 `momoRecognizeLedgeAffinity`（收藏 `♥` / 聊过或观影日记 `✨` / 墨墨今日推荐 `🍿` / 悬疑推理 `🔍`）；
+   - 实现双击连戳状态机 `MomoPokeTracker`（1 次开心招手 → 2 次俏皮闪星 → 3 次傲娇鼓嘴并躲到卡片背后玩躲猫猫）、拎起摇晃眩晕检测 `MomoDragShakeDetector`、48 小时久别重逢判定 `shouldTriggerMomoReunion`；
+   - 实现 11 种 16×16 像素微情绪气泡 `MomoEmote`（`!`、`?`、`♥`、`💤`、`✨`、`💢`、`💫`、`♪`、`🍿`、`🎬`、`🔍`）与 `SoundPool` 节流微音效池 `MomoSoundBank`。
+4. **[MomoPet.kt](app/src/main/java/com/moying/app/MomoPet.kt)、[MomoStage.kt](app/src/main/java/com/moying/app/MomoStage.kt)、[MomoPetInteraction.kt](app/src/main/java/com/moying/app/MomoPetInteraction.kt)**
+   - 升级 `MomoPetAction` 为 12 态，新增 `LEDGE_SLEEP` / `REACTING` 模式与头顶无字像素微情绪浮层（有文本气泡时自动避让）；
+   - `observePetInput` 在不消费任何触摸事件前提下增加点击坐标追踪与高速甩屏脉冲检测；
+   - 落地全套操作因果与灵性行为：起跳前转头预判瞄准停顿（`!` / `?`）、点击追视线与 2.6 秒停留好奇凑近、高速甩屏站在卡片上慌张稳身（`SURPRISE`）、拎起摇晃落地小眩晕（`💫`）、双击戳戳互动与三连戳傲娇躲猫猫（`POUT` + `💢` → `LEDGE_PEEK`）、收藏即时比心庆祝、迷你播放器开播主动跳顶吃爆米花陪看、48 小时久别害羞探头重逢、看片返回温柔致意、以及观影里程碑场记板彩蛋；
+   - 触感严格克制：仅在用户主动抓起/空投落定/双击戳戳/收藏等用户交互触发微触觉，自主玩耍期间绝不无故震动；
+   - 导出轻量 `MomoPanelPeek` 组件供搜片与聊片面板顶边探头联动。
+5. **UI 影片语义标注与搜片/聊片探头合一**：
+   - [CinemaHome.kt](app/src/main/java/com/moying/app/CinemaHome.kt) & [HomeScreen.kt](app/src/main/java/com/moying/app/HomeScreen.kt)：为本周精选、续播大卡、续播条的 `momoLedge` 补充 `movieId / movieTitle / movieGenres`；
+   - [MainActivity.kt](app/src/main/java/com/moying/app/MainActivity.kt)：向 `MomoPet` 传入 `miniPlayerPlaying`、`postPlayerReturnTick`、`milestoneCount` 与 `diaryMovieIds`；
+   - [SearchPanel.kt](app/src/main/java/com/moying/app/SearchPanel.kt)：在搜片结果面板与墨墨个人影院顶边叠加 `MomoPanelPeek`（输入时 `?`、检出时 `✨`、思考时 `?`、搜源时 `🔍`、回复完成挥手比心 `♥`，不触碰顶行胶囊与 ColorOS 17 展开/收回几何）；
+   - [MomoPreferences.kt](app/src/main/java/com/moying/app/MomoPreferences.kt) & [CinemaSettingsSearch.kt](app/src/main/java/com/moying/app/CinemaSettingsSearch.kt)：新增「像素微音效」开关与关键词检索，并更新双击戳戳手势说明。
+6. **[MomoPetTest.kt](app/src/test/java/com/moying/app/MomoPetTest.kt) & [app/build.gradle.kts](app/build.gradle.kts)**
+   - 新增 `soulfulnessClockPokeShakeAffinityEmotesAndSfxAssetsAreValid` 全面单测（含 12 套 WebP 精灵表、头像表与 4 条 OGG 音效头校验）；版本升至 `v3.6.0`（`versionCode = 224`）。
+
+**验证记录**：
+- 3 套新微表情动画 48 帧全部通过 `sleep_qa_all.png` / `pout_qa_all.png` / `surprise_qa_all.png` 人工逐帧质检（128×128 1:1 像素网格、透明底干净、`y = 122` 严丝合缝）。
+- `:app:testDebugUnitTest`：**366/366 全部通过**（`failed=0, skipped=0`）；`:app:compileDebugAndroidTestKotlin` 与 `:app:assembleRelease` 正式签名包构建通过，经 `scripts/release.ps1` 完成 `aapt`、`apksigner`、Baseline Profile、远端标签、回环 SHA-256 与 `update.json` 全链路核验。
+
+**后续交接待办**：
+- `MomoPet` 中的点击/拖拽/双击热区与 `MomoStageRegistry` 零重组约束已继续严格保持，后续不要把 `geometryRevision` 泄露到列表 Composable；
+- Meowa 账号当前余额 **154 积分**（画布 `https://meowa.ai/canvas?projectId=proj_cf9d04317ac56165659001ff4ffc2fd4`）。
+
+---
+
 ### 2027-01-02 · Antigravity（联合 `gpt-6-astra xhigh` 架构评审）· 墨墨桌宠深度绑定 UI 平台系统 & 4 套 Meowa 720p 新动作（`v3.5.0` · `versionCode = 223`）
 
 **背景与方案调研**：

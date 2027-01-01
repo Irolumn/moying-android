@@ -48,16 +48,42 @@ internal class PetInput {
     var target = Rect.Zero
     var pressed by mutableStateOf(false)
     var outside by mutableIntStateOf(0)
+    var lastTouchRoot by mutableStateOf<Offset?>(null)
+    var lastTouchAtMs by mutableLongStateOf(0L)
+    var fastScrollTick by mutableIntStateOf(0)
+    var lastFastScrollAtMs: Long = 0L
 }
 
 internal fun Modifier.observePetInput(input: PetInput) = pointerInput(input) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        if (!input.target.contains(down.position)) input.outside++
+        val downPos = down.position
+        val outsidePet = !input.target.contains(downPos)
+        if (outsidePet) {
+            input.outside++
+            input.lastTouchRoot = downPos
+            input.lastTouchAtMs = android.os.SystemClock.uptimeMillis()
+        }
         input.pressed = true
+        var prevY = downPos.y
+        var prevTime = down.uptimeMillis
         try {
             do {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
+                val primary = event.changes.firstOrNull { it.pressed }
+                if (primary != null && outsidePet) {
+                    val dt = (primary.uptimeMillis - prevTime).coerceAtLeast(1L)
+                    val dy = kotlin.math.abs(primary.position.y - prevY)
+                    if (dt <= 45L && dy >= 42f && dy / dt.toFloat() >= 1.85f) {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (now - input.lastFastScrollAtMs >= 1_800L) {
+                            input.lastFastScrollAtMs = now
+                            input.fastScrollTick++
+                        }
+                    }
+                    prevY = primary.position.y
+                    prevTime = primary.uptimeMillis
+                }
             } while (event.changes.any { it.pressed })
         } finally {
             input.pressed = false

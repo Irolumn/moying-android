@@ -75,7 +75,7 @@ internal fun MomoPreferences(
                 Box(Modifier.weight(1f)) {
                     MoyingSwitch(
                         label = "像素少女桌宠",
-                        subtitle = "轻点聊天，拖到任意卡片顶边落脚，长按隐藏",
+                        subtitle = "轻点聊天，双击戳戳互动，拖到卡片顶边落脚，长按隐藏",
                         checked = pet.visible,
                         onCheckedChange = pet::show,
                         horizontalPadding = 0.dp,
@@ -86,7 +86,7 @@ internal fun MomoPreferences(
                 FilmDivider()
                 MoyingSwitch(
                     label = "自由玩耍",
-                    subtitle = "空闲时在卡片与栏位间跳来跳去、坐栏晃脚、栏顶漫步或趴在栏后探头。省电或减少动态效果时暂停",
+                    subtitle = "感知点击、收藏、播放与时段作息，在栏位间跳来跳去、坐栏、扒边探头或深夜打盹。省电或减弱动态时暂停",
                     checked = pet.walk,
                     onCheckedChange = pet::setWalking,
                 )
@@ -111,6 +111,19 @@ internal fun MomoPreferences(
                         )
                     }
                 }
+                FilmDivider()
+                MoyingSwitch(
+                    label = "像素微音效",
+                    subtitle = "起跳、落地、戳一戳与收藏互动时播放极轻的掌机风格音效（默认关闭）",
+                    checked = pet.sfx,
+                    onCheckedChange = { enabled ->
+                        pet.enableSfx(enabled)
+                        if (enabled) {
+                            MomoSoundBank.warmUp(appContext)
+                            MomoSoundBank.play(appContext, MomoSfx.EMOTE, enabled = true)
+                        }
+                    },
+                )
                 FilmDivider()
                 MoyingSwitch(
                     label = "主动搭话",
