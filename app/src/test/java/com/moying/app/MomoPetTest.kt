@@ -68,11 +68,8 @@ class MomoPetTest {
             assertEquals("RIFF", riff)
             assertEquals("WEBP", webp)
         }
-        assertTrue("Idle routine should cycle through idle, wave and popcorn",
-            momoIdleRoutine.map { it.first }.toSet().containsAll(
-                setOf(MomoPetAction.IDLE, MomoPetAction.WAVE, MomoPetAction.POPCORN),
-            ),
-        )
+        assertEquals(15, MomoPetAction.entries.size)
+        assertEquals(paths.size, paths.distinct().size)
     }
 
     @Test fun scrollingOrBusyPausesAutonomousStrollWithoutUnmountingPet() {

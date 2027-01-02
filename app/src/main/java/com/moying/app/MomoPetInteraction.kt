@@ -52,6 +52,8 @@ internal class PetInput {
     var lastTouchAtMs by mutableLongStateOf(0L)
     var fastScrollTick by mutableIntStateOf(0)
     var lastFastScrollAtMs: Long = 0L
+    // 播放时桌宠离开组合，已问候的场次随宿主保留。
+    var handledReturnTick = 0
 }
 
 internal fun Modifier.observePetInput(input: PetInput) = pointerInput(input) {

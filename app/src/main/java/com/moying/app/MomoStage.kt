@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.random.Random
 
@@ -293,9 +294,7 @@ internal class MomoStageRegistry {
             if (!snap.isTopExposed) return@mapNotNull null
             if (snap.topY < minTopY || snap.topY > maxTopY) return@mapNotNull null
             if (snap.flatWidth < minFlatWidthPx) return@mapNotNull null
-            if (snap.flatRight <= safeViewport.left + spritePx * 0.25f ||
-                snap.flatLeft >= safeViewport.right - spritePx * 0.25f
-            ) return@mapNotNull null
+            if (momoPatrolRange(snap, safeViewport, spritePx) == null) return@mapNotNull null
             snap
         }
     }
@@ -353,26 +352,48 @@ internal fun evaluateMomoJumpArc(
     safeTopY: Float,
     spritePx: Float,
 ): Offset {
-    val t = progress.coerceIn(0f, 1f)
+    if (progress <= 0f) return from
+    if (progress >= 1f) return to
     val dx = to.x - from.x
-    val dy = abs(to.y - from.y)
-    val dist = sqrt(dx * dx + dy * dy)
-    val desiredBoost = (spritePx * 0.48f + dist * 0.16f).coerceIn(spritePx * 0.42f, spritePx * 1.45f)
-    val minApexY = safeTopY + spritePx * 0.62f
-    val apexY = (min(from.y, to.y) - desiredBoost).coerceAtLeast(minApexY)
-    val hRise = (from.y - apexY).coerceAtLeast(6f)
-    val hFall = (to.y - apexY).coerceAtLeast(6f)
-    val sRise = sqrt(hRise)
-    val sFall = sqrt(hFall)
-    val tPeak = (sRise / (sRise + sFall)).coerceIn(0.18f, 0.82f)
-    val y = if (t <= tPeak) {
-        val u = (tPeak - t) / tPeak
-        apexY + hRise * u * u
-    } else {
-        val u = (t - tPeak) / (1f - tPeak)
-        apexY + hFall * u * u
+    // 腾空第 7、8 帧鞋底本身已抬高 15、13 px。只按横向跨度增加弧高，避免落差再叠加一次。
+    val boost = min(spritePx * 0.22f + abs(dx) * 0.10f, spritePx * 0.60f)
+    val higherFoot = min(from.y, to.y)
+    val headroom = (higherFoot - (safeTopY + spritePx * 0.62f)).coerceAtLeast(0f)
+    val apexY = higherFoot - min(boost, headroom)
+    // 一条二次曲线同时覆盖上升和下落。贴顶时允许顶点恰好落在端点，甚至与两端重合。
+    val heightRoot = sqrt(from.y - apexY) * (1f - progress) - sqrt(to.y - apexY) * progress
+    return Offset(from.x + dx * progress, apexY + heightRoot * heightRoot)
+}
+
+/** 走路表半圈为一步，始终以同一进度计算位移和鞋底相位。 */
+internal class MomoWalkPlan(
+    private val startX: Float,
+    private val endX: Float,
+    private val steps: Int,
+    private val cycleFrames: Int,
+) {
+    val durationMs = steps * 450
+
+    fun xAt(progress: Float): Float = when {
+        progress <= 0f -> startX
+        progress >= 1f -> endX
+        else -> startX + (endX - startX) * progress
     }
-    return Offset(from.x + dx * t, y)
+
+    fun frameAt(progress: Float): Int =
+        (progress.coerceIn(0f, 1f) * steps * cycleFrames / 2f).roundToInt() % cycleFrames
+}
+
+internal fun momoWalkPlan(fromX: Float, destX: Float, spritePx: Float, cycleFrames: Int): MomoWalkPlan {
+    // 实测 16 帧表第 1、9 帧两鞋中心相距约 26 px；8 帧后备表踝部从 +8 移到 -8。
+    val stride = spritePx * (if (cycleFrames == WALK_FRAMES) 16f else 26f) / MOMO_SHEET_CELL_PX
+    val maxSteps = 8
+    val distance = abs(destX - fromX)
+    val steps = (distance / stride).roundToInt().coerceIn(1, maxSteps)
+    // 保持每步 450ms。过远的目标留到下次巡走，防止在 3.6s 内强行快进或滑行。
+    val reach = stride * maxSteps
+    val endX = destX.coerceIn(fromX - reach, fromX + reach)
+    return MomoWalkPlan(fromX, endX, steps, cycleFrames)
 }
 
 /** 计算给定平台上的合法漫步横坐标区间（自动内缩足宽、圆角与安全视口边距）。 */
@@ -381,9 +402,10 @@ internal fun momoPatrolRange(
     safeViewport: Rect,
     spritePx: Float,
 ): ClosedFloatingPointRange<Float>? {
+    if (!ledge.isTopExposed) return null
     val footPad = spritePx * 0.24f
-    val minX = maxOf(ledge.flatLeft + footPad, safeViewport.left + footPad)
-    val maxX = minOf(ledge.flatRight - footPad, safeViewport.right - footPad)
+    val minX = maxOf(ledge.flatLeft, ledge.visibleBounds.left, safeViewport.left) + footPad
+    val maxX = minOf(ledge.flatRight, ledge.visibleBounds.right, safeViewport.right) - footPad
     return if (maxX >= minX) minX..maxX else null
 }
 
@@ -485,12 +507,14 @@ internal fun pickMomoSafeRetreatLedge(
             it.topY >= safeViewport.top + spritePx * 0.72f &&
             it.topY <= safeViewport.bottom - safeMargin * 0.2f
     }
-    val chosen = viable.sortedWith(
+    val ordered = viable.sortedWith(
         compareByDescending<MomoLedgeSnapshot> { it.isFixed }
             .thenByDescending { it.kind.priority }
             .thenBy { abs(it.topY - currentFoot.y) },
-    ).firstOrNull() ?: return null
-    val range = momoPatrolRange(chosen, safeViewport, spritePx) ?: return null
-    val x = currentFoot.x.coerceIn(range.start, range.endInclusive)
-    return chosen to x
+    )
+    for (ledge in ordered) {
+        val range = momoPatrolRange(ledge, safeViewport, spritePx) ?: continue
+        return ledge to currentFoot.x.coerceIn(range.start, range.endInclusive)
+    }
+    return null
 }

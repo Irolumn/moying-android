@@ -82,6 +82,8 @@ internal fun MomoPreferences(
                     )
                 }
             }
+            FilmDivider()
+            MomoActionPreview()
             if (pet.visible) {
                 FilmDivider()
                 MoyingSwitch(

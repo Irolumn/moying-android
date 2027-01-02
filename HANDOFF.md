@@ -24,6 +24,44 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2027-01-02 · Codex + Antigravity · 墨墨「动作衔接与物理灵动」：3 套 Meowa 720p 新微动作、脚步防滑、弹性钟摆与离线动作预览（`v3.6.1` · `versionCode = 225`）
+
+**背景与接续说明**：
+- Codex 在 `v3.6.0` 基础上用 Meowa 720p 补齐了「好奇歪头 / 打哈欠伸懒腰 / 双手比心」3 套动作（共耗 90 积分，账号余 64 积分），重构了步幅防滑、跳弧降重、待机呼吸眨眼节奏与设置内离线动作预览，但在逐帧收尾与测试发布前触达额度上限。
+- Antigravity 接续完成全部 48 帧像素对齐与透明边缘人工质检，修复 `MomoIdleTest` 跨时段共享状态缺陷，并进一步落地 **120Hz 人偶物理弹性（挤压拉伸 + 拎起惯性钟摆 + 转身微重移）**、自然反应倍速、`STRETCH → SLEEP → STRETCH` 睡前三幕衔接、搜片/聊片探头弹簧探出及全量测试发布。
+
+**本次修改的文件与具体改动**：
+1. **Meowa 720p 新增 3 套无损像素动作（总计 15 套动作，账号余 64 积分，画布 `proj_cf9d04317ac56165659001ff4ffc2fd4`）**：
+   - [momo_curious.webp](app/src/main/assets/momo/momo_curious.webp)（16 帧 128.4 KB，从 `IDLE` 起止无缝衔接：眨眼歪头指尖轻点脸颊，全部帧脚底严控 `y = 122`）
+   - [momo_stretch.webp](app/src/main/assets/momo/momo_stretch.webp)（16 帧 114.8 KB，闭眼双臂高举舒展打哈欠伸懒腰并回到 `IDLE`）
+   - [momo_heart.webp](app/src/main/assets/momo/momo_heart.webp)（16 帧 127.3 KB，眉眼弯弯双手胸前比心并柔和回正）
+2. **[MomoIdle.kt](app/src/main/java/com/moying/app/MomoIdle.kt) & [MomoRhythm.kt](app/src/main/java/com/moying/app/MomoRhythm.kt)（新增）**
+   - `MomoIdleBeats`：自然眨眼时长（闭眼 3 帧 50ms、睁眼随机停顿 165–420ms），按早/饭点/深夜/迷你播控影院态编排不重复待机小动作，且将「比心」严格保留给真实互动反馈；
+   - `liftedMomoFrame`：拎起循环改走 `1..10` 帧避免 `11 → 0` 横向硬跳；`momoClimbFrames = (0..9) + 15` 跳过翻爬尾段 5 帧静态拖尾；`MomoRhythm` 防止切动作/滚动丢掉连动拍；
+   - `MomoBounceImpulse` + `momoVolumePreservingScale`：脚底锚点体积守恒挤压/拉伸（起跳拉伸、落地缓冲挤压、拎起拉长、转身微重移）；
+   - `MomoDragPendulum`：拎起拖拽 120Hz 阻尼谐振子钟摆（以衣领为支点随手指横移滞后摇摆、停手两拍内柔顺回正）。
+3. **[MomoStage.kt](app/src/main/java/com/moying/app/MomoStage.kt) & [MomoPetInteraction.kt](app/src/main/java/com/moying/app/MomoPetInteraction.kt)**
+   - 新增 `MomoWalkPlan` / `momoWalkPlan`（按实测半圈 26px 步幅与 450ms/步严格锁同步频与位移，消除走路脚滑）；
+   - 优化 `evaluateMomoJumpArc`（扣除腾空帧内鞋底自抬高度，避免二次叠加过高弧线，且贴顶零越界）；`momoPatrolRange` 同步裁切祖先可见边界；`PetInput.handledReturnTick` 跨重建保留已问候场次。
+4. **[MomoPet.kt](app/src/main/java/com/moying/app/MomoPet.kt)**
+   - 接入 15 态精灵表、`transitionPeek` 双向翻爬无缝进出栏后（消除站立闪切探头）、120Hz 挤压拉伸与拎起惯性钟摆渲染；
+   - 修复 `HEART / CURIOUS / POUT / SURPRISE / WAVE` 反应压缩过快问题，使收藏/重逢/首次双击戳戳均以自然节拍比心；深夜入睡前先播 `STRETCH`（打哈欠伸懒腰 + `💤`）再蜷身入睡，醒来再伸懒腰；
+   - 搜片/聊片顶边 `MomoPanelPeek` 新增柔和弹簧探出动效，AI 回复完成切换 `HEART` 比心。
+5. **[MomoActionPreview.kt](app/src/main/java/com/moying/app/MomoActionPreview.kt)（新增）、[MomoPreferences.kt](app/src/main/java/com/moying/app/MomoPreferences.kt) & [CinemaSettingsSearch.kt](app/src/main/java/com/moying/app/CinemaSettingsSearch.kt)**
+   - 在「墨墨与隐私」新增可折叠离线「动作预览」卡（支持 15 套动作横向点选、参考落脚基准线与循环姿势两圈回正），并补充检索关键词。
+6. **单测与版本**
+   - [MomoIdleTest.kt](app/src/test/java/com/moying/app/MomoIdleTest.kt)、[MomoLandingTest.kt](app/src/test/java/com/moying/app/MomoLandingTest.kt)、[MomoRhythmTest.kt](app/src/test/java/com/moying/app/MomoRhythmTest.kt)（含体积守恒缩放与钟摆阻尼收敛测试）与 [MomoPetTest.kt](app/src/test/java/com/moying/app/MomoPetTest.kt)（15 套 WebP + 头像表 + 4 条 OGG 资产校验）；[app/build.gradle.kts](app/build.gradle.kts) 升至 `v3.6.1`（`versionCode = 225`）。
+
+**验证记录**：
+- 3 套新动作 48 帧全部通过 `curious_qa_all.png` / `stretch_qa_all.png` / `heart_qa_all.png` 人工逐帧质检（`y = 122` 全帧零偏移）。
+- `:app:testDebugUnitTest`（378 项）、`:app:compileDebugAndroidTestKotlin`、`:app:assembleRelease` 与 `scripts/release.ps1` 全链路签名/Baseline Profile/回环 SHA-256 核验通过。
+
+**后续交接待办**：
+- Meowa 账号当前余额 **64 积分**（画布 `https://meowa.ai/canvas?projectId=proj_cf9d04317ac56165659001ff4ffc2fd4`），正好够再补 2 套 720p 动作；使用前记得先向用户确认动作方案与报价。
+- 仍须严守 `MomoStageRegistry.geometryRevision` 不泄露至列表重组与液态玻璃底栏禁背面探头红线。
+
+---
+
 ### 2027-01-02 · Antigravity · 墨墨「灵性进化」：操作因果、像素微情绪、生物钟、微音效与 3 套 Meowa 720p 新微表情（`v3.6.0` · `versionCode = 224`）
 
 **背景与目标**：
