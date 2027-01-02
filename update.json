@@ -1,9 +1,9 @@
 {
-    "versionName":  "3.6.2",
-    "versionCode":  226,
-    "apkSize":  21384609,
-    "apkSha256":  "50d486c220247b5f89a5c9813abaa58602c43556626d5b66ed09ea649885f70a",
-    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.6.2/moying-3.6.2.apk",
-    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.6.2",
-    "notes":  "## 墨映 v3.6.2 · 修复耳机音效无声 \u0026 升级 Meowa 定制角色音效\n\n### 修复与升级\n\n- **彻底修复戴耳机听不到桌宠音效、录屏却能听到的问题**\n  - 将桌宠音效音频通道从系统提示音（`USAGE_ASSISTANCE_SONIFICATION`）切换为**媒体游戏通道（`USAGE_GAME` / `STREAM_MUSIC`）**，蓝牙耳机、有线耳机与扬声器均稳定跟随媒体音量，不受系统静音/震动或触摸音开关影响，且不抢断正在播放的视频。\n  - 修复双重音量压低与超短音效被蓝牙 A2DP 唤醒延迟吞掉的问题，同时修复首次打开开关时因异步解码导致试听声丢失的竞态。\n- **全面升级为 6 条 Meowa 云端定制治愈/掌机风角色音效**\n  - 起跳（马林巴轻跳）、落地（柔和木质轻落）、比心/收藏/重逢（钢片琴晶铃）、戳戳/拎起（清脆气泡+卡林巴）、傲娇鼓嘴（木琴双音轻哼，新增）、惊吓/晃晕（钟琴惊喜叮咚，新增）；\n  - 统一 44.1kHz 编码、去前导静音与防削波限幅，清脆柔和不刺耳。\n- **动作预览联动试听**\n  - 开启「设置 → 墨墨与隐私 → 桌宠微音效」后，在上方「动作预览」点播动作也会同步播放对应专属音效。"
+    "versionName":  "3.6.3",
+    "versionCode":  227,
+    "apkSize":  21384792,
+    "apkSha256":  "14cc51e8b1aa3dc35bca263948c5ad923882f7843cfd2d1b774bb4927d76a6b5",
+    "apkUrl":  "https://github.com/Irolumn/moying-android/releases/download/v3.6.3/moying-3.6.3.apk",
+    "htmlUrl":  "https://github.com/Irolumn/moying-android/releases/tag/v3.6.3",
+    "notes":  "## 墨映 v3.6.3 · 桌宠微音效响度微调\n\n- 将全部 6 条桌宠微音效整体调轻约 7–8 dB，在蓝牙/有线耳机下依然清晰柔和、不突兀；\n- 移除拎起墨墨时的音效，仅保留轻柔触感与惯性钟摆反馈，拖来拖去更安静顺手。"
 }
