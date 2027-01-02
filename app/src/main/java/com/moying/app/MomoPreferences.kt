@@ -115,8 +115,8 @@ internal fun MomoPreferences(
                 }
                 FilmDivider()
                 MoyingSwitch(
-                    label = "像素微音效",
-                    subtitle = "起跳、落地、戳一戳与收藏互动时播放极轻的掌机风格音效（默认关闭）",
+                    label = "桌宠微音效",
+                    subtitle = "走媒体音量（适配蓝牙与有线耳机），起跳、落地、比心、戳戳、傲娇与惊喜均有专属音效（默认关闭）",
                     checked = pet.sfx,
                     onCheckedChange = { enabled ->
                         pet.enableSfx(enabled)

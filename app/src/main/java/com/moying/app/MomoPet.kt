@@ -1064,8 +1064,8 @@ internal fun BoxScope.MomoPet(
                                 emote = MomoEmote.DIZZY,
                                 durationMs = 1_250L,
                                 tiltWobble = true,
-                                sfx = MomoSfx.POKE,
-                                pitch = 0.92f,
+                                sfx = MomoSfx.SURPRISE,
+                                pitch = 0.94f,
                             )
                         } else {
                             mode = MomoMode.LEDGE_IDLE
@@ -1101,8 +1101,8 @@ internal fun BoxScope.MomoPet(
                         emote = MomoEmote.DIZZY,
                         durationMs = 1_250L,
                         tiltWobble = true,
-                        sfx = MomoSfx.POKE,
-                        pitch = 0.92f,
+                        sfx = MomoSfx.SURPRISE,
+                        pitch = 0.94f,
                     )
                 } else {
                     mode = MomoMode.EDGE_IDLE
@@ -1248,6 +1248,7 @@ internal fun BoxScope.MomoPet(
                     emote = MomoEmote.EXCLAMATION,
                     durationMs = 1_150L,
                     tiltWobble = true,
+                    sfx = MomoSfx.SURPRISE,
                 )
             }
         }
@@ -1983,6 +1984,9 @@ internal fun BoxScope.MomoPet(
                                 dragPendulum.reset()
                                 haptics.detent()
                                 triggerBounce(MomoBounceImpulse.PICKUP)
+                                if (settings.sfx && !reduced) {
+                                    MomoSoundBank.play(appContext, MomoSfx.POKE, enabled = true, pitch = 1.06f)
+                                }
                                 pinnedBubble = null
                                 bubble = null
                                 dragFoot = currentContact
@@ -2030,7 +2034,7 @@ internal fun BoxScope.MomoPet(
                             if (mode == MomoMode.DRAGGING) return@combinedClickable
                             if (mode == MomoMode.LEDGE_SLEEP && !reduced) {
                                 haptics.tap()
-                                runReaction(MomoPetAction.STRETCH, MomoEmote.QUESTION, durationMs = 2_000L)
+                                runReaction(MomoPetAction.STRETCH, MomoEmote.QUESTION, durationMs = 2_000L, sfx = MomoSfx.POKE, pitch = 0.94f)
                                 return@combinedClickable
                             }
                             val now = android.os.SystemClock.uptimeMillis()
@@ -2056,14 +2060,14 @@ internal fun BoxScope.MomoPet(
                                 MomoPokeReaction.POUT_AND_HIDE -> {
                                     haptics.detent()
                                     if (reduced) {
-                                        triggerEmote(MomoEmote.ANGER, durationMs = 1_500, sfx = MomoSfx.POKE, pitch = 0.90f)
+                                        triggerEmote(MomoEmote.ANGER, durationMs = 1_500, sfx = MomoSfx.POUT)
                                     } else {
                                         runReaction(
                                             action = MomoPetAction.POUT,
                                             emote = MomoEmote.ANGER,
                                             durationMs = 1_680L,
-                                            sfx = MomoSfx.POKE,
-                                            pitch = 0.90f,
+                                            sfx = MomoSfx.POUT,
+                                            pitch = 1.0f,
                                             onFinished = {
                                                 val hideCard = visibleLedgesLocal()
                                                     .filter { it.canPeekBehind(spritePx) }

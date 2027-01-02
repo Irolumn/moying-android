@@ -209,11 +209,13 @@ class MomoPetTest {
         assertEquals(emoteMaps.size, emoteMaps.map { it.contentHashCode() }.distinct().size)
         assertTrue(emoteMaps.all { arr -> arr.size == MOMO_EMOTE_PX * MOMO_EMOTE_PX && arr.any { it != 0 } })
 
-        // All 4 offline PlinkFX OGG micro-SFX assets exist with valid OggS header
+        // All 6 Meowa studio OGG SFX assets exist with valid OggS header and audible gain
+        assertEquals(6, MomoSfx.entries.size)
         val assetsRoot = sequenceOf(File("src/main/assets"), File("app/src/main/assets")).first { it.isDirectory }
         for (sfx in MomoSfx.entries) {
             val file = File(assetsRoot, sfx.assetPath)
-            assertTrue("Missing Momo SFX asset: ${sfx.assetPath}", file.isFile && file.length() > 512)
+            assertTrue("Missing Momo SFX asset: ${sfx.assetPath}", file.isFile && file.length() > 1024)
+            assertTrue("Expected headphone-audible gain for ${sfx.name}", sfx.gain in 0.55f..0.90f)
             val header = file.inputStream().use { s -> ByteArray(4).also { s.read(it) } }
             assertEquals("OggS", String(header, Charsets.US_ASCII))
         }

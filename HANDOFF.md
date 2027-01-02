@@ -24,6 +24,36 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2027-01-02 · Antigravity · 修复桌宠微音效戴耳机听不到问题 & 升级 6 条 Meowa 定制治愈风角色音效（`v3.6.2` · `versionCode = 226`）
+
+**问题根因与修复**：
+- 用户实机反馈「戴着耳机听不到桌宠音效，但系统录屏能录到」：
+  1. 原 `MomoSoundBank` 使用 `AudioAttributes.USAGE_ASSISTANCE_SONIFICATION`，在 Android / ColorOS 下走系统按键音通道（`STREAM_SYSTEM`），手机静音/震动、关闭系统触摸音或蓝牙耳机只接管媒体流时会被耳机端静音，而系统内录直接抓取 `AudioFlinger` 混音因此可录到；
+  2. 原离线合成音效仅 100–189ms 且在转码与 `SoundPool` 双重衰减后响度过低（约 -18 dB），易被蓝牙 A2DP 唤醒延迟吞掉；
+  3. 首次打开设置开关时 `SoundPool` 异步加载未完成即调用 `play`，导致首声试听偶发丢失。
+
+**本次修改的文件与具体改动**：
+1. **Meowa 云端定制 6 条 44.1kHz 治愈/掌机风角色音效（共耗 14 积分，账号余 50 积分，画布 `proj_cf9d04317ac56165659001ff4ffc2fd4`，全部逐条听审验收）**：
+   - [momo_jump.ogg](app/src/main/assets/momo/sfx/momo_jump.ogg)（马林巴轻盈起跳）、[momo_land.ogg](app/src/main/assets/momo/sfx/momo_land.ogg)（柔和木质轻落，原初版有杂音已重做并验收）、[momo_emote.ogg](app/src/main/assets/momo/sfx/momo_emote.ogg)（钢片琴/八音盒双音晶铃，用于比心/收藏/重逢与试听）、[momo_poke.ogg](app/src/main/assets/momo/sfx/momo_poke.ogg)（清脆气泡+卡林巴拨弦，用于戳戳/拎起）、[momo_pout.ogg](app/src/main/assets/momo/sfx/momo_pout.ogg)（木琴双音傲娇轻哼，新增）、[momo_surprise.ogg](app/src/main/assets/momo/sfx/momo_surprise.ogg)（钟琴上行惊喜叮咚，新增）；统一做去前导静音、`-1.5 dB` 真峰值限幅防蓝牙削波与平滑淡出，6 条总计约 72 KB。
+2. **[MomoSoul.kt](app/src/main/java/com/moying/app/MomoSoul.kt)**
+   - 将 `MomoSoundBank` 音频属性改为 `USAGE_GAME` + `CONTENT_TYPE_SONIFICATION`（走 `STREAM_MUSIC` 媒体通道，蓝牙/有线耳机与扬声器一致可听且不抢断视频焦点）；
+   - 扩展 `MomoSfx` 为 6 态（新增 `POUT` / `SURPRISE`），消除双重音量衰减（统一 `0.68f–0.78f`）；
+   - 新增 `pendingSfx` 机制：首次开启开关或刚冷启时若 `SoundPool` 尚未解码完，加载完成回调立即补播，彻底杜绝首声被吞。
+3. **[MomoPet.kt](app/src/main/java/com/moying/app/MomoPet.kt)、[MomoActionPreview.kt](app/src/main/java/com/moying/app/MomoActionPreview.kt)、[MomoPreferences.kt](app/src/main/java/com/moying/app/MomoPreferences.kt) & [CinemaSettingsSearch.kt](app/src/main/java/com/moying/app/CinemaSettingsSearch.kt)**
+   - 接入 6 态精细音效映射（抓起 `POKE`、傲娇 `POUT`、急滑/晃晕 `SURPRISE`、起跳 `JUMP`、落地 `LAND`、比心/收藏 `EMOTE`）；
+   - 在设置「动作预览」中若已开启「桌宠微音效」，点播任意动作时同步试听对应专属音效；同步更新设置文案与搜索关键词（支持搜「耳机」「桌宠微音效」）。
+4. **[MomoPetTest.kt](app/src/test/java/com/moying/app/MomoPetTest.kt) & [app/build.gradle.kts](app/build.gradle.kts)**
+   - 校验全部 6 条 `MomoSfx` OGG 文件头与耳机可听增益区间（`0.55f..0.90f`）；版本升至 `v3.6.2`（`versionCode = 226`）。
+
+**验证记录**：
+- 6 条 Meowa 音效全部逐条人工听审，确认音色统一治愈、无杂音无爆音、真峰值留足蓝牙编码余量；
+- `:app:testDebugUnitTest`（378/378 全部通过）、`:app:compileDebugAndroidTestKotlin`、`:app:assembleRelease` 与正式发布全链路核验通过。
+
+**后续交接待办**：
+- Meowa 账号当前余额 **50 积分**（画布 `https://meowa.ai/canvas?projectId=proj_cf9d04317ac56165659001ff4ffc2fd4`）。
+
+---
+
 ### 2027-01-02 · Codex + Antigravity · 墨墨「动作衔接与物理灵动」：3 套 Meowa 720p 新微动作、脚步防滑、弹性钟摆与离线动作预览（`v3.6.1` · `versionCode = 225`）
 
 **背景与接续说明**：

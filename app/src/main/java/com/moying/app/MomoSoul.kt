@@ -412,12 +412,14 @@ internal object MomoEmoteBank {
     }
 }
 
-/** 极克制 8-bit/PlinkFX 像素微音效池（默认关闭，仅在用户主动开启开关后按需加载 assets/momo/sfx/ 下的 OGG）。 */
+/** 专属桌宠微音效池：走 USAGE_GAME（媒体通道），蓝牙/有线耳机与扬声器一致可听且不抢视频焦点；默认关闭。 */
 internal enum class MomoSfx(val assetPath: String, val gain: Float) {
-    JUMP("momo/sfx/momo_jump.ogg", 0.34f),
-    LAND("momo/sfx/momo_land.ogg", 0.28f),
-    EMOTE("momo/sfx/momo_emote.ogg", 0.36f),
-    POKE("momo/sfx/momo_poke.ogg", 0.32f),
+    JUMP("momo/sfx/momo_jump.ogg", 0.72f),
+    LAND("momo/sfx/momo_land.ogg", 0.68f),
+    EMOTE("momo/sfx/momo_emote.ogg", 0.78f),
+    POKE("momo/sfx/momo_poke.ogg", 0.76f),
+    POUT("momo/sfx/momo_pout.ogg", 0.74f),
+    SURPRISE("momo/sfx/momo_surprise.ogg", 0.76f),
 }
 
 internal object MomoSoundBank {
@@ -426,21 +428,41 @@ internal object MomoSoundBank {
     private val loaded = ConcurrentHashMap<Int, Boolean>()
     @Volatile
     private var lastPlayAtMs: Long = 0L
+    @Volatile
+    private var pendingSfx: MomoSfx? = null
+    @Volatile
+    private var pendingPitch: Float = 1f
+    @Volatile
+    private var pendingQueuedAtMs: Long = 0L
 
     @Synchronized
     fun warmUp(context: Context) {
         if (pool != null) return
         val app = context.applicationContext
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setUsage(AudioAttributes.USAGE_GAME)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
         val sp = SoundPool.Builder()
-            .setMaxStreams(2)
+            .setMaxStreams(3)
             .setAudioAttributes(attrs)
             .build()
-        sp.setOnLoadCompleteListener { _, sampleId, status ->
-            if (status == 0) loaded[sampleId] = true
+        sp.setOnLoadCompleteListener { soundPool, sampleId, status ->
+            if (status == 0) {
+                loaded[sampleId] = true
+                val queued = pendingSfx
+                if (queued != null && soundIds[queued] == sampleId) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - pendingQueuedAtMs <= 1_800L) {
+                        val pitch = pendingPitch
+                        pendingSfx = null
+                        lastPlayAtMs = now
+                        runCatching { soundPool.play(sampleId, queued.gain, queued.gain, 1, 0, pitch) }
+                    } else {
+                        pendingSfx = null
+                    }
+                }
+            }
         }
         MomoSfx.entries.forEach { sfx ->
             runCatching {
@@ -455,13 +477,19 @@ internal object MomoSoundBank {
     fun play(context: Context, sfx: MomoSfx, enabled: Boolean, pitch: Float = 1f) {
         if (!enabled) return
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastPlayAtMs < 160L) return
+        if (now - lastPlayAtMs < 140L) return
         if (pool == null) warmUp(context)
         val sp = pool ?: return
         val id = soundIds[sfx] ?: return
-        if (loaded[id] != true) return
+        val safePitch = pitch.coerceIn(0.88f, 1.14f)
+        if (loaded[id] != true) {
+            pendingSfx = sfx
+            pendingPitch = safePitch
+            pendingQueuedAtMs = now
+            return
+        }
+        pendingSfx = null
         lastPlayAtMs = now
-        val safePitch = pitch.coerceIn(0.86f, 1.18f)
         runCatching { sp.play(id, sfx.gain, sfx.gain, 1, 0, safePitch) }
     }
 }

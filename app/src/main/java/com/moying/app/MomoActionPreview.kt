@@ -142,6 +142,7 @@ private fun MomoPreviewSprite(
     modifier: Modifier,
 ) {
     val context = LocalContext.current.applicationContext
+    val petSettings = rememberMomoPetSettings()
     val window = LocalWindowInfo.current
     var image by remember(action) { mutableStateOf(MomoSpriteBank.cached(action.assetPath)) }
     var failed by remember(action) { mutableStateOf(false) }
@@ -153,6 +154,18 @@ private fun MomoPreviewSprite(
         failed = sheet == null
         image = sheet
         if (sheet == null || (reduced && playRequest == 0)) return@LaunchedEffect
+        if (playRequest > 0 && petSettings.sfx) {
+            val previewSfx = when (action) {
+                MomoPetAction.HEART, MomoPetAction.WAVE, MomoPetAction.POPCORN, MomoPetAction.STRETCH -> MomoSfx.EMOTE
+                MomoPetAction.CURIOUS, MomoPetAction.LIFTED, MomoPetAction.PEEK -> MomoSfx.POKE
+                MomoPetAction.POUT -> MomoSfx.POUT
+                MomoPetAction.SURPRISE -> MomoSfx.SURPRISE
+                MomoPetAction.JUMP -> MomoSfx.JUMP
+                MomoPetAction.CLIMB, MomoPetAction.SIT, MomoPetAction.WALK -> MomoSfx.LAND
+                MomoPetAction.IDLE, MomoPetAction.SLEEP -> null
+            }
+            if (previewSfx != null) MomoSoundBank.play(context, previewSfx, enabled = true)
+        }
         val frames = when (action) {
             MomoPetAction.CLIMB -> momoClimbFrames
             MomoPetAction.LIFTED -> (0 until action.frameCount).map { step -> liftedMomoFrame(0, step) }
