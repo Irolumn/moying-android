@@ -24,6 +24,19 @@
 
 ## 变更交接日志（按时间倒序，最新在最上）
 
+### 2027-01-02 · Antigravity · 调轻桌宠微音效响度并移除拎起拖拽音效（`v3.6.3` · `versionCode = 227`）
+
+**改动摘要**：
+- 响应用户实机听感反馈（“声音小一些，提起来的时候那个声音有点烦”）：
+  - [MomoSoul.kt](app/src/main/java/com/moying/app/MomoSoul.kt)：将 `MomoSfx` 全部 6 条音效增益从 `0.68–0.78` 统一下调约 7–8 dB 至 `0.28–0.34`（继续走 `USAGE_GAME` 媒体通道，戴耳机依旧清晰可听但柔和不刺耳）；
+  - [MomoPet.kt](app/src/main/java/com/moying/app/MomoPet.kt) & [MomoActionPreview.kt](app/src/main/java/com/moying/app/MomoActionPreview.kt)：移除拎起墨墨（`onDragStart`）与动作预览 `LIFTED` 的音效触发，仅保留轻柔触觉与钟摆物理反馈；
+  - [MomoPetTest.kt](app/src/test/java/com/moying/app/MomoPetTest.kt) & [app/build.gradle.kts](app/build.gradle.kts)：同步更新增益守卫区间（`0.22f..0.42f`），版本升至 `v3.6.3`（`versionCode = 227`）。
+
+**验证记录**：
+- `:app:testDebugUnitTest`（378/378 全通过）、`:app:compileDebugAndroidTestKotlin`、`:app:assembleRelease` 及 `scripts/release.ps1` 全链路核验通过。
+
+---
+
 ### 2027-01-02 · Antigravity · 修复桌宠微音效戴耳机听不到问题 & 升级 6 条 Meowa 定制治愈风角色音效（`v3.6.2` · `versionCode = 226`）
 
 **问题根因与修复**：

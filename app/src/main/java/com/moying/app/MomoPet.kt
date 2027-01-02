@@ -1984,9 +1984,6 @@ internal fun BoxScope.MomoPet(
                                 dragPendulum.reset()
                                 haptics.detent()
                                 triggerBounce(MomoBounceImpulse.PICKUP)
-                                if (settings.sfx && !reduced) {
-                                    MomoSoundBank.play(appContext, MomoSfx.POKE, enabled = true, pitch = 1.06f)
-                                }
                                 pinnedBubble = null
                                 bubble = null
                                 dragFoot = currentContact

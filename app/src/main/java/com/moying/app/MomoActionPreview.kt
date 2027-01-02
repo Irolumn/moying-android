@@ -157,12 +157,12 @@ private fun MomoPreviewSprite(
         if (playRequest > 0 && petSettings.sfx) {
             val previewSfx = when (action) {
                 MomoPetAction.HEART, MomoPetAction.WAVE, MomoPetAction.POPCORN, MomoPetAction.STRETCH -> MomoSfx.EMOTE
-                MomoPetAction.CURIOUS, MomoPetAction.LIFTED, MomoPetAction.PEEK -> MomoSfx.POKE
+                MomoPetAction.CURIOUS, MomoPetAction.PEEK -> MomoSfx.POKE
                 MomoPetAction.POUT -> MomoSfx.POUT
                 MomoPetAction.SURPRISE -> MomoSfx.SURPRISE
                 MomoPetAction.JUMP -> MomoSfx.JUMP
                 MomoPetAction.CLIMB, MomoPetAction.SIT, MomoPetAction.WALK -> MomoSfx.LAND
-                MomoPetAction.IDLE, MomoPetAction.SLEEP -> null
+                MomoPetAction.IDLE, MomoPetAction.SLEEP, MomoPetAction.LIFTED -> null
             }
             if (previewSfx != null) MomoSoundBank.play(context, previewSfx, enabled = true)
         }

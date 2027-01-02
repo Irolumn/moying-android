@@ -414,12 +414,12 @@ internal object MomoEmoteBank {
 
 /** 专属桌宠微音效池：走 USAGE_GAME（媒体通道），蓝牙/有线耳机与扬声器一致可听且不抢视频焦点；默认关闭。 */
 internal enum class MomoSfx(val assetPath: String, val gain: Float) {
-    JUMP("momo/sfx/momo_jump.ogg", 0.72f),
-    LAND("momo/sfx/momo_land.ogg", 0.68f),
-    EMOTE("momo/sfx/momo_emote.ogg", 0.78f),
-    POKE("momo/sfx/momo_poke.ogg", 0.76f),
-    POUT("momo/sfx/momo_pout.ogg", 0.74f),
-    SURPRISE("momo/sfx/momo_surprise.ogg", 0.76f),
+    JUMP("momo/sfx/momo_jump.ogg", 0.30f),
+    LAND("momo/sfx/momo_land.ogg", 0.28f),
+    EMOTE("momo/sfx/momo_emote.ogg", 0.34f),
+    POKE("momo/sfx/momo_poke.ogg", 0.30f),
+    POUT("momo/sfx/momo_pout.ogg", 0.30f),
+    SURPRISE("momo/sfx/momo_surprise.ogg", 0.32f),
 }
 
 internal object MomoSoundBank {

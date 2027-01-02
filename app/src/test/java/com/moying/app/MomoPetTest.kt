@@ -215,7 +215,7 @@ class MomoPetTest {
         for (sfx in MomoSfx.entries) {
             val file = File(assetsRoot, sfx.assetPath)
             assertTrue("Missing Momo SFX asset: ${sfx.assetPath}", file.isFile && file.length() > 1024)
-            assertTrue("Expected headphone-audible gain for ${sfx.name}", sfx.gain in 0.55f..0.90f)
+            assertTrue("Expected gentle headphone-audible gain for ${sfx.name}", sfx.gain in 0.22f..0.42f)
             val header = file.inputStream().use { s -> ByteArray(4).also { s.read(it) } }
             assertEquals("OggS", String(header, Charsets.US_ASCII))
         }
